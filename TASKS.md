@@ -1,6 +1,6 @@
 # Native Phoenix rewrite — task board
 
-Updated: 2026-11-27 19:55 CET
+Updated: 2026-11-27 20:03 CET
 
 ## Requests — current session
 
@@ -23,7 +23,8 @@ Updated: 2026-11-27 19:55 CET
       pre-existing `verify-stubs.py` remap gap is recorded below.
 - [x] Downloaded the Google developer documentation style guide rules and
       recorded them in `discord/reference/GOOGLE_STYLE.md`.
-- [ ] Push the repository.
+- [x] Pushed the repository to `origin/sleepy-native-2026-11-27`
+      (commit `8366e3a`).
 - [x] Kept the no-QuickJS minimal setup on both targets.
 
 ## Delivered

@@ -30,7 +30,13 @@ pub fn install() {
         warn!("quiet: host library is not the build this APK was patched for; gateway filters off");
         return;
     }
-    let n = unsafe { registry::install(&host, host.base + cfg.registry_anchor as usize) };
+    let Some(anchor) = host.base.checked_add(cfg.registry_anchor as usize) else {
+        warn!("quiet: gateway anchor overflows the host address space");
+        return;
+    };
+    // SAFETY: the host build id matched the patched build, and the config
+    // anchor is the registry table the patcher verified for that build.
+    let n = unsafe { registry::install(&host, anchor) };
     if n == 0 {
         warn!("quiet: gateway registry not found; filters off");
         return;

@@ -7,7 +7,7 @@ jar. The Phoenix unlock stage needs `node`, because
 [phoenix-unlock](https://github.com/mantikafasi/phoenix-unlock)'s patcher is
 JavaScript.
 
-Current build: **Discord 357.4 Alpha (357204)**, release 357.4.0-5. It runs Discord's Phoenix
+Current build: **Discord 357.4 Alpha (357204)**, release 357.4.0-6. It runs Discord's Phoenix
 native client, unlocked with phoenix-unlock. See [`CHANGELOG.md`](CHANGELOG.md)
 for what changed and [`OPTIONS.md`](OPTIONS.md) for the build options.
 
@@ -141,8 +141,8 @@ Settings overview's `Shop`, `Quests`, `Nitro`, `Premium`, `Orbs`, `Wishlist`,
 stay. Server Boosts, the Boost tab and the Guild Shop surfaces are also hidden.
 The native Settings screen's Phoenix row becomes **Sleepy settings**, and the
 launcher entry still opens the same activity. The activity is AMOLED black and
-writes `quiet.json`; the filters read it at process start. A **Use the system
-font** switch routes Phoenix's Typeface resolver through the device font with
+writes `quiet.json`; the filters read it at process start. A **Use Google Sans**
+switch routes Phoenix's Typeface resolver through Google Sans with
 `patches/system-font.py`. See [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md).
 
 ## Desktop Phoenix (desktop build)

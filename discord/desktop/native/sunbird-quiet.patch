@@ -1754,112 +1754,12 @@ index 0000000..d604c65
 +
 +[lints]
 +workspace = true
-diff --git a/crates/sleepy-quiet/src/buttonprobe.rs b/crates/sleepy-quiet/src/buttonprobe.rs
-new file mode 100644
-index 0000000..eabad3f
---- /dev/null
-+++ b/crates/sleepy-quiet/src/buttonprobe.rs
-@@ -0,0 +1,94 @@
-+//! Diagnostic hook: logs the ids and labels of Mana buttons built into the
-+//! composer. Off unless `SLEEPY_LOG_BUTTONS` is set.
-+
-+use std::sync::OnceLock;
-+
-+use phoenix_hook::image::Image;
-+use phoenix_sigs::desktop;
-+
-+type ButtonNewFn = unsafe extern "C" fn(*mut u8, *const u8, usize, *const u8) -> *mut u8;
-+
-+static ORIGINAL: OnceLock<ButtonNewFn> = OnceLock::new();
-+
-+pub fn install(image: &Image<'static>) {
-+   if std::env::var_os("SLEEPY_LOG_BUTTONS").is_none() {
-+      return;
-+   }
-+   let gpui = match desktop::gpui(image) {
-+      Ok(gpui) => gpui,
-+      Err(err) => {
-+         log::warn!("button probe: {err}");
-+         return;
-+      },
-+   };
-+   // `Button::new` starts with a fixed 14-byte copy sequence, not the generic
-+   // frame prologue.
-+   const HOOK: usize = 14;
-+   let prologue = phoenix_hook::pattern::Pattern::new(
-+      "48 89 F8 48 8B 79 10 48 89 B8 D0 01 00 00",
-+   );
-+   crate::mark_patched_range(gpui.button_new, HOOK);
-+   // SAFETY: constructor time, before Discord's threads.
-+   let trampoline = match unsafe {
-+      image.hook_entry(
-+         gpui.button_new,
-+         prologue,
-+         HOOK,
-+         detour as *const () as usize,
-+      )
-+   } {
-+      Ok(trampoline) => trampoline,
-+      Err(err) => {
-+         log::warn!("button probe: {err}");
-+         return;
-+      },
-+   };
-+   // SAFETY: the trampoline replays the displaced prologue.
-+   let original = unsafe { std::mem::transmute::<usize, ButtonNewFn>(trampoline) };
-+   let _ = ORIGINAL.set(original);
-+   log::info!("button probe: hooked @ {:#x}", gpui.button_new);
-+}
-+
-+unsafe extern "C" fn detour(
-+   out: *mut u8,
-+   id_ptr: *const u8,
-+   id_len: usize,
-+   label: *const u8,
-+) -> *mut u8 {
-+   if !id_ptr.is_null() && id_len > 0 && id_len < 96 && !label.is_null() {
-+      // SAFETY: both arguments are live for the constructor call.
-+      let id = unsafe { std::slice::from_raw_parts(id_ptr, id_len) };
-+      // SAFETY: Button's label is a `SharedString`: tag, padding, ptr, len.
-+      let text = unsafe {
-+         let tag = *label;
-+         let ptr = *label.add(8).cast::<*const u8>();
-+         let len = *label.add(16).cast::<usize>();
-+         if ptr.is_null() || len == 0 || len >= 128 {
-+            None
-+         } else {
-+            let bytes = if tag == 0x19 { ptr.add(16) } else { ptr };
-+            Some(std::slice::from_raw_parts(bytes, len))
-+         }
-+      };
-+      static LOGGED: OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-+         OnceLock::new();
-+      let line = format!(
-+         "{} label: {}",
-+         String::from_utf8_lossy(id).escape_debug(),
-+         text.map_or_else(
-+            || "<none>".to_owned(),
-+            |text| String::from_utf8_lossy(text).escape_debug().to_string()
-+         )
-+      );
-+      let mut seen = LOGGED
-+         .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
-+         .lock()
-+         .unwrap_or_else(std::sync::PoisonError::into_inner);
-+      if seen.insert(line.clone()) {
-+         log::info!("button id: {line}");
-+      }
-+   }
-+   let original = *ORIGINAL.wait();
-+   // SAFETY: forwards Button::new's own arguments.
-+   unsafe { original(out, id_ptr, id_len, label) }
-+}
 diff --git a/crates/sleepy-quiet/src/composer.rs b/crates/sleepy-quiet/src/composer.rs
 new file mode 100644
-index 0000000..5173d8e
+index 0000000..d394b70
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/composer.rs
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,171 @@
 +//! Hooks the `Div::id(SharedString)` monomorphizations.
 +//!
 +//! The composer builds some ids with `format!`, so they arrive as a
@@ -1883,6 +1783,7 @@ index 0000000..5173d8e
 +type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
 +
 +static ORIGINAL_A: OnceLock<IdFn> = OnceLock::new();
++static LOG_IDS: OnceLock<bool> = OnceLock::new();
 +static ORIGINAL_B: OnceLock<IdFn> = OnceLock::new();
 +static STYLE_MUT: AtomicUsize = AtomicUsize::new(0);
 +static DISPLAY: AtomicUsize = AtomicUsize::new(0);
@@ -2000,17 +1901,21 @@ index 0000000..5173d8e
 +         }
 +      }
 +   };
-+   let hide = text.is_some_and(|text| {
-+      if std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some() {
-+         let text = String::from_utf8_lossy(text);
-+         if text.contains("composer") || text.contains("gift") || text.contains("voice") {
-+            log::info!("composer id: {}", text.escape_debug());
++   let flags = config::flags();
++   let hide = flags.composer_buttons
++      && text.is_some_and(|text| {
++         if *LOG_IDS.get_or_init(|| std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some()) {
++            let text = String::from_utf8_lossy(text);
++            if text.contains("composer") || text.contains("gift") || text.contains("voice") {
++               log::info!("composer id: {}", text.escape_debug());
++            }
 +         }
-+      }
-+      config::get().declutter.composer_buttons
-+         && (text.windows(4).any(|part| part == b"gift")
-+            || text.windows(12).any(|part| part == b"composer-but"))
-+   });
++         text.starts_with(b"composer-but")
++            || text.starts_with(b"gift-button")
++            || text.starts_with(b"gift-box")
++            || text.starts_with(b"gift-icon")
++            || text.starts_with(b"voice-message-send")
++      });
 +   // SAFETY: forwards Div::id's own arguments.
 +   let ret = unsafe { original(out, div, id) };
 +   if hide && !ret.is_null() {
@@ -2028,10 +1933,10 @@ index 0000000..5173d8e
 +}
 diff --git a/crates/sleepy-quiet/src/config.rs b/crates/sleepy-quiet/src/config.rs
 new file mode 100644
-index 0000000..4cf6734
+index 0000000..36c5317
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/config.rs
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,480 @@
 +//! The native filters' settings, stored as JSON and reloaded while Discord runs.
 +//!
 +//! `$XDG_CONFIG_HOME/discord-phoenix/quiet.json` (or
@@ -2040,7 +1945,13 @@ index 0000000..4cf6734
 +use std::{
 +   collections::HashSet,
 +   path::PathBuf,
-+   sync::{Arc, Mutex, OnceLock, PoisonError},
++   sync::{
++      Arc,
++      Mutex,
++      OnceLock,
++      PoisonError,
++      atomic::{AtomicBool, AtomicU8, Ordering},
++   },
 +   time::{Duration, Instant, SystemTime},
 +};
 +
@@ -2062,6 +1973,8 @@ index 0000000..4cf6734
 +   /// Set the staff flag so Discord exposes its Experiments page. There is no
 +   /// separate staff switch.
 +   pub experiments: bool,
++   /// Draw text with the desktop's default font instead of gg sans.
++   pub system_font: bool,
 +   /// Load the native Vulkan paint layer on the next launch. Read by the
 +   /// launcher, not by this library. The GPUI row hook does the normal hide;
 +   /// the paint layer is an opt-in fallback and is off by default.
@@ -2080,9 +1993,82 @@ index 0000000..4cf6734
 +         fakenitro: FakeNitro::default(),
 +         hide_counts: HideCounts::default(),
 +         experiments: false,
++         system_font: true,
 +         visual_hide: false,
 +      }
 +   }
++}
++
++/// The settings the render hooks read on every element. A watcher publishes
++/// them to atomics so `Div::id` and `TextBlock::new` never take the config
++/// mutex or stat the file on a draw.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct Flags {
++   pub promo_rows: bool,
++   pub composer_buttons: bool,
++   pub server_boost: bool,
++   pub server_shop: bool,
++   pub staff_tag: bool,
++   pub system_font: bool,
++   pub experiments: bool,
++}
++
++const FLAG_PROMO_ROWS: u8 = 1 << 0;
++const FLAG_COMPOSER_BUTTONS: u8 = 1 << 1;
++const FLAG_SERVER_BOOST: u8 = 1 << 2;
++const FLAG_SERVER_SHOP: u8 = 1 << 3;
++const FLAG_STAFF_TAG: u8 = 1 << 4;
++const FLAG_SYSTEM_FONT: u8 = 1 << 5;
++const FLAG_EXPERIMENTS: u8 = 1 << 6;
++
++static FLAGS: AtomicU8 = AtomicU8::new(0);
++static FLAGS_READY: AtomicBool = AtomicBool::new(false);
++
++fn publish(config: &Config) {
++   let mut bits = 0;
++   if config.declutter.promo_rows {
++      bits |= FLAG_PROMO_ROWS;
++   }
++   if config.declutter.composer_buttons {
++      bits |= FLAG_COMPOSER_BUTTONS;
++   }
++   if config.declutter.server_boost {
++      bits |= FLAG_SERVER_BOOST;
++   }
++   if config.declutter.server_shop {
++      bits |= FLAG_SERVER_SHOP;
++   }
++   if config.declutter.staff_tag {
++      bits |= FLAG_STAFF_TAG;
++   }
++   if config.system_font {
++      bits |= FLAG_SYSTEM_FONT;
++   }
++   if config.experiments {
++      bits |= FLAG_EXPERIMENTS;
++   }
++   FLAGS.store(bits, Ordering::Release);
++   FLAGS_READY.store(true, Ordering::Release);
++}
++
++fn flags_from_bits(bits: u8) -> Flags {
++   Flags {
++      promo_rows: bits & FLAG_PROMO_ROWS != 0,
++      composer_buttons: bits & FLAG_COMPOSER_BUTTONS != 0,
++      server_boost: bits & FLAG_SERVER_BOOST != 0,
++      server_shop: bits & FLAG_SERVER_SHOP != 0,
++      staff_tag: bits & FLAG_STAFF_TAG != 0,
++      system_font: bits & FLAG_SYSTEM_FONT != 0,
++      experiments: bits & FLAG_EXPERIMENTS != 0,
++   }
++}
++
++/// The hot-path snapshot. The config watcher refreshes it once a second.
++pub fn flags() -> Flags {
++   if !FLAGS_READY.load(Ordering::Acquire) {
++      let _ = get();
++   }
++   flags_from_bits(FLAGS.load(Ordering::Acquire))
 +}
 +
 +#[derive(Clone, Debug, Serialize, Deserialize)]
@@ -2209,6 +2195,13 @@ index 0000000..4cf6734
 +   pub toast_group_messages: bool,
 +   pub toast_friend_servers: bool,
 +   pub toast_ignore_users: String,
++   /// Parsed once per config load; a message is not worth three new sets.
++   #[serde(skip)]
++   silenced_cache: OnceLock<HashSet<String>>,
++   #[serde(skip)]
++   stickers_cache: OnceLock<HashSet<String>>,
++   #[serde(skip)]
++   toast_ignore_cache: OnceLock<HashSet<String>>,
 +}
 +
 +impl Default for Extras {
@@ -2221,6 +2214,9 @@ index 0000000..4cf6734
 +         toast_group_messages: true,
 +         toast_friend_servers: true,
 +         toast_ignore_users: String::new(),
++         silenced_cache: OnceLock::new(),
++         stickers_cache: OnceLock::new(),
++         toast_ignore_cache: OnceLock::new(),
 +      }
 +   }
 +}
@@ -2241,14 +2237,15 @@ index 0000000..4cf6734
 +}
 +
 +impl Extras {
-+   pub fn silenced(&self) -> HashSet<String> {
-+      id_set(&self.silenced_users)
++   pub fn silenced(&self) -> &HashSet<String> {
++      self.silenced_cache.get_or_init(|| id_set(&self.silenced_users))
 +   }
-+   pub fn blocked_stickers(&self) -> HashSet<String> {
-+      id_set(&self.blocked_stickers)
++   pub fn blocked_stickers(&self) -> &HashSet<String> {
++      self.stickers_cache.get_or_init(|| id_set(&self.blocked_stickers))
 +   }
-+   pub fn toast_ignored(&self) -> HashSet<String> {
-+      id_set(&self.toast_ignore_users)
++   pub fn toast_ignored(&self) -> &HashSet<String> {
++      self.toast_ignore_cache
++         .get_or_init(|| id_set(&self.toast_ignore_users))
 +   }
 +}
 +
@@ -2298,17 +2295,22 @@ index 0000000..4cf6734
 +/// Creates the config with defaults on first run so it is easy to find and edit.
 +pub fn init() {
 +   let path = path();
-+   if path.exists() {
-+      return;
++   if !path.exists() {
++      if let Some(parent) = path.parent() {
++         let _ = std::fs::create_dir_all(parent);
++      }
++      if let Ok(text) = serde_json::to_string_pretty(&Config::default())
++         && let Err(err) = std::fs::write(&path, text + "\n")
++      {
++         log::warn!("quiet: could not write {}: {err}", path.display());
++      }
 +   }
-+   if let Some(parent) = path.parent() {
-+      let _ = std::fs::create_dir_all(parent);
-+   }
-+   if let Ok(text) = serde_json::to_string_pretty(&Config::default())
-+      && let Err(err) = std::fs::write(&path, text + "\n")
-+   {
-+      log::warn!("quiet: could not write {}: {err}", path.display());
-+   }
++   // The render hooks read atomics. This is the only thread that stats the
++   // file; `get` also publishes after a settings-page write.
++   std::thread::spawn(|| loop {
++      let _ = get();
++      std::thread::sleep(Duration::from_secs(1));
++   });
 +}
 +
 +/// Writes one boolean, preserving every other key in the file. The settings
@@ -2354,6 +2356,7 @@ index 0000000..4cf6734
 +   if let Some(cache) = CACHE.get() {
 +      *cache.lock().unwrap_or_else(PoisonError::into_inner) = None;
 +   }
++   let _ = get();
 +   true
 +}
 +
@@ -2388,6 +2391,7 @@ index 0000000..4cf6734
 +         Arc::new(Config::default())
 +      },
 +   };
++   publish(&config);
 +   *guard = Some((modified, now, Arc::clone(&config)));
 +   config
 +}
@@ -2978,10 +2982,10 @@ index 0000000..1ff23d4
 +}
 diff --git a/crates/sleepy-quiet/src/divhide.rs b/crates/sleepy-quiet/src/divhide.rs
 new file mode 100644
-index 0000000..c950870
+index 0000000..c134699
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/divhide.rs
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,340 @@
 +//! Hides the DM sidebar promo rows in GPUI itself.
 +//!
 +//! `Div::id` receives every element id as a `&str` in RDX/RCX on System V.
@@ -3002,12 +3006,13 @@ index 0000000..c950870
 +use phoenix_hook::image::Image;
 +use phoenix_sigs::desktop;
 +
-+use crate::config;
++use crate::{config, font};
 +
 +type IdFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
 +type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
 +
 +static ORIGINAL_A: OnceLock<IdFn> = OnceLock::new();
++static LOG_IDS: OnceLock<bool> = OnceLock::new();
 +static ORIGINAL_B: OnceLock<IdFn> = OnceLock::new();
 +static STYLE_MUT: AtomicUsize = AtomicUsize::new(0);
 +static DISPLAY: AtomicUsize = AtomicUsize::new(0);
@@ -3018,12 +3023,90 @@ index 0000000..c950870
 +   0x44, 0x24, 0x08, 0x02,
 +];
 +
-+const ROW_PREFIXES: [&[u8]; 4] = [
-+   b"dm-nitro-row",
-+   b"dm-shop-row",
++/// Other marketing and upsell surfaces that are siblings of the sidebar
++/// rows: premium rows, Orbs, wishlists and full-page offers.
++const UPSELL_PREFIXES: &[&[u8]] = &[
++   b"dm-nitro",
++   b"dm-shop",
 +   b"dm-quests",
++   b"dm-orbs",
++   b"dm-wishlist",
++   b"dm-premium",
++   b"dm-store",
 +   b"dm-family-center",
++   b"nitro-upsell",
++   b"nitro-home",
++   b"premium-",
++   b"premium_",
++   b"promo-",
++   b"upsell-",
++   b"trial-",
++   b"bundle-",
++   b"gift-promo",
++   b"server-tag-upsell",
++   b"profile-upsell",
++   b"guild-profile-cta",
++   b"collectibles-shop",
++   b"storefront-",
++   b"plan-select",
++   b"mkt-nav-",
++   b"acct-upsell-",
++   b"prof-shop-upsell",
++   b"game-shop-",
++   b"gdm-nitro-",
++   b"banner-get-nitro",
++   b"get_nitro",
++   b"nitro-",
++   b"nitro_",
++   b"nitro-tab",
++   b"boost-tab",
++   b"shop-tab",
++   b"quests-tab",
++   b"quest-home-tab",
++   b"collectibles-tab",
++   b"quest-",
++   b"wishlist",
++   b"pdp-wishlist",
++   b"orb-wallet",
++   b"collectible-shop",
++   b"name-style-nitro",
++   b"shop-",
++   b"shop_",
 +];
++
++/// The DM-header and member-row "Not Staff" pills. They are separate from the
++/// experiments switch but share the `staffTag` setting.
++const STAFF_PREFIXES: &[&[u8]] = &[
++   b"dm-header-staff-tag",
++   b"member-group-staff-tag",
++   b"staff-tag",
++   b"non-staff",
++   b"not-staff",
++];
++
++/// `orbs-` and `quest-home` are separate so a future `orbs` switch can own
++/// them without changing the row matcher.
++const ORB_PREFIXES: [&[u8]; 2] = [b"orbs-", b"quest-home"];
++
++fn starts_with_any(id: &[u8], prefixes: &[&[u8]]) -> bool {
++   prefixes.iter().any(|prefix| id.starts_with(prefix))
++}
++
++fn is_row(id: &[u8]) -> bool {
++   starts_with_any(id, UPSELL_PREFIXES) || starts_with_any(id, &ORB_PREFIXES)
++}
++
++fn is_boost(id: &[u8]) -> bool {
++   starts_with_any(id, &BOOST_PREFIXES)
++}
++
++fn is_shop(id: &[u8]) -> bool {
++   starts_with_any(id, &SHOP_PREFIXES)
++}
++
++fn is_staff(id: &[u8]) -> bool {
++   starts_with_any(id, STAFF_PREFIXES)
++}
 +
 +/// Composer controls that exist only to sell gifts or send a voice message.
 +/// The prefix is matched on the Div id, so the icon, label and hit target go
@@ -3138,20 +3221,22 @@ index 0000000..c950870
 +) -> *mut u8 {
 +   // Read the id before calling the original: the argument may be an owned
 +   // ElementId whose storage the original moves into the returned Div.
-+   let (is_row, is_composer, is_boost, is_shop) = if id_ptr.is_null() || id_len == 0 || id_len >= 64
-+   {
-+      (false, false, false, false)
-+   } else {
++   let flags = config::flags();
++   let (is_row, is_composer, is_boost, is_shop, is_staff) =
++      if id_ptr.is_null() || id_len == 0 || id_len >= 64 {
++         (false, false, false, false, false)
++      } else {
 +      // SAFETY: Div::id's id argument is live for the duration of this call.
 +      let id = unsafe { std::slice::from_raw_parts(id_ptr, id_len) };
-+      let is_row = ROW_PREFIXES.iter().any(|prefix| id.starts_with(prefix));
-+      let is_composer = COMPOSER_PREFIXES
-+         .iter()
-+         .any(|prefix| id.starts_with(prefix))
-+         || id.windows(4).any(|part| part == b"gift");
-+      let is_boost = BOOST_PREFIXES.iter().any(|prefix| id.starts_with(prefix));
-+      let is_shop = SHOP_PREFIXES.iter().any(|prefix| id.starts_with(prefix));
-+      if std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some() {
++      let is_row = flags.promo_rows && is_row(id);
++      let is_composer = flags.composer_buttons
++         && COMPOSER_PREFIXES
++            .iter()
++            .any(|prefix| id.starts_with(prefix));
++      let is_boost = flags.server_boost && is_boost(id);
++      let is_shop = flags.server_shop && is_shop(id);
++      let is_staff = flags.staff_tag && is_staff(id);
++      if *LOG_IDS.get_or_init(|| std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some()) {
 +         static LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 +         let text = String::from_utf8_lossy(id).into_owned();
 +         let mut seen = LOGGED
@@ -3162,34 +3247,91 @@ index 0000000..c950870
 +            log::info!("div id: {}", text.escape_debug());
 +         }
 +      }
-+      (is_row, is_composer, is_boost, is_shop)
++      (is_row, is_composer, is_boost, is_shop, is_staff)
 +   };
 +   // SAFETY: forwards Div::id's own arguments.
 +   let ret = unsafe { original(out, div, id_ptr, id_len) };
-+   let config = config::get();
-+   let hide = is_row && config.declutter.promo_rows
-+      || is_composer && config.declutter.composer_buttons
-+      || is_boost && config.declutter.server_boost
-+      || is_shop && config.declutter.server_shop;
-+   if hide && !ret.is_null() {
++   let hide = is_row || is_composer || is_boost || is_shop || is_staff;
++   if (hide || flags.system_font) && !ret.is_null() {
 +      let style_mut = STYLE_MUT.load(Ordering::Acquire);
 +      if style_mut != 0 {
 +         // SAFETY: the Div was just copied to `ret`.
 +         let style = unsafe { std::mem::transmute::<usize, StyleMutFn>(style_mut)(ret) };
 +         if !style.is_null() {
-+            // SAFETY: `display` was read from this build's StyleRefinement.
-+            unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
++            if hide {
++               // SAFETY: `display` was read from this build's StyleRefinement.
++               unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
++            }
++            if flags.system_font {
++               // SAFETY: `style` is the live StyleRefinement this call returned.
++               unsafe { font::apply(style, true) };
++            }
 +         }
 +      }
 +   }
 +   ret
 +}
++
++#[cfg(test)]
++mod tests {
++   use super::{is_boost, is_row, is_shop, is_staff};
++
++   #[test]
++   fn classifies_marketing_rows_and_leaves_navigation_alone() {
++      for id in [
++         &b"dm-nitro-row"[..],
++         &b"dm-quests"[..],
++         &b"dm-orbs"[..],
++         &b"nitro-home"[..],
++         &b"premium-tab"[..],
++         &b"promo-banner"[..],
++         &b"upsell-banner"[..],
++         &b"trial-card"[..],
++         &b"gift-promo-button-box"[..],
++         &b"profile-upsell"[..],
++         &b"guild-profile-cta"[..],
++         &b"storefront-gift-modal"[..],
++         &b"plan-select"[..],
++         &b"orbs-balance"[..],
++         &b"quest-home"[..],
++         &b"mkt-nav-wishlist"[..],
++         &b"nitro-tab"[..],
++         &b"shop-tab"[..],
++         &b"game-shop-card-1"[..],
++         &b"gdm-nitro-banner"[..],
++      ] {
++         assert!(is_row(id), "{:?} was kept", String::from_utf8_lossy(id));
++      }
++      for id in [
++         &b"dm-friends"[..],
++         &b"channel-1"[..],
++         &b"settings-row"[..],
++         &b"composer"[..],
++      ] {
++         assert!(!is_row(id), "{:?} was hidden", String::from_utf8_lossy(id));
++      }
++   }
++
++   #[test]
++   fn classifies_boost_and_shop_families() {
++      assert!(is_boost(b"guild-powerups-row"));
++      assert!(is_boost(b"guild-boosting-marketing"));
++      assert!(is_boost(b"tab-boost"));
++      assert!(is_shop(b"guild-shop-tab"));
++      assert!(is_shop(b"server-shop"));
++      assert!(is_shop(b"game-server-shop-card"));
++      assert!(is_staff(b"dm-header-staff-tag"));
++      assert!(!is_staff(b"dm-header-name"));
++      assert!(!is_boost(b"dm-boostly"));
++      assert!(!is_shop(b"dm-shopping"));
++   }
++}
 diff --git a/crates/sleepy-quiet/src/filters/declutter.rs b/crates/sleepy-quiet/src/filters/declutter.rs
 new file mode 100644
-index 0000000..5dad126
+index 0000000..060c851
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/filters/declutter.rs
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,300 @@
 +//! Removes cosmetics, boost, quest, Orb and promotion data before Phoenix stores it.
 +
 +use serde_json::{Map, Value};
@@ -3231,8 +3373,16 @@ index 0000000..5dad126
 +   "premium_marketing",
 +   "promotions",
 +   "promotion",
++   "outbound_promotion",
++   "outbound_promotions",
 +   "billing_promotions",
 +   "user_offers",
++   "trial",
++   "trial_offer",
++   "premium_trial",
++   "upsell",
++   "upsell_type",
++   "gift_promo",
 +];
 +
 +fn should_delete(key: &str, config: &Declutter) -> bool {
@@ -3261,18 +3411,17 @@ index 0000000..5dad126
 +   }
 +   let mut changed = false;
 +   // Keep `global_name`: removing it turned people with a display name back
-+   // into their lowercase username in every user object.
-+   let keys = object.keys().cloned().collect::<Vec<_>>();
-+   for key in keys {
-+      if should_delete(&key, config) {
-+         object.remove(&key);
++   // into their lowercase username in every user object. `retain` walks the
++   // entries once; cloning every key first doubled the allocation cost on
++   // every guild and channel payload.
++   object.retain(|key, value| {
++      if should_delete(key, config) {
 +         changed = true;
-+         continue;
++         return false;
 +      }
-+      if let Some(value) = object.get_mut(&key) {
-+         changed = strip_value(value, config, depth + 1) || changed;
-+      }
-+   }
++      changed |= strip_value(value, config, depth + 1);
++      true
++   });
 +   changed
 +}
 +
@@ -3324,6 +3473,9 @@ index 0000000..5dad126
 +   let is_promo = path.starts_with("/storefront/promotions")
 +      || path.starts_with("/billing/promotions")
 +      || path.starts_with("/promotions")
++      || path.starts_with("/outbound-promotions")
++      || path.starts_with("/trial")
++      || path.starts_with("/upsell")
 +      || path.starts_with("/storefront")
 +      || path.starts_with("/billing")
 +      || path.starts_with("/users/@me/billing")
@@ -3333,6 +3485,8 @@ index 0000000..5dad126
 +      || path.starts_with("/premium")
 +      || path.starts_with("/entitlements")
 +      || path.starts_with("/orbs")
++      || path.starts_with("/virtual-currency")
++      || path.starts_with("/iap")
 +      || path.starts_with("/users/@me/entitlements")
 +      || path.ends_with("/entitlements")
 +      || path.contains("storefront")
@@ -3387,8 +3541,12 @@ index 0000000..5dad126
 +            "promotion",
 +            "offers",
 +            "user_offers",
++            "outbound_promotions",
++            "trials",
++            "upsells",
 +            "announcements",
 +            "marketing_banners",
++            "banners",
 +         ],
 +      ) || changed;
 +   }
@@ -3476,10 +3634,10 @@ index 0000000..5dad126
 +}
 diff --git a/crates/sleepy-quiet/src/filters/gateway.rs b/crates/sleepy-quiet/src/filters/gateway.rs
 new file mode 100644
-index 0000000..fe3baaa
+index 0000000..5b5ccd2
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/filters/gateway.rs
-@@ -0,0 +1,503 @@
+@@ -0,0 +1,511 @@
 +//! Gateway payload filters: declutter, message privacy and message toasts.
 +
 +use std::{
@@ -3857,7 +4015,7 @@ index 0000000..fe3baaa
 +/// a `Value` was measurable allocator churn; a substring test over the raw
 +/// bytes is enough to skip the parse.
 +fn may_have_declutter(data: &str) -> bool {
-+   const MARKERS: [&str; 19] = [
++   const MARKERS: [&str; 23] = [
 +      "decoration",
 +      "collectibles",
 +      "nameplate",
@@ -3875,8 +4033,12 @@ index 0000000..fe3baaa
 +      "bount",
 +      "orb",
 +      "promotion",
++      "outbound_promotion",
 +      "user_offers",
 +      "special_events",
++      "trial",
++      "upsell",
++      "gift_promo",
 +   ];
 +   MARKERS.iter().any(|marker| data.contains(marker))
 +}
@@ -3977,6 +4139,10 @@ index 0000000..fe3baaa
 +         r#"{"quests":[]}"#,
 +         r#"{"orb_balance":0}"#,
 +         r#"{"promotions":[]}"#,
++         r#"{"outbound_promotion":{}}"#,
++         r#"{"trial_offer":{}}"#,
++         r#"{"upsell_type":1}"#,
++         r#"{"gift_promo":{}}"#,
 +      ] {
 +         assert!(may_have_declutter(data), "{data}");
 +      }
@@ -3985,10 +4151,10 @@ index 0000000..fe3baaa
 +}
 diff --git a/crates/sleepy-quiet/src/filters/http.rs b/crates/sleepy-quiet/src/filters/http.rs
 new file mode 100644
-index 0000000..46a9c0f
+index 0000000..578367f
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/filters/http.rs
-@@ -0,0 +1,289 @@
+@@ -0,0 +1,309 @@
 +//! REST request and response filters.
 +
 +use serde_json::Value;
@@ -4068,7 +4234,6 @@ index 0000000..46a9c0f
 +/// and stops retries from re-fetching them.
 +const BLOCKED_PATHS: &[&str] = &[
 +   "/track",
-+   "scienc0",
 +   "/quests",
 +   "/quest-home",
 +   "/storefront",
@@ -4085,6 +4250,12 @@ index 0000000..46a9c0f
 +   "/user-offer",
 +   "/nitro",
 +   "/promotions",
++   "/outbound-promotions",
++   "/user-offer",
++   "/trial",
++   "/upsell",
++   "/virtual-currency",
++   "/iap",
 +   "/content-inventory",
 +   "/partner-sdk/storefront",
 +   "/users/@me/entitlements",
@@ -4189,6 +4360,11 @@ index 0000000..46a9c0f
 +      || path.starts_with("/users/")
 +}
 +
++/// A path without its query or fragment, for endpoint matching.
++fn response_path(path: &str) -> &str {
++   path.split(['?', '#']).next().unwrap_or(path)
++}
++
 +/// Runs the native response filters. A non-JSON or non-2xx reply is untouched.
 +pub fn on_response(_method: &str, path: &str, status: i32, body: Vec<u8>) -> (i32, Vec<u8>) {
 +   if !(200..300).contains(&status) || body.is_empty() {
@@ -4198,11 +4374,12 @@ index 0000000..46a9c0f
 +   let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
 +      return (status, body);
 +   };
-+   if path.contains("/users/@me") && !path.contains("/users/@me/") {
++   let clean = response_path(path);
++   if clean.contains("/users/@me") && !clean.contains("/users/@me/") {
 +      gateway::remember_self_id(&value);
-+   } else if path.ends_with("/users/@me/relationships") {
++   } else if clean.ends_with("/users/@me/relationships") {
 +      gateway::remember_relationship_list(&value);
-+   } else if path.ends_with("/users/@me/channels") {
++   } else if clean.ends_with("/users/@me/channels") {
 +      gateway::remember_channel_list(&value);
 +   }
 +   let stripped = declutter::response(&mut value, path, &config);
@@ -4268,6 +4445,15 @@ index 0000000..46a9c0f
 +         ),
 +         RequestAction::Drop
 +      ));
++   }
++
++   #[test]
++   fn relationship_paths_ignore_queries() {
++      assert_eq!(
++         response_path("/users/@me/relationships?limit=200"),
++         "/users/@me/relationships"
++      );
++      assert!(response_path("/users/@me/channels?x=1").ends_with("/users/@me/channels"));
 +   }
 +
 +   #[test]
@@ -4422,10 +4608,10 @@ index 0000000..8506381
 +}
 diff --git a/crates/sleepy-quiet/src/filters/urls.rs b/crates/sleepy-quiet/src/filters/urls.rs
 new file mode 100644
-index 0000000..3874a96
+index 0000000..8040577
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/filters/urls.rs
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,373 @@
 +//! Link rewriting: tracking parameters (`ClearURLs`) and embed-friendly mirrors.
 +
 +use crate::config::FixEmbeds;
@@ -4501,7 +4687,11 @@ index 0000000..3874a96
 +   let mut out = Vec::with_capacity(bytes.len());
 +   let mut at = 0;
 +   while at < bytes.len() {
-+      if bytes[at] == b'%' && at + 2 < bytes.len() {
++      if bytes[at] == b'%'
++         && at + 2 < bytes.len()
++         && bytes[at + 1].is_ascii_hexdigit()
++         && bytes[at + 2].is_ascii_hexdigit()
++      {
 +         let hex = &value[at + 1..at + 3];
 +         if let Ok(byte) = u8::from_str_radix(hex, 16) {
 +            out.push(byte);
@@ -4758,6 +4948,11 @@ index 0000000..3874a96
 +   }
 +
 +   #[test]
++   fn non_ascii_percent_sequences_do_not_panic() {
++      assert_eq!(clean_links("https://example.com/?x=%é"), "https://example.com/?x=%é");
++   }
++
++   #[test]
 +   fn keeps_scoped_parameters_on_other_hosts() {
 +      assert_eq!(
 +         clean_links("https://example.com/?si=abc&t=1"),
@@ -4792,10 +4987,10 @@ index 0000000..3874a96
 +}
 diff --git a/crates/sleepy-quiet/src/gateway_hook.rs b/crates/sleepy-quiet/src/gateway_hook.rs
 new file mode 100644
-index 0000000..b759cfd
+index 0000000..e5db088
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/gateway_hook.rs
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,201 @@
 +//! Swaps every gateway registry handler for a native detour.
 +
 +use std::{
@@ -4845,6 +5040,24 @@ index 0000000..b759cfd
 +      .map(|(_, entry)| unsafe { std::mem::transmute::<usize, GatewayHandler>(entry.handler) })
 +      .collect::<Vec<_>>();
 +   let events = originals.len();
++   let expected = registry
++      .iter()
++      .flat_map(|(_, entry)| entry.slots.iter().map(move |_| entry))
++      .collect::<Vec<_>>();
++   // Verify every slot before writing. A failed swap must not leave the
++   // detour installed with a stale original table.
++   for (entry, &(slot, _)) in expected.iter().zip(&writes) {
++      match image.read_usize(slot) {
++         Some(found) if found == entry.handler => {},
++         Some(found) => {
++            return Err(format!(
++               "{}: the registry slot held {found:#x}, the walk read {:#x}",
++               entry.name, entry.handler
++            ));
++         },
++         None => return Err(format!("{}: registry slot is not mapped", entry.name)),
++      }
++   }
 +   GATEWAY
 +      .set(Gateway {
 +         registry,
@@ -4854,10 +5067,7 @@ index 0000000..b759cfd
 +   // SAFETY: the slots are handler fields of registry entries in `image`, and
 +   // the host has not started dispatching while its constructors are pending.
 +   let previous = unsafe { image.swap_words(&writes) }.map_err(|err| err.to_string())?;
-+   let expected = registry
-+      .iter()
-+      .flat_map(|(_, entry)| entry.slots.iter().map(move |_| entry));
-+   for (entry, found) in expected.zip(previous) {
++   for (entry, found) in expected.into_iter().zip(previous) {
 +      if found != entry.handler {
 +         return Err(format!(
 +            "{}: the registry slot held {found:#x}, the walk read {:#x}",
@@ -4984,10 +5194,10 @@ index 0000000..b759cfd
 +}
 diff --git a/crates/sleepy-quiet/src/http.rs b/crates/sleepy-quiet/src/http.rs
 new file mode 100644
-index 0000000..62b23cd
+index 0000000..657cefb
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/http.rs
-@@ -0,0 +1,822 @@
+@@ -0,0 +1,632 @@
 +//! Desktop Discord HTTP transport and request/response interception.
 +//!
 +//! Desktop Phoenix routes all Discord REST traffic through
@@ -5021,92 +5231,6 @@ index 0000000..62b23cd
 +   desktop,
 +   http::{DesktopHttpTransport, RequestLayout, ResponseLayout},
 +};
-+
-+/// Standard HTTP/1.x `http::header::StandardHeader` names in discriminant
-+/// order (`0..=80`), matching `Discord.exe`'s compiled `http` crate.
-+const STANDARD_HEADERS: [&str; 81] = [
-+   "accept",
-+   "accept-charset",
-+   "accept-encoding",
-+   "accept-language",
-+   "accept-ranges",
-+   "access-control-allow-credentials",
-+   "access-control-allow-headers",
-+   "access-control-allow-methods",
-+   "access-control-allow-origin",
-+   "access-control-expose-headers",
-+   "access-control-max-age",
-+   "access-control-request-headers",
-+   "access-control-request-method",
-+   "age",
-+   "allow",
-+   "alt-svc",
-+   "authorization",
-+   "cache-control",
-+   "cache-status",
-+   "cdn-cache-control",
-+   "connection",
-+   "content-disposition",
-+   "content-encoding",
-+   "content-language",
-+   "content-length",
-+   "content-location",
-+   "content-range",
-+   "content-security-policy",
-+   "content-security-policy-report-only",
-+   "content-type",
-+   "cookie",
-+   "dnt",
-+   "date",
-+   "etag",
-+   "expect",
-+   "expires",
-+   "forwarded",
-+   "from",
-+   "host",
-+   "if-match",
-+   "if-modified-since",
-+   "if-none-match",
-+   "if-range",
-+   "if-unmodified-since",
-+   "last-modified",
-+   "link",
-+   "location",
-+   "max-forwards",
-+   "origin",
-+   "pragma",
-+   "proxy-authenticate",
-+   "proxy-authorization",
-+   "public-key-pins",
-+   "public-key-pins-report-only",
-+   "range",
-+   "referer",
-+   "referrer-policy",
-+   "refresh",
-+   "retry-after",
-+   "sec-websocket-accept",
-+   "sec-websocket-extensions",
-+   "sec-websocket-key",
-+   "sec-websocket-protocol",
-+   "sec-websocket-version",
-+   "server",
-+   "set-cookie",
-+   "strict-transport-security",
-+   "te",
-+   "trailer",
-+   "transfer-encoding",
-+   "user-agent",
-+   "upgrade",
-+   "upgrade-insecure-requests",
-+   "vary",
-+   "via",
-+   "warning",
-+   "www-authenticate",
-+   "x-content-type-options",
-+   "x-dns-prefetch-control",
-+   "x-frame-options",
-+   "x-xss-protection",
-+];
 +
 +const STANDARD_METHODS: [&str; 10] = [
 +   "OPTIONS", "GET", "POST", "PUT", "DELETE", "HEAD", "TRACE", "CONNECT", "PATCH", "QUERY",
@@ -5143,27 +5267,6 @@ index 0000000..62b23cd
 +}
 +
 +#[repr(C)]
-+struct RawHeaderBucket {
-+   tag: u64,
-+   _pad0: [u64; 2],
-+   value: RawBytes,
-+   _sens: u64,
-+   name: RawBytes,
-+   _pad1: u64,
-+}
-+const _: () = assert!(size_of::<RawHeaderBucket>() == 0x68);
-+
-+#[repr(C)]
-+struct RawHeaderMap {
-+   _head: [u64; 3],
-+   entries_cap: usize,
-+   entries_ptr: *const RawHeaderBucket,
-+   entries_len: usize,
-+   _tail: [u64; 6],
-+}
-+const _: () = assert!(size_of::<RawHeaderMap>() == 0x60);
-+
-+#[repr(C)]
 +struct RawBody {
 +   tag: u64,
 +   bytes: RawBytes,
@@ -5179,7 +5282,8 @@ index 0000000..62b23cd
 +
 +#[repr(C)]
 +struct RawTransportRequest {
-+   headers: RawHeaderMap,
++   /// Opaque `http::HeaderMap`; the loader never reads it.
++   headers: [u8; 0x60],
 +   body: RawBody,
 +   url: RawVec,
 +   _timeout: [u64; 2],
@@ -5211,20 +5315,12 @@ index 0000000..62b23cd
 +   payload: [usize; 4],
 +}
 +const RESPONSE_FULL: u64 = 0;
-+const RESPONSE_STREAM: u64 = 1;
 +const RESPONSE_EMPTY: u64 = 2;
 +
 +impl RawPollResult {
 +   const PENDING_TAG: u64 = u64::MAX - 1;
 +   const ERR_TAG: u64 = u64::MAX;
 +
-+   const fn is_pending(&self) -> bool {
-+      self.headers[0] == Self::PENDING_TAG
-+   }
-+
-+   const fn is_ok(&self) -> bool {
-+      self.headers[0] != Self::PENDING_TAG && self.headers[0] != Self::ERR_TAG
-+   }
 +}
 +
 +// `send` returns its pointer pair (`Pin<Box<dyn Future>>`) in RAX:RDX. `poll`
@@ -5426,7 +5522,7 @@ index 0000000..62b23cd
 +/// # Safety
 +///
 +/// Reads a live `RawVec` (Rust `String`) owned by the host.
-+unsafe fn read_str<'a>(raw: &RawVec) -> Option<&'a str> {
++unsafe fn read_str(raw: &RawVec) -> Option<&str> {
 +   if raw.len == 0 {
 +      return Some("");
 +   }
@@ -5440,7 +5536,7 @@ index 0000000..62b23cd
 +/// # Safety
 +///
 +/// Reads a live `RawBytes` owned by the host.
-+const unsafe fn read_bytes<'a>(raw: &RawBytes) -> &'a [u8] {
++const unsafe fn read_bytes(raw: &RawBytes) -> &[u8] {
 +   if raw.len == 0 || raw.ptr.is_null() {
 +      return &[];
 +   }
@@ -5472,46 +5568,6 @@ index 0000000..62b23cd
 +   Cow::Borrowed("GET")
 +}
 +
-+/// # Safety
-+///
-+/// Reads header `(name, value)` pairs from the host's `http::HeaderMap`.
-+unsafe fn read_headers(map: &RawHeaderMap) -> Vec<(String, String)> {
-+   if map.entries_ptr.is_null() || map.entries_len == 0 || map.entries_len > 256 {
-+      return Vec::new();
-+   }
-+   // SAFETY: `entries_ptr` holds `entries_len` initialized `RawHeaderBucket`s.
-+   let buckets = unsafe { slice::from_raw_parts(map.entries_ptr, map.entries_len) };
-+   let mut out = Vec::with_capacity(buckets.len());
-+   for bucket in buckets {
-+      // `Option<Links>` stores its discriminant in the low byte; upper bytes
-+      // may be padding.
-+      if (bucket.tag & 0xFF) == 2 {
-+         continue;
-+      }
-+      let name = if bucket.name.vtable.is_null() {
-+         let idx = (bucket.name.ptr as usize) & 0xFF;
-+         let Some(&std_name) = STANDARD_HEADERS.get(idx) else {
-+            continue;
-+         };
-+         std_name.to_owned()
-+      } else {
-+         // SAFETY: non-null vtable means `Custom(Bytes)` holding valid ASCII
-+         // header name.
-+         let bytes = unsafe { read_bytes(&bucket.name) };
-+         let Ok(text) = str::from_utf8(bytes) else {
-+            continue;
-+         };
-+         text.to_owned()
-+      };
-+      // SAFETY: `bucket.value` is a live `HeaderValue` starting with `Bytes`.
-+      let val_bytes = unsafe { read_bytes(&bucket.value) };
-+      if let Ok(value) = str::from_utf8(val_bytes) {
-+         out.push((name, value.to_owned()));
-+      }
-+   }
-+   out
-+}
-+
 +unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFuture {
 +   let installed = INSTALLED
 +      .get()
@@ -5525,16 +5581,14 @@ index 0000000..62b23cd
 +         // SAFETY: `req` is a live owned `TransportRequest` passed by
 +         // `libdiscord_http`, laid out as `layout` says.
 +         let base = req.cast::<u8>();
-+         let headers = unsafe { &*base.cast::<RawHeaderMap>() };
 +         let body = unsafe { &mut *base.add(layout.body).cast::<RawBody>() };
 +         let url = unsafe { &mut *base.add(layout.url).cast::<RawVec>() };
 +         let method = unsafe { &*base.add(layout.method).cast::<RawMethod>() };
 +         // SAFETY: reading live fields of the request.
-+         let url_text = unsafe { read_str(url) }.unwrap_or_default().to_owned();
-+         let method_text = unsafe { read_method(method) }.into_owned();
-+         let header_pairs = unsafe { read_headers(headers) };
-+         net::record_session(&url_text, &header_pairs);
-+         if let Some(path) = net::api_path(&url_text) {
++         let url_text = unsafe { read_str(url) }.unwrap_or_default();
++         let method_text = unsafe { read_method(method) };
++         let api = net::api_path(url_text);
++         if let Some(path) = api {
 +            log::debug!(
 +               "http {method_text} {}",
 +               path.split('?').next().unwrap_or(path)
@@ -5547,7 +5601,7 @@ index 0000000..62b23cd
 +            &[]
 +         };
 +
-+         match http::on_request_url(&method_text, &url_text, body_bytes) {
++         match http::on_request_url(&method_text, url_text, body_bytes) {
 +            RequestAction::Pass => {},
 +            RequestAction::Drop => {
 +               // Zeroing `url.len` keeps the host's `String` capacity/pointer
@@ -5572,7 +5626,7 @@ index 0000000..62b23cd
 +            },
 +         }
 +
-+         watched = net::watch_response(&method_text, &url_text);
++         watched = net::watch_response(&method_text, url_text);
 +      }))
 +      .is_err()
 +   {
@@ -5759,43 +5813,9 @@ index 0000000..62b23cd
 +// High-level session capture, hook dispatch & `phoenix.discord.*` transport
 +// ---------------------------------------------------------------------------
 +
-+/// Extracts the channel id from a send-message API path such as
-+/// `/channels/123456789/messages` (ignoring any query string).
-+#[must_use]
-+pub fn send_channel_id(path: &str) -> Option<&str> {
-+   let clean = path.split(['?', '#']).next().unwrap_or(path);
-+   let rest = clean.strip_prefix("/channels/")?;
-+   let id = rest.strip_suffix("/messages")?;
-+   (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some(id)
-+}
-+
 +#[cfg(test)]
 +mod tests {
 +   use super::*;
-+
-+   #[test]
-+   fn extracts_send_channel_id() {
-+      assert_eq!(
-+         send_channel_id("/channels/123456789012345678/messages"),
-+         Some("123456789012345678")
-+      );
-+      assert_eq!(send_channel_id("/channels/42/messages?nonce=1"), Some("42"));
-+      assert_eq!(send_channel_id("/channels/abc/messages"), None);
-+      assert_eq!(send_channel_id("/channels/42/typing"), None);
-+      assert_eq!(send_channel_id("/users/@me"), None);
-+   }
-+
-+   #[test]
-+   fn standard_header_indices_match_http_crate() {
-+      assert_eq!(STANDARD_HEADERS[0], "accept");
-+      assert_eq!(STANDARD_HEADERS[14], "allow");
-+      assert_eq!(STANDARD_HEADERS[16], "authorization");
-+      assert_eq!(STANDARD_HEADERS[29], "content-type");
-+      assert_eq!(STANDARD_HEADERS[30], "cookie");
-+      assert_eq!(STANDARD_HEADERS[46], "location");
-+      assert_eq!(STANDARD_HEADERS[70], "user-agent");
-+      assert_eq!(STANDARD_HEADERS[80], "x-xss-protection");
-+   }
 +
 +   #[test]
 +   fn owned_bytes_clone_and_drop_roundtrip() {
@@ -5812,10 +5832,10 @@ index 0000000..62b23cd
 +}
 diff --git a/crates/sleepy-quiet/src/lib.rs b/crates/sleepy-quiet/src/lib.rs
 new file mode 100644
-index 0000000..55c8bd5
+index 0000000..7080f7e
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/lib.rs
-@@ -0,0 +1,757 @@
+@@ -0,0 +1,731 @@
 +// This is a low-level LD_PRELOAD hook: the casts mirror the target's pointer
 +// widths and the ABI structs, and some compatibility helpers are kept even
 +// when a build does not call them.
@@ -5828,13 +5848,13 @@ index 0000000..55c8bd5
 +//! gateway handlers for the native filters in [`filters`]. It does not embed
 +//! a JavaScript engine.
 +
-+mod buttonprobe;
 +mod composer;
 +mod config;
 +mod counts;
 +mod curl;
 +mod divhide;
 +mod filters;
++mod font;
 +mod gateway_hook;
 +mod http;
 +mod net;
@@ -6094,32 +6114,6 @@ index 0000000..55c8bd5
 +
 +fn prepare() -> Result<(), String> {
 +   let image = target()?;
-+   if std::env::var_os("SLEEPY_PROBE_GPUI").is_some() {
-+      match phoenix_sigs::desktop::gpui(&image) {
-+         Ok(gpui) => {
-+            log::info!("probe gpui: div_new {:#x}", gpui.div_new);
-+            match phoenix_sigs::desktop::gpui_layouts(&image, &gpui) {
-+               Ok(layout) => log::info!(
-+                  "probe gpui: style.display +{:#x}, div.size {:#x}, interactivity +{:#x}",
-+                  layout.style.display,
-+                  layout.div.size,
-+                  layout.div.interactivity,
-+               ),
-+               Err(err) => log::warn!("probe gpui layouts: {err}"),
-+            }
-+         },
-+         Err(err) => log::warn!("probe gpui: {err}"),
-+      }
-+   }
-+   if std::env::var_os("SLEEPY_PROBE_STREAM").is_some() {
-+      match phoenix_sigs::desktop::stream_quality(&image) {
-+         Ok(func) => {
-+            let bytes = image.read(func, 32).unwrap_or_default();
-+            log::info!("probe: stream quality @ {func:#x} bytes {bytes:02x?}");
-+         },
-+         Err(err) => log::info!("probe: stream quality: {err}"),
-+      }
-+   }
 +   open_access_gate(&image);
 +   if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {
 +      hook_gateway(&image);
@@ -6139,11 +6133,11 @@ index 0000000..55c8bd5
 +      Err(err) => log::warn!("va scaler: {err}, clips keep the Mesa workaround"),
 +   }
 +   counts::install(&image);
++   font::install(&image);
 +   divhide::install(&image);
 +   composer::install(&image);
 +   composer::install_gift(&image);
 +   textblock::install(&image);
-+   buttonprobe::install(&image);
 +   settings::install(&image);
 +   if std::env::var_os("SLEEPY_NO_HTTP").is_none() {
 +      http::install(&image);
@@ -6575,11 +6569,11 @@ index 0000000..55c8bd5
 +}
 diff --git a/crates/sleepy-quiet/src/net.rs b/crates/sleepy-quiet/src/net.rs
 new file mode 100644
-index 0000000..f4e3d29
+index 0000000..3ed24f0
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/net.rs
-@@ -0,0 +1,152 @@
-+//! Session capture, API path helpers and response tracking for the native hooks.
+@@ -0,0 +1,83 @@
++//! API path helpers and response tracking for the native hooks.
 +
 +use std::{
 +   collections::HashMap,
@@ -6603,14 +6597,6 @@ index 0000000..f4e3d29
 +   path: String,
 +}
 +
-+/// What Discord's own API requests carry, kept in memory only.
-+#[derive(Clone)]
-+struct Session {
-+   base: String,
-+   headers: Vec<(String, String)>,
-+}
-+
-+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 +static IN_FLIGHT: LazyLock<Mutex<HashMap<usize, (InFlight, Instant)>>> =
 +   LazyLock::new(Mutex::default);
 +static IN_FLIGHT_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -6629,67 +6615,6 @@ index 0000000..f4e3d29
 +   let base = api_base(url)?;
 +   let rest = &url[base.len()..];
 +   rest.starts_with('/').then_some(rest)
-+}
-+
-+/// Keeps the base and session headers of one of Discord's own API requests.
-+/// Never logs them.
-+pub fn record_session(url: &str, headers: &[(String, String)]) {
-+   let Some(base) = api_base(url) else {
-+      return;
-+   };
-+   let headers = headers
-+      .iter()
-+      .filter(|(name, _)| {
-+         !matches!(
-+            name.to_ascii_lowercase().as_str(),
-+            "accept-encoding"
-+               | "connection"
-+               | "content-length"
-+               | "content-type"
-+               | "host"
-+               | "transfer-encoding"
-+               | "x-audit-log-reason"
-+               | "x-context-properties"
-+         )
-+      })
-+      .cloned()
-+      .collect::<Vec<_>>();
-+   if !headers
-+      .iter()
-+      .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-+   {
-+      return;
-+   }
-+   *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some(Session {
-+      base: base.to_owned(),
-+      headers,
-+   });
-+}
-+
-+/// The URL and headers of a request to `path`: Discord's session headers, any
-+/// of them replaced by `headers`.
-+pub fn session_request(
-+   path: &str,
-+   headers: Vec<(String, String)>,
-+) -> Result<(String, Vec<(String, String)>), String> {
-+   if !path.starts_with('/') {
-+      return Err(format!("{path}: not a path under the API base"));
-+   }
-+   let Session {
-+      base,
-+      headers: mut merged,
-+   } = SESSION
-+      .lock()
-+      .unwrap_or_else(PoisonError::into_inner)
-+      .clone()
-+      .ok_or_else(|| "Phoenix has not made an API request yet".to_owned())?;
-+   merged.retain(|(name, _)| {
-+      !headers
-+         .iter()
-+         .any(|(own, _)| own.eq_ignore_ascii_case(name))
-+   });
-+   merged.extend(headers);
-+   Ok((format!("{base}{path}"), merged))
 +}
 +
 +/// Whether any response is being tracked.
@@ -6733,10 +6658,10 @@ index 0000000..f4e3d29
 +}
 diff --git a/crates/sleepy-quiet/src/settings.rs b/crates/sleepy-quiet/src/settings.rs
 new file mode 100644
-index 0000000..f440339
+index 0000000..5c46fd7
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/settings.rs
-@@ -0,0 +1,671 @@
+@@ -0,0 +1,681 @@
 +//! A native **Sleepy** tab in Desktop Phoenix's User Settings.
 +//!
 +//! The page is injected the same way the earlier settings-page design is: page 24 (`Phoenix`) is
@@ -6775,6 +6700,9 @@ index 0000000..f440339
 +use crate::config;
 +
 +const PAGE: u8 = 24;
++/// The preview switch is a developer aid; read it once instead of on every
++/// section render.
++static PREVIEW: OnceLock<bool> = OnceLock::new();
 +/// `Phoenix` is seven bytes; the settings label is patched in place.
 +const NEW_LABEL: &[u8] = b"Sleepy ";
 +
@@ -6882,7 +6810,7 @@ index 0000000..f440339
 +      // SAFETY: `host_state` is Discord's live HostState for this render.
 +      unsafe { *host_state.cast::<u8>().add(PAGE_OFFSET.load(Ordering::Acquire)) }
 +   };
-+   let preview = std::env::var_os("SLEEPY_SETTINGS_PREVIEW").is_some();
++   let preview = *PREVIEW.get_or_init(|| std::env::var_os("SLEEPY_SETTINGS_PREVIEW").is_some());
 +   if !sret.is_null() && (page == PAGE || preview) && gpui::render_page(sret) {
 +      return sret;
 +   }
@@ -6912,9 +6840,7 @@ index 0000000..f440339
 +         };
 +         // SAFETY: Discord's allocator, with the layout its `Arc<str>` drop
 +         // frees: two counts, then the bytes padded to 8.
-+         let inner = unsafe {
-+            (symbols.alloc_or_oom)(8, (16 + value.len()).next_multiple_of(8))
-+         };
++         let inner = unsafe { (symbols.alloc_or_oom)(8, 16 + value.len()) };
 +         if inner.is_null() {
 +            return Self::from_static(intern(value));
 +         }
@@ -7002,8 +6928,11 @@ index 0000000..f440339
 +   // SAFETY: the vtable holds only function pointers and plain integers.
 +   unsafe impl Sync for RcFnVtbl {}
 +
++   /// The payload is a plain `u64` action id, so dropping it needs no work.
++   unsafe fn drop_action(_: *mut c_void) {}
++
 +   static SWITCH_FN_VTBL: RcFnVtbl = RcFnVtbl {
-+      drop_in_place: ptr::null(),
++      drop_in_place: drop_action as *const () as *const c_void,
 +      size: size_of::<u64>(),
 +      align: align_of::<u64>(),
 +      call_once: switch_callback as *const c_void,
@@ -7283,6 +7212,12 @@ index 0000000..f440339
 +         value: |config| config.declutter.composer_buttons,
 +      },
 +      Row {
++         key: "systemFont",
++         label: "System font",
++         description: "Draw text with the desktop font instead of gg sans.",
++         value: |config| config.system_font,
++      },
++      Row {
 +         key: "declutter.quests",
 +         label: "Quests",
 +         description: "Remove quest payloads and surfaces.",
@@ -7410,7 +7345,7 @@ index 0000000..f440339
 +}
 diff --git a/crates/sleepy-quiet/src/staff.rs b/crates/sleepy-quiet/src/staff.rs
 new file mode 100644
-index 0000000..0b6f550
+index 0000000..3d7a112
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/staff.rs
 @@ -0,0 +1,77 @@
@@ -7460,7 +7395,7 @@ index 0000000..0b6f550
 +   if state.is_null() {
 +      return;
 +   }
-+   let on = crate::config::get().experiments;
++   let on = crate::config::flags().experiments;
 +   if !on && !SET.load(Ordering::Acquire) {
 +      return;
 +   }
@@ -7493,10 +7428,10 @@ index 0000000..0b6f550
 +}
 diff --git a/crates/sleepy-quiet/src/stream.rs b/crates/sleepy-quiet/src/stream.rs
 new file mode 100644
-index 0000000..5e282f4
+index 0000000..e94bee2
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/stream.rs
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,62 @@
 +//! `FakeNitro`'s native Go Live quality bypass.
 +//!
 +//! Phoenix's `meetsApplicationStreamRequirements(&User, has_guild, guild_tier,
@@ -7510,8 +7445,6 @@ index 0000000..5e282f4
 +use phoenix_sigs::desktop;
 +
 +use crate::config;
-+
-+type CheckFn = extern "C" fn(*const u8, u8, u8, u8, u32, u32) -> u8;
 +
 +pub fn install(image: &Image<'static>) {
 +   if !config::get().fakenitro.stream_quality_bypass {
@@ -7563,10 +7496,10 @@ index 0000000..5e282f4
 +}
 diff --git a/crates/sleepy-quiet/src/textblock.rs b/crates/sleepy-quiet/src/textblock.rs
 new file mode 100644
-index 0000000..7fbb847
+index 0000000..b119f27
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/textblock.rs
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,121 @@
 +//! Hides the "Not Staff" header tag.
 +//!
 +//! The tag is a `TextBlock` rather than a `Div` with an id, so the id hooks
@@ -7585,7 +7518,7 @@ index 0000000..7fbb847
 +use phoenix_hook::image::Image;
 +use phoenix_sigs::desktop;
 +
-+use crate::config;
++use crate::{config, font};
 +
 +type TextBlockFn = unsafe extern "C" fn(*mut u8, *const u8, *const u8) -> *mut u8;
 +type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
@@ -7656,27 +7589,33 @@ index 0000000..7fbb847
 +}
 +
 +unsafe extern "C" fn detour(out: *mut u8, title: *const u8, subtitle: *const u8) -> *mut u8 {
-+   let is_tag = [unsafe { string(title) }, unsafe { string(subtitle) }]
-+      .into_iter()
-+      .flatten()
-+      .any(|text| {
-+         let lower = text
-+            .iter()
-+            .map(u8::to_ascii_lowercase)
-+            .collect::<Vec<_>>();
-+         lower.windows(9).any(|part| part == b"not staff")
-+      });
++   let flags = config::flags();
++   let is_tag = flags.staff_tag
++      && [unsafe { string(title) }, unsafe { string(subtitle) }]
++         .into_iter()
++         .flatten()
++         .any(|text| {
++            let text = text.trim_ascii();
++            let text = text.strip_prefix(b"@").unwrap_or(text).trim_ascii();
++            text.eq_ignore_ascii_case(b"not staff")
++         });
 +   let original = *ORIGINAL.wait();
 +   // SAFETY: forwards TextBlock::new's own arguments.
 +   let ret = unsafe { original(out, title, subtitle) };
-+   if is_tag && config::get().declutter.staff_tag && !ret.is_null() {
++   if (is_tag || flags.system_font) && !ret.is_null() {
 +      let style_mut = STYLE_MUT.load(Ordering::Acquire);
 +      if style_mut != 0 {
 +         // SAFETY: the Div was just built in `ret`.
 +         let style = unsafe { std::mem::transmute::<usize, StyleMutFn>(style_mut)(ret) };
 +         if !style.is_null() {
-+            // SAFETY: `display` was read from this build's StyleRefinement.
-+            unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
++            if is_tag {
++               // SAFETY: `display` was read from this build's StyleRefinement.
++               unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
++            }
++            if flags.system_font {
++               // SAFETY: `style` is the live StyleRefinement this call returned.
++               unsafe { font::apply(style, true) };
++            }
 +         }
 +      }
 +   }

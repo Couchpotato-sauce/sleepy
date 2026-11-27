@@ -59,7 +59,7 @@ cp -a crates/sleepy-quiet/src/. ../../discord/desktop/native/sleepy-quiet-src/sr
 cd ../.. && discord/tools/desktop-refresh.sh
 ```
 
-`desktop-refresh.sh` builds `discord-phoenix 0.1.0.2233-20` with `makepkg`,
+`desktop-refresh.sh` builds `discord-phoenix 0.1.0.2233-23` with `makepkg`,
 then verifies the package has no JS plugins or QuickJS strings, contains the
 native layer, has the patched Sentry DSN and ships the GPUI row hook.
 
@@ -72,7 +72,7 @@ discord/desktop/install-user.sh
 The system-wide package still needs one root command:
 
 ```sh
-sudo pacman -U discord/desktop/arch/discord-phoenix-0.1.0.2233-20-x86_64.pkg.tar.zst
+sudo pacman -U discord/desktop/arch/discord-phoenix-0.1.0.2233-23-x86_64.pkg.tar.zst
 ```
 
 Do not run it while the user is in a voice call unless they asked; the running

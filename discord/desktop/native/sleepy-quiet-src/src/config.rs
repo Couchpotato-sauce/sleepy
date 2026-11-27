@@ -71,6 +71,7 @@ pub struct Flags {
    pub server_shop: bool,
    pub staff_tag: bool,
    pub system_font: bool,
+   pub experiments: bool,
 }
 
 const FLAG_PROMO_ROWS: u8 = 1 << 0;
@@ -79,6 +80,7 @@ const FLAG_SERVER_BOOST: u8 = 1 << 2;
 const FLAG_SERVER_SHOP: u8 = 1 << 3;
 const FLAG_STAFF_TAG: u8 = 1 << 4;
 const FLAG_SYSTEM_FONT: u8 = 1 << 5;
+const FLAG_EXPERIMENTS: u8 = 1 << 6;
 
 static FLAGS: AtomicU8 = AtomicU8::new(0);
 static FLAGS_READY: AtomicBool = AtomicBool::new(false);
@@ -103,6 +105,9 @@ fn publish(config: &Config) {
    if config.system_font {
       bits |= FLAG_SYSTEM_FONT;
    }
+   if config.experiments {
+      bits |= FLAG_EXPERIMENTS;
+   }
    FLAGS.store(bits, Ordering::Release);
    FLAGS_READY.store(true, Ordering::Release);
 }
@@ -115,6 +120,7 @@ fn flags_from_bits(bits: u8) -> Flags {
       server_shop: bits & FLAG_SERVER_SHOP != 0,
       staff_tag: bits & FLAG_STAFF_TAG != 0,
       system_font: bits & FLAG_SYSTEM_FONT != 0,
+      experiments: bits & FLAG_EXPERIMENTS != 0,
    }
 }
 

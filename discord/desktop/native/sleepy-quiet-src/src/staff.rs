@@ -44,7 +44,7 @@ pub unsafe fn apply(state: *mut c_void) {
    if state.is_null() {
       return;
    }
-   let on = crate::config::get().experiments;
+   let on = crate::config::flags().experiments;
    if !on && !SET.load(Ordering::Acquire) {
       return;
    }

@@ -12,8 +12,6 @@ use phoenix_sigs::desktop;
 
 use crate::config;
 
-type CheckFn = extern "C" fn(*const u8, u8, u8, u8, u32, u32) -> u8;
-
 pub fn install(image: &Image<'static>) {
    if !config::get().fakenitro.stream_quality_bypass {
       return;

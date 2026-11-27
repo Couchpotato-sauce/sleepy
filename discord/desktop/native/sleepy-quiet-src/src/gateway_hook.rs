@@ -47,6 +47,24 @@ pub fn swap(image: &Image<'static>, registry: &'static GatewayRegistry) -> Resul
       .map(|(_, entry)| unsafe { std::mem::transmute::<usize, GatewayHandler>(entry.handler) })
       .collect::<Vec<_>>();
    let events = originals.len();
+   let expected = registry
+      .iter()
+      .flat_map(|(_, entry)| entry.slots.iter().map(move |_| entry))
+      .collect::<Vec<_>>();
+   // Verify every slot before writing. A failed swap must not leave the
+   // detour installed with a stale original table.
+   for (entry, &(slot, _)) in expected.iter().zip(&writes) {
+      match image.read_usize(slot) {
+         Some(found) if found == entry.handler => {},
+         Some(found) => {
+            return Err(format!(
+               "{}: the registry slot held {found:#x}, the walk read {:#x}",
+               entry.name, entry.handler
+            ));
+         },
+         None => return Err(format!("{}: registry slot is not mapped", entry.name)),
+      }
+   }
    GATEWAY
       .set(Gateway {
          registry,
@@ -56,10 +74,7 @@ pub fn swap(image: &Image<'static>, registry: &'static GatewayRegistry) -> Resul
    // SAFETY: the slots are handler fields of registry entries in `image`, and
    // the host has not started dispatching while its constructors are pending.
    let previous = unsafe { image.swap_words(&writes) }.map_err(|err| err.to_string())?;
-   let expected = registry
-      .iter()
-      .flat_map(|(_, entry)| entry.slots.iter().map(move |_| entry));
-   for (entry, found) in expected.zip(previous) {
+   for (entry, found) in expected.into_iter().zip(previous) {
       if found != entry.handler {
          return Err(format!(
             "{}: the registry slot held {found:#x}, the walk read {:#x}",

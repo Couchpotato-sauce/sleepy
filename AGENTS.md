@@ -79,8 +79,10 @@ copy lands in `discord/dist/`.
   opens the activity; keep both entries working. It writes `quiet.json`;
   restart Discord to apply. The page is AMOLED black with Discord-dark cards.
 - System font: `SleepySettingsActivity.systemFontTypeface` is called from the
-  patched `k9.e` Typeface resolver. The first call logs
-  `quiet: system font active`; restart after changing the switch.
+  patched `k9.e` Typeface resolver. It loads Google Sans from `/product/fonts`
+  (static first, Flex fallback). The first call logs
+  `quiet: system font active` and `quiet: Google Sans loaded`; restart after
+  changing the switch.
 - Logs: `adb logcat -s PhoenixJS`.
 - Validation: `cargo test -p quiet`, `cargo clippy -p quiet --no-deps -- -D
   warnings`, and `discord/tools/smali-check.sh` for a single smali file.

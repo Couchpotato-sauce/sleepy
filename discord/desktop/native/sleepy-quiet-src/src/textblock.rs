@@ -87,21 +87,26 @@ unsafe fn string(ptr: *const u8) -> Option<&'static [u8]> {
 }
 
 unsafe extern "C" fn detour(out: *mut u8, title: *const u8, subtitle: *const u8) -> *mut u8 {
-   let is_tag = [unsafe { string(title) }, unsafe { string(subtitle) }]
-      .into_iter()
-      .flatten()
-      .any(|text| text.eq_ignore_ascii_case(b"not staff"));
+   let flags = config::flags();
+   let is_tag = flags.staff_tag
+      && [unsafe { string(title) }, unsafe { string(subtitle) }]
+         .into_iter()
+         .flatten()
+         .any(|text| {
+            let text = text.trim_ascii();
+            let text = text.strip_prefix(b"@").unwrap_or(text).trim_ascii();
+            text.eq_ignore_ascii_case(b"not staff")
+         });
    let original = *ORIGINAL.wait();
    // SAFETY: forwards TextBlock::new's own arguments.
    let ret = unsafe { original(out, title, subtitle) };
-   let flags = config::flags();
-   if (is_tag && flags.staff_tag || flags.system_font) && !ret.is_null() {
+   if (is_tag || flags.system_font) && !ret.is_null() {
       let style_mut = STYLE_MUT.load(Ordering::Acquire);
       if style_mut != 0 {
          // SAFETY: the Div was just built in `ret`.
          let style = unsafe { std::mem::transmute::<usize, StyleMutFn>(style_mut)(ret) };
          if !style.is_null() {
-            if is_tag && flags.staff_tag {
+            if is_tag {
                // SAFETY: `display` was read from this build's StyleRefinement.
                unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
             }

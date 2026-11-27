@@ -62,7 +62,7 @@ cd ../.. && discord/tools/desktop-refresh.sh && discord/desktop/install-user.sh
 | `discord/patches/native/helper/Sleepy.java` | `phx.Sleepy.openSettings` helper dex. |
 | `discord/desktop/native/sleepy-quiet-src/` | Desktop loader source, mirrored from `.research/sunbird`. |
 | `discord/desktop/native/quietctl.py` | Desktop settings defaults and CLI. |
-| `discord/desktop/arch/` | Pacman package (`pkgrel 20`). |
+| `discord/desktop/arch/` | Pacman package (`pkgrel 23`). |
 | `.research/sunbird` | Upstream research checkout. Never push it. |
 | `discord/reference/` | Evidence, migration notes and the Google style rules. |
 
@@ -76,8 +76,9 @@ cd ../.. && discord/tools/desktop-refresh.sh && discord/desktop/install-user.sh
 - The native Settings row `Phoenix, Early Access` is rewritten to **Sleepy
   settings** (`sleepy.settings`); its press opens the activity through
   `nativeDispatch`.
-- The activity writes `quiet.json` atomically. The system-font switch is read
-  once per process by `SleepySettingsActivity.systemFontTypeface`.
+- The activity writes `quiet.json` atomically. The Google Sans switch is read
+  once per process by `SleepySettingsActivity.systemFontTypeface`; it loads
+  `/product/fonts/GoogleSans-Regular.ttf` (Flex fallback).
 - `verify-stubs.py` reports 15/392 on 357.4: a pre-existing Hermes remap gap,
   not a regression and not a passing gate.
 

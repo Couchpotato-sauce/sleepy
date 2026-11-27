@@ -15,6 +15,54 @@ Write entries for the reader, not for the author:
 - Use `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
   Omit a heading when it has no entries.
 
+## [Desktop 0.1.0.2233-23] - 2026-11-27
+
+### Added
+
+- **The Not Staff tag is hidden.** The loader removes the
+  `dm-header-staff-tag`/`staff-tag` divs and matches `@Not Staff` in the
+  TextBlock hook.
+- **The promo buttons are covered again.** Wishlist, Nitro, quest and shop
+  nav/tab ids and the widened marketing families leave layout.
+
+### Fixed
+
+- **Friend-server notifications work.** Relationship and channel responses
+  are matched without their query string, so the friend set is populated and
+  friend messages can toast.
+- **The unsafe surface is smaller.** The unused session/header capture and its
+  raw `HeaderMap` reads are gone; the settings callback vtable and
+  `SharedString` allocation now match Rust’s drop layout; gateway slots are
+  verified before they are swapped.
+
+### Changed
+
+- **The packaged source and reproduction patch are current.**
+- **The package is `discord-phoenix 0.1.0.2233-23`.**
+
+## [357.4.0-6] - 2026-11-27
+
+### Added
+
+- **Android uses Google Sans.** The system-font switch loads
+  `/product/fonts/GoogleSans-Regular.ttf` (with a Flex fallback) instead of
+  Roboto.
+- **The bottom nav is decluttered.** Quests, Shop, Nitro and Wishlist labels
+  are hidden; the Settings promo rows stay hidden.
+- **The Not Staff tag is hidden.** `dm-header-staff-tag`, `member-group-staff-tag`,
+  `staff-tag`, `not-staff` and `non-staff` are matched.
+
+### Fixed
+
+- **Invoke filtering ignores message and upload bodies.** The host-call filter
+  scans the header and args only, so a message containing `/premium` or a host
+  name is not dropped.
+- **A DM named Phoenix is not repurposed.** The Sleepy row matcher requires the
+  full `Phoenix, Early Access` label or a Settings/Phoenix id.
+- **Gateway and shared-string safety.** The gateway anchor is checked for
+  overflow, the UI-op decoder has a nesting limit, and malformed percent
+  escapes no longer panic.
+
 ## [Desktop 0.1.0.2233-20] - 2026-11-27
 
 ### Added

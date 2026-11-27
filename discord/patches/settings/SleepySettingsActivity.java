@@ -44,6 +44,8 @@ public final class SleepySettingsActivity extends Activity {
 
     /** 0 unknown, 1 on, 2 off. Read once per process; restart to apply. */
     private static volatile int systemFontState;
+    private static volatile Typeface googleSans;
+    private static final Typeface[] STYLED = new Typeface[4];
 
     private boolean declutterUi;
     private boolean blockAnalytics;
@@ -103,7 +105,7 @@ public final class SleepySettingsActivity extends Activity {
         declutterToggle = addSwitch(interfaceCard, "Declutter promotional UI", "Hide upsells, promo rows, boosts and shop tabs. Settings and names stay.", declutterUi);
         clearUrlsToggle = addSwitch(interfaceCard, "Clear tracking links", "Strip tracking parameters from links in messages.", clearUrls);
         pendingToggle = addSwitch(interfaceCard, "Hide pending counts", "Hide the friend and message request badges. The requests stay listed.", hidePendingCounts);
-        fontToggle = addSwitch(interfaceCard, "Use the system font", "Draw Discord text with the device font instead of gg sans.", systemFont);
+        fontToggle = addSwitch(interfaceCard, "Use Google Sans", "Draw Discord text with Google Sans instead of gg sans.", systemFont);
 
         LinearLayout messages = section(box, "Messages");
         silenceField = addList(messages, "Silenced user IDs", "Messages from these users are not shown.", silenceUsers);
@@ -246,7 +248,7 @@ public final class SleepySettingsActivity extends Activity {
 
     /**
      * The native host's Typeface resolver calls this before its own lookup. A
-     * null result keeps gg sans; a Typeface uses the device font instead.
+     * null result keeps gg sans; a Typeface uses Google Sans instead.
      *
      * <p>The class lives in classes4.dex, which the app class loader reads on
      * every process start. The setting is read once, like the other filters.
@@ -275,7 +277,59 @@ public final class SleepySettingsActivity extends Activity {
         if (state != 1) {
             return null;
         }
-        return Typeface.create(Typeface.DEFAULT, italic ? style | Typeface.ITALIC : style);
+        Typeface base = googleSans();
+        if (base == null) {
+            return null;
+        }
+        int key = (style | (italic ? Typeface.ITALIC : 0))
+                & (Typeface.BOLD | Typeface.ITALIC);
+        Typeface styled = STYLED[key];
+        if (styled == null) {
+            styled = Typeface.create(base, key);
+            STYLED[key] = styled;
+        }
+        return styled;
+    }
+
+    /**
+     * Pixel ships Google Sans under /product/fonts. Load the smaller static
+     * family first; the variable Flex file is the fallback.
+     */
+    private static volatile boolean googleSansMissing;
+
+    private static Typeface googleSans() {
+        if (googleSansMissing) {
+            return null;
+        }
+        Typeface cached = googleSans;
+        if (cached != null) {
+            return cached;
+        }
+        String[] paths = {
+            "/product/fonts/GoogleSans-Regular.ttf",
+            "/product/fonts/GoogleSansFlex-Regular.ttf",
+            "/system/fonts/GoogleSans-Regular.ttf",
+            "/system/fonts/GoogleSansFlex-Regular.ttf",
+        };
+        for (String path : paths) {
+            File file = new File(path);
+            if (!file.isFile() || !file.canRead()) {
+                continue;
+            }
+            try {
+                Typeface loaded = Typeface.createFromFile(file);
+                if (loaded != null) {
+                    googleSans = loaded;
+                    Log.i("PhoenixJS", "quiet: Google Sans loaded");
+                    return loaded;
+                }
+            } catch (RuntimeException ignored) {
+                // Try the next candidate.
+            }
+        }
+        googleSansMissing = true;
+        Log.w("PhoenixJS", "quiet: Google Sans font not found");
+        return null;
     }
 
     /**

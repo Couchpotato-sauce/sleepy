@@ -10,7 +10,6 @@
 //! gateway handlers for the native filters in [`filters`]. It does not embed
 //! a JavaScript engine.
 
-mod buttonprobe;
 mod composer;
 mod config;
 mod counts;
@@ -277,32 +276,6 @@ fn hook_gateway(image: &Image<'static>) {
 
 fn prepare() -> Result<(), String> {
    let image = target()?;
-   if std::env::var_os("SLEEPY_PROBE_GPUI").is_some() {
-      match phoenix_sigs::desktop::gpui(&image) {
-         Ok(gpui) => {
-            log::info!("probe gpui: div_new {:#x}", gpui.div_new);
-            match phoenix_sigs::desktop::gpui_layouts(&image, &gpui) {
-               Ok(layout) => log::info!(
-                  "probe gpui: style.display +{:#x}, div.size {:#x}, interactivity +{:#x}",
-                  layout.style.display,
-                  layout.div.size,
-                  layout.div.interactivity,
-               ),
-               Err(err) => log::warn!("probe gpui layouts: {err}"),
-            }
-         },
-         Err(err) => log::warn!("probe gpui: {err}"),
-      }
-   }
-   if std::env::var_os("SLEEPY_PROBE_STREAM").is_some() {
-      match phoenix_sigs::desktop::stream_quality(&image) {
-         Ok(func) => {
-            let bytes = image.read(func, 32).unwrap_or_default();
-            log::info!("probe: stream quality @ {func:#x} bytes {bytes:02x?}");
-         },
-         Err(err) => log::info!("probe: stream quality: {err}"),
-      }
-   }
    open_access_gate(&image);
    if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {
       hook_gateway(&image);
@@ -327,7 +300,6 @@ fn prepare() -> Result<(), String> {
    composer::install(&image);
    composer::install_gift(&image);
    textblock::install(&image);
-   buttonprobe::install(&image);
    settings::install(&image);
    if std::env::var_os("SLEEPY_NO_HTTP").is_none() {
       http::install(&image);

@@ -1,6 +1,6 @@
 # TODO — native rewrite
 
-Updated: 2026-11-27 21:12 CET. Full status and hashes: [TASKS.md](TASKS.md).
+Updated: 2026-11-27 21:33 CET. Full status and hashes: [TASKS.md](TASKS.md).
 
 ## Verify on the phone
 
@@ -15,10 +15,10 @@ Updated: 2026-11-27 21:12 CET. Full status and hashes: [TASKS.md](TASKS.md).
 - [x] Hide the promo, boost and shop families through the GPUI `Div::id` hook.
 - [x] Hook the pending counts and add the Sleepy switches.
 - [x] Write the desktop system font into the hooked GPUI styles.
-- [x] Build `discord-phoenix 0.1.0.2233-20` and install the user copy.
+- [x] Build `discord-phoenix 0.1.0.2233-23` and install the user copy.
 - [ ] Restart Discord to load the new loader, then verify the Sleepy tab,
       the system font, the boost/shop hides and the memory trim in a call.
-- [ ] Install pkgrel 20 system-wide with `sudo pacman -U`.
+- [ ] Install pkgrel 23 system-wide with `sudo pacman -U`.
 
 ## Release
 

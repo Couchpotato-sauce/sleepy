@@ -1,4 +1,4 @@
-//! Session capture, API path helpers and response tracking for the native hooks.
+//! API path helpers and response tracking for the native hooks.
 
 use std::{
    collections::HashMap,
@@ -22,14 +22,6 @@ pub struct InFlight {
    path: String,
 }
 
-/// What Discord's own API requests carry, kept in memory only.
-#[derive(Clone)]
-struct Session {
-   base: String,
-   headers: Vec<(String, String)>,
-}
-
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 static IN_FLIGHT: LazyLock<Mutex<HashMap<usize, (InFlight, Instant)>>> =
    LazyLock::new(Mutex::default);
 static IN_FLIGHT_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -48,64 +40,6 @@ pub fn api_path(url: &str) -> Option<&str> {
    let base = api_base(url)?;
    let rest = &url[base.len()..];
    rest.starts_with('/').then_some(rest)
-}
-
-/// Keeps the base and session headers of one of Discord's own API requests.
-/// Never logs them.
-pub fn record_session(url: &str, mut headers: Vec<(String, String)>) {
-   let Some(base) = api_base(url) else {
-      return;
-   };
-   headers.retain(|(name, _)| {
-      ![
-         "accept-encoding",
-         "connection",
-         "content-length",
-         "content-type",
-         "host",
-         "transfer-encoding",
-         "x-audit-log-reason",
-         "x-context-properties",
-      ]
-      .iter()
-      .any(|skip| name.eq_ignore_ascii_case(skip))
-   });
-   if !headers
-      .iter()
-      .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-   {
-      return;
-   }
-   *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some(Session {
-      base: base.to_owned(),
-      headers,
-   });
-}
-
-/// The URL and headers of a request to `path`: Discord's session headers, any
-/// of them replaced by `headers`.
-pub fn session_request(
-   path: &str,
-   headers: Vec<(String, String)>,
-) -> Result<(String, Vec<(String, String)>), String> {
-   if !path.starts_with('/') {
-      return Err(format!("{path}: not a path under the API base"));
-   }
-   let Session {
-      base,
-      headers: mut merged,
-   } = SESSION
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .clone()
-      .ok_or_else(|| "Phoenix has not made an API request yet".to_owned())?;
-   merged.retain(|(name, _)| {
-      !headers
-         .iter()
-         .any(|(own, _)| own.eq_ignore_ascii_case(name))
-   });
-   merged.extend(headers);
-   Ok((format!("{base}{path}"), merged))
 }
 
 /// Whether any response is being tracked.

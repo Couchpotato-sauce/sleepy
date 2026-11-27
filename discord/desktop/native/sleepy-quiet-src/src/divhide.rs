@@ -35,16 +35,9 @@ const PROLOGUE: [u8; 20] = [
    0x44, 0x24, 0x08, 0x02,
 ];
 
-const ROW_PREFIXES: [&[u8]; 4] = [
-   b"dm-nitro-row",
-   b"dm-shop-row",
-   b"dm-quests",
-   b"dm-family-center",
-];
-
 /// Other marketing and upsell surfaces that are siblings of the sidebar
 /// rows: premium rows, Orbs, wishlists and full-page offers.
-const UPSELL_PREFIXES: [&[u8]; 23] = [
+const UPSELL_PREFIXES: &[&[u8]] = &[
    b"dm-nitro",
    b"dm-shop",
    b"dm-quests",
@@ -68,6 +61,39 @@ const UPSELL_PREFIXES: [&[u8]; 23] = [
    b"collectibles-shop",
    b"storefront-",
    b"plan-select",
+   b"mkt-nav-",
+   b"acct-upsell-",
+   b"prof-shop-upsell",
+   b"game-shop-",
+   b"gdm-nitro-",
+   b"banner-get-nitro",
+   b"get_nitro",
+   b"nitro-",
+   b"nitro_",
+   b"nitro-tab",
+   b"boost-tab",
+   b"shop-tab",
+   b"quests-tab",
+   b"quest-home-tab",
+   b"collectibles-tab",
+   b"quest-",
+   b"wishlist",
+   b"pdp-wishlist",
+   b"orb-wallet",
+   b"collectible-shop",
+   b"name-style-nitro",
+   b"shop-",
+   b"shop_",
+];
+
+/// The DM-header and member-row "Not Staff" pills. They are separate from the
+/// experiments switch but share the `staffTag` setting.
+const STAFF_PREFIXES: &[&[u8]] = &[
+   b"dm-header-staff-tag",
+   b"member-group-staff-tag",
+   b"staff-tag",
+   b"non-staff",
+   b"not-staff",
 ];
 
 /// `orbs-` and `quest-home` are separate so a future `orbs` switch can own
@@ -79,9 +105,7 @@ fn starts_with_any(id: &[u8], prefixes: &[&[u8]]) -> bool {
 }
 
 fn is_row(id: &[u8]) -> bool {
-   starts_with_any(id, &ROW_PREFIXES)
-      || starts_with_any(id, &UPSELL_PREFIXES)
-      || starts_with_any(id, &ORB_PREFIXES)
+   starts_with_any(id, UPSELL_PREFIXES) || starts_with_any(id, &ORB_PREFIXES)
 }
 
 fn is_boost(id: &[u8]) -> bool {
@@ -90,6 +114,10 @@ fn is_boost(id: &[u8]) -> bool {
 
 fn is_shop(id: &[u8]) -> bool {
    starts_with_any(id, &SHOP_PREFIXES)
+}
+
+fn is_staff(id: &[u8]) -> bool {
+   starts_with_any(id, STAFF_PREFIXES)
 }
 
 /// Composer controls that exist only to sell gifts or send a voice message.
@@ -205,18 +233,21 @@ unsafe fn handle(
 ) -> *mut u8 {
    // Read the id before calling the original: the argument may be an owned
    // ElementId whose storage the original moves into the returned Div.
-   let (is_row, is_composer, is_boost, is_shop) = if id_ptr.is_null() || id_len == 0 || id_len >= 64
-   {
-      (false, false, false, false)
-   } else {
+   let flags = config::flags();
+   let (is_row, is_composer, is_boost, is_shop, is_staff) =
+      if id_ptr.is_null() || id_len == 0 || id_len >= 64 {
+         (false, false, false, false, false)
+      } else {
       // SAFETY: Div::id's id argument is live for the duration of this call.
       let id = unsafe { std::slice::from_raw_parts(id_ptr, id_len) };
-      let is_row = is_row(id);
-      let is_composer = COMPOSER_PREFIXES
-         .iter()
-         .any(|prefix| id.starts_with(prefix));
-      let is_boost = is_boost(id);
-      let is_shop = is_shop(id);
+      let is_row = flags.promo_rows && is_row(id);
+      let is_composer = flags.composer_buttons
+         && COMPOSER_PREFIXES
+            .iter()
+            .any(|prefix| id.starts_with(prefix));
+      let is_boost = flags.server_boost && is_boost(id);
+      let is_shop = flags.server_shop && is_shop(id);
+      let is_staff = flags.staff_tag && is_staff(id);
       if *LOG_IDS.get_or_init(|| std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some()) {
          static LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
          let text = String::from_utf8_lossy(id).into_owned();
@@ -228,15 +259,11 @@ unsafe fn handle(
             log::info!("div id: {}", text.escape_debug());
          }
       }
-      (is_row, is_composer, is_boost, is_shop)
+      (is_row, is_composer, is_boost, is_shop, is_staff)
    };
    // SAFETY: forwards Div::id's own arguments.
    let ret = unsafe { original(out, div, id_ptr, id_len) };
-   let flags = config::flags();
-   let hide = is_row && flags.promo_rows
-      || is_composer && flags.composer_buttons
-      || is_boost && flags.server_boost
-      || is_shop && flags.server_shop;
+   let hide = is_row || is_composer || is_boost || is_shop || is_staff;
    if (hide || flags.system_font) && !ret.is_null() {
       let style_mut = STYLE_MUT.load(Ordering::Acquire);
       if style_mut != 0 {
@@ -259,7 +286,7 @@ unsafe fn handle(
 
 #[cfg(test)]
 mod tests {
-   use super::{is_boost, is_row, is_shop};
+   use super::{is_boost, is_row, is_shop, is_staff};
 
    #[test]
    fn classifies_marketing_rows_and_leaves_navigation_alone() {
@@ -279,6 +306,11 @@ mod tests {
          &b"plan-select"[..],
          &b"orbs-balance"[..],
          &b"quest-home"[..],
+         &b"mkt-nav-wishlist"[..],
+         &b"nitro-tab"[..],
+         &b"shop-tab"[..],
+         &b"game-shop-card-1"[..],
+         &b"gdm-nitro-banner"[..],
       ] {
          assert!(is_row(id), "{:?} was kept", String::from_utf8_lossy(id));
       }
@@ -300,6 +332,8 @@ mod tests {
       assert!(is_shop(b"guild-shop-tab"));
       assert!(is_shop(b"server-shop"));
       assert!(is_shop(b"game-server-shop-card"));
+      assert!(is_staff(b"dm-header-staff-tag"));
+      assert!(!is_staff(b"dm-header-name"));
       assert!(!is_boost(b"dm-boostly"));
       assert!(!is_shop(b"dm-shopping"));
    }

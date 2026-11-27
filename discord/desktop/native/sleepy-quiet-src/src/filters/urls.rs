@@ -73,7 +73,11 @@ fn percent_decode(value: &str) -> String {
    let mut out = Vec::with_capacity(bytes.len());
    let mut at = 0;
    while at < bytes.len() {
-      if bytes[at] == b'%' && at + 2 < bytes.len() {
+      if bytes[at] == b'%'
+         && at + 2 < bytes.len()
+         && bytes[at + 1].is_ascii_hexdigit()
+         && bytes[at + 2].is_ascii_hexdigit()
+      {
          let hex = &value[at + 1..at + 3];
          if let Ok(byte) = u8::from_str_radix(hex, 16) {
             out.push(byte);
@@ -327,6 +331,11 @@ mod tests {
          clean_links("see https://example.com/a?utm_source=x&id=2&fbclid=z#frag"),
          "see https://example.com/a?id=2#frag"
       );
+   }
+
+   #[test]
+   fn non_ascii_percent_sequences_do_not_panic() {
+      assert_eq!(clean_links("https://example.com/?x=%é"), "https://example.com/?x=%é");
    }
 
    #[test]

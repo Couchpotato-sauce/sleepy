@@ -12,7 +12,10 @@ mod gateway;
 
 use std::{
     collections::HashSet,
-    sync::{Mutex, OnceLock},
+    sync::{
+        OnceLock,
+        atomic::{AtomicI32, Ordering},
+    },
 };
 
 use hook::{info, registry::Action, warn};
@@ -176,6 +179,17 @@ fn has(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 fn filter_invoke(frame: &[u8]) -> Action {
+    // The 16-byte invoke header carries the args length at offset 12. Scan
+    // only the header and args, never a message/upload body that happens to
+    // contain "/premium" or a host name.
+    let frame = if frame.len() >= 16 {
+        let args = u32::from_le_bytes(frame[12..16].try_into().unwrap_or([0; 4])) as usize;
+        args.checked_add(16)
+            .filter(|&end| end <= frame.len())
+            .map_or(frame, |end| &frame[..end])
+    } else {
+        frame
+    };
     // Silent typing is its own feature; the APK also rewrites the route, and
     // the settings switch does not cover it.
     if has(frame, b"/typing") {
@@ -316,11 +330,16 @@ enum Op {
 struct Reader<'a> {
     data: &'a [u8],
     at: usize,
+    depth: usize,
 }
 
 impl<'a> Reader<'a> {
     fn new(data: &'a [u8]) -> Self {
-        Self { data, at: 0 }
+        Self {
+            data,
+            at: 0,
+            depth: 0,
+        }
     }
     fn need(&self, n: usize) -> Result<(), &'static str> {
         if self.at + n > self.data.len() {
@@ -372,6 +391,16 @@ impl<'a> Reader<'a> {
         Ok(v)
     }
     fn value(&mut self, tag: u8) -> Result<Value, &'static str> {
+        if self.depth >= 32 {
+            return Err("ui-op nesting too deep");
+        }
+        self.depth += 1;
+        let out = self.value_at(tag);
+        self.depth -= 1;
+        out
+    }
+
+    fn value_at(&mut self, tag: u8) -> Result<Value, &'static str> {
         Ok(match tag {
             0 => Value::Null,
             1 => Value::Bool(false),
@@ -663,7 +692,7 @@ fn decode_ops(batch: &[u8]) -> Result<Vec<Op>, &'static str> {
 }
 
 fn encode_ops(ops: &[Op]) -> Vec<u8> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(ops.len().saturating_mul(16).saturating_add(1));
     w_u8(&mut out, 1);
     for op in ops {
         match op {
@@ -739,11 +768,9 @@ fn encode_ops(ops: &[Op]) -> Vec<u8> {
     out
 }
 
-#[derive(Default)]
-struct State {
-    /// The native settings row repurposed as the Sleepy settings entry.
-    sleepy_row: Option<i32>,
-}
+/// The native settings row repurposed as the Sleepy settings entry. Atomic
+/// because the dispatch sink reads it while a UI batch is being filtered.
+static SLEEPY_ROW: AtomicI32 = AtomicI32::new(-1);
 
 fn prop_str(props: &[(u16, Value)], key: u16) -> Option<&str> {
     props
@@ -761,20 +788,17 @@ fn pressable(props: &[(u16, Value)]) -> bool {
         .find(|(k, _)| *k == ON)
         .is_some_and(|(_, value)| match value {
             Value::Arr(items) => items.iter().any(|item| match item {
-                Value::Str(event) => {
-                    let lower = event.to_ascii_lowercase();
-                    lower.contains("press")
-                        || lower.contains("navigate")
-                        || lower.contains("longpress")
-                }
+                Value::Str(event) => ["press", "navigate", "longpress"]
+                    .iter()
+                    .any(|needle| contains_ignore_ascii_case(event, needle)),
                 _ => false,
             }),
             _ => false,
         });
-    let role = prop_str(props, ROLE)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    from_on || role.contains("button") || role.contains("link")
+    let role = prop_str(props, ROLE).unwrap_or_default();
+    from_on
+        || contains_ignore_ascii_case(role, "button")
+        || contains_ignore_ascii_case(role, "link")
 }
 
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
@@ -891,6 +915,9 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
         "gb-applied-row",
         "guild-shop",
         "server-shop",
+        "dm-header-staff-tag",
+        "member-group-staff-tag",
+        "staff-tag",
     ];
     if IDS.iter().any(|id| aid.eq_ignore_ascii_case(id)) {
         return true;
@@ -919,6 +946,11 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
         "plan-select",
         "orbs-",
         "quest-home",
+        "dm-header-staff-tag",
+        "member-group-staff-tag",
+        "staff-tag",
+        "not-staff",
+        "non-staff",
     ];
     if PREFIXES
         .iter()
@@ -959,6 +991,11 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
     // Phrases only. A single word like "shop" can be a channel name, and a
     // broad label match once hid real channels on 357.4.
     const EXACT: &[&str] = &[
+        "shop",
+        "quests",
+        "nitro",
+        "wishlist",
+        "orbs",
         "orbs balance",
         "server boost",
         "server boosts",
@@ -976,7 +1013,11 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
             && value.len() <= 24
             && EXACT.iter().any(|phrase| value.eq_ignore_ascii_case(phrase))
     };
-    exact(label) || exact(text)
+    exact(label)
+        || exact(text)
+        || starts_with_ignore_ascii_case(label, "quests,")
+        || starts_with_ignore_ascii_case(label, "shop,")
+        || starts_with_ignore_ascii_case(label, "nitro,")
 }
 
 /// Exact accessibility ids of the pending-request badges. The request rows and
@@ -1009,13 +1050,24 @@ fn matches_sleepy_row(props: &[(u16, Value)], is_pressable: bool) -> bool {
     if !is_pressable {
         return false;
     }
-    let (_, label, text, _) = promo_strings(props);
+    let (aid, label, text, _) = promo_strings(props);
+    if in_message(aid, label)
+        || ["channel", "user", "profile", "member", "avatar", "guild"]
+            .iter()
+            .any(|part| contains_ignore_ascii_case(aid, part))
+    {
+        return false;
+    }
     // The Settings row is "Phoenix, Early Access" (label) with the visible
-    // text "Phoenix". The developer "Phoenix Build Active" row starts with a
-    // space after Phoenix, so it must not match.
-    label.eq_ignore_ascii_case("phoenix")
-        || starts_with_ignore_ascii_case(label, "phoenix,")
-        || text.eq_ignore_ascii_case("phoenix")
+    // text "Phoenix". The comma form is unambiguous. A bare "Phoenix" also
+    // needs a Settings/Phoenix accessibility id so a DM named Phoenix is not
+    // repurposed.
+    if starts_with_ignore_ascii_case(label, "phoenix,") {
+        return true;
+    }
+    let settings = contains_ignore_ascii_case(aid, "settings")
+        || contains_ignore_ascii_case(aid, "phoenix");
+    settings && (label.eq_ignore_ascii_case("phoenix") || text.eq_ignore_ascii_case("phoenix"))
 }
 
 fn rewrite_sleepy_row(props: &mut Vec<(u16, Value)>) -> bool {
@@ -1059,11 +1111,12 @@ fn rename_sleepy_text(props: &mut [(u16, Value)]) -> bool {
         let Value::Str(text) = value else {
             continue;
         };
-        let lower = text.to_ascii_lowercase();
-        if lower == "phoenix" || lower.starts_with("phoenix,") {
+        if text.eq_ignore_ascii_case("phoenix")
+            || starts_with_ignore_ascii_case(text, "phoenix,")
+        {
             *text = SLEEPY_LABEL.to_owned();
             changed = true;
-        } else if lower == "early access" {
+        } else if text.eq_ignore_ascii_case("early access") {
             *text = "Native filters".to_owned();
             changed = true;
         }
@@ -1110,10 +1163,16 @@ fn filter_ops(batch: &[u8]) -> Action {
     let declutter = cfg.is_none_or(|config| config.declutter_ui);
     let pending = cfg.is_some_and(|config| config.hide_pending_counts);
     let haptics = cfg.is_some_and(|config| config.no_haptics);
-    let mut state = STATE
-        .get_or_init(|| Mutex::new(State::default()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let sleepy_row = SLEEPY_ROW.load(Ordering::Acquire);
+    if !declutter
+        && !pending
+        && !haptics
+        && sleepy_row == -1
+        && !has(batch, b"Phoenix")
+        && !has(batch, b"phoenix")
+    {
+        return Action::Pass;
+    }
     let mut ops = match decode_ops(batch) {
         Ok(ops) => ops,
         Err(err) => {
@@ -1141,20 +1200,26 @@ fn filter_ops(batch: &[u8]) -> Action {
                 if haptics {
                     changed |= strip_haptics(props);
                 }
-                if matches_sleepy_row(props, is_pressable) && state.sleepy_row.is_none() {
-                    state.sleepy_row = Some(*id);
+                if sleepy_row == -1
+                    && matches_sleepy_row(props, is_pressable)
+                    && SLEEPY_ROW
+                        .compare_exchange(-1, *id, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                {
                     // Only parse dispatch frames while the settings row is in
                     // the tree; outside it every press would pay for a lookup.
                     hook::jni::listen(hook::jni::DISPATCH, 1);
                 }
-                if state.sleepy_row == Some(*id) {
+                if SLEEPY_ROW.load(Ordering::Acquire) == *id {
                     changed |= rewrite_sleepy_row(props);
                 }
             }
             Op::Delete { ids } => {
                 for id in ids {
-                    if state.sleepy_row == Some(*id) {
-                        state.sleepy_row = None;
+                    if SLEEPY_ROW
+                        .compare_exchange(*id, -1, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                    {
                         hook::jni::listen(hook::jni::DISPATCH, -1);
                     }
                     hide.remove(id);
@@ -1164,7 +1229,7 @@ fn filter_ops(batch: &[u8]) -> Action {
         }
     }
 
-    if state.sleepy_row.is_some() {
+    if SLEEPY_ROW.load(Ordering::Acquire) != -1 {
         for op in &mut ops {
             if let Op::Create { props, .. } | Op::Update { props, .. } = op {
                 changed |= rename_sleepy_text(props);
@@ -1197,8 +1262,6 @@ fn filter_ops(batch: &[u8]) -> Action {
     }
 }
 
-static STATE: OnceLock<Mutex<State>> = OnceLock::new();
-
 /// The node id a view-event frame presses, if it is a press.
 ///
 /// A single frame is `00000000 0101 i32 node u16 event u8 tag value`, with the
@@ -1215,11 +1278,8 @@ fn press_node(frame: &[u8]) -> Option<i32> {
 /// The Sleepy settings row, read without holding the UI lock longer than the
 /// copy.
 fn sleepy_row() -> Option<i32> {
-    STATE
-        .get_or_init(|| Mutex::new(State::default()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .sleepy_row
+    let id = SLEEPY_ROW.load(Ordering::Acquire);
+    (id >= 0).then_some(id)
 }
 
 fn launch_sleepy_settings() {
@@ -1427,6 +1487,18 @@ mod tests {
             filter_invoke(b"https://discord.com/api/v9/users/@me/gifts"),
             Action::Drop
         ));
+        // A body after the args never participates in the URL filter.
+        let mut body = vec![0u8; 16];
+        body[0] = 1;
+        body.extend_from_slice(b"/premium /shop /typing");
+        assert!(matches!(filter_invoke(&body), Action::Pass));
+        let args = b"https://discord.com/api/v9/premium";
+        let mut frame = vec![0u8; 16];
+        frame[0] = 1;
+        frame[12..16].copy_from_slice(&(args.len() as u32).to_le_bytes());
+        frame.extend_from_slice(args);
+        frame.extend_from_slice(b"/premium in a body");
+        assert!(matches!(filter_invoke(&frame), Action::Drop));
     }
 
     #[test]
@@ -1511,6 +1583,7 @@ mod tests {
             "you-expiring-trial-claim",
             "collectibles-shop",
             "storefront-gift-modal",
+            "dm-header-staff-tag",
         ] {
             assert!(matches_promo(&with_id(id), false), "{id} was kept");
         }
@@ -1541,9 +1614,16 @@ mod tests {
         assert!(!matches_promo(&with_id("navigation.channel:1"), false));
         // A channel can be named Shop or Store; only the explicit promo ids
         // and multi-word labels may match.
-        for name in ["Shop", "Store", "Quests", "Nitro", "Orbs"] {
+        for name in ["Store", "Boostly"] {
             let channel = vec![(ACCESSIBILITY_LABEL, Value::Str(name.to_owned()))];
             assert!(!matches_promo(&channel, true), "{name} channel was hidden");
+        }
+        for name in ["Shop", "Quests, new", "Nitro", "Wishlist"] {
+            let nav = vec![
+                (ACCESSIBILITY_LABEL, Value::Str(name.to_owned())),
+                (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+            ];
+            assert!(matches_promo(&nav, true), "{name} nav button was kept");
         }
     }
 
@@ -1565,6 +1645,15 @@ mod tests {
             (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
         ];
         assert!(!matches_sleepy_row(&developer, true));
+        let dm = vec![
+            (
+                ACCESSIBILITY_ID,
+                Value::Str("dm-row:123".to_owned()),
+            ),
+            (ACCESSIBILITY_LABEL, Value::Str("Phoenix".to_owned())),
+            (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+        ];
+        assert!(!matches_sleepy_row(&dm, true));
         rewrite_sleepy_row(&mut row);
         assert_eq!(prop_str(&row, ACCESSIBILITY_LABEL), Some("Sleepy settings"));
         assert_eq!(prop_str(&row, ACCESSIBILITY_ID), Some("sleepy.settings"));

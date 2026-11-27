@@ -77,7 +77,6 @@ const BLOCKED_HOSTS: &[&str] = &[
 /// and stops retries from re-fetching them.
 const BLOCKED_PATHS: &[&str] = &[
    "/track",
-   "scienc0",
    "/quests",
    "/quest-home",
    "/storefront",
@@ -204,6 +203,11 @@ pub fn wants_response(method: &str, path: &str) -> bool {
       || path.starts_with("/users/")
 }
 
+/// A path without its query or fragment, for endpoint matching.
+fn response_path(path: &str) -> &str {
+   path.split(['?', '#']).next().unwrap_or(path)
+}
+
 /// Runs the native response filters. A non-JSON or non-2xx reply is untouched.
 pub fn on_response(_method: &str, path: &str, status: i32, body: Vec<u8>) -> (i32, Vec<u8>) {
    if !(200..300).contains(&status) || body.is_empty() {
@@ -213,11 +217,12 @@ pub fn on_response(_method: &str, path: &str, status: i32, body: Vec<u8>) -> (i3
    let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
       return (status, body);
    };
-   if path.contains("/users/@me") && !path.contains("/users/@me/") {
+   let clean = response_path(path);
+   if clean.contains("/users/@me") && !clean.contains("/users/@me/") {
       gateway::remember_self_id(&value);
-   } else if path.ends_with("/users/@me/relationships") {
+   } else if clean.ends_with("/users/@me/relationships") {
       gateway::remember_relationship_list(&value);
-   } else if path.ends_with("/users/@me/channels") {
+   } else if clean.ends_with("/users/@me/channels") {
       gateway::remember_channel_list(&value);
    }
    let stripped = declutter::response(&mut value, path, &config);
@@ -283,6 +288,15 @@ mod tests {
          ),
          RequestAction::Drop
       ));
+   }
+
+   #[test]
+   fn relationship_paths_ignore_queries() {
+      assert_eq!(
+         response_path("/users/@me/relationships?limit=200"),
+         "/users/@me/relationships"
+      );
+      assert!(response_path("/users/@me/channels?x=1").ends_with("/users/@me/channels"));
    }
 
    #[test]

@@ -36,6 +36,9 @@ use self::gpui::RawAnyElement;
 use crate::config;
 
 const PAGE: u8 = 24;
+/// The preview switch is a developer aid; read it once instead of on every
+/// section render.
+static PREVIEW: OnceLock<bool> = OnceLock::new();
 /// `Phoenix` is seven bytes; the settings label is patched in place.
 const NEW_LABEL: &[u8] = b"Sleepy ";
 
@@ -143,7 +146,7 @@ unsafe extern "C" fn section_detour(
       // SAFETY: `host_state` is Discord's live HostState for this render.
       unsafe { *host_state.cast::<u8>().add(PAGE_OFFSET.load(Ordering::Acquire)) }
    };
-   let preview = std::env::var_os("SLEEPY_SETTINGS_PREVIEW").is_some();
+   let preview = *PREVIEW.get_or_init(|| std::env::var_os("SLEEPY_SETTINGS_PREVIEW").is_some());
    if !sret.is_null() && (page == PAGE || preview) && gpui::render_page(sret) {
       return sret;
    }
@@ -173,9 +176,7 @@ mod gpui {
          };
          // SAFETY: Discord's allocator, with the layout its `Arc<str>` drop
          // frees: two counts, then the bytes padded to 8.
-         let inner = unsafe {
-            (symbols.alloc_or_oom)(8, (16 + value.len()).next_multiple_of(8))
-         };
+         let inner = unsafe { (symbols.alloc_or_oom)(8, 16 + value.len()) };
          if inner.is_null() {
             return Self::from_static(intern(value));
          }
@@ -263,8 +264,11 @@ mod gpui {
    // SAFETY: the vtable holds only function pointers and plain integers.
    unsafe impl Sync for RcFnVtbl {}
 
+   /// The payload is a plain `u64` action id, so dropping it needs no work.
+   unsafe fn drop_action(_: *mut c_void) {}
+
    static SWITCH_FN_VTBL: RcFnVtbl = RcFnVtbl {
-      drop_in_place: ptr::null(),
+      drop_in_place: drop_action as *const () as *const c_void,
       size: size_of::<u64>(),
       align: align_of::<u64>(),
       call_once: switch_callback as *const c_void,

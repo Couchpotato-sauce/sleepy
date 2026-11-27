@@ -47,9 +47,11 @@ strings. The Settings overview's `Shop`, `Quests`, `Nitro`, `Premium`, `Orbs`,
 the native Settings row `Phoenix, Early Access` is relabeled **Sleepy settings**
 and opens it. `patches/system-font.py` injects a call to
 `SleepySettingsActivity.systemFontTypeface` at the top of Phoenix's Typeface
-resolver. The helper returns the device `Typeface` for `gg sans`/`ggsans`
-families when `systemFont` is true (the default), keeps monospace, emoji and
-icon families, and returns null otherwise, so the switch needs only a restart.
+resolver. The helper returns Google Sans for `gg sans`/`ggsans` families when
+`systemFont` is true (the default), loads
+`/product/fonts/GoogleSans-Regular.ttf` (falling back to the Flex file),
+keeps monospace, emoji and icon families, and
+returns null otherwise, so the switch needs only a restart.
 
 Host tests in `plugin/quiet` cover round-tripping every value tag, collapsing a
 quest row while leaving Friends alone, leaving a non-promo batch untouched,

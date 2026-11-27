@@ -1,7 +1,7 @@
 # Plugin union — 2026-11-26
 
 > Historical: the installed builds moved on after this record. The current
-> phone build is 357.4 native and the desktop package is `0.1.0.2233-20`; see
+> phone build is 357.4 native and the desktop package is `0.1.0.2233-23`; see
 > [`SUNBIRD_2026-11-27.md`](SUNBIRD_2026-11-27.md) and the changelog.
 
 This records what happened to the plugin sets requested for the phone and the

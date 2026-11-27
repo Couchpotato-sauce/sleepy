@@ -32,92 +32,6 @@ use phoenix_sigs::{
    http::{DesktopHttpTransport, RequestLayout, ResponseLayout},
 };
 
-/// Standard HTTP/1.x `http::header::StandardHeader` names in discriminant
-/// order (`0..=80`), matching `Discord.exe`'s compiled `http` crate.
-const STANDARD_HEADERS: [&str; 81] = [
-   "accept",
-   "accept-charset",
-   "accept-encoding",
-   "accept-language",
-   "accept-ranges",
-   "access-control-allow-credentials",
-   "access-control-allow-headers",
-   "access-control-allow-methods",
-   "access-control-allow-origin",
-   "access-control-expose-headers",
-   "access-control-max-age",
-   "access-control-request-headers",
-   "access-control-request-method",
-   "age",
-   "allow",
-   "alt-svc",
-   "authorization",
-   "cache-control",
-   "cache-status",
-   "cdn-cache-control",
-   "connection",
-   "content-disposition",
-   "content-encoding",
-   "content-language",
-   "content-length",
-   "content-location",
-   "content-range",
-   "content-security-policy",
-   "content-security-policy-report-only",
-   "content-type",
-   "cookie",
-   "dnt",
-   "date",
-   "etag",
-   "expect",
-   "expires",
-   "forwarded",
-   "from",
-   "host",
-   "if-match",
-   "if-modified-since",
-   "if-none-match",
-   "if-range",
-   "if-unmodified-since",
-   "last-modified",
-   "link",
-   "location",
-   "max-forwards",
-   "origin",
-   "pragma",
-   "proxy-authenticate",
-   "proxy-authorization",
-   "public-key-pins",
-   "public-key-pins-report-only",
-   "range",
-   "referer",
-   "referrer-policy",
-   "refresh",
-   "retry-after",
-   "sec-websocket-accept",
-   "sec-websocket-extensions",
-   "sec-websocket-key",
-   "sec-websocket-protocol",
-   "sec-websocket-version",
-   "server",
-   "set-cookie",
-   "strict-transport-security",
-   "te",
-   "trailer",
-   "transfer-encoding",
-   "user-agent",
-   "upgrade",
-   "upgrade-insecure-requests",
-   "vary",
-   "via",
-   "warning",
-   "www-authenticate",
-   "x-content-type-options",
-   "x-dns-prefetch-control",
-   "x-frame-options",
-   "x-xss-protection",
-];
-
 const STANDARD_METHODS: [&str; 10] = [
    "OPTIONS", "GET", "POST", "PUT", "DELETE", "HEAD", "TRACE", "CONNECT", "PATCH", "QUERY",
 ];
@@ -153,27 +67,6 @@ struct RawBytes {
 }
 
 #[repr(C)]
-struct RawHeaderBucket {
-   tag: u64,
-   _pad0: [u64; 2],
-   value: RawBytes,
-   _sens: u64,
-   name: RawBytes,
-   _pad1: u64,
-}
-const _: () = assert!(size_of::<RawHeaderBucket>() == 0x68);
-
-#[repr(C)]
-struct RawHeaderMap {
-   _head: [u64; 3],
-   entries_cap: usize,
-   entries_ptr: *const RawHeaderBucket,
-   entries_len: usize,
-   _tail: [u64; 6],
-}
-const _: () = assert!(size_of::<RawHeaderMap>() == 0x60);
-
-#[repr(C)]
 struct RawBody {
    tag: u64,
    bytes: RawBytes,
@@ -189,7 +82,8 @@ const _: () = assert!(size_of::<RawMethod>() == 0x18);
 
 #[repr(C)]
 struct RawTransportRequest {
-   headers: RawHeaderMap,
+   /// Opaque `http::HeaderMap`; the loader never reads it.
+   headers: [u8; 0x60],
    body: RawBody,
    url: RawVec,
    _timeout: [u64; 2],
@@ -221,20 +115,12 @@ struct RawResponseBody {
    payload: [usize; 4],
 }
 const RESPONSE_FULL: u64 = 0;
-const RESPONSE_STREAM: u64 = 1;
 const RESPONSE_EMPTY: u64 = 2;
 
 impl RawPollResult {
    const PENDING_TAG: u64 = u64::MAX - 1;
    const ERR_TAG: u64 = u64::MAX;
 
-   const fn is_pending(&self) -> bool {
-      self.headers[0] == Self::PENDING_TAG
-   }
-
-   const fn is_ok(&self) -> bool {
-      self.headers[0] != Self::PENDING_TAG && self.headers[0] != Self::ERR_TAG
-   }
 }
 
 // `send` returns its pointer pair (`Pin<Box<dyn Future>>`) in RAX:RDX. `poll`
@@ -436,7 +322,7 @@ pub fn install(image: &Image<'static>) {
 /// # Safety
 ///
 /// Reads a live `RawVec` (Rust `String`) owned by the host.
-unsafe fn read_str<'a>(raw: &RawVec) -> Option<&'a str> {
+unsafe fn read_str(raw: &RawVec) -> Option<&str> {
    if raw.len == 0 {
       return Some("");
    }
@@ -450,7 +336,7 @@ unsafe fn read_str<'a>(raw: &RawVec) -> Option<&'a str> {
 /// # Safety
 ///
 /// Reads a live `RawBytes` owned by the host.
-const unsafe fn read_bytes<'a>(raw: &RawBytes) -> &'a [u8] {
+const unsafe fn read_bytes(raw: &RawBytes) -> &[u8] {
    if raw.len == 0 || raw.ptr.is_null() {
       return &[];
    }
@@ -482,46 +368,6 @@ unsafe fn read_method(raw: &RawMethod) -> Cow<'static, str> {
    Cow::Borrowed("GET")
 }
 
-/// # Safety
-///
-/// Reads header `(name, value)` pairs from the host's `http::HeaderMap`.
-unsafe fn read_headers(map: &RawHeaderMap) -> Vec<(String, String)> {
-   if map.entries_ptr.is_null() || map.entries_len == 0 || map.entries_len > 256 {
-      return Vec::new();
-   }
-   // SAFETY: `entries_ptr` holds `entries_len` initialized `RawHeaderBucket`s.
-   let buckets = unsafe { slice::from_raw_parts(map.entries_ptr, map.entries_len) };
-   let mut out = Vec::with_capacity(buckets.len());
-   for bucket in buckets {
-      // `Option<Links>` stores its discriminant in the low byte; upper bytes
-      // may be padding.
-      if (bucket.tag & 0xFF) == 2 {
-         continue;
-      }
-      let name = if bucket.name.vtable.is_null() {
-         let idx = (bucket.name.ptr as usize) & 0xFF;
-         let Some(&std_name) = STANDARD_HEADERS.get(idx) else {
-            continue;
-         };
-         std_name.to_owned()
-      } else {
-         // SAFETY: non-null vtable means `Custom(Bytes)` holding valid ASCII
-         // header name.
-         let bytes = unsafe { read_bytes(&bucket.name) };
-         let Ok(text) = str::from_utf8(bytes) else {
-            continue;
-         };
-         text.to_owned()
-      };
-      // SAFETY: `bucket.value` is a live `HeaderValue` starting with `Bytes`.
-      let val_bytes = unsafe { read_bytes(&bucket.value) };
-      if let Ok(value) = str::from_utf8(val_bytes) {
-         out.push((name, value.to_owned()));
-      }
-   }
-   out
-}
-
 unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFuture {
    let installed = INSTALLED
       .get()
@@ -535,18 +381,13 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
          // SAFETY: `req` is a live owned `TransportRequest` passed by
          // `libdiscord_http`, laid out as `layout` says.
          let base = req.cast::<u8>();
-         let headers = unsafe { &*base.cast::<RawHeaderMap>() };
          let body = unsafe { &mut *base.add(layout.body).cast::<RawBody>() };
          let url = unsafe { &mut *base.add(layout.url).cast::<RawVec>() };
          let method = unsafe { &*base.add(layout.method).cast::<RawMethod>() };
          // SAFETY: reading live fields of the request.
-         let url_text = unsafe { read_str(url) }.unwrap_or_default().to_owned();
-         let method_text = unsafe { read_method(method) }.into_owned();
-         let api = net::api_path(&url_text);
-         if api.is_some() {
-            let header_pairs = unsafe { read_headers(headers) };
-            net::record_session(&url_text, header_pairs);
-         }
+         let url_text = unsafe { read_str(url) }.unwrap_or_default();
+         let method_text = unsafe { read_method(method) };
+         let api = net::api_path(url_text);
          if let Some(path) = api {
             log::debug!(
                "http {method_text} {}",
@@ -560,7 +401,7 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
             &[]
          };
 
-         match http::on_request_url(&method_text, &url_text, body_bytes) {
+         match http::on_request_url(&method_text, url_text, body_bytes) {
             RequestAction::Pass => {},
             RequestAction::Drop => {
                // Zeroing `url.len` keeps the host's `String` capacity/pointer
@@ -585,7 +426,7 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
             },
          }
 
-         watched = net::watch_response(&method_text, &url_text);
+         watched = net::watch_response(&method_text, url_text);
       }))
       .is_err()
    {
@@ -772,43 +613,9 @@ unsafe fn replace_host_vec(
 // High-level session capture, hook dispatch & `phoenix.discord.*` transport
 // ---------------------------------------------------------------------------
 
-/// Extracts the channel id from a send-message API path such as
-/// `/channels/123456789/messages` (ignoring any query string).
-#[must_use]
-pub fn send_channel_id(path: &str) -> Option<&str> {
-   let clean = path.split(['?', '#']).next().unwrap_or(path);
-   let rest = clean.strip_prefix("/channels/")?;
-   let id = rest.strip_suffix("/messages")?;
-   (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some(id)
-}
-
 #[cfg(test)]
 mod tests {
    use super::*;
-
-   #[test]
-   fn extracts_send_channel_id() {
-      assert_eq!(
-         send_channel_id("/channels/123456789012345678/messages"),
-         Some("123456789012345678")
-      );
-      assert_eq!(send_channel_id("/channels/42/messages?nonce=1"), Some("42"));
-      assert_eq!(send_channel_id("/channels/abc/messages"), None);
-      assert_eq!(send_channel_id("/channels/42/typing"), None);
-      assert_eq!(send_channel_id("/users/@me"), None);
-   }
-
-   #[test]
-   fn standard_header_indices_match_http_crate() {
-      assert_eq!(STANDARD_HEADERS[0], "accept");
-      assert_eq!(STANDARD_HEADERS[14], "allow");
-      assert_eq!(STANDARD_HEADERS[16], "authorization");
-      assert_eq!(STANDARD_HEADERS[29], "content-type");
-      assert_eq!(STANDARD_HEADERS[30], "cookie");
-      assert_eq!(STANDARD_HEADERS[46], "location");
-      assert_eq!(STANDARD_HEADERS[70], "user-agent");
-      assert_eq!(STANDARD_HEADERS[80], "x-xss-protection");
-   }
 
    #[test]
    fn owned_bytes_clone_and_drop_roundtrip() {

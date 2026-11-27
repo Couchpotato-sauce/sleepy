@@ -31,6 +31,8 @@ public final class SleepySettingsActivity extends Activity {
     private boolean blockAnalytics;
     private boolean noHaptics;
     private boolean clearUrls;
+    private boolean hidePendingCounts;
+    private boolean toastMessages;
     private String silenceUsers;
     private String blockStickers;
 
@@ -38,6 +40,8 @@ public final class SleepySettingsActivity extends Activity {
     private Switch analyticsToggle;
     private Switch hapticsToggle;
     private Switch clearUrlsToggle;
+    private Switch pendingToggle;
+    private Switch toastToggle;
     private EditText silenceField;
     private EditText stickersField;
 
@@ -76,10 +80,12 @@ public final class SleepySettingsActivity extends Activity {
         section(box, "Interface");
         declutterToggle = addSwitch(box, "Declutter promotional UI", "Hide promo rows such as Orbs and Wishlist. Settings and names stay.", declutterUi);
         clearUrlsToggle = addSwitch(box, "Clear tracking links", "Strip tracking parameters from links in messages.", clearUrls);
+        pendingToggle = addSwitch(box, "Hide pending counts", "Hide the friend and message request badges. The requests stay listed.", hidePendingCounts);
 
         section(box, "Messages");
         silenceField = addList(box, "Silenced user IDs", "Messages from these users are not shown.", silenceUsers);
         stickersField = addList(box, "Blocked sticker IDs", "Messages from these stickers are hidden.", blockStickers);
+        toastToggle = addSwitch(box, "Message notifications", "Show an Android toast for new direct and group messages.", toastMessages);
 
         Button save = new Button(this);
         save.setText("Save");
@@ -161,6 +167,8 @@ public final class SleepySettingsActivity extends Activity {
         blockAnalytics = json.optBoolean("blockAnalytics", true);
         noHaptics = json.optBoolean("noHaptics", false);
         clearUrls = json.optBoolean("clearUrls", true);
+        hidePendingCounts = json.optBoolean("hidePendingCounts", true);
+        toastMessages = json.optBoolean("toastNotifications", true);
         silenceUsers = json.optString("silenceUsers", "");
         blockStickers = json.optString("blockStickers", "");
     }
@@ -189,6 +197,8 @@ public final class SleepySettingsActivity extends Activity {
             json.put("blockAnalytics", analyticsToggle.isChecked());
             json.put("noHaptics", hapticsToggle.isChecked());
             json.put("clearUrls", clearUrlsToggle.isChecked());
+            json.put("hidePendingCounts", pendingToggle.isChecked());
+            json.put("toastNotifications", toastToggle.isChecked());
             json.put("silenceUsers", silenceField.getText().toString());
             json.put("blockStickers", stickersField.getText().toString());
             byte[] bytes = (json.toString() + "\n").getBytes("UTF-8");

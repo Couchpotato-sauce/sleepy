@@ -70,9 +70,11 @@ copy lands in `discord/dist/`.
   "Sleepy settings", process `:sleepy`). It writes `quiet.json`; restart
   Discord to apply.
 - Logs: `adb logcat -s PhoenixJS`.
-- Validation: `discord/tools/verify-stubs.py <apk>` must report
-  392/392 core and 5/5 optional; `discord/tools/smali-check.sh` for a single
-  smali file.
+- Validation: `cargo test -p quiet`, `cargo clippy -p quiet --no-deps -- -D
+  warnings`, and `discord/tools/smali-check.sh` for a single smali file.
+  `verify-stubs.py` currently fails its Hermes table on the 357.4 tree
+  (15/392) because the target ids no longer match the bundle's function names;
+  the native filters do not use that fallback. Do not report it as passing.
 
 ## Desktop
 

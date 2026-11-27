@@ -1,6 +1,11 @@
 # Desktop Equicord port — 2026-11-26
 
-The desktop package is `discord-phoenix 0.1.0.2208-2`. It ships 11 local
+> Historical: this records the 2208 JavaScript port. The current package is
+> `discord-phoenix 0.1.0.2233-18` with the native loader; see
+> [`../desktop/README.md`](../desktop/README.md) and
+> [`EQUICORD_PORT_2026-11-26.md`](EQUICORD_PORT_2026-11-26.md).
+
+The desktop package was `discord-phoenix 0.1.0.2208-2`. It ships 11 local
 plugins under `/usr/share/discord-phoenix/plugins/`; the launcher seeds them
 into `~/.local/share/discord-phoenix/runtime/plugins/` and prunes files that an
 earlier package seeded and this one no longer ships.

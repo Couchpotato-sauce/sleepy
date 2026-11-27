@@ -60,6 +60,10 @@ DEFAULTS = {
     "fakenitro": {
         "streamQualityBypass": True,
     },
+    "hideCounts": {
+        "friendRequests": True,
+        "messageRequests": True,
+    },
     "experiments": False,
     "visualHide": False,
 }

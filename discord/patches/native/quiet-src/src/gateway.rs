@@ -34,14 +34,18 @@ pub fn install() {
         return;
     }
     let names = registry::names();
-    let slots = names
+    let create = names
         .iter()
-        .enumerate()
-        .filter(|(_, name)| is_message_event(name))
-        .map(|(slot, _)| slot)
+        .position(|name| name == "MESSAGE_CREATE")
+        .into_iter()
         .collect::<Vec<_>>();
-    let filtered = slots.len();
-    registry::set_sink(Box::new(Filters { slots }));
+    let update = names
+        .iter()
+        .position(|name| name == "MESSAGE_UPDATE")
+        .into_iter()
+        .collect::<Vec<_>>();
+    let filtered = create.len() + update.len();
+    registry::set_sink(Box::new(Filters { create, update }));
     for name in ["MESSAGE_CREATE", "MESSAGE_UPDATE"] {
         if !registry::listen(name, 0, 1) {
             warn!("quiet: {name} is not in this build's registry");
@@ -50,12 +54,9 @@ pub fn install() {
     info!("quiet: {n} gateway events hooked; {filtered} message slots filtered");
 }
 
-fn is_message_event(name: &str) -> bool {
-    matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
-}
-
 struct Filters {
-    slots: Vec<usize>,
+    create: Vec<usize>,
+    update: Vec<usize>,
 }
 
 impl Sink for Filters {
@@ -63,76 +64,153 @@ impl Sink for Filters {
         let Some(config) = CONFIG.get() else {
             return Action::Pass;
         };
-        if !self.slots.contains(&slot) {
-            return Action::Pass;
+        if self.create.contains(&slot) {
+            filter_message(data, config, true)
+        } else if self.update.contains(&slot) {
+            filter_message(data, config, false)
+        } else {
+            Action::Pass
         }
-        filter_message(data, config)
     }
 
     fn observe(&self, _slot: usize, _data: &[u8]) {}
 }
 
-fn filter_message(data: &[u8], config: &Config) -> Action {
+fn filter_message(data: &[u8], config: &Config, is_create: bool) -> Action {
     let Ok(mut value) = serde_json::from_slice::<Value>(data) else {
         return Action::Pass;
     };
-    let Some(object) = value.as_object_mut() else {
-        return Action::Pass;
+    let changed = {
+        let Some(object) = value.as_object_mut() else {
+            return Action::Pass;
+        };
+        let author = object
+            .get("author")
+            .and_then(|author| author.get("id"))
+            .and_then(Value::as_str);
+        if author.is_some_and(|id| config.silenced.contains(id)) {
+            return Action::Drop;
+        }
+        let mut changed = false;
+        if config.clear_urls {
+            if let Some(Value::String(content)) = object.get_mut("content") {
+                let clean = clean_text(content);
+                if clean != *content {
+                    *content = clean;
+                    changed = true;
+                }
+            }
+            if let Some(Value::Array(embeds)) = object.get_mut("embeds") {
+                for embed in embeds {
+                    changed |= clean_urls(embed);
+                }
+            }
+        }
+        if !config.blocked_stickers.is_empty() {
+            if let Some(Value::Array(stickers)) = object.get_mut("sticker_items") {
+                let before = stickers.len();
+                stickers.retain(|sticker| {
+                    sticker
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .is_none_or(|id| !config.blocked_stickers.contains(id))
+                });
+                changed |= stickers.len() != before;
+                if stickers.is_empty()
+                    && object
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty)
+                    && object
+                        .get("attachments")
+                        .and_then(Value::as_array)
+                        .is_none_or(Vec::is_empty)
+                    && object
+                        .get("embeds")
+                        .and_then(Value::as_array)
+                        .is_none_or(Vec::is_empty)
+                {
+                    return Action::Drop;
+                }
+            }
+        }
+        changed
     };
-    let author = object
-        .get("author")
-        .and_then(|author| author.get("id"))
-        .and_then(Value::as_str);
-    if author.is_some_and(|id| config.silenced.contains(id)) {
-        return Action::Drop;
-    }
-    let mut changed = false;
-    if config.clear_urls {
-        if let Some(Value::String(content)) = object.get_mut("content") {
-            let clean = clean_text(content);
-            if clean != *content {
-                *content = clean;
-                changed = true;
-            }
-        }
-        if let Some(Value::Array(embeds)) = object.get_mut("embeds") {
-            for embed in embeds {
-                changed |= clean_urls(embed);
-            }
-        }
-    }
-    if !config.blocked_stickers.is_empty() {
-        if let Some(Value::Array(stickers)) = object.get_mut("sticker_items") {
-            let before = stickers.len();
-            stickers.retain(|sticker| {
-                sticker
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .is_none_or(|id| !config.blocked_stickers.contains(id))
-            });
-            changed |= stickers.len() != before;
-            if stickers.is_empty()
-                && object
-                    .get("content")
-                    .and_then(Value::as_str)
-                    .is_none_or(str::is_empty)
-                && object
-                    .get("attachments")
-                    .and_then(Value::as_array)
-                    .is_none_or(Vec::is_empty)
-                && object
-                    .get("embeds")
-                    .and_then(Value::as_array)
-                    .is_none_or(Vec::is_empty)
-            {
-                return Action::Drop;
-            }
-        }
+    if is_create {
+        maybe_toast(&value, config);
     }
     if !changed {
         return Action::Pass;
     }
     serde_json::to_vec(&value).map_or(Action::Pass, Action::Replace)
+}
+
+/// Shows an Android toast for a new direct or group message.
+///
+/// Friend-server messages need the relationship store, which the minimal sink
+/// does not read, so they stay silent. Own messages carry a `nonce` and bot
+/// messages are skipped, like the desktop port.
+fn maybe_toast(value: &Value, config: &Config) {
+    if !config.toast_messages || !hook::jni::ui_ready() {
+        return;
+    }
+    let Some(object) = value.as_object() else {
+        return;
+    };
+    if object
+        .get("guild_id")
+        .is_some_and(|guild| !guild.is_null())
+        || object
+            .get("nonce")
+            .is_some_and(|nonce| !nonce.is_null())
+    {
+        return;
+    }
+    let Some(author) = object.get("author") else {
+        return;
+    };
+    if author.get("bot").and_then(Value::as_bool) == Some(true) {
+        return;
+    }
+    let name = author
+        .get("global_name")
+        .and_then(Value::as_str)
+        .or_else(|| author.get("username").and_then(Value::as_str))
+        .unwrap_or("Someone");
+    let content = object
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let body = if content.is_empty() {
+        if object
+            .get("attachments")
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty())
+        {
+            "[attachment]"
+        } else if object
+            .get("sticker_items")
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty())
+        {
+            "[sticker]"
+        } else {
+            "[message]"
+        }
+    } else {
+        content
+    };
+    let body = if body.chars().count() > 120 {
+        let mut clipped = body.chars().take(119).collect::<String>();
+        clipped.push('…');
+        clipped
+    } else {
+        body.to_owned()
+    };
+    let text = format!("{name}: {body}");
+    if let Err(err) = hook::jni::toast(&text, false) {
+        info!("quiet: toast failed: {err}");
+    }
 }
 
 /// Cleans every `url`-shaped string in an embed object, including the nested
@@ -329,7 +407,7 @@ mod tests {
         let mut config = config();
         config.silenced.insert("123456789012345678".to_owned());
         let message = br#"{"author":{"id":"123456789012345678"},"content":"hi"}"#;
-        assert!(matches!(filter_message(message, &config), Action::Drop));
+        assert!(matches!(filter_message(message, &config, false), Action::Drop));
     }
 
     #[test]
@@ -337,7 +415,7 @@ mod tests {
         let mut config = config();
         config.blocked_stickers.insert("999".to_owned());
         let message = br#"{"author":{"id":"1"},"content":"text","sticker_items":[{"id":"999"},{"id":"5"}]}"#;
-        match filter_message(message, &config) {
+        match filter_message(message, &config, false) {
             Action::Replace(bytes) => {
                 let value: Value = serde_json::from_slice(&bytes).unwrap();
                 let stickers = value["sticker_items"].as_array().unwrap();
@@ -353,13 +431,13 @@ mod tests {
         let mut config = config();
         config.blocked_stickers.insert("999".to_owned());
         let message = br#"{"author":{"id":"1"},"content":"","sticker_items":[{"id":"999"}]}"#;
-        assert!(matches!(filter_message(message, &config), Action::Drop));
+        assert!(matches!(filter_message(message, &config, false), Action::Drop));
     }
 
     #[test]
     fn ignores_malformed_json() {
         assert!(matches!(
-            filter_message(b"not json", &config()),
+            filter_message(b"not json", &config(), false),
             Action::Pass
         ));
     }

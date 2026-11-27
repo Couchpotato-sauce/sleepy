@@ -36,6 +36,26 @@ def java() -> str:
     return os.path.join(tool("jre17"), "bin", "java")
 
 
+def find_android_jar() -> str:
+    """The newest platform android.jar under a known SDK root."""
+    roots = [
+        os.environ.get("ANDROID_SDK"),
+        os.environ.get("ANDROID_HOME"),
+        os.path.expanduser("~/portable-tools/android-sdk"),
+        os.path.expanduser("~/Android/Sdk"),
+    ]
+    jars = []
+    for root in filter(None, roots):
+        platforms = os.path.join(root, "platforms")
+        if not os.path.isdir(platforms):
+            continue
+        for name in os.listdir(platforms):
+            jar = os.path.join(platforms, name, "android.jar")
+            if os.path.exists(jar):
+                jars.append(jar)
+    return max(jars, default="", key=lambda path: os.path.basename(os.path.dirname(path)))
+
+
 def run(args: list[str], env: dict[str, str]) -> None:
     result = subprocess.run(args, env=env, text=True, capture_output=True)
     if result.returncode != 0:
@@ -53,12 +73,11 @@ def main() -> int:
         "settings",
         "SleepySettingsActivity.java",
     )
-    android_jar = (
-        os.environ.get("ANDROID_JAR")
-        or "/home/sleepy/portable-tools/android-sdk/platforms/android-37.2/android.jar"
-    )
-    if not os.path.exists(android_jar):
-        raise SystemExit(f"[settings] android.jar not found at {android_jar}")
+    android_jar = os.environ.get("ANDROID_JAR") or find_android_jar()
+    if not android_jar or not os.path.exists(android_jar):
+        raise SystemExit(
+            "[settings] android.jar not found; set ANDROID_JAR or ANDROID_SDK"
+        )
     if not os.path.exists(source):
         raise SystemExit(f"[settings] missing {source}")
 

@@ -1,7 +1,7 @@
 # Maintainer: sleepy
 pkgname=discord-phoenix
 pkgver=0.1.0.2233
-pkgrel=17
+pkgrel=18
 pkgdesc="Discord Phoenix desktop with native quiet hooks and an optional paint layer"
 arch=('x86_64')
 url="https://discord.com/"

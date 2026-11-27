@@ -599,10 +599,365 @@ index 94305e4..23afb53 100644
     fn debug_fields_follow_sysv_argument_registers() {
        // The head of `<StyleRefinement as Debug>::fmt` in the Linux build: the
 diff --git a/crates/sigs/src/desktop.rs b/crates/sigs/src/desktop.rs
-index 775fe12..e3a32c4 100644
+index 775fe12..75b3034 100644
 --- a/crates/sigs/src/desktop.rs
 +++ b/crates/sigs/src/desktop.rs
-@@ -1325,6 +1325,65 @@ fn button_style_fields(image: &Image<'_>, button_new: usize, size: usize) -> Fou
+@@ -54,7 +54,7 @@ const MEDIA_FETCH_PROLOGUE_LEN: usize = 15;
+ 
+ /// A function entry [`Image::hook_entry`] can displace: whole instructions
+ /// with no RIP-relative operand, at least 14 bytes.
+-#[derive(Clone, Copy)]
++#[derive(Clone, Copy, Debug)]
+ pub struct Prologue {
+    pub pattern: Pattern,
+    pub len:     usize,
+@@ -582,8 +582,16 @@ fn calls_in(image: &Image<'_>, start: usize, len: usize) -> Vec<(usize, usize)>
+       return Vec::new();
+    };
+    // A `call rel32` decoded at the wrong offset lands anywhere in `.text`, so
+-   // its target must also open like a function.
++   // its target must also open like a function, and not sit inside one the
++   // unwind table bounds. Linux build 2233's TesterUpdates page holds such a
++   // false call into the middle of a function right before `ActionRow`.
+    let entry = |target: usize| {
++      if image
++         .function_bounds(target)
++         .is_some_and(|(start, _)| start != target)
++      {
++         return false;
++      }
+       image.is_function(target)
+          || image.read(target, 1).is_some_and(|first| {
+             matches!(
+@@ -848,6 +856,327 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
+    Ok(Section { func, page_offset })
+ }
+ 
++/// The id the DM list gives its pending friend requests badge.
++pub const FRIENDS_BADGE: &[u8] = b"dm-friends-badge";
++/// The id the DM list gives its message requests badge.
++pub const MESSAGE_REQUESTS_BADGE: &[u8] = b"dm-message-requests-badge";
++
++/// What draws Phoenix's pending friend and message request counts.
++#[derive(Clone, Debug)]
++pub struct PendingCounts {
++   /// The DM list's row badge, `fn(out, id: &str, count: u32, _, _) -> out`,
++   /// which draws [`FRIENDS_BADGE`] and [`MESSAGE_REQUESTS_BADGE`] only. Linux
++   /// builds give each id its own copy of it.
++   pub badges:          Vec<usize>,
++   /// `u32 f(&RelationshipStore)`, the incoming friend and game friend
++   /// requests the DM list's Friends row and the inbox's Friends tab show.
++   pub friend_requests: usize,
++}
++
++/// The DM list draws both badges through one builder, each call just after the
++/// `lea` of its id. The friends count comes from the call whose `eax` the
++/// count argument was copied from.
++pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
++   let (friends_call, badge) = badge_call(image, FRIENDS_BADGE)?;
++   let (_, requests_badge) = badge_call(image, MESSAGE_REQUESTS_BADGE)?;
++   let badges = if badge == requests_badge {
++      vec![badge]
++   } else if same_shape(image, badge, requests_badge) {
++      vec![badge, requests_badge]
++   } else {
++      return Err(format!(
++         "the DM badges are drawn by {badge:#x} and {requests_badge:#x}"
++      ));
++   };
++   let friend_requests = count_source(image, friends_call)?;
++   function_code(image, friend_requests, "friend requests count")?;
++   if !counts_incoming(image, friend_requests) {
++      return Err(format!(
++         "friend requests count at {friend_requests:#x} compares no type with 3"
++      ));
++   }
++   Ok(PendingCounts {
++      badges,
++      friend_requests,
++   })
++}
++
++/// Whether `first` and `second` run the same instructions, whatever they
++/// branch to or call. Each copy of a generic calls its own copies of others.
++fn same_shape(image: &Image<'_>, first: usize, second: usize) -> bool {
++   let shape = |func: usize| {
++      function_code(image, func, "").map(|code| {
++         phoenix_hook::x86::disasm(code, func, usize::MAX)
++            .into_iter()
++            .map(|line| {
++               match line.target {
++                  Some(_) => line.text.split(' ').next().unwrap_or_default().to_owned(),
++                  None => line.text,
++               }
++            })
++            .collect::<Vec<String>>()
++      })
++   };
++   matches!((shape(first), shape(second)), (Ok(first), Ok(second)) if first == second)
++}
++
++/// `u32 f(&RelationshipStore)`, the number on the Home button.
++///
++/// It adds the DM mentions to the friend requests `friend_requests` counts,
++/// inlined but for its one call, which counts the game friend requests. The
++/// Home button is the other caller of that which counts incoming requests and
++/// returns a plain count.
++pub fn home_count(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
++   let game_requests = game_requests(image, friend_requests)?;
++   let counts = callers(image, game_requests)
++      .into_iter()
++      .filter(|&func| {
++         func != friend_requests && !returns_badge(image, func) && counts_incoming(image, func)
++      })
++      .collect::<Vec<_>>();
++   one("Home count", &counts)
++}
++
++/// `(state, count) f(&Store, _)`, a badge built from the same counts as
++/// [`home_count`].
++///
++/// State 2 is a count, state 1 an unread dot. The badge is the caller of the
++/// game friend requests count which returns a count in `edx`.
++pub fn home_badge(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
++   let game_requests = game_requests(image, friend_requests)?;
++   let badges = callers(image, game_requests)
++      .into_iter()
++      .filter(|&func| func != friend_requests && returns_badge(image, func))
++      .collect::<Vec<_>>();
++   one("Home badge", &badges)
++}
++
++/// The one call `friend_requests` makes, which counts the game friend requests.
++fn game_requests(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
++   let calls = straight_calls(image, friend_requests);
++   let [(_, game_requests)] = calls[..] else {
++      return Err(format!(
++         "friend requests count at {friend_requests:#x} makes {} calls, not 1",
++         calls.len()
++      ));
++   };
++   Ok(game_requests)
++}
++
++/// Whether `func` compares a relationship type with 3, an incoming request, as
++/// it opens.
++fn counts_incoming(image: &Image<'_>, func: usize) -> bool {
++   function_code(image, func, "").is_ok_and(|code| {
++      phoenix_hook::x86::disasm(code, func, 0x80)
++         .iter()
++         .any(|line| line.text.starts_with("cmp byte ptr [") && line.text.ends_with("],3"))
++   })
++}
++
++/// Whether `func` can answer state 2 in `eax` and sets `edx` just before its
++/// epilogue.
++fn returns_badge(image: &Image<'_>, func: usize) -> bool {
++   let Ok(code) = function_code(image, func, "") else {
++      return false;
++   };
++   let lines = phoenix_hook::x86::disasm(code, func, usize::MAX);
++   let Some(ret) = lines.iter().position(|line| line.text == "ret") else {
++      return false;
++   };
++   let body = &lines[..ret];
++   let sets_count = body
++      .iter()
++      .rev()
++      .find(|line| !line.text.starts_with("pop ") && !line.text.starts_with("add rsp,"))
++      .is_some_and(|line| line.text.starts_with("mov edx,"));
++   sets_count && body.iter().any(|line| line.text == "mov eax,2")
++}
++
++/// The one `lea` of the UI id `id`.
++fn id_lea(image: &Image<'_>, id: &[u8]) -> Found<usize> {
++   // The ids are packed back to back without a NUL, so `literal` misses them.
++   let leas = image
++      .find_bytes(id)
++      .into_iter()
++      .flat_map(|at| lea_refs(image, at))
++      .collect::<Vec<_>>();
++   one(&format!("{} lea", String::from_utf8_lossy(id)), &leas)
++}
++
++/// The site and callee of the `call` that draws the badge with id `id`, the
++/// first after the `lea` of the id.
++fn badge_call(image: &Image<'_>, id: &[u8]) -> Found<(usize, usize)> {
++   let lea = id_lea(image, id)?;
++   calls_in(image, lea, 0x40).first().copied().ok_or_else(|| {
++      format!(
++         "no call follows the {} lea at {lea:#x}",
++         String::from_utf8_lossy(id)
++      )
++   })
++}
++
++/// Follows the count argument of the `call` at `site` back through register
++/// copies to the call that returned it in `eax`.
++fn count_source(image: &Image<'_>, site: usize) -> Found<usize> {
++   let func = image
++      .function_containing(site)
++      .ok_or_else(|| format!("badge call at {site:#x} is in no function"))?;
++   let code = image
++      .read(func, site - func)
++      .ok_or_else(|| format!("DM list at {func:#x} is unmapped"))?;
++   let lines = phoenix_hook::x86::disasm(code, func, usize::MAX);
++   let mut reg = reg32_name(Abi::of(image).arg(3));
++   for (at, line) in lines.iter().enumerate().rev() {
++      let Some(source) = line.text.strip_prefix(&format!("mov {reg},")) else {
++         continue;
++      };
++      if source != "eax" {
++         if source.contains('[') {
++            return Err(format!(
++               "the friends badge count is loaded from memory at {:#x}",
++               line.addr
++            ));
++         }
++         source.clone_into(&mut reg);
++         continue;
++      }
++      // Win64 pads calls that can unwind with a `nop`.
++      let before = lines[..at].iter().rev().find(|prev| prev.text != "nop");
++      return match before {
++         Some(call) if call.text.starts_with("call ") => {
++            call_target(image, &code[call.addr - func..], call.addr)
++               .map(|(_, target)| target)
++               .ok_or_else(|| format!("call at {:#x} has no target", call.addr))
++         },
++         _ => Err(format!("{reg} at {:#x} is no call's result", line.addr)),
++      };
++   }
++   Err(format!("the badge call at {site:#x} has no count source"))
++}
++
++/// A register as `disasm` prints it, like `r8`.
++fn reg_name(register: Register) -> String {
++   format!("{register:?}").to_lowercase()
++}
++
++/// The 32-bit name of a 64-bit general register, as the disassembly prints it.
++fn reg32_name(register: Register) -> String {
++   let name = reg_name(register);
++   match name.strip_prefix('r') {
++      Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => format!("{name}d"),
++      Some(rest) => format!("e{rest}"),
++      None => name,
++   }
++}
++
++/// The `jmp [rip]` and 8-byte target [`Image::hook_entry`] writes.
++const ENTRY_JUMP_LEN: usize = 14;
++
++/// The whole instructions opening `func` that an absolute jump covers, for a
++/// hook on a function no fixed prologue describes.
++pub fn entry_prologue(image: &Image<'_>, func: usize) -> Found<Prologue> {
++   let head = image
++      .read(func, 32)
++      .ok_or_else(|| format!("{func:#x} is unmapped"))?;
++   let mut len = 0;
++   for line in phoenix_hook::x86::disasm(head, func, head.len()) {
++      len += line.len;
++      if len < ENTRY_JUMP_LEN {
++         continue;
++      }
++      if !phoenix_hook::x86::relocatable(&head[..len], func) {
++         return Err(format!("{func:#x} opens with code that cannot move"));
++      }
++      let hex = head[..len]
++         .iter()
++         .map(|byte| format!("{byte:02X}"))
++         .collect::<Vec<_>>()
++         .join(" ");
++      let pattern = Pattern::leak(hex).ok_or("prologue bytes make no pattern")?;
++      return Ok(Prologue { pattern, len });
++   }
++   Err(format!("{func:#x} opens with less than a jump's bytes"))
++}
++
++/// How the runtime sends a function's calls to a detour.
++#[derive(Clone, Debug)]
++pub enum HookPoint {
++   /// Its opening instructions move to a trampoline.
++   Entry(Prologue),
++   /// Its opening cannot move, and code only reaches it through these slots.
++   /// The function itself stays callable as the original.
++   Slots(Vec<usize>),
++}
++
++/// [`entry_prologue`], or else the slots every call to `func` reads.
++pub fn hook_point(image: &Image<'_>, func: usize) -> Found<HookPoint> {
++   let entry = match entry_prologue(image, func) {
++      Ok(prologue) => return Ok(HookPoint::Entry(prologue)),
++      Err(err) => err,
++   };
++   if !image.rip_refs(func..func + 1).is_empty() {
++      return Err(entry);
++   }
++   let slots = image
++      .pointers_to(func)
++      .into_iter()
++      .filter(|&slot| !image.rip_refs(slot..slot + 1).is_empty())
++      .collect::<Vec<usize>>();
++   if slots.is_empty() {
++      return Err(format!("{entry}, and no code reads a pointer to it"));
++   }
++   Ok(HookPoint::Slots(slots))
++}
++
++/// The branch that skips looking up `vapostproc` for a clip pipeline, and the
++/// bytes that make it unconditional.
++#[derive(Clone, Copy, Debug)]
++pub struct VaScalerSkip {
++   pub at:    usize,
++   pub patch: &'static [u8],
++}
++
++/// The `jne` before the `vapostproc` lookup that jumps where a failed lookup
++/// goes.
++///
++/// With Mesa's radeonsi, `vapostproc` fails every frame after the first with
++/// `vaBeginPicture: invalid VASurfaceID` (build 2233), freezing the clip.
++pub fn va_scaler_lookup(image: &Image<'_>) -> Found<VaScalerSkip> {
++   if Abi::of(image) != Abi::SysV {
++      return Err("the VA scaler lookup is decoded on Linux builds only".to_owned());
++   }
++   let skips = image
++      .find_bytes(b"\0vapostproc\0")
++      .into_iter()
++      .flat_map(|text| lea_refs(image, text + 1))
++      .filter_map(|lea| {
++         let (start, end) = image.function_bounds(lea)?;
++         let lines = phoenix_hook::x86::disasm(image.read(start, end - start)?, start, usize::MAX);
++         let at = lines.iter().position(|line| line.addr == lea)?;
++         let skip = lines[at.saturating_sub(4)..at]
++            .iter()
++            .rfind(|line| line.text.starts_with("jne "))?;
++         let fails = lines[at..lines.len().min(at + 6)]
++            .iter()
++            .find(|line| line.text.starts_with("je "))?;
++         if skip.target.is_none() || skip.target != fails.target {
++            return None;
++         }
++         // `jne rel8` becomes `jmp rel8`, `jne rel32` a `nop` and `jmp rel32`.
++         let patch: &'static [u8] = match image.read(skip.addr, 2)? {
++            [0x75, _] => &[0xEB],
++            [0x0F, 0x85] => &[0x90, 0xE9],
++            _ => return None,
++         };
++         Some(VaScalerSkip {
++            at: skip.addr,
++            patch,
++         })
++      })
++      .collect::<Vec<_>>();
++   one("VA scaler lookup", &skips)
++}
++
+ /// Discord's own GPUI and Mana builders the settings page calls.
+ pub struct Gpui {
+    /// The `Location` `div_new` takes, a static in `.rdata`.
+@@ -1325,6 +1654,65 @@ fn button_style_fields(image: &Image<'_>, button_new: usize, size: usize) -> Fou
     }
  }
  
@@ -668,7 +1023,7 @@ index 775fe12..e3a32c4 100644
  /// Decodes the [`GpuiLayout`] from the builders.
  ///
  /// Each constructor must still set the fields the runtime overwrites and fit
-@@ -1460,6 +1519,21 @@ pub fn gpui_layouts(image: &Image<'_>, gpui: &Gpui) -> Found<GpuiLayout> {
+@@ -1460,6 +1848,21 @@ pub fn gpui_layouts(image: &Image<'_>, gpui: &Gpui) -> Found<GpuiLayout> {
     })
  }
  
@@ -690,7 +1045,7 @@ index 775fe12..e3a32c4 100644
  /// `MessageRow::render`, and where its message keeps the id.
  pub struct MessageRow {
     pub func:          usize,
-@@ -1572,6 +1646,87 @@ pub fn message_body(image: &Image<'_>, render_row: usize) -> Found<MessageBody>
+@@ -1572,6 +1975,87 @@ pub fn message_body(image: &Image<'_>, render_row: usize) -> Found<MessageBody>
     })
  }
  
@@ -1189,7 +1544,7 @@ index 4d778f5..7beb1af 100644
 +   }
 +}
 diff --git a/crates/sigscan/src/main.rs b/crates/sigscan/src/main.rs
-index 4a7f1de..d3254da 100644
+index 4a7f1de..4fbe22a 100644
 --- a/crates/sigscan/src/main.rs
 +++ b/crates/sigscan/src/main.rs
 @@ -45,8 +45,8 @@ use phoenix_sigs::{
@@ -1290,24 +1645,53 @@ index 4a7f1de..d3254da 100644
           report(
              "native text fields",
              desktop::text_fields(image).map(|tf| {
-@@ -325,15 +298,23 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
-                   .ok_or_else(|| "prologue changed".to_owned())
+@@ -326,15 +299,53 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
              }),
           );
-+         report(
-+            "stream quality",
-+            desktop::stream_quality(image).map(at),
-+         );
-+         let json = desktop::message_json(image);
           report(
-             "message json",
+-            "message json",
 -            desktop::message_json(image).map(|found| {
 -               format!(
 -                  "to_value {}, drop {}",
 -                  at(found.to_value),
 -                  at(found.drop_value)
 -               )
--            }),
++            "stream quality",
++            desktop::stream_quality(image).map(at),
++         );
++         report(
++            "va scaler",
++            desktop::va_scaler_lookup(image)
++               .map(|skip| format!("{} {:02x?}", at(skip.at), skip.patch)),
++         );
++         report(
++            "pending counts",
++            desktop::pending_counts(image).and_then(|counts| {
++               let home = desktop::home_count(image, counts.friend_requests)?;
++               let badge = desktop::home_badge(image, counts.friend_requests)?;
++               let point = |func: usize| match desktop::hook_point(image, func) {
++                  Ok(desktop::HookPoint::Entry(prologue)) => {
++                     format!("entry/{}", prologue.len)
++                  },
++                  Ok(desktop::HookPoint::Slots(slots)) => format!("slots/{}", slots.len()),
++                  Err(err) => err,
++               };
++               Ok(format!(
++                  "{} badge(s) [{}], requests {} [{}], home {} [{}], home badge {} [{}]",
++                  counts.badges.len(),
++                  counts.badges.iter().map(|&f| point(f)).collect::<Vec<_>>().join(", "),
++                  at(counts.friend_requests),
++                  point(counts.friend_requests),
++                  at(home),
++                  point(home),
++                  at(badge),
++                  point(badge)
++               ))
+             }),
+          );
++         let json = desktop::message_json(image);
++         report(
++            "message json",
 +            json
 +               .as_ref()
 +               .map(|found| {
@@ -1318,10 +1702,11 @@ index 4a7f1de..d3254da 100644
 +                  )
 +               })
 +               .map_err(Clone::clone),
-          );
++         );
        },
        Machine::Aarch64 if macho => {
-@@ -528,7 +509,18 @@ impl Tools<'_> {
+          report(
+@@ -528,7 +539,18 @@ impl Tools<'_> {
              println!("   -- end of function --");
              break;
           }
@@ -1643,10 +2028,10 @@ index 0000000..5173d8e
 +}
 diff --git a/crates/sleepy-quiet/src/config.rs b/crates/sleepy-quiet/src/config.rs
 new file mode 100644
-index 0000000..1ce1f3d
+index 0000000..b33bc2d
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/config.rs
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,375 @@
 +//! The native filters' settings, stored as JSON and reloaded while Discord runs.
 +//!
 +//! `$XDG_CONFIG_HOME/discord-phoenix/quiet.json` (or
@@ -1671,6 +2056,9 @@ index 0000000..1ce1f3d
 +   pub fix_embeds: FixEmbeds,
 +   pub extras: Extras,
 +   pub fakenitro: FakeNitro,
++   /// Hide the pending friend and message request counts while the requests
++   /// stay listed.
++   pub hide_counts: HideCounts,
 +   /// Set the staff flag so Discord exposes its Experiments page. There is no
 +   /// separate staff switch.
 +   pub experiments: bool,
@@ -1690,6 +2078,7 @@ index 0000000..1ce1f3d
 +         fix_embeds: FixEmbeds::default(),
 +         extras: Extras::default(),
 +         fakenitro: FakeNitro::default(),
++         hide_counts: HideCounts::default(),
 +         experiments: false,
 +         visual_hide: false,
 +      }
@@ -1737,6 +2126,22 @@ index 0000000..1ce1f3d
 +         promo_rows: true,
 +         composer_buttons: true,
 +         staff_tag: true,
++      }
++   }
++}
++
++#[derive(Clone, Debug, Serialize, Deserialize)]
++#[serde(default, rename_all = "camelCase")]
++pub struct HideCounts {
++   pub friend_requests: bool,
++   pub message_requests: bool,
++}
++
++impl Default for HideCounts {
++   fn default() -> Self {
++      Self {
++         friend_requests: true,
++         message_requests: true,
 +      }
 +   }
 +}
@@ -2001,6 +2406,275 @@ index 0000000..1ce1f3d
 +      assert!(config.silent_typing);
 +      assert!(config.clear_urls);
 +   }
++}
+diff --git a/crates/sleepy-quiet/src/counts.rs b/crates/sleepy-quiet/src/counts.rs
+new file mode 100644
+index 0000000..a45d479
+--- /dev/null
++++ b/crates/sleepy-quiet/src/counts.rs
+@@ -0,0 +1,263 @@
++//! Phoenix's pending friend and message request counts, hidden while the
++//! requests themselves stay listed.
++//!
++//! The friend requests count is answered with 0 where Phoenix computes it, for
++//! the DM list's Friends row and the inbox's Friends tab, and taken out of the
++//! Home button's count and the badge built like it. The message requests count
++//! also decides whether the Message Requests row shows, so only its DM badge
++//! draws 0. The switches live under `hideCounts` in `quiet.json`.
++
++use std::{
++   sync::{
++      OnceLock,
++      atomic::{
++         AtomicBool,
++         AtomicUsize,
++         Ordering,
++      },
++   },
++   time::Duration,
++};
++
++use phoenix_hook::image::Image;
++use phoenix_sigs::{
++   Found,
++   desktop::{
++      self,
++      FRIENDS_BADGE,
++      HookPoint,
++      MESSAGE_REQUESTS_BADGE,
++   },
++};
++
++/// The DM list's row badge, `fn(out, id: &str, count: u32, _, _) -> out`.
++type BadgeFn = unsafe extern "C" fn(*mut u8, *const u8, usize, u32, usize, usize) -> *mut u8;
++/// `u32 f(&RelationshipStore)`.
++type CountFn = unsafe extern "C" fn(*const u8) -> u32;
++
++/// The Home badge's state when it shows a count.
++const STATE_COUNT: u32 = 2;
++/// The Home badge's state when it shows nothing.
++const STATE_NONE: u32 = 0;
++
++static HIDE_FRIEND_REQUESTS: AtomicBool = AtomicBool::new(false);
++static HIDE_MESSAGE_REQUESTS: AtomicBool = AtomicBool::new(false);
++/// Linux builds draw each DM badge through its own copy of the badge.
++const BADGES: usize = 2;
++static BADGE: [OnceLock<BadgeFn>; BADGES] = [const { OnceLock::new() }; BADGES];
++const BADGE_DETOURS: [BadgeFn; BADGES] = [badge::<0>, badge::<1>];
++static FRIEND_REQUESTS: OnceLock<CountFn> = OnceLock::new();
++static HOME_COUNT: OnceLock<CountFn> = OnceLock::new();
++/// The Home badge's trampoline, which [`home_badge_shim`] calls.
++static HOME_BADGE: AtomicUsize = AtomicUsize::new(0);
++
++/// Hooks what draws and computes the counts from [`crate::prepare`], before
++/// Discord's threads run.
++pub fn install(image: &Image<'static>) {
++   let found = match desktop::pending_counts(image) {
++      Ok(found) => found,
++      Err(err) => {
++         log::warn!("pending counts: {err}, the counts stay");
++         return;
++      },
++   };
++   // They read the friend requests count's code, so they look before it is
++   // hooked.
++   let home = desktop::home_count(image, found.friend_requests);
++   let home_state = desktop::home_badge(image, found.friend_requests);
++   let mut installed = false;
++
++   for (index, &func) in found.badges.iter().take(BADGES).enumerate() {
++      // SAFETY: runs before Discord's threads, and the detour has the badge's
++      // ABI.
++      if let Some(original) = unsafe { hook(image, Ok(func), BADGE_DETOURS[index] as usize) } {
++         // SAFETY: the trampoline replays the displaced instructions and
++         // continues in the badge.
++         let _ = BADGE[index].set(unsafe { std::mem::transmute::<usize, BadgeFn>(original) });
++         installed = true;
++      }
++   }
++   // SAFETY: as above, for the count's ABI.
++   if let Some(original) = unsafe {
++      hook(
++         image,
++         Ok(found.friend_requests),
++         friend_requests as *const () as usize,
++      )
++   } {
++      // SAFETY: as above, continuing in the count.
++      let _ = FRIEND_REQUESTS.set(unsafe { std::mem::transmute::<usize, CountFn>(original) });
++      installed = true;
++   }
++   // SAFETY: as above, for the count's ABI.
++   if let Some(original) = unsafe { hook(image, home, home_count as *const () as usize) } {
++      // SAFETY: as above, continuing in the Home button's count.
++      let _ = HOME_COUNT.set(unsafe { std::mem::transmute::<usize, CountFn>(original) });
++      installed = true;
++   }
++   // SAFETY: as above, the shim keeps the Home badge's registers.
++   if let Some(original) = unsafe { hook(image, home_state, home_badge_shim as *const () as usize) }
++   {
++      HOME_BADGE.store(original, Ordering::Release);
++      installed = true;
++   }
++   if installed {
++      watch_config();
++   }
++}
++
++/// Copies the settings into atomics once a second. The badge and count
++/// detours run on every DM list draw, so they must not take the config lock.
++fn watch_config() {
++   std::thread::spawn(|| loop {
++      let config = crate::config::get();
++      HIDE_FRIEND_REQUESTS.store(config.hide_counts.friend_requests, Ordering::Release);
++      HIDE_MESSAGE_REQUESTS.store(config.hide_counts.message_requests, Ordering::Release);
++      std::thread::sleep(Duration::from_secs(1));
++   });
++}
++
++/// Sends `func` to `detour` and returns what runs the original.
++///
++/// # Safety
++///
++/// As for [`Image::hook_entry`] and [`Image::swap_words`].
++unsafe fn hook(image: &Image<'static>, func: Found<usize>, detour: usize) -> Option<usize> {
++   let hooked = func.and_then(|func| {
++      let original = match desktop::hook_point(image, func)? {
++         // SAFETY: forwarded from the caller.
++         HookPoint::Entry(prologue) => {
++            crate::mark_patched_range(func, prologue.len);
++            unsafe { image.hook_entry(func, prologue.pattern, prologue.len, detour) }
++         },
++         HookPoint::Slots(slots) => {
++            for &slot in &slots {
++               crate::mark_patched_range(slot, std::mem::size_of::<usize>());
++            }
++            let writes = slots
++               .iter()
++               .map(|&slot| (slot, detour))
++               .collect::<Vec<(usize, usize)>>();
++            // SAFETY: forwarded from the caller.
++            unsafe { image.swap_words(&writes) }.map(|_| func)
++         },
++      };
++      original
++         .map(|original| (func, original))
++         .map_err(|err| format!("{func:#x}: {err}"))
++   });
++   match hooked {
++      Ok((func, trampoline)) => {
++         log::info!("pending counts: hooked @ {func:#x}");
++         Some(trampoline)
++      },
++      Err(err) => {
++         log::warn!("pending counts: {err}");
++         None
++      },
++   }
++}
++
++extern "C" fn badge<const N: usize>(
++   out: *mut u8,
++   id: *const u8,
++   id_len: usize,
++   count: u32,
++   cx: usize,
++   window: usize,
++) -> *mut u8 {
++   // The jump is written just before `BADGE` is set, all before Discord runs.
++   let original = *BADGE[N].wait();
++   // SAFETY: Phoenix passes the id as a live `&str`.
++   let id_bytes = unsafe { std::slice::from_raw_parts(id, id_len) };
++   let hidden = id_bytes == FRIENDS_BADGE && HIDE_FRIEND_REQUESTS.load(Ordering::Acquire)
++      || id_bytes == MESSAGE_REQUESTS_BADGE && HIDE_MESSAGE_REQUESTS.load(Ordering::Acquire);
++   let count = if hidden { 0 } else { count };
++   // SAFETY: the trampoline runs the original with Phoenix's arguments.
++   unsafe { original(out, id, id_len, count, cx, window) }
++}
++
++extern "C" fn friend_requests(store: *const u8) -> u32 {
++   if HIDE_FRIEND_REQUESTS.load(Ordering::Acquire) {
++      return 0;
++   }
++   let original = *FRIEND_REQUESTS.wait();
++   // SAFETY: the trampoline runs the original with Phoenix's argument.
++   unsafe { original(store) }
++}
++
++extern "C" fn home_count(store: *const u8) -> u32 {
++   // SAFETY: the trampoline runs the original with Phoenix's argument.
++   let count = unsafe { (*HOME_COUNT.wait())(store) };
++   without_friend_requests(store, count)
++}
++
++/// `count` less the friend requests while they are hidden.
++fn without_friend_requests(store: *const u8, count: u32) -> u32 {
++   match FRIEND_REQUESTS.get() {
++      Some(requests) if HIDE_FRIEND_REQUESTS.load(Ordering::Acquire) => {
++         // SAFETY: Phoenix passed the store the count came from.
++         count.saturating_sub(unsafe { requests(store) })
++      },
++      _ => count,
++   }
++}
++
++/// Takes the friend requests out of the Home badge the original returned and
++/// answers it as `state | count << 32`.
++extern "C" fn home_badge(store: *const u8, state: u32, count: u32) -> u64 {
++   let (state, count) = if state == STATE_COUNT {
++      let count = without_friend_requests(store, count);
++      // Phoenix looks for unread DMs only when it counts nothing, so a dot
++      // they would show is lost when only friend requests were counted.
++      (if count == 0 { STATE_NONE } else { STATE_COUNT }, count)
++   } else {
++      (state, count)
++   };
++   u64::from(state) | u64::from(count) << 32
++}
++
++/// Runs the Home badge and hands the `(state, count)` it returns in `eax` and
++/// `edx`, which no stable Rust ABI returns, through [`home_badge`].
++#[cfg(windows)]
++#[unsafe(naked)]
++extern "C" fn home_badge_shim() {
++   core::arch::naked_asm!(
++      "push rbx",
++      "sub rsp, 32",
++      "mov rbx, rcx",
++      "call qword ptr [rip + {original}]",
++      "mov rcx, rbx",
++      "mov r8d, edx",
++      "mov edx, eax",
++      "call {adjust}",
++      "mov rdx, rax",
++      "shr rdx, 32",
++      "add rsp, 32",
++      "pop rbx",
++      "ret",
++      original = sym HOME_BADGE,
++      adjust = sym home_badge,
++   );
++}
++
++/// [`home_badge_shim`] for the System V ABI, which passes the count in `edx`
++/// already.
++#[cfg(not(windows))]
++#[unsafe(naked)]
++extern "C" fn home_badge_shim() {
++   core::arch::naked_asm!(
++      "push rbx",
++      "mov rbx, rdi",
++      "call qword ptr [rip + {original}]",
++      "mov rdi, rbx",
++      "mov esi, eax",
++      "call {adjust}",
++      "mov rdx, rax",
++      "shr rdx, 32",
++      "pop rbx",
++      "ret",
++      original = sym HOME_BADGE,
++      adjust = sym home_badge,
++   );
 +}
 diff --git a/crates/sleepy-quiet/src/curl.rs b/crates/sleepy-quiet/src/curl.rs
 new file mode 100644
@@ -2767,10 +3441,10 @@ index 0000000..5dad126
 +}
 diff --git a/crates/sleepy-quiet/src/filters/gateway.rs b/crates/sleepy-quiet/src/filters/gateway.rs
 new file mode 100644
-index 0000000..20ed244
+index 0000000..fe3baaa
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/filters/gateway.rs
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,503 @@
 +//! Gateway payload filters: declutter, message privacy and message toasts.
 +
 +use std::{
@@ -3079,19 +3753,19 @@ index 0000000..20ed244
 +}
 +
 +fn replace_message(value: &mut Value, config: &config::Config) -> Action {
-+   let Some(object) = value.as_object_mut() else {
++   if !value.is_object() {
 +      return Action::Keep;
-+   };
-+   let original = Value::Object(object.clone());
++   }
++   // The filters report whether they changed anything, so there is no need to
++   // clone the message to compare it afterwards. MESSAGE_CREATE is the hottest
++   // event in a busy account, and the old three clones per message were pure
++   // allocator churn.
++   let object = value.as_object_mut().expect("checked above");
 +   let Some(changed) = filter_message(object, config) else {
 +      return Action::Drop;
 +   };
-+   let mut updated = Value::Object(object.clone());
-+   let stripped = declutter::strip(&mut updated, config);
-+   if let Value::Object(updated) = updated {
-+      *object = updated;
-+   }
-+   if !changed && !stripped && Value::Object(object.clone()) == original {
++   let stripped = declutter::strip(value, config);
++   if !changed && !stripped {
 +      Action::Keep
 +   } else {
 +      match serde_json::to_string(&value) {
@@ -3141,10 +3815,61 @@ index 0000000..20ed244
 +   )
 +}
 +
++/// Whether a payload can contain a field [`declutter::strip`] removes.
++///
++/// Presence, voice-state and member-list events arrive constantly in a voice
++/// channel. Most carry none of the cosmetic fields, and parsing every one into
++/// a `Value` was measurable allocator churn; a substring test over the raw
++/// bytes is enough to skip the parse.
++fn may_have_declutter(data: &str) -> bool {
++   const MARKERS: [&str; 19] = [
++      "decoration",
++      "collectibles",
++      "nameplate",
++      "display_name_styles",
++      "profile_effect",
++      "theme_colors",
++      "profile_frame",
++      "staff_badge",
++      "primary_guild",
++      "guild_tag",
++      "clan_tag",
++      "premium_",
++      "boost",
++      "quest",
++      "bount",
++      "orb",
++      "promotion",
++      "user_offers",
++      "special_events",
++   ];
++   MARKERS.iter().any(|marker| data.contains(marker))
++}
++
++/// Events whose only filter is [`declutter::strip`]; they may skip the parse
++/// when [`may_have_declutter`] answers no.
++fn strip_only_event(name: &str) -> bool {
++   matches!(
++      name,
++      "PRESENCE_UPDATE"
++         | "PRESENCES_REPLACE"
++         | "THREAD_MEMBERS_UPDATE"
++         | "GUILD_MEMBER_ADD"
++         | "GUILD_MEMBER_UPDATE"
++         | "GUILD_MEMBERS_CHUNK"
++         | "GUILD_MEMBER_LIST_UPDATE"
++         | "MESSAGE_CREATE_DECLUTTER"
++         | "VOICE_STATE_UPDATE"
++   )
++}
++
 +/// Runs the native gateway filters for `name` and `data`.
 +pub fn run(name: &str, data: &str) -> Action {
 +   log::debug!("gateway {name}");
 +   if !handled(name) {
++      return Action::Keep;
++   }
++   if strip_only_event(name) && !may_have_declutter(data) {
 +      return Action::Keep;
 +   }
 +   let config = config::get();
@@ -3200,6 +3925,27 @@ index 0000000..20ed244
 +      | "MESSAGE_CREATE_DECLUTTER"
 +      | "VOICE_STATE_UPDATE" => strip_only(&mut value, &config),
 +      _ => Action::Keep,
++   }
++}
++
++#[cfg(test)]
++mod prefilter_tests {
++   use super::may_have_declutter;
++
++   #[test]
++   fn finds_every_declutter_family() {
++      for data in [
++         r#"{"boost_goal":1}"#,
++         r#"{"premium_subscription_count":2}"#,
++         r#"{"avatar_decoration_data":{}}"#,
++         r#"{"clan_tag":"x"}"#,
++         r#"{"quests":[]}"#,
++         r#"{"orb_balance":0}"#,
++         r#"{"promotions":[]}"#,
++      ] {
++         assert!(may_have_declutter(data), "{data}");
++      }
++      assert!(!may_have_declutter(r#"{"status":"online"}"#));
 +   }
 +}
 diff --git a/crates/sleepy-quiet/src/filters/http.rs b/crates/sleepy-quiet/src/filters/http.rs
@@ -5031,10 +5777,10 @@ index 0000000..62b23cd
 +}
 diff --git a/crates/sleepy-quiet/src/lib.rs b/crates/sleepy-quiet/src/lib.rs
 new file mode 100644
-index 0000000..0fd8456
+index 0000000..8ff3ce5
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/lib.rs
-@@ -0,0 +1,621 @@
+@@ -0,0 +1,751 @@
 +// This is a low-level LD_PRELOAD hook: the casts mirror the target's pointer
 +// widths and the ABI structs, and some compatibility helpers are kept even
 +// when a build does not call them.
@@ -5050,6 +5796,7 @@ index 0000000..0fd8456
 +mod buttonprobe;
 +mod composer;
 +mod config;
++mod counts;
 +mod curl;
 +mod divhide;
 +mod filters;
@@ -5344,6 +6091,19 @@ index 0000000..0fd8456
 +   }
 +   staff::prepare(&image);
 +   stream::install(&image);
++   match phoenix_sigs::desktop::va_scaler_lookup(&image) {
++      Ok(skip) => {
++         crate::mark_patched_range(skip.at, skip.patch.len());
++         // SAFETY: the locator proves this branch is the `vapostproc` skip and
++         // runs from the constructor.
++         match unsafe { image.write_code(skip.at, skip.patch) } {
++            Ok(()) => log::info!("va scaler: skipped the lookup @ {:#x}", skip.at),
++            Err(err) => log::warn!("va scaler: {err}"),
++         }
++      },
++      Err(err) => log::warn!("va scaler: {err}, clips keep the Mesa workaround"),
++   }
++   counts::install(&image);
 +   divhide::install(&image);
 +   composer::install(&image);
 +   composer::install_gift(&image);
@@ -5382,23 +6142,41 @@ index 0000000..0fd8456
 +         release_clean_text(&target);
 +      }
 +      // Return heap pages freed by startup to the kernel, and repeat the text
-+      // trim after the app has faulted its working set back in. The interval is
-+      // long: both walks pause briefly and are not worth doing every minute.
++      // trim after the app has faulted its working set back in. The heap and
++      // file walks are cheap enough for a minute; the two text walks scan more
++      // mappings, so they keep their own (longer) interval.
 +      if std::env::var_os("SLEEPY_NO_HEAP_TRIM").is_none() || text_trim {
 +         let target = target.clone();
++         let heap_secs = std::env::var("SLEEPY_HEAP_TRIM_SECONDS")
++            .ok()
++            .and_then(|value| value.parse::<u64>().ok())
++            .filter(|&seconds| seconds >= 10)
++            .unwrap_or(60);
++         let text_secs = std::env::var("SLEEPY_TEXT_TRIM_SECONDS")
++            .ok()
++            .and_then(|value| value.parse::<u64>().ok())
++            .filter(|&seconds| seconds >= 10)
++            .unwrap_or(120);
 +         std::thread::spawn(move || {
 +            std::thread::sleep(std::time::Duration::from_secs(20));
++            let mut since_text = 0u64;
 +            loop {
 +               // SAFETY: no preconditions; returns free arena pages.
 +               unsafe { libc::malloc_trim(0) };
-+               if text_trim {
++               log_heap();
++               release_clean_files();
++               if std::env::var_os("SLEEPY_NO_LIB_TRIM").is_none() {
++                  release_clean_libraries();
++               }
++               since_text += heap_secs;
++               if text_trim && since_text >= text_secs {
 +                  release_clean_rodata(&target);
 +                  release_clean_text(&target);
++                  since_text = 0;
 +               }
-+               release_clean_files();
 +               // Discord refaults code and fonts as it draws; a shorter
 +               // interval returns those clean pages before they accumulate.
-+               std::thread::sleep(std::time::Duration::from_secs(120));
++               std::thread::sleep(std::time::Duration::from_secs(heap_secs));
 +            }
 +         });
 +      }
@@ -5565,7 +6343,8 @@ index 0000000..0fd8456
 +   log::info!("clean rodata: dropped {dropped} mappings, {failed} madvise failures");
 +}
 +
-+/// The store and font directories. Both are file-backed and read on demand.
++/// The store, game-detection cache and font directories. All are file-backed
++/// and read on demand.
 +#[cfg(target_os = "linux")]
 +fn releasable_dirs() -> Vec<std::path::PathBuf> {
 +   let mut dirs = vec![data_dir().join("store")];
@@ -5573,7 +6352,104 @@ index 0000000..0fd8456
 +   if let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) {
 +      dirs.push(std::path::PathBuf::from(home).join(".local/share/fonts"));
 +   }
++   let cache = std::env::var_os("XDG_CACHE_HOME")
++      .filter(|cache| !cache.is_empty())
++      .map(std::path::PathBuf::from)
++      .or_else(|| {
++         std::env::var_os("HOME")
++            .filter(|home| !home.is_empty())
++            .map(|home| std::path::PathBuf::from(home).join(".cache"))
++      });
++   if let Some(cache) = cache {
++      dirs.push(cache.join("discord-phoenix").join("games"));
++   }
 +   dirs
++}
++
++/// Large graphics libraries Discord maps for rendering. Their clean pages are
++/// file-backed, so dropping them costs a page fault and no correctness.
++#[cfg(target_os = "linux")]
++const CLEAN_LIBRARIES: [&str; 4] = ["libLLVM", "libgallium", "libvulkan_", "libdrm"];
++
++/// Drop the clean pages of the large graphics libraries. They are the biggest
++/// file-backed mappings after the client binary itself and are idle between
++/// frames; `MADV_DONTNEED` repopulates them from the file on the next use.
++#[cfg(target_os = "linux")]
++fn release_clean_libraries() {
++   let mut dropped = 0usize;
++   let mut bytes = 0usize;
++   let mut failed = 0usize;
++   for (header, dirty) in smaps_mappings() {
++      if dirty != 0 {
++         continue;
++      }
++      let fields = header.split_whitespace().collect::<Vec<_>>();
++      let (Some(range), Some(perms), Some(path)) = (fields.first(), fields.get(1), fields.get(5))
++      else {
++         continue;
++      };
++      if !(perms.starts_with("r--") || perms.starts_with("r-x"))
++         || !CLEAN_LIBRARIES.iter().any(|name| path.contains(name))
++      {
++         continue;
++      }
++      let Some((start, end)) = range.split_once('-') else {
++         continue;
++      };
++      let (Ok(start), Ok(end)) = (
++         usize::from_str_radix(start, 16),
++         usize::from_str_radix(end, 16),
++      ) else {
++         continue;
++      };
++      // SAFETY: a clean, read-only, file-backed mapping in this process; a
++      // later access repopulates it from the file.
++      if unsafe { libc::madvise(start as *mut libc::c_void, end - start, libc::MADV_DONTNEED) } == 0
++      {
++         dropped += 1;
++         bytes += end - start;
++      } else {
++         failed += 1;
++      }
++   }
++   log::info!(
++      "clean libs: dropped {dropped} mappings ({} kB), {failed} madvise failures",
++      bytes / 1024
++   );
++}
++
++/// Logs the allocator's arena sizes around the trim.
++///
++/// `malloc_trim` only returns a free arena's top pages; if `free` stays high
++/// after it, the heap is fragmented rather than free, and a different
++/// allocator setting is the next lever.
++#[cfg(target_os = "linux")]
++fn log_heap() {
++   #[repr(C)]
++   struct Mallinfo2 {
++      arena:    usize,
++      ordblks:  usize,
++      smblks:   usize,
++      hblks:    usize,
++      hblkhd:   usize,
++      usmblks:  usize,
++      fsmblks:  usize,
++      uordblks: usize,
++      fordblks: usize,
++      keepcost: usize,
++   }
++   unsafe extern "C" {
++      fn mallinfo2() -> Mallinfo2;
++   }
++   // SAFETY: `mallinfo2` takes no arguments and writes no external state.
++   let info = unsafe { mallinfo2() };
++   log::info!(
++      "heap: arena {} kB, in use {} kB, free {} kB, mmap {} kB",
++      info.arena / 1024,
++      info.uordblks / 1024,
++      info.fordblks / 1024,
++      info.hblkhd / 1024
++   );
 +}
 +
 +/// Drop the clean file-backed pages of the message cache and font files.
@@ -5816,10 +6692,10 @@ index 0000000..f4e3d29
 +}
 diff --git a/crates/sleepy-quiet/src/settings.rs b/crates/sleepy-quiet/src/settings.rs
 new file mode 100644
-index 0000000..b15c453
+index 0000000..6cfa513
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/settings.rs
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,659 @@
 +//! A native **Sleepy** tab in Desktop Phoenix's User Settings.
 +//!
 +//! The page is injected the same way the earlier settings-page design is: page 24 (`Phoenix`) is
@@ -6412,6 +7288,18 @@ index 0000000..b15c453
 +         label: "Hide typing indicator",
 +         description: "Stop sending typing events to other people.",
 +         value: |config| config.silent_typing,
++      },
++      Row {
++         key: "hideCounts.friendRequests",
++         label: "Hide friend request counts",
++         description: "Keep incoming requests listed without their badge count.",
++         value: |config| config.hide_counts.friend_requests,
++      },
++      Row {
++         key: "hideCounts.messageRequests",
++         label: "Hide message request counts",
++         description: "Keep message requests listed without their badge count.",
++         value: |config| config.hide_counts.message_requests,
 +      },
 +      Row {
 +         key: "fakenitro.streamQualityBypass",

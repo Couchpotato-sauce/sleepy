@@ -28,8 +28,12 @@ adb shell am start -n dev.sleepy.app/.SignActivity --es input "$IN" --es output 
 echo "[phone] waiting for Sleepy Signer..."
 last=0
 stable=0
-for _ in $(seq 1 180); do
-  size=$(adb shell "wc -c < '$OUT'" 2>/dev/null | tr -d ' \r')
+for attempt in $(seq 1 300); do
+  # The phone can be busy with a call; a stuck adb shell must not hide the
+  # signing progress.
+  # Before SignActivity creates the file the shell exits non-zero; `set -e`
+  # must not turn that into an early exit of the waiter.
+  size=$( (timeout 10 adb shell "wc -c < '$OUT'" 2>/dev/null || true) | tr -d ' \r')
   case "$size" in ''|*[!0-9]*) size=0 ;; esac
   if [ "$size" -gt 0 ] && [ "$size" = "$last" ]; then
     stable=$((stable + 1))
@@ -38,6 +42,9 @@ for _ in $(seq 1 180); do
     stable=0
   fi
   last=$size
+  if [ $((attempt % 10)) -eq 0 ]; then
+    echo "[phone] signing $last bytes"
+  fi
   sleep 1
 done
 [ "$last" -gt 0 ] || {
@@ -45,7 +52,7 @@ done
   exit 1
 }
 
-adb pull "$OUT" "$TMP/$NAME"
+timeout 180 adb pull "$OUT" "$TMP/$NAME"
 APKSIGNER=("$DISCORD/tools/jre17/bin/java" -jar "$DISCORD/tools/apksigner/apksigner.jar")
 "${APKSIGNER[@]}" verify --print-certs "$TMP/$NAME" 2>/dev/null || true
 CERTS="$("${APKSIGNER[@]}" verify --print-certs "$TMP/$NAME" 2>/dev/null || true)"

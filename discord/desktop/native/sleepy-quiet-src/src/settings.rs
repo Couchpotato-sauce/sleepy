@@ -592,6 +592,18 @@ mod gpui {
          value: |config| config.silent_typing,
       },
       Row {
+         key: "hideCounts.friendRequests",
+         label: "Hide friend request counts",
+         description: "Keep incoming requests listed without their badge count.",
+         value: |config| config.hide_counts.friend_requests,
+      },
+      Row {
+         key: "hideCounts.messageRequests",
+         label: "Hide message request counts",
+         description: "Keep message requests listed without their badge count.",
+         value: |config| config.hide_counts.message_requests,
+      },
+      Row {
          key: "fakenitro.streamQualityBypass",
          label: "Unlock stream quality",
          description: "Treat every Go Live resolution and frame rate as available.",

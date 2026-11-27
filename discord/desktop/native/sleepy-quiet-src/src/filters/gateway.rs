@@ -306,19 +306,19 @@ fn filter_message(
 }
 
 fn replace_message(value: &mut Value, config: &config::Config) -> Action {
-   let Some(object) = value.as_object_mut() else {
+   if !value.is_object() {
       return Action::Keep;
-   };
-   let original = Value::Object(object.clone());
+   }
+   // The filters report whether they changed anything, so there is no need to
+   // clone the message to compare it afterwards. MESSAGE_CREATE is the hottest
+   // event in a busy account, and the old three clones per message were pure
+   // allocator churn.
+   let object = value.as_object_mut().expect("checked above");
    let Some(changed) = filter_message(object, config) else {
       return Action::Drop;
    };
-   let mut updated = Value::Object(object.clone());
-   let stripped = declutter::strip(&mut updated, config);
-   if let Value::Object(updated) = updated {
-      *object = updated;
-   }
-   if !changed && !stripped && Value::Object(object.clone()) == original {
+   let stripped = declutter::strip(value, config);
+   if !changed && !stripped {
       Action::Keep
    } else {
       match serde_json::to_string(&value) {
@@ -368,10 +368,61 @@ fn handled(name: &str) -> bool {
    )
 }
 
+/// Whether a payload can contain a field [`declutter::strip`] removes.
+///
+/// Presence, voice-state and member-list events arrive constantly in a voice
+/// channel. Most carry none of the cosmetic fields, and parsing every one into
+/// a `Value` was measurable allocator churn; a substring test over the raw
+/// bytes is enough to skip the parse.
+fn may_have_declutter(data: &str) -> bool {
+   const MARKERS: [&str; 19] = [
+      "decoration",
+      "collectibles",
+      "nameplate",
+      "display_name_styles",
+      "profile_effect",
+      "theme_colors",
+      "profile_frame",
+      "staff_badge",
+      "primary_guild",
+      "guild_tag",
+      "clan_tag",
+      "premium_",
+      "boost",
+      "quest",
+      "bount",
+      "orb",
+      "promotion",
+      "user_offers",
+      "special_events",
+   ];
+   MARKERS.iter().any(|marker| data.contains(marker))
+}
+
+/// Events whose only filter is [`declutter::strip`]; they may skip the parse
+/// when [`may_have_declutter`] answers no.
+fn strip_only_event(name: &str) -> bool {
+   matches!(
+      name,
+      "PRESENCE_UPDATE"
+         | "PRESENCES_REPLACE"
+         | "THREAD_MEMBERS_UPDATE"
+         | "GUILD_MEMBER_ADD"
+         | "GUILD_MEMBER_UPDATE"
+         | "GUILD_MEMBERS_CHUNK"
+         | "GUILD_MEMBER_LIST_UPDATE"
+         | "MESSAGE_CREATE_DECLUTTER"
+         | "VOICE_STATE_UPDATE"
+   )
+}
+
 /// Runs the native gateway filters for `name` and `data`.
 pub fn run(name: &str, data: &str) -> Action {
    log::debug!("gateway {name}");
    if !handled(name) {
+      return Action::Keep;
+   }
+   if strip_only_event(name) && !may_have_declutter(data) {
       return Action::Keep;
    }
    let config = config::get();
@@ -427,5 +478,26 @@ pub fn run(name: &str, data: &str) -> Action {
       | "MESSAGE_CREATE_DECLUTTER"
       | "VOICE_STATE_UPDATE" => strip_only(&mut value, &config),
       _ => Action::Keep,
+   }
+}
+
+#[cfg(test)]
+mod prefilter_tests {
+   use super::may_have_declutter;
+
+   #[test]
+   fn finds_every_declutter_family() {
+      for data in [
+         r#"{"boost_goal":1}"#,
+         r#"{"premium_subscription_count":2}"#,
+         r#"{"avatar_decoration_data":{}}"#,
+         r#"{"clan_tag":"x"}"#,
+         r#"{"quests":[]}"#,
+         r#"{"orb_balance":0}"#,
+         r#"{"promotions":[]}"#,
+      ] {
+         assert!(may_have_declutter(data), "{data}");
+      }
+      assert!(!may_have_declutter(r#"{"status":"online"}"#));
    }
 }

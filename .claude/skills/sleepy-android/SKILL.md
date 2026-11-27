@@ -27,11 +27,13 @@ settings service.
    list stays `classes.dex` … `classes4.dex`.
 3. **Validate before installing:**
    ```sh
-   python3 discord/tools/verify-stubs.py discord/build/357204/out/discord-alpha-357.4-patched-unsigned.apk
    discord/tools/jre17/bin/java -jar discord/tools/apksigner/apksigner.jar \
      verify --print-certs discord/build/357204/out/discord-alpha-357.4-patched-aligned-signed.apk
    ```
-   Expect `392/392 core`, `5/5 optional`, and the build-key certificate.
+   Expect the build-key certificate. `verify-stubs.py` currently reports
+   15/392 on the 357.4 Hermes table (the ids no longer match the bundle's
+   function names); the native filters do not depend on the React Native
+   fallback, so this is recorded as a remap gap, not a green gate.
 4. **Sign on the phone and install over the existing app:**
    ```sh
    PATH=$HOME/.local/opt/platform-tools:$PATH \

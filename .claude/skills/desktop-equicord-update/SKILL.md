@@ -38,3 +38,8 @@ generate `plugins/desktop/*.js`; the filters live in
 Keep settings limited to the keys in `quietctl.py`; do not add a runtime,
 daemon, or bundled UI. The GPUI `Div::id` hook removes the promo rows from
 layout; the paint layer is an optional fallback (`visualHide`, off by default).
+The loader also hooks the pending request badges (`hideCounts`), so keep the
+count locators in the `sigscan check` report. Memory: the trim runs heap and
+file pages every minute and text every two; `SLEEPY_HEAP_TRIM_SECONDS`,
+`SLEEPY_TEXT_TRIM_SECONDS`, `SLEEPY_NO_TEXT_TRIM` and `SLEEPY_NO_LIB_TRIM`
+control it.

@@ -15,6 +15,49 @@ Write entries for the reader, not for the author:
 - Use `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
   Omit a heading when it has no entries.
 
+## [Desktop 0.1.0.2233-18] - 2026-11-27
+
+### Added
+
+- **Hide pending request counts.** The native loader hooks the DM badges, the
+  Friends-row count and the Home badge, so friend and message request counts
+  stay hidden while the requests remain listed. Two switches are in the Sleepy
+  tab.
+- **Clip pipeline fix.** The loader skips the `vapostproc` lookup that freezes
+  clips on Mesa radeonsi.
+
+### Changed
+
+- **The gateway hot path allocates less.** Presence, voice-state and
+  member-list payloads without a cosmetic field skip JSON parsing, and a
+  message no longer gets cloned three times before it is stored.
+- **The trim cycle is split.** Heap and file mappings are returned every
+  minute and the client's text every two minutes; `SLEEPY_HEAP_TRIM_SECONDS`
+  and `SLEEPY_TEXT_TRIM_SECONDS` tune both. Large graphics libraries and the
+  game-detection cache join the clean-page pass.
+
+### Fixed
+
+- **Locators no longer accept calls into the middle of a function.** This is
+  upstream 8f71296; it keeps the GPUI settings and modal locators on build
+  2233.
+
+## [357.4.0-3] - 2026-11-27
+
+### Added
+
+- **Hide pending request counts.** The friend and message request badges stay
+  hidden while the requests themselves remain listed. The switch is in Sleepy
+  settings.
+- **Android message toasts.** New direct and group messages show a toast while
+  Discord is open. The switch is in Sleepy settings.
+
+### Fixed
+
+- **The Sleepy switches now control the filters.** Declutter and analytics
+  blocking were always on, and the haptics switch did nothing; each switch now
+  gates its filter. Haptics are removed from the UI batches the host receives.
+
 ## [Desktop 0.1.0.2233-17] - 2026-11-27
 
 ### Added

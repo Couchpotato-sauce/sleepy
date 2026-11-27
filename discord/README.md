@@ -128,14 +128,16 @@ regenerates [`OPTIONS.md`](OPTIONS.md) from the manifest.
 ## Native UI filter (Phoenix)
 
 The build no longer ships a JavaScript plugin host. `libplg.so` is a native Rust
-library (`tools/phoenix-unlock/plugin/quiet`) that reads Phoenix's UI-op wire
+library built from `patches/native/quiet-src` with
+[`tools/build-quiet.sh`](tools/build-quiet.sh). It reads Phoenix's UI-op wire
 format and collapses promotion nodes — Nitro, Shop, Quests, Orbs, wishlist,
-gift, boost, billing and collectibles — to zero layout size. It also drops
+gift, boost, billing and collectibles — to zero layout size, hides the pending
+request badges, and removes haptic props when the switch is on. It also drops
 analytics, shop and quest host calls, and it filters message events on the
-gateway for ClearURLs, silenced users and blocked stickers. Open **Sleepy
-settings** from the launcher to change these switches; the activity writes
-`quiet.json` and the filters read it at process start. See
-[`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md).
+gateway for ClearURLs, silenced users and blocked stickers, and shows a toast
+for new direct and group messages. Open **Sleepy settings** from the launcher
+to change these switches; the activity writes `quiet.json` and the filters read
+it at process start. See [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md).
 
 ## Desktop Phoenix (desktop build)
 

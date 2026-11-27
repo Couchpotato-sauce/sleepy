@@ -13,6 +13,7 @@
 mod buttonprobe;
 mod composer;
 mod config;
+mod counts;
 mod curl;
 mod divhide;
 mod filters;
@@ -307,6 +308,19 @@ fn prepare() -> Result<(), String> {
    }
    staff::prepare(&image);
    stream::install(&image);
+   match phoenix_sigs::desktop::va_scaler_lookup(&image) {
+      Ok(skip) => {
+         crate::mark_patched_range(skip.at, skip.patch.len());
+         // SAFETY: the locator proves this branch is the `vapostproc` skip and
+         // runs from the constructor.
+         match unsafe { image.write_code(skip.at, skip.patch) } {
+            Ok(()) => log::info!("va scaler: skipped the lookup @ {:#x}", skip.at),
+            Err(err) => log::warn!("va scaler: {err}"),
+         }
+      },
+      Err(err) => log::warn!("va scaler: {err}, clips keep the Mesa workaround"),
+   }
+   counts::install(&image);
    divhide::install(&image);
    composer::install(&image);
    composer::install_gift(&image);
@@ -345,23 +359,41 @@ fn prepare() -> Result<(), String> {
          release_clean_text(&target);
       }
       // Return heap pages freed by startup to the kernel, and repeat the text
-      // trim after the app has faulted its working set back in. The interval is
-      // long: both walks pause briefly and are not worth doing every minute.
+      // trim after the app has faulted its working set back in. The heap and
+      // file walks are cheap enough for a minute; the two text walks scan more
+      // mappings, so they keep their own (longer) interval.
       if std::env::var_os("SLEEPY_NO_HEAP_TRIM").is_none() || text_trim {
          let target = target.clone();
+         let heap_secs = std::env::var("SLEEPY_HEAP_TRIM_SECONDS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|&seconds| seconds >= 10)
+            .unwrap_or(60);
+         let text_secs = std::env::var("SLEEPY_TEXT_TRIM_SECONDS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|&seconds| seconds >= 10)
+            .unwrap_or(120);
          std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(20));
+            let mut since_text = 0u64;
             loop {
                // SAFETY: no preconditions; returns free arena pages.
                unsafe { libc::malloc_trim(0) };
-               if text_trim {
+               log_heap();
+               release_clean_files();
+               if std::env::var_os("SLEEPY_NO_LIB_TRIM").is_none() {
+                  release_clean_libraries();
+               }
+               since_text += heap_secs;
+               if text_trim && since_text >= text_secs {
                   release_clean_rodata(&target);
                   release_clean_text(&target);
+                  since_text = 0;
                }
-               release_clean_files();
                // Discord refaults code and fonts as it draws; a shorter
                // interval returns those clean pages before they accumulate.
-               std::thread::sleep(std::time::Duration::from_secs(120));
+               std::thread::sleep(std::time::Duration::from_secs(heap_secs));
             }
          });
       }
@@ -528,7 +560,8 @@ fn release_clean_rodata(target: &str) {
    log::info!("clean rodata: dropped {dropped} mappings, {failed} madvise failures");
 }
 
-/// The store and font directories. Both are file-backed and read on demand.
+/// The store, game-detection cache and font directories. All are file-backed
+/// and read on demand.
 #[cfg(target_os = "linux")]
 fn releasable_dirs() -> Vec<std::path::PathBuf> {
    let mut dirs = vec![data_dir().join("store")];
@@ -536,7 +569,104 @@ fn releasable_dirs() -> Vec<std::path::PathBuf> {
    if let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) {
       dirs.push(std::path::PathBuf::from(home).join(".local/share/fonts"));
    }
+   let cache = std::env::var_os("XDG_CACHE_HOME")
+      .filter(|cache| !cache.is_empty())
+      .map(std::path::PathBuf::from)
+      .or_else(|| {
+         std::env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .map(|home| std::path::PathBuf::from(home).join(".cache"))
+      });
+   if let Some(cache) = cache {
+      dirs.push(cache.join("discord-phoenix").join("games"));
+   }
    dirs
+}
+
+/// Large graphics libraries Discord maps for rendering. Their clean pages are
+/// file-backed, so dropping them costs a page fault and no correctness.
+#[cfg(target_os = "linux")]
+const CLEAN_LIBRARIES: [&str; 4] = ["libLLVM", "libgallium", "libvulkan_", "libdrm"];
+
+/// Drop the clean pages of the large graphics libraries. They are the biggest
+/// file-backed mappings after the client binary itself and are idle between
+/// frames; `MADV_DONTNEED` repopulates them from the file on the next use.
+#[cfg(target_os = "linux")]
+fn release_clean_libraries() {
+   let mut dropped = 0usize;
+   let mut bytes = 0usize;
+   let mut failed = 0usize;
+   for (header, dirty) in smaps_mappings() {
+      if dirty != 0 {
+         continue;
+      }
+      let fields = header.split_whitespace().collect::<Vec<_>>();
+      let (Some(range), Some(perms), Some(path)) = (fields.first(), fields.get(1), fields.get(5))
+      else {
+         continue;
+      };
+      if !(perms.starts_with("r--") || perms.starts_with("r-x"))
+         || !CLEAN_LIBRARIES.iter().any(|name| path.contains(name))
+      {
+         continue;
+      }
+      let Some((start, end)) = range.split_once('-') else {
+         continue;
+      };
+      let (Ok(start), Ok(end)) = (
+         usize::from_str_radix(start, 16),
+         usize::from_str_radix(end, 16),
+      ) else {
+         continue;
+      };
+      // SAFETY: a clean, read-only, file-backed mapping in this process; a
+      // later access repopulates it from the file.
+      if unsafe { libc::madvise(start as *mut libc::c_void, end - start, libc::MADV_DONTNEED) } == 0
+      {
+         dropped += 1;
+         bytes += end - start;
+      } else {
+         failed += 1;
+      }
+   }
+   log::info!(
+      "clean libs: dropped {dropped} mappings ({} kB), {failed} madvise failures",
+      bytes / 1024
+   );
+}
+
+/// Logs the allocator's arena sizes around the trim.
+///
+/// `malloc_trim` only returns a free arena's top pages; if `free` stays high
+/// after it, the heap is fragmented rather than free, and a different
+/// allocator setting is the next lever.
+#[cfg(target_os = "linux")]
+fn log_heap() {
+   #[repr(C)]
+   struct Mallinfo2 {
+      arena:    usize,
+      ordblks:  usize,
+      smblks:   usize,
+      hblks:    usize,
+      hblkhd:   usize,
+      usmblks:  usize,
+      fsmblks:  usize,
+      uordblks: usize,
+      fordblks: usize,
+      keepcost: usize,
+   }
+   unsafe extern "C" {
+      fn mallinfo2() -> Mallinfo2;
+   }
+   // SAFETY: `mallinfo2` takes no arguments and writes no external state.
+   let info = unsafe { mallinfo2() };
+   log::info!(
+      "heap: arena {} kB, in use {} kB, free {} kB, mmap {} kB",
+      info.arena / 1024,
+      info.uordblks / 1024,
+      info.fordblks / 1024,
+      info.hblkhd / 1024
+   );
 }
 
 /// Drop the clean file-backed pages of the message cache and font files.

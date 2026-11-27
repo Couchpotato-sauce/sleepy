@@ -43,10 +43,17 @@ const URI: u16 = 542;
 const VISIBLE: u16 = 550;
 const WIDTH: u16 = 553;
 
+// Haptic props from the 855-entry UI table. They may appear on a press or a
+// scroll, so removing them before the host sees the batch is what makes the
+// "Disable haptics" switch real.
+const HAPTIC: [u16; 6] = [232, 233, 283, 475, 480, 581];
+
 struct Config {
     declutter_ui: bool,
     block_analytics: bool,
     no_haptics: bool,
+    hide_pending_counts: bool,
+    toast_messages: bool,
     clear_urls: bool,
     silenced: HashSet<String>,
     blocked_stickers: HashSet<String>,
@@ -58,6 +65,8 @@ impl Default for Config {
             declutter_ui: true,
             block_analytics: true,
             no_haptics: false,
+            hide_pending_counts: true,
+            toast_messages: true,
             clear_urls: true,
             silenced: HashSet::new(),
             blocked_stickers: HashSet::new(),
@@ -78,6 +87,10 @@ struct FileConfig {
     block_analytics: Option<bool>,
     #[serde(rename = "noHaptics")]
     no_haptics: Option<bool>,
+    #[serde(rename = "hidePendingCounts")]
+    hide_pending_counts: Option<bool>,
+    #[serde(rename = "toastNotifications")]
+    toast_messages: Option<bool>,
     #[serde(rename = "clearUrls")]
     clear_urls: Option<bool>,
     #[serde(rename = "silenceUsers")]
@@ -109,6 +122,10 @@ fn load_config() -> Config {
             declutter_ui: file.declutter_ui.unwrap_or(defaults.declutter_ui),
             block_analytics: file.block_analytics.unwrap_or(defaults.block_analytics),
             no_haptics: file.no_haptics.unwrap_or(defaults.no_haptics),
+            hide_pending_counts: file
+                .hide_pending_counts
+                .unwrap_or(defaults.hide_pending_counts),
+            toast_messages: file.toast_messages.unwrap_or(defaults.toast_messages),
             clear_urls: file.clear_urls.unwrap_or(defaults.clear_urls),
             silenced: ids(&file.silence_users),
             blocked_stickers: ids(&file.block_stickers),
@@ -151,10 +168,19 @@ fn has(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 fn filter_invoke(frame: &[u8]) -> Action {
+    // Silent typing is its own feature; the APK also rewrites the route, and
+    // the settings switch does not cover it.
+    if has(frame, b"/typing") {
+        info!("quiet: blocked /typing");
+        return Action::Drop;
+    }
+    if !CONFIG.get().is_none_or(|config| config.block_analytics) {
+        return Action::Pass;
+    }
     // Keep `/track` from matching a Spotify or media request by requiring the
     // frame to look like a Discord API call.
     let api = has(frame, b"discord.com") || has(frame, b"/api/");
-    const ALWAYS: [&[u8]; 20] = [
+    const ALWAYS: [&[u8]; 19] = [
         b"/science",
         b"/analytics",
         b"/metrics",
@@ -171,7 +197,6 @@ fn filter_invoke(frame: &[u8]) -> Action {
         b"/entitlements",
         b"/content-inventory",
         b"/partner-sdk/storefront",
-        b"/typing",
         b"/sentry",
         b"/crash-report",
         b"/external-reports",
@@ -819,6 +844,22 @@ fn matches_promo(props: &[(u16, Value)]) -> bool {
     exact(&label) || exact(&text)
 }
 
+/// Exact accessibility ids of the pending-request badges. The request rows and
+/// the Pending tab stay; only the number disappears.
+fn matches_pending_count(props: &[(u16, Value)]) -> bool {
+    let aid = prop_str(props, ACCESSIBILITY_ID)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(
+        aid.as_str(),
+        "dm-friends-badge" | "dm-message-requests-badge" | "dm-premium-offers-badge"
+    )
+}
+
+fn strip_haptics(props: &mut Vec<(u16, Value)>) {
+    props.retain(|(key, _)| !HAPTIC.contains(key));
+}
+
 fn hide_props() -> Vec<(u16, Value)> {
     vec![
         (HIDDEN, Value::Bool(true)),
@@ -854,6 +895,13 @@ fn apply_hide(props: &mut Vec<(u16, Value)>) {
 }
 
 fn filter_ops(batch: &[u8]) -> Action {
+    let cfg = CONFIG.get();
+    let declutter = cfg.is_none_or(|config| config.declutter_ui);
+    let pending = cfg.is_some_and(|config| config.hide_pending_counts);
+    let haptics = cfg.is_some_and(|config| config.no_haptics);
+    if !declutter && !pending && !haptics {
+        return Action::Pass;
+    }
     let mut state = STATE
         .get_or_init(|| Mutex::new(State::default()))
         .lock()
@@ -879,9 +927,16 @@ fn filter_ops(batch: &[u8]) -> Action {
                 if pressable(props) {
                     state.pressable.insert(*id);
                 }
-                if matches_promo(props) {
+                if declutter && matches_promo(props) {
                     hide.insert(*id);
                     state.hidden.insert(*id);
+                }
+                if pending && matches_pending_count(props) {
+                    hide.insert(*id);
+                    state.hidden.insert(*id);
+                }
+                if haptics {
+                    strip_haptics(props);
                 }
             }
             Op::Children { id, ids } => {
@@ -1097,5 +1152,34 @@ mod tests {
         let data = batch(&ops);
         let decoded = decode_ops(&data).unwrap();
         assert_eq!(encode_ops(&decoded), data);
+    }
+
+    #[test]
+    fn matches_only_the_pending_badges() {
+        let badge = |id: &str| {
+            vec![(
+                ACCESSIBILITY_ID,
+                Value::Str(id.to_owned()),
+            )]
+        };
+        assert!(matches_pending_count(&badge("dm-friends-badge")));
+        assert!(matches_pending_count(&badge(
+            "dm-message-requests-badge"
+        )));
+        assert!(!matches_pending_count(&badge("dm-friends-badge-extra")));
+        assert!(!matches_pending_count(&badge("dm.row:1")));
+    }
+
+    #[test]
+    fn strips_every_haptic_prop() {
+        let mut props = HAPTIC
+            .iter()
+            .map(|&key| (key, Value::Bool(true)))
+            .collect::<Vec<_>>();
+        props.push((TEXT, Value::Str("keep".to_owned())));
+        strip_haptics(&mut props);
+        assert_eq!(props.len(), 1);
+        assert_eq!(props[0].0, TEXT);
+        assert!(matches!(props[0].1, Value::Str(_)));
     }
 }

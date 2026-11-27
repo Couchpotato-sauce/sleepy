@@ -22,6 +22,9 @@ pub struct Config {
    pub fix_embeds: FixEmbeds,
    pub extras: Extras,
    pub fakenitro: FakeNitro,
+   /// Hide the pending friend and message request counts while the requests
+   /// stay listed.
+   pub hide_counts: HideCounts,
    /// Set the staff flag so Discord exposes its Experiments page. There is no
    /// separate staff switch.
    pub experiments: bool,
@@ -41,6 +44,7 @@ impl Default for Config {
          fix_embeds: FixEmbeds::default(),
          extras: Extras::default(),
          fakenitro: FakeNitro::default(),
+         hide_counts: HideCounts::default(),
          experiments: false,
          visual_hide: false,
       }
@@ -88,6 +92,22 @@ impl Default for Declutter {
          promo_rows: true,
          composer_buttons: true,
          staff_tag: true,
+      }
+   }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HideCounts {
+   pub friend_requests: bool,
+   pub message_requests: bool,
+}
+
+impl Default for HideCounts {
+   fn default() -> Self {
+      Self {
+         friend_requests: true,
+         message_requests: true,
       }
    }
 }

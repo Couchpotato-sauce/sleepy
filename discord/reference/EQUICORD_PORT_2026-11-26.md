@@ -17,18 +17,20 @@ before the original handler:
 | ClearURLs | Strips tracking parameters from links in message text and embed URLs. | Message links only. Links opened from a profile or the in-app browser are not cleaned. |
 | SilenceUsers | Drops a message whose author is in the silenced-user list. | Create and update. |
 | StickerBlocker | Removes listed sticker IDs; drops the message when no content, attachment or embed remains. | Reads `sticker_items` only. |
-| Declutter | Hides the promo rows and icons through the UI-op filter. | The enabled backup rows are covered; pending badges are not. |
+| NoPendingCount | Hides the friend and message request badges by exact accessibility id; the request rows and Pending tab stay. | The premium-offer badge id is a best guess. |
+| ToastNotifications | Shows an Android toast for a new direct or group message. | Friend-server messages, Do Not Disturb, streamer mode, position and timeout are not implemented. |
+| Declutter | Hides the promo rows and icons through the UI-op filter. | The enabled backup rows are covered. |
 | SilentTyping | The APK's `/typing` route rewrite. | Unchanged. |
 
 Open **Sleepy settings** from the launcher to change the switches and the ID
 lists. The activity writes `quiet.json`; the sink reads it at process start.
+The switches now gate their filters: analytics blocking, promo declutter,
+pending counts, link cleaning, haptics and message toasts.
 
-Not ported in this build: **NoPendingCount** (the badge accessibility ids are
-not captured), **ToastNotifications** (needs a host toast call),
-**VoiceJoinMessages** (needs a synthetic local message), **FakeNitro tier**
-(`READY` does not pass through the registry), **EquiTweaks adopt-tag** (id not
-captured). NoTrack, crash reporting and the console logger stay covered at the
-APK level.
+Not ported in this build: **VoiceJoinMessages** (needs a synthetic local
+message), **FakeNitro tier** (`READY` does not pass through the registry),
+**EquiTweaks adopt-tag** (id not captured). NoTrack, crash reporting and the
+console logger stay covered at the APK level.
 
 The Hermes target gate (`verify-stubs.py`) does not pass on this 357.4 tree:
 the target table's ids no longer match the bundle's function names. The React
@@ -41,9 +43,11 @@ passing gate.
 The sections below describe the previous JavaScript port. They are kept for
 the mapping, not as the current behaviour.
 
-The desktop port is the `discord-phoenix 0.1.0.2233-17` package. Its filters
+The desktop port is the `discord-phoenix 0.1.0.2233-18` package. Its filters
 are native; [DESKTOP_EQUICORD_2026-11-26.md](DESKTOP_EQUICORD_2026-11-26.md)
-holds the details.
+holds the details. NoPendingCount is now native there too: the loader hooks the
+DM badges, the Friends-row count and the Home badge, with two switches in the
+Sleepy tab.
 
 ## Phone: new behaviour in 2.1.0
 

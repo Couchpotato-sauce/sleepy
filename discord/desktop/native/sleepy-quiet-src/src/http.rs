@@ -389,6 +389,9 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
          let method_text = unsafe { read_method(method) };
          let api = net::api_path(url_text);
          if let Some(path) = api {
+            if path.starts_with("/users/@me") {
+               log::info!("http {method_text} {path}");
+            }
             log::debug!(
                "http {method_text} {}",
                path.split('?').next().unwrap_or(path)

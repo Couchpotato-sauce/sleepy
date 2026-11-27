@@ -123,7 +123,7 @@ impl log::Log for Logger {
    }
 }
 
-fn data_dir() -> std::path::PathBuf {
+pub(crate) fn data_dir() -> std::path::PathBuf {
    let data = std::env::var_os("LIBDISCORD_DATA_DIR")
       .filter(|dir| !dir.is_empty())
       .map(std::path::PathBuf::from)
@@ -281,6 +281,7 @@ fn prepare() -> Result<(), String> {
       hook_gateway(&image);
    }
    staff::prepare(&image);
+   filters::gateway::load_store();
    stream::install(&image);
    match phoenix_sigs::desktop::va_scaler_lookup(&image) {
       Ok(skip) => {

@@ -52,15 +52,17 @@ const PROMO_KEYS: &[&str] = &[
 ];
 
 fn should_delete(key: &str, config: &Declutter) -> bool {
-   let cosmetic = (key == "avatar_decoration_data" && config.avatar_decorations)
-      || ((key == "collectibles" || key == "nameplate")
-         && (config.nameplates || config.profile_frames))
-      || (key == "display_name_styles" && config.display_name_styles)
-      || ((key == "profile_effect" || key == "theme_colors") && config.profile_effects)
-      || (key == "profile_frame" && config.profile_frames);
+   let cosmetic = config.profile_decorations
+      && ((key == "avatar_decoration_data" && config.avatar_decorations)
+         || ((key == "collectibles" || key == "nameplate")
+            && (config.nameplates || config.profile_frames))
+         || (key == "display_name_styles" && config.display_name_styles)
+         || ((key == "profile_effect" || key == "theme_colors") && config.profile_effects)
+         || (key == "profile_frame" && config.profile_frames));
    cosmetic
       || (config.staff_tag && (key == "staff_badge" || key == "staff_badge_tooltip"))
-      || (config.clan_tags
+      || (config.server_tags
+         && config.clan_tags
          && (key == "primary_guild"
             || key == "guild_tag"
             || key == "clan_tag"
@@ -278,6 +280,22 @@ mod tests {
       assert!(value.get("premium_subscription_count").is_none());
       assert!(value["nested"][0].get("collectibles").is_none());
       assert_eq!(value["nested"][0]["id"], "1");
+   }
+
+   #[test]
+   fn decoration_masters_can_be_turned_off() {
+      let mut config = Config::default();
+      config.declutter.profile_decorations = false;
+      config.declutter.server_tags = false;
+      let mut value = serde_json::json!({
+         "avatar_decoration_data": {"asset": "x"},
+         "primary_guild": {"tag": "x"},
+         "guild_tag": "x"
+      });
+      assert!(!strip(&mut value, &config));
+      assert!(value.get("avatar_decoration_data").is_some());
+      assert!(value.get("primary_guild").is_some());
+      assert!(value.get("guild_tag").is_some());
    }
 
    #[test]

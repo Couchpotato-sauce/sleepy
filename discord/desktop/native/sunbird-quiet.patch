@@ -1933,10 +1933,10 @@ index 0000000..d394b70
 +}
 diff --git a/crates/sleepy-quiet/src/config.rs b/crates/sleepy-quiet/src/config.rs
 new file mode 100644
-index 0000000..36c5317
+index 0000000..cdb8220
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/config.rs
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,487 @@
 +//! The native filters' settings, stored as JSON and reloaded while Discord runs.
 +//!
 +//! `$XDG_CONFIG_HOME/discord-phoenix/quiet.json` (or
@@ -2074,6 +2074,11 @@ index 0000000..36c5317
 +#[derive(Clone, Debug, Serialize, Deserialize)]
 +#[serde(default, rename_all = "camelCase")]
 +pub struct Declutter {
++   /// Master switch for avatar decorations, nameplates, profile effects,
++   /// profile frames and display-name styles.
++   pub profile_decorations: bool,
++   /// Hide server/guild tags on users and profiles.
++   pub server_tags: bool,
 +   pub avatar_decorations: bool,
 +   pub nameplates: bool,
 +   pub profile_effects: bool,
@@ -2102,6 +2107,8 @@ index 0000000..36c5317
 +impl Default for Declutter {
 +   fn default() -> Self {
 +      Self {
++         profile_decorations: true,
++         server_tags: true,
 +         avatar_decorations: true,
 +         nameplates: true,
 +         profile_effects: true,
@@ -3328,10 +3335,10 @@ index 0000000..c134699
 +}
 diff --git a/crates/sleepy-quiet/src/filters/declutter.rs b/crates/sleepy-quiet/src/filters/declutter.rs
 new file mode 100644
-index 0000000..060c851
+index 0000000..fa045a8
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/filters/declutter.rs
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,318 @@
 +//! Removes cosmetics, boost, quest, Orb and promotion data before Phoenix stores it.
 +
 +use serde_json::{Map, Value};
@@ -3386,15 +3393,17 @@ index 0000000..060c851
 +];
 +
 +fn should_delete(key: &str, config: &Declutter) -> bool {
-+   let cosmetic = (key == "avatar_decoration_data" && config.avatar_decorations)
-+      || ((key == "collectibles" || key == "nameplate")
-+         && (config.nameplates || config.profile_frames))
-+      || (key == "display_name_styles" && config.display_name_styles)
-+      || ((key == "profile_effect" || key == "theme_colors") && config.profile_effects)
-+      || (key == "profile_frame" && config.profile_frames);
++   let cosmetic = config.profile_decorations
++      && ((key == "avatar_decoration_data" && config.avatar_decorations)
++         || ((key == "collectibles" || key == "nameplate")
++            && (config.nameplates || config.profile_frames))
++         || (key == "display_name_styles" && config.display_name_styles)
++         || ((key == "profile_effect" || key == "theme_colors") && config.profile_effects)
++         || (key == "profile_frame" && config.profile_frames));
 +   cosmetic
 +      || (config.staff_tag && (key == "staff_badge" || key == "staff_badge_tooltip"))
-+      || (config.clan_tags
++      || (config.server_tags
++         && config.clan_tags
 +         && (key == "primary_guild"
 +            || key == "guild_tag"
 +            || key == "clan_tag"
@@ -3615,6 +3624,22 @@ index 0000000..060c851
 +   }
 +
 +   #[test]
++   fn decoration_masters_can_be_turned_off() {
++      let mut config = Config::default();
++      config.declutter.profile_decorations = false;
++      config.declutter.server_tags = false;
++      let mut value = serde_json::json!({
++         "avatar_decoration_data": {"asset": "x"},
++         "primary_guild": {"tag": "x"},
++         "guild_tag": "x"
++      });
++      assert!(!strip(&mut value, &config));
++      assert!(value.get("avatar_decoration_data").is_some());
++      assert!(value.get("primary_guild").is_some());
++      assert!(value.get("guild_tag").is_some());
++   }
++
++   #[test]
 +   fn empties_quest_lists() {
 +      let config = Config::default();
 +      let mut value = serde_json::json!({"quests": [{"id": "1"}], "orbs": 4, "keep": true});
@@ -3634,10 +3659,10 @@ index 0000000..060c851
 +}
 diff --git a/crates/sleepy-quiet/src/filters/gateway.rs b/crates/sleepy-quiet/src/filters/gateway.rs
 new file mode 100644
-index 0000000..5b5ccd2
+index 0000000..bca48c3
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/filters/gateway.rs
-@@ -0,0 +1,511 @@
+@@ -0,0 +1,577 @@
 +//! Gateway payload filters: declutter, message privacy and message toasts.
 +
 +use std::{
@@ -3706,6 +3731,66 @@ index 0000000..5b5ccd2
 +   }
 +}
 +
++/// Seeds the relationship and self caches from Discord's local store.
++///
++/// The native gateway does not receive READY through the hooked table and
++/// does not request `/users/@me`; the store has both. This is one read-only
++/// `sqlite3` call at startup, never a daemon or a network request.
++pub fn load_store() {
++   let store = crate::data_dir().join("store");
++   let Ok(entries) = std::fs::read_dir(store) else {
++      return;
++   };
++   for entry in entries.flatten() {
++      let db = entry.path().join("cache.sqlite");
++      if !db.is_file() {
++         continue;
++      }
++      if let Some(entries) = sqlite_json(&db, "select v from relationships;")
++         .as_ref()
++         .and_then(Value::as_array)
++      {
++         let mut count = 0;
++         for entry in entries {
++            let Some(raw) = entry.get("v").and_then(Value::as_str) else {
++               continue;
++            };
++            if let Ok(entry) = serde_json::from_str::<Value>(raw) {
++               remember_relationship(&entry);
++               count += 1;
++            }
++         }
++         if count > 0 {
++            log::info!("relationships: {count} store entries");
++         }
++      }
++      if let Some(entry) = sqlite_json(&db, "select v from meta where k='me';")
++         .as_ref()
++         .and_then(Value::as_array)
++         .and_then(|entries| entries.first())
++         .and_then(|entry| entry.get("v"))
++         .and_then(Value::as_str)
++         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
++         && let Some(id) = entry.get("id").and_then(Value::as_str)
++      {
++         *SELF_ID.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.to_owned());
++      }
++   }
++}
++
++fn sqlite_json(db: &std::path::Path, query: &str) -> Option<Value> {
++   let output = std::process::Command::new("sqlite3")
++      .args(["-readonly", "-json"])
++      .arg(db)
++      .arg(query)
++      .output()
++      .ok()?;
++   if !output.status.success() {
++      return None;
++   }
++   serde_json::from_slice(&output.stdout).ok()
++}
++
 +/// The signed-in user id, once an account response or READY supplied it.
 +pub fn self_id() -> Option<String> {
 +   SELF_ID
@@ -3726,6 +3811,7 @@ index 0000000..5b5ccd2
 +pub fn remember_relationship_list(value: &Value) {
 +   if let Some(entries) = value.as_array() {
 +      remember_relationships(entries);
++      log::info!("relationships: {} entries", entries.len());
 +   }
 +}
 +
@@ -3774,13 +3860,17 @@ index 0000000..5b5ccd2
 +      .unwrap_or_default()
 +      .to_owned();
 +   // Discord echoes a `nonce` on MESSAGE_CREATE for the sender's own
-+   // messages, even when READY never reached this loader. Record that author
-+   // as self, then suppress the toast.
++   // messages. Suppress it when the author is self, or when self is not known
++   // yet; never record the author as self here, because a friend message can
++   // carry a nonce and would poison every later friend toast.
 +   if message.get("nonce").is_some_and(|nonce| !nonce.is_null()) {
-+      if !author_id.is_empty() {
-+         *SELF_ID.lock().unwrap_or_else(PoisonError::into_inner) = Some(author_id);
++      let self_id = SELF_ID
++         .lock()
++         .unwrap_or_else(PoisonError::into_inner)
++         .clone();
++      if self_id.as_deref() == Some(author_id.as_str()) {
++         return;
 +      }
-+      return;
 +   }
 +   if author_id.is_empty()
 +      || author.get("bot").and_then(Value::as_bool) == Some(true)
@@ -4092,6 +4182,7 @@ index 0000000..5b5ccd2
 +         }
 +         if let Some(entries) = value.get("relationships").and_then(Value::as_array) {
 +            remember_relationships(entries);
++            log::info!("relationships: {} entries", entries.len());
 +         }
 +         strip_only(&mut value, &config)
 +      },
@@ -4151,10 +4242,10 @@ index 0000000..5b5ccd2
 +}
 diff --git a/crates/sleepy-quiet/src/filters/http.rs b/crates/sleepy-quiet/src/filters/http.rs
 new file mode 100644
-index 0000000..578367f
+index 0000000..61cc508
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/filters/http.rs
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,312 @@
 +//! REST request and response filters.
 +
 +use serde_json::Value;
@@ -4367,6 +4458,9 @@ index 0000000..578367f
 +
 +/// Runs the native response filters. A non-JSON or non-2xx reply is untouched.
 +pub fn on_response(_method: &str, path: &str, status: i32, body: Vec<u8>) -> (i32, Vec<u8>) {
++   if path.contains("/users/@me") {
++      log::info!("response: {path}");
++   }
 +   if !(200..300).contains(&status) || body.is_empty() {
 +      return (status, body);
 +   }
@@ -5194,10 +5288,10 @@ index 0000000..e5db088
 +}
 diff --git a/crates/sleepy-quiet/src/http.rs b/crates/sleepy-quiet/src/http.rs
 new file mode 100644
-index 0000000..657cefb
+index 0000000..aac90af
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/http.rs
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,635 @@
 +//! Desktop Discord HTTP transport and request/response interception.
 +//!
 +//! Desktop Phoenix routes all Discord REST traffic through
@@ -5589,6 +5683,9 @@ index 0000000..657cefb
 +         let method_text = unsafe { read_method(method) };
 +         let api = net::api_path(url_text);
 +         if let Some(path) = api {
++            if path.starts_with("/users/@me") {
++               log::info!("http {method_text} {path}");
++            }
 +            log::debug!(
 +               "http {method_text} {}",
 +               path.split('?').next().unwrap_or(path)
@@ -5832,10 +5929,10 @@ index 0000000..657cefb
 +}
 diff --git a/crates/sleepy-quiet/src/lib.rs b/crates/sleepy-quiet/src/lib.rs
 new file mode 100644
-index 0000000..7080f7e
+index 0000000..5c58a11
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/lib.rs
-@@ -0,0 +1,731 @@
+@@ -0,0 +1,732 @@
 +// This is a low-level LD_PRELOAD hook: the casts mirror the target's pointer
 +// widths and the ABI structs, and some compatibility helpers are kept even
 +// when a build does not call them.
@@ -5961,7 +6058,7 @@ index 0000000..7080f7e
 +   }
 +}
 +
-+fn data_dir() -> std::path::PathBuf {
++pub(crate) fn data_dir() -> std::path::PathBuf {
 +   let data = std::env::var_os("LIBDISCORD_DATA_DIR")
 +      .filter(|dir| !dir.is_empty())
 +      .map(std::path::PathBuf::from)
@@ -6119,6 +6216,7 @@ index 0000000..7080f7e
 +      hook_gateway(&image);
 +   }
 +   staff::prepare(&image);
++   filters::gateway::load_store();
 +   stream::install(&image);
 +   match phoenix_sigs::desktop::va_scaler_lookup(&image) {
 +      Ok(skip) => {
@@ -6658,10 +6756,10 @@ index 0000000..3ed24f0
 +}
 diff --git a/crates/sleepy-quiet/src/settings.rs b/crates/sleepy-quiet/src/settings.rs
 new file mode 100644
-index 0000000..5c46fd7
+index 0000000..4d92641
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/settings.rs
-@@ -0,0 +1,681 @@
+@@ -0,0 +1,711 @@
 +//! A native **Sleepy** tab in Desktop Phoenix's User Settings.
 +//!
 +//! The page is injected the same way the earlier settings-page design is: page 24 (`Phoenix`) is
@@ -7206,6 +7304,24 @@ index 0000000..5c46fd7
 +         value: |config| config.declutter.promo_rows,
 +      },
 +      Row {
++         key: "declutter.profileDecorations",
++         label: "Profile decorations",
++         description: "Hide avatar decorations, nameplates, effects and frames.",
++         value: |config| config.declutter.profile_decorations,
++      },
++      Row {
++         key: "declutter.serverTags",
++         label: "Server tags",
++         description: "Hide server and clan tags on users and profiles.",
++         value: |config| config.declutter.server_tags,
++      },
++      Row {
++         key: "declutter.staffTag",
++         label: "Not Staff tag",
++         description: "Hide the Not Staff header label.",
++         value: |config| config.declutter.staff_tag,
++      },
++      Row {
 +         key: "declutter.composerButtons",
 +         label: "Composer gift and voice buttons",
 +         description: "Hide the gift and voice-message buttons in the message box.",
@@ -7270,6 +7386,18 @@ index 0000000..5c46fd7
 +         label: "Clean tracking parameters",
 +         description: "Strip common and host-scoped tracking parameters from links.",
 +         value: |config| config.clear_urls,
++      },
++      Row {
++         key: "extras.toastNotifications",
++         label: "Message notifications",
++         description: "Show a desktop notification for new direct messages.",
++         value: |config| config.extras.toast_notifications,
++      },
++      Row {
++         key: "extras.toastFriendServers",
++         label: "Friend server notifications",
++         description: "Show a notification for a friend's message in a server.",
++         value: |config| config.extras.toast_friend_servers,
 +      },
 +      Row {
 +         key: "silentTyping",

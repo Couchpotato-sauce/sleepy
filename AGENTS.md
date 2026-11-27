@@ -77,7 +77,9 @@ copy lands in `discord/dist/`.
   "Sleepy settings", process `:sleepy`). The native Settings screen's
   "Phoenix, Early Access" row is relabeled **Sleepy settings** and its press
   opens the activity; keep both entries working. It writes `quiet.json`;
-  restart Discord to apply. The page is AMOLED black with Discord-dark cards.
+  restart Discord to apply. The page is AMOLED black with Discord-dark cards
+  and includes server-tag, profile-decoration, silent-typing and friend-server
+  notification switches.
 - System font: `SleepySettingsActivity.systemFontTypeface` is called from the
   patched `k9.e` Typeface resolver. It loads Google Sans from `/product/fonts`
   (static first, Flex fallback). The first call logs

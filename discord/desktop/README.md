@@ -22,7 +22,9 @@ Its Mana switches write `quiet.json` directly; the filters reload it. The page
 uses only Discord's own `Div`, `TextBlock` and `Switch` builders, so it adds no
 webview, server or JavaScript runtime. The tab includes the pending
 friend/message request count switches, which hook the badge and count builders
-natively, plus **Server boosts**, **Server shop** and **System font**.
+natively, plus **Server boosts**, **Server shop**, **Server tags**, **Profile
+decorations**, **Not Staff tag**, **Message notifications** and **System
+font**.
 
 The system-font switch rewrites `StyleRefinement.text.font_family` on every
 hooked `Div` and `TextBlock` to the desktop family from

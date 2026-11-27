@@ -53,6 +53,10 @@ public final class SleepySettingsActivity extends Activity {
     private boolean clearUrls;
     private boolean hidePendingCounts;
     private boolean toastMessages;
+    private boolean toastFriendServers;
+    private boolean silentTyping;
+    private boolean hideServerTags;
+    private boolean hideProfileDecorations;
     private boolean systemFont;
     private String silenceUsers;
     private String blockStickers;
@@ -63,6 +67,10 @@ public final class SleepySettingsActivity extends Activity {
     private Switch clearUrlsToggle;
     private Switch pendingToggle;
     private Switch toastToggle;
+    private Switch friendToastToggle;
+    private Switch silentTypingToggle;
+    private Switch serverTagsToggle;
+    private Switch decorationsToggle;
     private Switch fontToggle;
     private EditText silenceField;
     private EditText stickersField;
@@ -103,6 +111,9 @@ public final class SleepySettingsActivity extends Activity {
 
         LinearLayout interfaceCard = section(box, "Interface");
         declutterToggle = addSwitch(interfaceCard, "Declutter promotional UI", "Hide upsells, promo rows, boosts and shop tabs. Settings and names stay.", declutterUi);
+        serverTagsToggle = addSwitch(interfaceCard, "Hide server tags", "Remove server and clan tags from users and profiles.", hideServerTags);
+        decorationsToggle = addSwitch(interfaceCard, "Hide profile decorations", "Remove avatar decorations, nameplates, effects and frames.", hideProfileDecorations);
+        silentTypingToggle = addSwitch(interfaceCard, "Silent typing", "Do not send typing indicators to other people.", silentTyping);
         clearUrlsToggle = addSwitch(interfaceCard, "Clear tracking links", "Strip tracking parameters from links in messages.", clearUrls);
         pendingToggle = addSwitch(interfaceCard, "Hide pending counts", "Hide the friend and message request badges. The requests stay listed.", hidePendingCounts);
         fontToggle = addSwitch(interfaceCard, "Use Google Sans", "Draw Discord text with Google Sans instead of gg sans.", systemFont);
@@ -111,6 +122,7 @@ public final class SleepySettingsActivity extends Activity {
         silenceField = addList(messages, "Silenced user IDs", "Messages from these users are not shown.", silenceUsers);
         stickersField = addList(messages, "Blocked sticker IDs", "Messages from these stickers are hidden.", blockStickers);
         toastToggle = addSwitch(messages, "Message notifications", "Show an Android toast for new direct and group messages.", toastMessages);
+        friendToastToggle = addSwitch(messages, "Friend server notifications", "Show a toast for a friend's message in a server.", toastFriendServers);
 
         Button save = new Button(this);
         save.setText("Save");
@@ -229,6 +241,10 @@ public final class SleepySettingsActivity extends Activity {
         clearUrls = json.optBoolean("clearUrls", true);
         hidePendingCounts = json.optBoolean("hidePendingCounts", true);
         toastMessages = json.optBoolean("toastNotifications", true);
+        toastFriendServers = json.optBoolean("toastFriendServers", true);
+        silentTyping = json.optBoolean("silentTyping", true);
+        hideServerTags = json.optBoolean("hideServerTags", true);
+        hideProfileDecorations = json.optBoolean("hideProfileDecorations", true);
         systemFont = json.optBoolean("systemFont", true);
         silenceUsers = json.optString("silenceUsers", "");
         blockStickers = json.optString("blockStickers", "");
@@ -346,6 +362,10 @@ public final class SleepySettingsActivity extends Activity {
             json.put("clearUrls", clearUrlsToggle.isChecked());
             json.put("hidePendingCounts", pendingToggle.isChecked());
             json.put("toastNotifications", toastToggle.isChecked());
+            json.put("toastFriendServers", friendToastToggle.isChecked());
+            json.put("silentTyping", silentTypingToggle.isChecked());
+            json.put("hideServerTags", serverTagsToggle.isChecked());
+            json.put("hideProfileDecorations", decorationsToggle.isChecked());
             json.put("systemFont", fontToggle.isChecked());
             json.put("silenceUsers", silenceField.getText().toString());
             json.put("blockStickers", stickersField.getText().toString());

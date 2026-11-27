@@ -64,6 +64,10 @@ struct Config {
     no_haptics: bool,
     hide_pending_counts: bool,
     toast_messages: bool,
+    toast_friend_servers: bool,
+    silent_typing: bool,
+    hide_server_tags: bool,
+    hide_profile_decorations: bool,
     clear_urls: bool,
     silenced: HashSet<String>,
     blocked_stickers: HashSet<String>,
@@ -77,6 +81,10 @@ impl Default for Config {
             no_haptics: false,
             hide_pending_counts: true,
             toast_messages: true,
+            toast_friend_servers: true,
+            silent_typing: true,
+            hide_server_tags: true,
+            hide_profile_decorations: true,
             clear_urls: true,
             silenced: HashSet::new(),
             blocked_stickers: HashSet::new(),
@@ -101,6 +109,14 @@ struct FileConfig {
     hide_pending_counts: Option<bool>,
     #[serde(rename = "toastNotifications")]
     toast_messages: Option<bool>,
+    #[serde(rename = "toastFriendServers")]
+    toast_friend_servers: Option<bool>,
+    #[serde(rename = "silentTyping")]
+    silent_typing: Option<bool>,
+    #[serde(rename = "hideServerTags")]
+    hide_server_tags: Option<bool>,
+    #[serde(rename = "hideProfileDecorations")]
+    hide_profile_decorations: Option<bool>,
     #[serde(rename = "clearUrls")]
     clear_urls: Option<bool>,
     #[serde(rename = "silenceUsers")]
@@ -136,6 +152,16 @@ fn load_config() -> Config {
                 .hide_pending_counts
                 .unwrap_or(defaults.hide_pending_counts),
             toast_messages: file.toast_messages.unwrap_or(defaults.toast_messages),
+            toast_friend_servers: file
+                .toast_friend_servers
+                .unwrap_or(defaults.toast_friend_servers),
+            silent_typing: file.silent_typing.unwrap_or(defaults.silent_typing),
+            hide_server_tags: file
+                .hide_server_tags
+                .unwrap_or(defaults.hide_server_tags),
+            hide_profile_decorations: file
+                .hide_profile_decorations
+                .unwrap_or(defaults.hide_profile_decorations),
             clear_urls: file.clear_urls.unwrap_or(defaults.clear_urls),
             silenced: ids(&file.silence_users),
             blocked_stickers: ids(&file.block_stickers),
@@ -190,9 +216,9 @@ fn filter_invoke(frame: &[u8]) -> Action {
     } else {
         frame
     };
-    // Silent typing is its own feature; the APK also rewrites the route, and
-    // the settings switch does not cover it.
-    if has(frame, b"/typing") {
+    if CONFIG.get().is_some_and(|config| config.silent_typing)
+        && has(frame, b"/typing")
+    {
         info!("quiet: blocked /typing");
         return Action::Drop;
     }
@@ -1020,6 +1046,35 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
         || starts_with_ignore_ascii_case(label, "nitro,")
 }
 
+/// Profile decoration surfaces on the user and guild profile pages.
+fn matches_decoration(props: &[(u16, Value)]) -> bool {
+    let aid = prop_str(props, ACCESSIBILITY_ID).unwrap_or_default();
+    [
+        "profile-avatar-decoration",
+        "profile-effect",
+        "profile-nameplate",
+        "profile-frame",
+        "guild-profile-effect",
+        "guild-profile-nameplate",
+        "guild-profile-frame",
+        "profile-preview-frame",
+    ]
+    .iter()
+    .any(|prefix| starts_with_ignore_ascii_case(aid, prefix))
+}
+
+/// Server/guild tag surfaces on the profile page.
+fn matches_server_tag(props: &[(u16, Value)]) -> bool {
+    let aid = prop_str(props, ACCESSIBILITY_ID).unwrap_or_default();
+    [
+        "profile-server-tag",
+        "guild-profile-server-tag",
+        "profile-primary-guild",
+    ]
+    .iter()
+    .any(|prefix| starts_with_ignore_ascii_case(aid, prefix))
+}
+
 /// Exact accessibility ids of the pending-request badges. The request rows and
 /// the Pending tab stay; only the number disappears.
 fn matches_pending_count(props: &[(u16, Value)]) -> bool {
@@ -1163,10 +1218,14 @@ fn filter_ops(batch: &[u8]) -> Action {
     let declutter = cfg.is_none_or(|config| config.declutter_ui);
     let pending = cfg.is_some_and(|config| config.hide_pending_counts);
     let haptics = cfg.is_some_and(|config| config.no_haptics);
+    let decorations = cfg.is_some_and(|config| config.hide_profile_decorations);
+    let server_tags = cfg.is_some_and(|config| config.hide_server_tags);
     let sleepy_row = SLEEPY_ROW.load(Ordering::Acquire);
     if !declutter
         && !pending
         && !haptics
+        && !decorations
+        && !server_tags
         && sleepy_row == -1
         && !has(batch, b"Phoenix")
         && !has(batch, b"phoenix")
@@ -1194,6 +1253,14 @@ fn filter_ops(batch: &[u8]) -> Action {
                     changed = true;
                 }
                 if pending && matches_pending_count(props) {
+                    hide.insert(*id);
+                    changed = true;
+                }
+                if decorations && matches_decoration(props) {
+                    hide.insert(*id);
+                    changed = true;
+                }
+                if server_tags && matches_server_tag(props) {
                     hide.insert(*id);
                     changed = true;
                 }
@@ -1545,6 +1612,18 @@ mod tests {
         )));
         assert!(!matches_pending_count(&badge("dm-friends-badge-extra")));
         assert!(!matches_pending_count(&badge("dm.row:1")));
+    }
+
+    #[test]
+    fn hides_profile_decorations_and_server_tags() {
+        let with_id = |id: &str| vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
+        assert!(matches_decoration(&with_id("profile-avatar-decoration")));
+        assert!(matches_decoration(&with_id("profile-effect-layer")));
+        assert!(matches_decoration(&with_id("guild-profile-nameplate")));
+        assert!(!matches_decoration(&with_id("profile-name")));
+        assert!(matches_server_tag(&with_id("profile-server-tag")));
+        assert!(matches_server_tag(&with_id("guild-profile-server-tag")));
+        assert!(!matches_server_tag(&with_id("server-tag-unsaved")));
     }
 
     #[test]

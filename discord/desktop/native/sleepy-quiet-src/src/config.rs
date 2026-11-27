@@ -135,6 +135,11 @@ pub fn flags() -> Flags {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Declutter {
+   /// Master switch for avatar decorations, nameplates, profile effects,
+   /// profile frames and display-name styles.
+   pub profile_decorations: bool,
+   /// Hide server/guild tags on users and profiles.
+   pub server_tags: bool,
    pub avatar_decorations: bool,
    pub nameplates: bool,
    pub profile_effects: bool,
@@ -163,6 +168,8 @@ pub struct Declutter {
 impl Default for Declutter {
    fn default() -> Self {
       Self {
+         profile_decorations: true,
+         server_tags: true,
          avatar_decorations: true,
          nameplates: true,
          profile_effects: true,

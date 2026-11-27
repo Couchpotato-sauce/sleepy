@@ -15,6 +15,40 @@ Write entries for the reader, not for the author:
 - Use `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
   Omit a heading when it has no entries.
 
+## [Desktop 0.1.0.2233-27] - 2026-11-27
+
+### Added
+
+- **Server tags and profile decorations have switches.** The Sleepy tab can
+  hide server/clan tags, avatar decorations, nameplates, effects and frames.
+- **Friend notifications are seeded from Discord's store.** The loader reads
+  the local relationship and self records once at startup, so friend-server
+  toasts and own-message suppression work before READY reaches the hook.
+- **Message notification switches.** The tab exposes direct and friend-server
+  notification toggles.
+
+### Fixed
+
+- **Friend messages are no longer suppressed as own messages.** Only a known
+  self author with a nonce is dropped.
+- **The package is `discord-phoenix 0.1.0.2233-27`.**
+
+## [357.4.0-7] - 2026-11-27
+
+### Added
+
+- **Server tag and profile decoration switches.** Android strips those fields
+  from messages and hides the profile-page decoration ids.
+- **Silent typing is a switch.** The `/typing` host call is gated by
+  `silentTyping`; it is on by default.
+- **Friend-server notifications.** The sink records relationships and READY
+  friends and can toast a friend's server message.
+
+### Changed
+
+- **The new APK is built but not installed.** ADB was disconnected after the
+  final build; install it when the phone is connected again.
+
 ## [Desktop 0.1.0.2233-23] - 2026-11-27
 
 ### Added

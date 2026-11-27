@@ -542,6 +542,24 @@ mod gpui {
          value: |config| config.declutter.promo_rows,
       },
       Row {
+         key: "declutter.profileDecorations",
+         label: "Profile decorations",
+         description: "Hide avatar decorations, nameplates, effects and frames.",
+         value: |config| config.declutter.profile_decorations,
+      },
+      Row {
+         key: "declutter.serverTags",
+         label: "Server tags",
+         description: "Hide server and clan tags on users and profiles.",
+         value: |config| config.declutter.server_tags,
+      },
+      Row {
+         key: "declutter.staffTag",
+         label: "Not Staff tag",
+         description: "Hide the Not Staff header label.",
+         value: |config| config.declutter.staff_tag,
+      },
+      Row {
          key: "declutter.composerButtons",
          label: "Composer gift and voice buttons",
          description: "Hide the gift and voice-message buttons in the message box.",
@@ -606,6 +624,18 @@ mod gpui {
          label: "Clean tracking parameters",
          description: "Strip common and host-scoped tracking parameters from links.",
          value: |config| config.clear_urls,
+      },
+      Row {
+         key: "extras.toastNotifications",
+         label: "Message notifications",
+         description: "Show a desktop notification for new direct messages.",
+         value: |config| config.extras.toast_notifications,
+      },
+      Row {
+         key: "extras.toastFriendServers",
+         label: "Friend server notifications",
+         description: "Show a notification for a friend's message in a server.",
+         value: |config| config.extras.toast_friend_servers,
       },
       Row {
          key: "silentTyping",

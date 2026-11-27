@@ -66,6 +66,66 @@ fn remember_relationships(entries: &[Value]) {
    }
 }
 
+/// Seeds the relationship and self caches from Discord's local store.
+///
+/// The native gateway does not receive READY through the hooked table and
+/// does not request `/users/@me`; the store has both. This is one read-only
+/// `sqlite3` call at startup, never a daemon or a network request.
+pub fn load_store() {
+   let store = crate::data_dir().join("store");
+   let Ok(entries) = std::fs::read_dir(store) else {
+      return;
+   };
+   for entry in entries.flatten() {
+      let db = entry.path().join("cache.sqlite");
+      if !db.is_file() {
+         continue;
+      }
+      if let Some(entries) = sqlite_json(&db, "select v from relationships;")
+         .as_ref()
+         .and_then(Value::as_array)
+      {
+         let mut count = 0;
+         for entry in entries {
+            let Some(raw) = entry.get("v").and_then(Value::as_str) else {
+               continue;
+            };
+            if let Ok(entry) = serde_json::from_str::<Value>(raw) {
+               remember_relationship(&entry);
+               count += 1;
+            }
+         }
+         if count > 0 {
+            log::info!("relationships: {count} store entries");
+         }
+      }
+      if let Some(entry) = sqlite_json(&db, "select v from meta where k='me';")
+         .as_ref()
+         .and_then(Value::as_array)
+         .and_then(|entries| entries.first())
+         .and_then(|entry| entry.get("v"))
+         .and_then(Value::as_str)
+         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+         && let Some(id) = entry.get("id").and_then(Value::as_str)
+      {
+         *SELF_ID.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.to_owned());
+      }
+   }
+}
+
+fn sqlite_json(db: &std::path::Path, query: &str) -> Option<Value> {
+   let output = std::process::Command::new("sqlite3")
+      .args(["-readonly", "-json"])
+      .arg(db)
+      .arg(query)
+      .output()
+      .ok()?;
+   if !output.status.success() {
+      return None;
+   }
+   serde_json::from_slice(&output.stdout).ok()
+}
+
 /// The signed-in user id, once an account response or READY supplied it.
 pub fn self_id() -> Option<String> {
    SELF_ID
@@ -86,6 +146,7 @@ pub fn remember_self_id(value: &Value) {
 pub fn remember_relationship_list(value: &Value) {
    if let Some(entries) = value.as_array() {
       remember_relationships(entries);
+      log::info!("relationships: {} entries", entries.len());
    }
 }
 
@@ -134,13 +195,17 @@ fn toast(message: &Value, config: &config::Config) {
       .unwrap_or_default()
       .to_owned();
    // Discord echoes a `nonce` on MESSAGE_CREATE for the sender's own
-   // messages, even when READY never reached this loader. Record that author
-   // as self, then suppress the toast.
+   // messages. Suppress it when the author is self, or when self is not known
+   // yet; never record the author as self here, because a friend message can
+   // carry a nonce and would poison every later friend toast.
    if message.get("nonce").is_some_and(|nonce| !nonce.is_null()) {
-      if !author_id.is_empty() {
-         *SELF_ID.lock().unwrap_or_else(PoisonError::into_inner) = Some(author_id);
+      let self_id = SELF_ID
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner)
+         .clone();
+      if self_id.as_deref() == Some(author_id.as_str()) {
+         return;
       }
-      return;
    }
    if author_id.is_empty()
       || author.get("bot").and_then(Value::as_bool) == Some(true)
@@ -452,6 +517,7 @@ pub fn run(name: &str, data: &str) -> Action {
          }
          if let Some(entries) = value.get("relationships").and_then(Value::as_array) {
             remember_relationships(entries);
+            log::info!("relationships: {} entries", entries.len());
          }
          strip_only(&mut value, &config)
       },

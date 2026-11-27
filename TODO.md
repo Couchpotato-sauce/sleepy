@@ -11,16 +11,18 @@ Updated: 2026-11-27 21:33 CET. Full status and hashes: [TASKS.md](TASKS.md).
 - [ ] Observe the haptics strip on a real press (compiled and unit-tested).
 - [ ] Observe a shop-enabled guild to confirm the Guild Shop tab is gone.
 - [ ] Confirm the Not Staff tag stays hidden in a DM header.
+- [ ] Install the new Android APK when ADB returns.
 
 ## Desktop
 
 - [x] Hide the promo, boost and shop families through the GPUI `Div::id` hook.
 - [x] Hook the pending counts and add the Sleepy switches.
 - [x] Write the desktop system font into the hooked GPUI styles.
-- [x] Build `discord-phoenix 0.1.0.2233-23` and install the user copy.
-- [ ] Restart Discord to load the new loader, then verify the Sleepy tab,
-      the system font, the boost/shop hides and the memory trim in a call.
-- [ ] Install pkgrel 23 system-wide with `sudo pacman -U`.
+- [x] Build `discord-phoenix 0.1.0.2233-27` and install the user copy.
+- [x] Restart Discord and verify the new loader; idle memory is about
+      256 MiB RSS / 117 MiB private dirty.
+- [ ] Receive a friend message and confirm the desktop toast.
+- [x] Install pkgrel 27 system-wide with `sudo pacman -U`.
 
 ## Release
 

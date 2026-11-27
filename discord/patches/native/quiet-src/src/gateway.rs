@@ -11,7 +11,11 @@ use hook::{
     registry::{self, Action, Sink},
     warn,
 };
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    collections::HashSet,
+    sync::{LazyLock, Mutex, PoisonError},
+};
 
 use serde_json::Value;
 
@@ -42,19 +46,32 @@ pub fn install() {
         return;
     }
     let names = registry::names();
-    let create = names
-        .iter()
-        .position(|name| name == "MESSAGE_CREATE")
-        .into_iter()
-        .collect::<Vec<_>>();
-    let update = names
-        .iter()
-        .position(|name| name == "MESSAGE_UPDATE")
-        .into_iter()
-        .collect::<Vec<_>>();
+    let slots = |name: &str| {
+        names
+            .iter()
+            .position(|event| event == name)
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    let create = slots("MESSAGE_CREATE");
+    let update = slots("MESSAGE_UPDATE");
+    let mut ready = slots("READY");
+    ready.extend(slots("READY_SUPPLEMENTAL"));
+    let relationship = slots("RELATIONSHIP_ADD");
     let filtered = create.len() + update.len();
-    registry::set_sink(Box::new(Filters { create, update }));
-    for name in ["MESSAGE_CREATE", "MESSAGE_UPDATE"] {
+    registry::set_sink(Box::new(Filters {
+        create,
+        update,
+        ready,
+        relationship,
+    }));
+    for name in [
+        "MESSAGE_CREATE",
+        "MESSAGE_UPDATE",
+        "READY",
+        "READY_SUPPLEMENTAL",
+        "RELATIONSHIP_ADD",
+    ] {
         if !registry::listen(name, 0, 1) {
             warn!("quiet: {name} is not in this build's registry");
         }
@@ -65,6 +82,48 @@ pub fn install() {
 struct Filters {
     create: Vec<usize>,
     update: Vec<usize>,
+    ready: Vec<usize>,
+    relationship: Vec<usize>,
+}
+
+static FRIENDS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+fn remember_relationship(value: &Value) {
+    let Some(other) = value
+        .get("user_id")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("id").and_then(Value::as_str))
+        .or_else(|| {
+            value
+                .get("user")
+                .and_then(|user| user.get("id"))
+                .and_then(Value::as_str)
+        })
+    else {
+        return;
+    };
+    let kind = value.get("type").and_then(Value::as_u64).unwrap_or_default();
+    let mut friends = FRIENDS.lock().unwrap_or_else(PoisonError::into_inner);
+    if kind == 1 {
+        friends.insert(other.to_owned());
+    } else {
+        friends.remove(other);
+    }
+}
+
+fn remember_ready(value: &Value) {
+    if let Some(entries) = value.get("relationships").and_then(Value::as_array) {
+        for entry in entries {
+            remember_relationship(entry);
+        }
+    }
+}
+
+fn is_friend(id: &str) -> bool {
+    FRIENDS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(id)
 }
 
 impl Sink for Filters {
@@ -76,6 +135,16 @@ impl Sink for Filters {
             filter_message(data, config, true)
         } else if self.update.contains(&slot) {
             filter_message(data, config, false)
+        } else if self.ready.contains(&slot) {
+            if let Ok(value) = serde_json::from_slice::<Value>(data) {
+                remember_ready(&value);
+            }
+            Action::Pass
+        } else if self.relationship.contains(&slot) {
+            if let Ok(value) = serde_json::from_slice::<Value>(data) {
+                remember_relationship(&value);
+            }
+            Action::Pass
         } else {
             Action::Pass
         }
@@ -100,6 +169,33 @@ fn filter_message(data: &[u8], config: &Config, is_create: bool) -> Action {
             return Action::Drop;
         }
         let mut changed = false;
+        if config.hide_profile_decorations {
+            changed |= strip_fields(
+                object,
+                &[
+                    "avatar_decoration_data",
+                    "collectibles",
+                    "nameplate",
+                    "profile_effect",
+                    "theme_colors",
+                    "profile_frame",
+                    "display_name_styles",
+                ],
+                0,
+            );
+        }
+        if config.hide_server_tags {
+            changed |= strip_fields(
+                object,
+                &[
+                    "primary_guild",
+                    "guild_tag",
+                    "clan_tag",
+                    "clan_tag_update",
+                ],
+                0,
+            );
+        }
         if config.clear_urls {
             if let Some(Value::String(content)) = object.get_mut("content") {
                 let clean = clean_text(content);
@@ -158,6 +254,30 @@ fn filter_message(data: &[u8], config: &Config, is_create: bool) -> Action {
 /// Friend-server messages need the relationship store, which the minimal sink
 /// does not read, so they stay silent. Own messages carry a `nonce` and bot
 /// messages are skipped, like the desktop port.
+fn strip_fields(object: &mut serde_json::Map<String, Value>, keys: &[&str], depth: u8) -> bool {
+    if depth > 6 {
+        return false;
+    }
+    let mut changed = false;
+    for key in keys {
+        changed |= object.remove(*key).is_some();
+    }
+    for value in object.values_mut() {
+        match value {
+            Value::Object(child) => changed |= strip_fields(child, keys, depth + 1),
+            Value::Array(items) => {
+                for item in items {
+                    if let Value::Object(child) = item {
+                        changed |= strip_fields(child, keys, depth + 1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
 fn maybe_toast(value: &Value, config: &Config) {
     if !config.toast_messages || !hook::jni::ui_ready() {
         return;
@@ -166,11 +286,8 @@ fn maybe_toast(value: &Value, config: &Config) {
         return;
     };
     if object
-        .get("guild_id")
-        .is_some_and(|guild| !guild.is_null())
-        || object
-            .get("nonce")
-            .is_some_and(|nonce| !nonce.is_null())
+        .get("nonce")
+        .is_some_and(|nonce| !nonce.is_null())
     {
         return;
     }
@@ -178,6 +295,17 @@ fn maybe_toast(value: &Value, config: &Config) {
         return;
     };
     if author.get("bot").and_then(Value::as_bool) == Some(true) {
+        return;
+    }
+    let author_id = author
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if object
+        .get("guild_id")
+        .is_some_and(|guild| !guild.is_null())
+        && (!config.toast_friend_servers || !is_friend(author_id))
+    {
         return;
     }
     let name = author
@@ -423,6 +551,31 @@ mod tests {
             clean_text("link (https://example.com/a?utm_medium=mail)."),
             "link (https://example.com/a)."
         );
+    }
+
+    #[test]
+    fn strips_decorations_and_server_tags() {
+        let mut value = serde_json::json!({
+            "author": {
+                "id": "1",
+                "avatar_decoration_data": {"asset": "x"},
+                "primary_guild": {"tag": "x"},
+                "guild_tag": "x"
+            },
+            "member": {"user": {"collectibles": {"nameplate": {}}}},
+            "keep": true
+        });
+        let object = value.as_object_mut().unwrap();
+        assert!(strip_fields(
+            object,
+            &["avatar_decoration_data", "collectibles", "primary_guild", "guild_tag"],
+            0
+        ));
+        assert!(value["author"].get("avatar_decoration_data").is_none());
+        assert!(value["author"].get("primary_guild").is_none());
+        assert!(value["author"].get("guild_tag").is_none());
+        assert!(value["member"]["user"].get("collectibles").is_none());
+        assert_eq!(value["keep"], true);
     }
 
     #[test]

@@ -210,6 +210,9 @@ fn response_path(path: &str) -> &str {
 
 /// Runs the native response filters. A non-JSON or non-2xx reply is untouched.
 pub fn on_response(_method: &str, path: &str, status: i32, body: Vec<u8>) -> (i32, Vec<u8>) {
+   if path.contains("/users/@me") {
+      log::info!("response: {path}");
+   }
    if !(200..300).contains(&status) || body.is_empty() {
       return (status, body);
    }

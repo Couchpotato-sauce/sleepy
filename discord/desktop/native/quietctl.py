@@ -20,6 +20,8 @@ from pathlib import Path
 
 DEFAULTS = {
     "declutter": {
+        "profileDecorations": True,
+        "serverTags": True,
         "avatarDecorations": True,
         "nameplates": True,
         "profileEffects": True,

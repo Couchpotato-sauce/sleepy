@@ -18,12 +18,13 @@ use std::{
 use phoenix_hook::image::Image;
 use phoenix_sigs::desktop;
 
-use crate::config;
+use crate::{config, font};
 
 type IdFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
 type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
 
 static ORIGINAL_A: OnceLock<IdFn> = OnceLock::new();
+static LOG_IDS: OnceLock<bool> = OnceLock::new();
 static ORIGINAL_B: OnceLock<IdFn> = OnceLock::new();
 static STYLE_MUT: AtomicUsize = AtomicUsize::new(0);
 static DISPLAY: AtomicUsize = AtomicUsize::new(0);
@@ -40,6 +41,56 @@ const ROW_PREFIXES: [&[u8]; 4] = [
    b"dm-quests",
    b"dm-family-center",
 ];
+
+/// Other marketing and upsell surfaces that are siblings of the sidebar
+/// rows: premium rows, Orbs, wishlists and full-page offers.
+const UPSELL_PREFIXES: [&[u8]; 23] = [
+   b"dm-nitro",
+   b"dm-shop",
+   b"dm-quests",
+   b"dm-orbs",
+   b"dm-wishlist",
+   b"dm-premium",
+   b"dm-store",
+   b"dm-family-center",
+   b"nitro-upsell",
+   b"nitro-home",
+   b"premium-",
+   b"premium_",
+   b"promo-",
+   b"upsell-",
+   b"trial-",
+   b"bundle-",
+   b"gift-promo",
+   b"server-tag-upsell",
+   b"profile-upsell",
+   b"guild-profile-cta",
+   b"collectibles-shop",
+   b"storefront-",
+   b"plan-select",
+];
+
+/// `orbs-` and `quest-home` are separate so a future `orbs` switch can own
+/// them without changing the row matcher.
+const ORB_PREFIXES: [&[u8]; 2] = [b"orbs-", b"quest-home"];
+
+fn starts_with_any(id: &[u8], prefixes: &[&[u8]]) -> bool {
+   prefixes.iter().any(|prefix| id.starts_with(prefix))
+}
+
+fn is_row(id: &[u8]) -> bool {
+   starts_with_any(id, &ROW_PREFIXES)
+      || starts_with_any(id, &UPSELL_PREFIXES)
+      || starts_with_any(id, &ORB_PREFIXES)
+}
+
+fn is_boost(id: &[u8]) -> bool {
+   starts_with_any(id, &BOOST_PREFIXES)
+}
+
+fn is_shop(id: &[u8]) -> bool {
+   starts_with_any(id, &SHOP_PREFIXES)
+}
 
 /// Composer controls that exist only to sell gifts or send a voice message.
 /// The prefix is matched on the Div id, so the icon, label and hit target go
@@ -160,14 +211,13 @@ unsafe fn handle(
    } else {
       // SAFETY: Div::id's id argument is live for the duration of this call.
       let id = unsafe { std::slice::from_raw_parts(id_ptr, id_len) };
-      let is_row = ROW_PREFIXES.iter().any(|prefix| id.starts_with(prefix));
+      let is_row = is_row(id);
       let is_composer = COMPOSER_PREFIXES
          .iter()
-         .any(|prefix| id.starts_with(prefix))
-         || id.windows(4).any(|part| part == b"gift");
-      let is_boost = BOOST_PREFIXES.iter().any(|prefix| id.starts_with(prefix));
-      let is_shop = SHOP_PREFIXES.iter().any(|prefix| id.starts_with(prefix));
-      if std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some() {
+         .any(|prefix| id.starts_with(prefix));
+      let is_boost = is_boost(id);
+      let is_shop = is_shop(id);
+      if *LOG_IDS.get_or_init(|| std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some()) {
          static LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
          let text = String::from_utf8_lossy(id).into_owned();
          let mut seen = LOGGED
@@ -182,21 +232,75 @@ unsafe fn handle(
    };
    // SAFETY: forwards Div::id's own arguments.
    let ret = unsafe { original(out, div, id_ptr, id_len) };
-   let config = config::get();
-   let hide = is_row && config.declutter.promo_rows
-      || is_composer && config.declutter.composer_buttons
-      || is_boost && config.declutter.server_boost
-      || is_shop && config.declutter.server_shop;
-   if hide && !ret.is_null() {
+   let flags = config::flags();
+   let hide = is_row && flags.promo_rows
+      || is_composer && flags.composer_buttons
+      || is_boost && flags.server_boost
+      || is_shop && flags.server_shop;
+   if (hide || flags.system_font) && !ret.is_null() {
       let style_mut = STYLE_MUT.load(Ordering::Acquire);
       if style_mut != 0 {
          // SAFETY: the Div was just copied to `ret`.
          let style = unsafe { std::mem::transmute::<usize, StyleMutFn>(style_mut)(ret) };
          if !style.is_null() {
-            // SAFETY: `display` was read from this build's StyleRefinement.
-            unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
+            if hide {
+               // SAFETY: `display` was read from this build's StyleRefinement.
+               unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
+            }
+            if flags.system_font {
+               // SAFETY: `style` is the live StyleRefinement this call returned.
+               unsafe { font::apply(style, true) };
+            }
          }
       }
    }
    ret
+}
+
+#[cfg(test)]
+mod tests {
+   use super::{is_boost, is_row, is_shop};
+
+   #[test]
+   fn classifies_marketing_rows_and_leaves_navigation_alone() {
+      for id in [
+         &b"dm-nitro-row"[..],
+         &b"dm-quests"[..],
+         &b"dm-orbs"[..],
+         &b"nitro-home"[..],
+         &b"premium-tab"[..],
+         &b"promo-banner"[..],
+         &b"upsell-banner"[..],
+         &b"trial-card"[..],
+         &b"gift-promo-button-box"[..],
+         &b"profile-upsell"[..],
+         &b"guild-profile-cta"[..],
+         &b"storefront-gift-modal"[..],
+         &b"plan-select"[..],
+         &b"orbs-balance"[..],
+         &b"quest-home"[..],
+      ] {
+         assert!(is_row(id), "{:?} was kept", String::from_utf8_lossy(id));
+      }
+      for id in [
+         &b"dm-friends"[..],
+         &b"channel-1"[..],
+         &b"settings-row"[..],
+         &b"composer"[..],
+      ] {
+         assert!(!is_row(id), "{:?} was hidden", String::from_utf8_lossy(id));
+      }
+   }
+
+   #[test]
+   fn classifies_boost_and_shop_families() {
+      assert!(is_boost(b"guild-powerups-row"));
+      assert!(is_boost(b"guild-boosting-marketing"));
+      assert!(is_boost(b"tab-boost"));
+      assert!(is_shop(b"guild-shop-tab"));
+      assert!(is_shop(b"server-shop"));
+      assert!(is_shop(b"game-server-shop-card"));
+      assert!(!is_boost(b"dm-boostly"));
+      assert!(!is_shop(b"dm-shopping"));
+   }
 }

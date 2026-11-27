@@ -67,6 +67,7 @@ DEFAULTS = {
         "messageRequests": True,
     },
     "experiments": False,
+    "systemFont": True,
     "visualHide": False,
 }
 

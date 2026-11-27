@@ -15,6 +15,48 @@ Write entries for the reader, not for the author:
 - Use `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
   Omit a heading when it has no entries.
 
+## [Desktop 0.1.0.2233-20] - 2026-11-27
+
+### Added
+
+- **System font.** The loader writes the desktop's default family into every
+  hooked GPUI text style. `fc-match` picks the family, `SLEEPY_SYSTEM_FONT`
+  overrides it, and the Sleepy tab has a switch.
+- **More promos and upsells leave layout.** Nitro homes, premium and trial
+  cards, gift promos, profile CTAs, storefronts, and Orb and wishlist families
+  join the existing row and boost/shop hides.
+- **Promotion responses are emptied further.** Trial, outbound-promotion and
+  virtual-currency paths and fields join the existing promo filters.
+
+### Changed
+
+- **Server boosts and the Guild Shop have their own switches.** Turning either
+  off restores that family without touching the other promos.
+- **The render hooks no longer take the config lock per element.** A watcher
+  publishes the hot flags once a second, and declutter walks each object once.
+- **The package is `discord-phoenix 0.1.0.2233-20`.**
+
+## [357.4.0-5] - 2026-11-27
+
+### Added
+
+- **A system-font switch.** The build patches Phoenix's Typeface resolver so
+  Discord text uses the device font instead of gg sans; restart to apply.
+- **An AMOLED Sleepy settings page.** The activity uses a black background,
+  Discord-dark cards, blurple switches and a single-column layout.
+- **Promo settings rows are hidden.** The Settings overview's `Shop`, `Quests`,
+  `Nitro`, `Premium`, `Orbs`, `Wishlist`, `Boost` and `Boosts` rows leave the
+  list; `My Subscriptions` and `Gift Inventory` stay.
+
+### Changed
+
+- **The sink blocks more promotion endpoints.** Outbound promotions,
+  subscriptions, SKUs, payment sources, offers, trials, upsells, virtual
+  currency and IAP paths are dropped with the other analytics and shop calls.
+- **The promo matcher covers more surfaces.** Profile, trial, gift-promo,
+  storefront and collectibles ids are matched by exact id or family prefix;
+  single-word labels stay unmatched so channel names are not hidden.
+
 ## [Desktop 0.1.0.2233-18] - 2026-11-27
 
 ### Added

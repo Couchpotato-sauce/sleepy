@@ -30,11 +30,12 @@ before changing anything; it records the rules that cost time to learn.
 
 | Path | What |
 | --- | --- |
-| `discord/patches/` | Android APK patch suite: `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`, `native-sink.py`, `settings.py`, `manifest.json`. |
+| `discord/patches/` | Android APK patch suite: `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`, `native-sink.py`, `settings.py`, `system-font.py`, `manifest.json`. |
 | `discord/tools/phoenix-unlock/plugin/quiet/` | Android native sink (`libplg.so`), gateway and UI filters. |
 | `discord/desktop/native/sleepy-quiet-src/` | Desktop loader source, copied from `.research/sunbird` as a workspace crate. |
 | `discord/desktop/arch/` | Pacman package. The shipping loader is `native/libphoenix.so`. |
 | `.research/sunbird` | Upstream research checkout and the `quiet-2233` branch. Research only; never push it. |
+| `CLAUDE.md` | Daily commands and the fast path; `AGENTS.md` remains the hard-rule source. |
 | `TASKS.md` | Current requests and delivered work. Update it when a request starts or finishes. |
 
 ## Android
@@ -56,7 +57,10 @@ The default NDK is `.research/android-ndk/android-ndk-r28c`; set `ANDROID_NDK`,
 
 The patch stage fills the sink's `PHXPLUG-CONFIG2` block with the host build
 ID and the `MESSAGE_CREATE` registry anchor. A build ID mismatch runs without
-gateway filters instead of patching the wrong bytes.
+gateway filters instead of patching the wrong bytes. `settings.py` compiles the
+AMOLED settings activity, and `system-font.py` routes the single Typeface
+resolver through `SleepySettingsActivity.systemFontTypeface`; the switch is in
+`quiet.json`.
 
 ```sh
 discord/scripts/02-patch.sh discord/build/357204
@@ -73,7 +77,10 @@ copy lands in `discord/dist/`.
   "Sleepy settings", process `:sleepy`). The native Settings screen's
   "Phoenix, Early Access" row is relabeled **Sleepy settings** and its press
   opens the activity; keep both entries working. It writes `quiet.json`;
-  restart Discord to apply.
+  restart Discord to apply. The page is AMOLED black with Discord-dark cards.
+- System font: `SleepySettingsActivity.systemFontTypeface` is called from the
+  patched `k9.e` Typeface resolver. The first call logs
+  `quiet: system font active`; restart after changing the switch.
 - Logs: `adb logcat -s PhoenixJS`.
 - Validation: `cargo test -p quiet`, `cargo clippy -p quiet --no-deps -- -D
   warnings`, and `discord/tools/smali-check.sh` for a single smali file.
@@ -95,7 +102,10 @@ discord/tools/desktop-refresh.sh
 
 Sync `crates/sleepy-quiet/src` into `discord/desktop/native/sleepy-quiet-src/`
 after a loader change. The package must contain no `.js`, no QuickJS strings
-and no crash-handler binary; `desktop-refresh.sh` checks all three.
+and no crash-handler binary; `desktop-refresh.sh` checks all three. The loader
+also writes the desktop's default family (from
+`fc-match -f %{family[0]} sans-serif`, or `SLEEPY_SYSTEM_FONT`) into every
+hooked GPUI style when `systemFont` is on.
 
 ## Device facts
 
@@ -104,5 +114,10 @@ and no crash-handler binary; `desktop-refresh.sh` checks all three.
   `$HOME/portable-tools/android-sdk/platform-tools/adb`).
 - `uiautomator dump` sometimes reports "could not get idle state" while a call
   or animation is active; retry after the screen settles.
+- Discord's Settings overview rows use the visible label as the
+  accessibility id. `Shop`, `Quests`, `Nitro`, `Premium`, `Orbs`, `Wishlist`,
+  `Boost` and `Boosts` are promo rows and are hidden; `My Subscriptions` and
+  `Gift Inventory` stay. Channel rows use navigation ids, so a channel named
+  `Shop` still renders.
 - The external SignActivity only exists in the local Sleepy 3.15.9 build
   (`versionCode 31519`).

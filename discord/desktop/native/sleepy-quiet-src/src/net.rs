@@ -52,27 +52,24 @@ pub fn api_path(url: &str) -> Option<&str> {
 
 /// Keeps the base and session headers of one of Discord's own API requests.
 /// Never logs them.
-pub fn record_session(url: &str, headers: &[(String, String)]) {
+pub fn record_session(url: &str, mut headers: Vec<(String, String)>) {
    let Some(base) = api_base(url) else {
       return;
    };
-   let headers = headers
+   headers.retain(|(name, _)| {
+      ![
+         "accept-encoding",
+         "connection",
+         "content-length",
+         "content-type",
+         "host",
+         "transfer-encoding",
+         "x-audit-log-reason",
+         "x-context-properties",
+      ]
       .iter()
-      .filter(|(name, _)| {
-         !matches!(
-            name.to_ascii_lowercase().as_str(),
-            "accept-encoding"
-               | "connection"
-               | "content-length"
-               | "content-type"
-               | "host"
-               | "transfer-encoding"
-               | "x-audit-log-reason"
-               | "x-context-properties"
-         )
-      })
-      .cloned()
-      .collect::<Vec<_>>();
+      .any(|skip| name.eq_ignore_ascii_case(skip))
+   });
    if !headers
       .iter()
       .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))

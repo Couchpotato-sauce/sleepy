@@ -22,7 +22,12 @@ Its Mana switches write `quiet.json` directly; the filters reload it. The page
 uses only Discord's own `Div`, `TextBlock` and `Switch` builders, so it adds no
 webview, server or JavaScript runtime. The tab includes the pending
 friend/message request count switches, which hook the badge and count builders
-natively.
+natively, plus **Server boosts**, **Server shop** and **System font**.
+
+The system-font switch rewrites `StyleRefinement.text.font_family` on every
+hooked `Div` and `TextBlock` to the desktop family from
+`fc-match -f %{family[0]} sans-serif`. Set `SLEEPY_SYSTEM_FONT` to override it.
+The family is read once at launch; toggle the switch and restart Discord.
 
 The trim thread returns heap and file pages every minute and the client's clean
 text every two. `SLEEPY_HEAP_TRIM_SECONDS` and `SLEEPY_TEXT_TRIM_SECONDS` tune

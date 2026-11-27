@@ -1,13 +1,13 @@
 # Native Phoenix rewrite — task board
 
-Updated: 2026-11-27 20:41 CET
+Updated: 2026-11-27 21:12 CET
 
 ## Requests — current session
 
 - [x] Install the latest 357.4 build on the phone with Sleepy signing
       (`discord-alpha-357.4-patched-phone-signed.apk`, SHA-256
-      `2596c57bd1c703110f5b8fea5871e756ebc85f80c1534e30efab6c87492cb354`,
-      installed 20:39).
+      `4036a910e366e129ebe86810036b4cb3f36580164e350a50c5645d227c453999`,
+      installed 21:07).
 - [x] Android: a minimal custom settings menu like the desktop Sleepy tab and
       Sunbird's Phoenix settings. It has Privacy, Interface and Messages
       sections, writes `quiet.json`, and runs in `:sleepy`.
@@ -45,6 +45,49 @@ Updated: 2026-11-27 20:41 CET
       native Phoenix row becomes **Sleepy settings**; its press is swallowed
       and opens the activity.
 
+## Promo, font and docs — 2026-11-27
+
+- [x] **Kill all upselling and promotions.** Android matches the Settings
+      overview promo rows (`Shop`, `Quests`, `Nitro`, `Premium`, `Orbs`,
+      `Wishlist`, `Boost`, `Boosts`), more profile/trial/gift-promo/storefront
+      ids, and drops promotion, trial, upsell, subscription and virtual-currency
+      endpoints. Desktop hides the same families through the Div hook and
+      empties their HTTP fields. `My Subscriptions` and `Gift Inventory` stay.
+- [x] **Keep channel names safe.** The Android matcher uses exact ids, family
+      prefixes and multi-word labels only; a channel named `Shop` still renders.
+- [x] **AMOLED Sleepy settings.** The page uses a pure-black background,
+      Discord-dark cards, blurple switches, a single-column layout and the
+      system-font switch. Native Discord UI would need a new Phoenix route, so
+      the minimal path is the themed activity.
+- [x] **System font on both targets.** Android patches the single Typeface
+      resolver through `SleepySettingsActivity.systemFontTypeface`; the first
+      call logs `quiet: system font active`. Desktop writes the fontconfig
+      default family into every hooked GPUI `Div` and `TextBlock` style.
+- [x] **Proper skills and CLAUDE.md.** Both skills now use the official
+      frontmatter, third-person descriptions and one-level `references/`
+      files. `CLAUDE.md` is the daily command sheet; `AGENTS.md` keeps the
+      hard rules.
+- [x] **Missing-plugin report.** The enabled Equicord plugins with no native
+      equivalent or only a partial one are in
+      [`reference/MISSING_PLUGINS_2026-11-27.md`](discord/reference/MISSING_PLUGINS_2026-11-27.md),
+      excluding Questify and VoiceJoinMessages.
+- [x] **Optimization pass.** The Android UI-op filter no longer builds two
+      debug strings per batch; a `changed` flag replaces the comparison. The
+      dead parent/pressable/id maps are gone, promo matching is byte-wise and
+      allocation-free, and gateway URL cleaning returns `Cow` so an unmodified
+      message is not reallocated. A subagent audited both loaders; the material
+      findings are applied: the desktop render hooks read published flag
+      atomics instead of taking the config mutex per element, declutter uses a
+      one-pass `retain`, HTTP header capture only reads API requests and moves
+      the pairs instead of cloning, the ID sets are cached per config load, and
+      the `not staff`/gift matchers are exact rather than substring. The system
+      font now replaces only gg sans/ggsans families, keeps monospace/emoji/icon
+      fonts, and skips owned `SharedString`s instead of leaking them.
+- [x] **Rebuilt and reinstalled the Android APK.** The phone runs the build
+      with the new promo matcher and system font (installed 20:52).
+- [x] **Desktop package `0.1.0.2233-20`.** The user copy has the system-font
+      writes and the expanded upsell families; a Discord restart applies them.
+
 ## Delivered
 
 ### Desktop — Phoenix 2233
@@ -54,7 +97,7 @@ Updated: 2026-11-27 20:41 CET
       `73808ee53da2ef0dc984571840bec0ed3311fa9e2ef1236ca01c5cd82f559abe`)
       is installed at `/opt/discord-phoenix`; the 2208 tree is kept at
       `/opt/discord-phoenix-2208`. The package is `discord-phoenix
-      0.1.0.2233-18`; the user copy is live, the system install is below.
+      0.1.0.2233-20`; the user copy is live, the system install is below.
 - [x] Native `libphoenix.so` is still the only injected runtime: access gate,
       175 gateway handlers, and HTTP send/poll hooks. No JavaScript engine and
       no Sunbird QuickJS runtime.
@@ -136,7 +179,7 @@ Updated: 2026-11-27 20:41 CET
       `guild-powerups*`, `guild-boosting*`, `tab-boost`, `bm-*`,
       `guild-shop*`, `server-shop*` and `game-server-shop*`; the Sleepy tab
       gains `declutter.serverBoost` and `declutter.serverShop` switches.
-- [x] Desktop package rebuilt and verified (`pkgrel 18`). The system install
+- [x] Desktop package rebuilt and verified (`pkgrel 20`). The system install
       needs one root command (below); the user copy is current and the loader
       applies on the next Discord restart.
 
@@ -146,7 +189,7 @@ Updated: 2026-11-27 20:41 CET
       the native `libplg.so`), native UI-op/HTTP/gateway sink.
 - [x] **Installed on the phone.** The current phone-signed build was signed by
       the local Sleepy `SignActivity` with the phone key and installed over
-      `com.discord` on 2026-11-27 20:39 without uninstalling. The app is signed
+      `com.discord` on 2026-11-27 21:07 without uninstalling. The app is signed
       in and keeps its data.
 - [x] **Sleepy settings menu.** The launcher's **Sleepy settings** activity has
       Privacy, Interface and Messages sections: analytics blocking, haptics,
@@ -168,7 +211,7 @@ Updated: 2026-11-27 20:41 CET
       and toast switches now gate their filters.
 - [x] The install waiter no longer exits when the signed file does not exist
       yet (`set -e` plus a failed `wc` was ending it); it prints progress and
-      completed the 20:39 install.
+      completed the 21:07 install.
 - [x] **Sleepy settings is in Discord's settings.** The native Settings row
       "Phoenix, Early Access" is relabeled **Sleepy settings** (id
       `sleepy.settings`, subtitle "Native filters"). Its press event is
@@ -217,7 +260,7 @@ Updated: 2026-11-27 20:41 CET
 ## Remaining / limits
 
 - [ ] **Desktop system install:** run
-      `sudo pacman -U discord/desktop/arch/discord-phoenix-0.1.0.2233-18-x86_64.pkg.tar.zst`
+      `sudo pacman -U discord/desktop/arch/discord-phoenix-0.1.0.2233-20-x86_64.pkg.tar.zst`
       once a terminal can answer the password prompt. The rebuilt loader and
       the user copy are already verified.
 - [x] **Phone-signed install.** The local Sleepy 3.15.9 build (versionCode
@@ -226,7 +269,7 @@ Updated: 2026-11-27 20:41 CET
       `com.discord`. Future updates can use `tools/install-phone.sh` without
       uninstalling.
 - [x] **Phone login survives.** The app was updated in place and is signed in;
-      the DM list and profile render after the 20:39 install.
+      the DM list and profile render after the 21:07 install.
 - [ ] ToastNotifications is partial on Android: direct and group messages
       toast; friend-server messages, Do Not Disturb, streamer mode, position
       and timeout are not implemented. VoiceJoinMessages, the FakeNitro tier
@@ -236,9 +279,12 @@ Updated: 2026-11-27 20:41 CET
       has not been observed on the device to confirm the host honours the
       removed props.
 - [ ] The new desktop loader is installed in `~/.local`; the running Discord
-      still maps the previous loader. Measure RSS/PSS in a voice call after a
-      restart to verify the split trim and fast-path changes, and to see the
-      boost/shop Div hiding in the server UI.
+      still maps the previous loader. Restart to verify the system-font writes,
+      the expanded upsell families, the boost/shop switches and the split
+      trim. Measure RSS/PSS in a voice call after that restart.
+- [ ] The Android settings page is an AMOLED custom activity, not a Phoenix
+      native route. A native Discord page would need a new UI-op route and
+      press handler; the themed activity keeps the minimal build.
 - [ ] No shop-enabled guild was available to observe the Android Guild Shop
       tab; the matcher covers `guild-shop*`, `server-shop*`,
       `game-server-shop*` and `tab-shop`.
@@ -270,21 +316,26 @@ Updated: 2026-11-27 20:41 CET
 
 | Artifact | SHA-256 |
 | --- | --- |
-| `discord/desktop/arch/discord-phoenix-0.1.0.2233-18-x86_64.pkg.tar.zst` | `f9ce0611944340c5737e04f69c1b7a38058c7e2f893508d1ee592ca48f9fff7d` |
-| `discord/desktop/native/libphoenix.so` | `6166c04f6c51e10fe08290c49ccf691da262191245c6976d9c4040380691109d` |
-| `discord/dist/discord-alpha-357.4-patched-phone-signed.apk` (installed 2026-11-27 20:39) | `2596c57bd1c703110f5b8fea5871e756ebc85f80c1534e30efab6c87492cb354` |
+| `discord/desktop/arch/discord-phoenix-0.1.0.2233-20-x86_64.pkg.tar.zst` | `dcd2248c8ef00149c69b67738de25d0611215c1fa4cf8e9ba1b9b5af8d767c7e` |
+| `discord/desktop/native/libphoenix.so` | `d1db2116338b691257d7f8d202cf37a120ee35b413a8bf19fbf5c8e528d9b999` |
+| `discord/dist/discord-alpha-357.4-patched-phone-signed.apk` (installed 2026-11-27 21:07) | `4036a910e366e129ebe86810036b4cb3f36580164e350a50c5645d227c453999` |
 | `discord/desktop/layer/libsleepy_hide.so` | `0cc723d38e62b23d1865b6921dc1376a3ca79718dc82b00b157441599b3df2c3` |
-| `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk` | `df63c3477382127c3eeb4ccf3b702a9e8df42224f0d051a342de85c1a9cb2e8e` |
-| `discord/dist/discord-alpha-357.4-patched-unsigned.apk` | `bb36c2ea0f3a54c3f5449f9cd984a79bd8391435308c83560c8a5226e137ff0b` |
-| `discord/patches/native/libplg-arm64.so` (unconfigured template) | `20e07c265a7990bd83415e0095beb5ced862096081f46fe8f745c662e17bf22e` |
+| `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk` | `3a8d3c5f1f484774e89e7eae5a3f5ef545f67423a45f068d51a10406d249591c` |
+| `discord/dist/discord-alpha-357.4-patched-unsigned.apk` | `d43933726250b4ca55d036ef2cfa5e7f6c80c2d94456cd4e74b713686bac8804` |
+| `discord/patches/native/libplg-arm64.so` (unconfigured template) | `f387c9f0fe52fd27bdf5f057e48ed4937eb5fffe66718966e3d55e016848bb42` |
 | Phoenix 2233 AppImage | `73808ee53da2ef0dc984571840bec0ed3311fa9e2ef1236ca01c5cd82f559abe` |
 
 - `cargo test -p quiet`: 16 passed; `cargo clippy -p quiet --no-deps -- -D warnings` clean.
 - On the phone: `89 gateway events hooked; 2 message slots filtered`; Sleepy
   settings shows the new pending-count and notification switches. The Settings
   row "Sleepy settings" opens the activity (`quiet: opened Sleepy settings`),
-  the Server Boost row and the Boost tab are gone.
-- `cargo test -p sleepy-quiet`: 19 passed; `cargo clippy -p sleepy-quiet --all-targets -- -D warnings` clean.
+  the Server Boost row and the Boost tab are gone. The final build logs
+  `quiet: system font active`, hides the Settings `Shop` and `Quests` rows,
+  and the activity renders the AMOLED page with the system-font switch.
+- Desktop: the new loader writes the fontconfig family (`Google Sans Flex` on
+  this machine) and the expanded upsell families; the user copy is installed
+  and will apply on the next Discord restart.
+- `cargo test -p sleepy-quiet`: 22 passed; `cargo clippy -p sleepy-quiet --all-targets -- -D warnings` clean.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings` clean;
   `sigscan check` on desktop 2233 reports every remaining locator `ok`,
   including `pending counts` (badge entry/17, request count slot/1,
@@ -330,12 +381,12 @@ discord-phoenix-quiet set visualHide false                   # next launch
 
 ## Delivery
 
-- Desktop package: `discord/desktop/arch/discord-phoenix-0.1.0.2233-18-x86_64.pkg.tar.zst`; user copy live, system install pending one password prompt.
+- Desktop package: `discord/desktop/arch/discord-phoenix-0.1.0.2233-20-x86_64.pkg.tar.zst`; user copy live, system install pending one password prompt.
 - Android APK: `discord/dist/discord-alpha-357.4-patched-unsigned.apk`
-  (`bb36c2ea...`) for phone signing,
+  (`d4393372...`) for phone signing,
   `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk`
-  (`df63c347...`) for static verification, and the installed phone-signed copy
-  (`2596c57b...`).
+  (`3a8d3c5f...`) for static verification, and the installed phone-signed copy
+  (`4036a910...`).
 - Reports: `discord/reference/NATIVE_REWRITE_2026-11-26.html`,
   `discord/reference/SESSION_2026-11-27.html`,
   `discord/reference/SUNBIRD_2026-11-27.md` and

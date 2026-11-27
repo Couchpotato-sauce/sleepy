@@ -11,6 +11,8 @@ use hook::{
     registry::{self, Action, Sink},
     warn,
 };
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use crate::{CONFIG, Config};
@@ -95,8 +97,8 @@ fn filter_message(data: &[u8], config: &Config, is_create: bool) -> Action {
         if config.clear_urls {
             if let Some(Value::String(content)) = object.get_mut("content") {
                 let clean = clean_text(content);
-                if clean != *content {
-                    *content = clean;
+                if clean.as_ref() != content.as_str() {
+                    *content = clean.into_owned();
                     changed = true;
                 }
             }
@@ -223,8 +225,8 @@ fn clean_urls(value: &mut Value) -> bool {
                 if key.ends_with("url") {
                     if let Value::String(url) = child {
                         let clean = clean_url(url);
-                        if clean != *url {
-                            *url = clean;
+                        if clean.as_ref() != url.as_str() {
+                            *url = clean.into_owned();
                             changed = true;
                         }
                         continue;
@@ -246,7 +248,10 @@ fn clean_urls(value: &mut Value) -> bool {
 }
 
 /// Cleans the links in a message body and leaves the rest of the text alone.
-fn clean_text(text: &str) -> String {
+fn clean_text(text: &str) -> Cow<'_, str> {
+    if !text.contains("http") {
+        return Cow::Borrowed(text);
+    }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = find_url(rest) {
@@ -263,7 +268,11 @@ fn clean_text(text: &str) -> String {
         rest = &tail[end..];
     }
     out.push_str(rest);
-    out
+    if out == text {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(out)
+    }
 }
 
 fn find_url(text: &str) -> Option<usize> {
@@ -299,9 +308,9 @@ fn split_punctuation(url: &str) -> (&str, &str) {
     url.split_at(end)
 }
 
-fn clean_url(url: &str) -> String {
+fn clean_url(url: &str) -> Cow<'_, str> {
     let Some((base, query)) = url.split_once('?') else {
-        return url.to_owned();
+        return Cow::Borrowed(url);
     };
     let (query, fragment) = query
         .split_once('#')
@@ -310,6 +319,7 @@ fn clean_url(url: &str) -> String {
         .split_once("://")
         .map_or("", |(_, rest)| rest.split('/').next().unwrap_or_default())
         .to_ascii_lowercase();
+    let mut removed = false;
     let kept = query
         .split('&')
         .filter(|pair| {
@@ -318,9 +328,16 @@ fn clean_url(url: &str) -> String {
                 .next()
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            !is_tracking(&key, &host)
+            let keep = !is_tracking(&key, &host);
+            if !keep {
+                removed = true;
+            }
+            keep
         })
         .collect::<Vec<_>>();
+    if !removed && fragment.is_empty() {
+        return Cow::Borrowed(url);
+    }
     let mut clean = base.to_owned();
     if !kept.is_empty() {
         clean.push('?');
@@ -330,7 +347,7 @@ fn clean_url(url: &str) -> String {
         clean.push('#');
         clean.push_str(fragment);
     }
-    clean
+    Cow::Owned(clean)
 }
 
 fn is_tracking(key: &str, host: &str) -> bool {

@@ -21,6 +21,7 @@ type IdFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8) -> *mut u8;
 type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
 
 static ORIGINAL_A: OnceLock<IdFn> = OnceLock::new();
+static LOG_IDS: OnceLock<bool> = OnceLock::new();
 static ORIGINAL_B: OnceLock<IdFn> = OnceLock::new();
 static STYLE_MUT: AtomicUsize = AtomicUsize::new(0);
 static DISPLAY: AtomicUsize = AtomicUsize::new(0);
@@ -138,17 +139,21 @@ unsafe fn handle(out: *mut u8, div: *mut u8, id: *const u8, original: IdFn) -> *
          }
       }
    };
-   let hide = text.is_some_and(|text| {
-      if std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some() {
-         let text = String::from_utf8_lossy(text);
-         if text.contains("composer") || text.contains("gift") || text.contains("voice") {
-            log::info!("composer id: {}", text.escape_debug());
+   let flags = config::flags();
+   let hide = flags.composer_buttons
+      && text.is_some_and(|text| {
+         if *LOG_IDS.get_or_init(|| std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some()) {
+            let text = String::from_utf8_lossy(text);
+            if text.contains("composer") || text.contains("gift") || text.contains("voice") {
+               log::info!("composer id: {}", text.escape_debug());
+            }
          }
-      }
-      config::get().declutter.composer_buttons
-         && (text.windows(4).any(|part| part == b"gift")
-            || text.windows(12).any(|part| part == b"composer-but"))
-   });
+         text.starts_with(b"composer-but")
+            || text.starts_with(b"gift-button")
+            || text.starts_with(b"gift-box")
+            || text.starts_with(b"gift-icon")
+            || text.starts_with(b"voice-message-send")
+      });
    // SAFETY: forwards Div::id's own arguments.
    let ret = unsafe { original(out, div, id) };
    if hide && !ret.is_null() {

@@ -16,7 +16,7 @@ use std::sync::{
 use phoenix_hook::image::Image;
 use phoenix_sigs::desktop;
 
-use crate::config;
+use crate::{config, font};
 
 type TextBlockFn = unsafe extern "C" fn(*mut u8, *const u8, *const u8) -> *mut u8;
 type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
@@ -90,24 +90,25 @@ unsafe extern "C" fn detour(out: *mut u8, title: *const u8, subtitle: *const u8)
    let is_tag = [unsafe { string(title) }, unsafe { string(subtitle) }]
       .into_iter()
       .flatten()
-      .any(|text| {
-         let lower = text
-            .iter()
-            .map(u8::to_ascii_lowercase)
-            .collect::<Vec<_>>();
-         lower.windows(9).any(|part| part == b"not staff")
-      });
+      .any(|text| text.eq_ignore_ascii_case(b"not staff"));
    let original = *ORIGINAL.wait();
    // SAFETY: forwards TextBlock::new's own arguments.
    let ret = unsafe { original(out, title, subtitle) };
-   if is_tag && config::get().declutter.staff_tag && !ret.is_null() {
+   let flags = config::flags();
+   if (is_tag && flags.staff_tag || flags.system_font) && !ret.is_null() {
       let style_mut = STYLE_MUT.load(Ordering::Acquire);
       if style_mut != 0 {
          // SAFETY: the Div was just built in `ret`.
          let style = unsafe { std::mem::transmute::<usize, StyleMutFn>(style_mut)(ret) };
          if !style.is_null() {
-            // SAFETY: `display` was read from this build's StyleRefinement.
-            unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
+            if is_tag && flags.staff_tag {
+               // SAFETY: `display` was read from this build's StyleRefinement.
+               unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
+            }
+            if flags.system_font {
+               // SAFETY: `style` is the live StyleRefinement this call returned.
+               unsafe { font::apply(style, true) };
+            }
          }
       }
    }

@@ -17,6 +17,7 @@ mod counts;
 mod curl;
 mod divhide;
 mod filters;
+mod font;
 mod gateway_hook;
 mod http;
 mod net;
@@ -321,6 +322,7 @@ fn prepare() -> Result<(), String> {
       Err(err) => log::warn!("va scaler: {err}, clips keep the Mesa workaround"),
    }
    counts::install(&image);
+   font::install(&image);
    divhide::install(&image);
    composer::install(&image);
    composer::install_gift(&image);

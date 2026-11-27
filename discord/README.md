@@ -7,7 +7,7 @@ jar. The Phoenix unlock stage needs `node`, because
 [phoenix-unlock](https://github.com/mantikafasi/phoenix-unlock)'s patcher is
 JavaScript.
 
-Current build: **Discord 357.4 Alpha (357204)**, release 357.4.0. It runs Discord's Phoenix
+Current build: **Discord 357.4 Alpha (357204)**, release 357.4.0-5. It runs Discord's Phoenix
 native client, unlocked with phoenix-unlock. See [`CHANGELOG.md`](CHANGELOG.md)
 for what changed and [`OPTIONS.md`](OPTIONS.md) for the build options.
 
@@ -130,16 +130,20 @@ regenerates [`OPTIONS.md`](OPTIONS.md) from the manifest.
 The build no longer ships a JavaScript plugin host. `libplg.so` is a native Rust
 library built from `patches/native/quiet-src` with
 [`tools/build-quiet.sh`](tools/build-quiet.sh). It reads Phoenix's UI-op wire
-format and collapses promotion nodes — Nitro, Shop, Quests, Orbs, wishlist,
-gift, boost, billing and collectibles — to zero layout size, hides the pending
-request badges, and removes haptic props when the switch is on. It also drops
-analytics, shop and quest host calls, and it filters message events on the
-gateway for ClearURLs, silenced users and blocked stickers, and shows a toast
-for new direct and group messages. It also hides the Server Boosts row, the
-Boost tab and the Guild Shop surfaces. The native Settings screen's Phoenix row
-becomes **Sleepy settings**, and the launcher entry still opens the same
-activity. The activity writes `quiet.json` and the filters read it at process
-start. See [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md).
+format and collapses promotion and upsell nodes — Nitro, Shop, Quests, Orbs,
+wishlist, gift promos, boost, billing, trials, storefronts and collectibles —
+to zero layout size, hides the pending request badges, and removes haptic props
+when the switch is on. It also drops analytics, shop, quest and promotion host
+calls, and filters message events on the gateway for ClearURLs, silenced users
+and blocked stickers, and shows a toast for new direct and group messages. The
+Settings overview's `Shop`, `Quests`, `Nitro`, `Premium`, `Orbs`, `Wishlist`,
+`Boost` and `Boosts` rows are hidden; `My Subscriptions` and `Gift Inventory`
+stay. Server Boosts, the Boost tab and the Guild Shop surfaces are also hidden.
+The native Settings screen's Phoenix row becomes **Sleepy settings**, and the
+launcher entry still opens the same activity. The activity is AMOLED black and
+writes `quiet.json`; the filters read it at process start. A **Use the system
+font** switch routes Phoenix's Typeface resolver through the device font with
+`patches/system-font.py`. See [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md).
 
 ## Desktop Phoenix (desktop build)
 
@@ -166,10 +170,11 @@ write `quiet.json`; no webview, local server or JavaScript runtime is added.
 
 The settings are deliberately small: `declutter.promoRows`, `declutter.quests`,
 `declutter.orbs`, `declutter.promotions`, `declutter.shop`,
-`declutter.boostInfo`, `notrack.disableAnalytics`, `clearUrls`, `silentTyping`,
+`declutter.boostInfo`, `declutter.serverBoost`, `declutter.serverShop`,
+`notrack.disableAnalytics`, `systemFont`, `clearUrls`, `silentTyping`,
 `extras.*`, `fakenitro.streamQualityBypass`, and `visualHide`. Use
 `discord-phoenix-quiet list` / `set` / `toggle`; the filters reload live and the
-two launcher-only keys apply on the next start. Never add an option that needs a
+launcher-only keys apply on the next start. Never add an option that needs a
 bundled runtime or extra process.
 
 The package source is `desktop/arch/` (`PKGBUILD` and `discord-phoenix.sh`);

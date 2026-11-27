@@ -33,16 +33,28 @@ The APK is built with `PHOENIX_PLUGINS=` (empty), so upstream adds no
    `libdl.so` and `libc.so`.
 
 The native library installs a `hook::jni` sink before Phoenix's first UI batch.
-It decodes the version-1 UI-op wire format, adds zero-size/hidden/unclickable
-props to nodes whose accessibility id, label, text or icon matches the promo
-set (Nitro, Shop, Quests, Orbs, wishlist, gift, boost, billing, collectibles,
-upsell, premiums), and hides the nearest pressable ancestor. It also drops
-host calls whose frames contain analytics, shop, quest, Orb, entitlement,
-content-inventory, beacon, crash or known analytics-host strings.
+It decodes the version-1 UI-op wire format and adds zero-size/hidden/unclickable
+props to nodes whose exact accessibility id, family prefix or multi-word label
+matches a promotion surface (Nitro, Shop, Quests, Orbs, wishlist, gift promos,
+boost, billing, trials, storefronts and collectibles). It also drops host calls
+whose frames contain analytics, shop, quest, Orb, entitlement,
+content-inventory, promotion, trial, upsell, crash or known analytics-host
+strings. The Settings overview's `Shop`, `Quests`, `Nitro`, `Premium`, `Orbs`,
+`Wishlist`, `Boost` and `Boosts` rows are hidden; `My Subscriptions` and
+`Gift Inventory` stay. Server boosts and the Guild Shop are hidden.
+
+`patches/settings.py` compiles the AMOLED Sleepy activity into `classes4.dex`;
+the native Settings row `Phoenix, Early Access` is relabeled **Sleepy settings**
+and opens it. `patches/system-font.py` injects a call to
+`SleepySettingsActivity.systemFontTypeface` at the top of Phoenix's Typeface
+resolver. The helper returns the device `Typeface` for `gg sans`/`ggsans`
+families when `systemFont` is true (the default), keeps monospace, emoji and
+icon families, and returns null otherwise, so the switch needs only a restart.
 
 Host tests in `plugin/quiet` cover round-tripping every value tag, collapsing a
-quest row while leaving Friends alone, leaving a non-promo batch untouched, and
-blocking analytics/Spotify frames.
+quest row while leaving Friends alone, leaving a non-promo batch untouched,
+keeping channel labels and hiding the Settings promo rows, and blocking
+analytics/Spotify/promotion frames.
 
 ## 357.4 native offsets
 

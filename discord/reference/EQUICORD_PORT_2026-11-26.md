@@ -19,8 +19,10 @@ before the original handler:
 | StickerBlocker | Removes listed sticker IDs; drops the message when no content, attachment or embed remains. | Reads `sticker_items` only. |
 | NoPendingCount | Hides the friend and message request badges by exact accessibility id; the request rows and Pending tab stay. | The premium-offer badge id is a best guess. |
 | ToastNotifications | Shows an Android toast for a new direct or group message. | Friend-server messages, Do Not Disturb, streamer mode, position and timeout are not implemented; a message sent from another client can toast because the sink has no account id. |
-| Declutter | Hides the promo rows and icons through the UI-op filter. | The enabled backup rows are covered. |
+| Declutter | Hides the promo rows, upsell ids and icons through the UI-op filter. | The enabled backup rows are covered; single-word channel labels stay visible. |
 | SilentTyping | The APK's `/typing` route rewrite. | Unchanged. |
+| System font | The Typeface resolver calls the Sleepy helper; the device font replaces gg sans. | Read once per process; restart to apply. |
+| Questify/NoNitroUpsell/Anammox | The promotion and sweep filters hide quests, Nitro upsells, boosts, billing and gift promos. | The DM option in Anammox and quest auto-complete are not ported. |
 
 Open **Sleepy settings** from the launcher to change the switches and the ID
 lists. The activity writes `quiet.json`; the sink reads it at process start.
@@ -38,11 +40,16 @@ Native fallback is not the UI Phoenix draws, so the native filters above do not
 depend on it. Re-derive the table from a pristine bundle before claiming a
 passing gate.
 
-The desktop port is the `discord-phoenix 0.1.0.2233-18` package. Its filters
+The desktop port is the `discord-phoenix 0.1.0.2233-20` package. Its filters
 are native; [DESKTOP_EQUICORD_2026-11-26.md](DESKTOP_EQUICORD_2026-11-26.md)
 holds the details. NoPendingCount is now native there too: the loader hooks the
 DM badges, the Friends-row count and the Home badge, with two switches in the
-Sleepy tab.
+Sleepy tab. The package also hides the boost and shop families and writes the
+desktop system font into every hooked GPUI style.
+
+The enabled plugins with no native equivalent or only a partial one are listed
+in [`MISSING_PLUGINS_2026-11-27.md`](MISSING_PLUGINS_2026-11-27.md), excluding
+Questify and VoiceJoinMessages.
 
 ## Historical phone build — Quiet Phoenix 2.1.0 (357.3 JS)
 

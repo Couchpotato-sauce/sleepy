@@ -1,9 +1,14 @@
 package dev.sleepy.discord;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.InputType;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -24,15 +29,29 @@ import org.json.JSONObject;
  *
  * <p>This activity runs in the {@code :sleepy} process. It deliberately uses
  * platform widgets and does not touch Discord's Application state, so it still
- * works when MainApplication.onCreate returns early in that process.
+ * works when MainApplication.onCreate returns early in that process. The page
+ * is AMOLED black with Discord's dark palette; it is not a Discord-native
+ * page, but it keeps the app's look without a webview or a second runtime.
  */
 public final class SleepySettingsActivity extends Activity {
+    private static final int BG = 0xFF000000;
+    private static final int CARD = 0xFF0B0B0C;
+    private static final int FIELD = 0xFF1E1F22;
+    private static final int TEXT = 0xFFF2F3F5;
+    private static final int MUTED = 0xFFB5BAC1;
+    private static final int ACCENT = 0xFF5865F2;
+    private static final int TRACK_OFF = 0xFF4E5058;
+
+    /** 0 unknown, 1 on, 2 off. Read once per process; restart to apply. */
+    private static volatile int systemFontState;
+
     private boolean declutterUi;
     private boolean blockAnalytics;
     private boolean noHaptics;
     private boolean clearUrls;
     private boolean hidePendingCounts;
     private boolean toastMessages;
+    private boolean systemFont;
     private String silenceUsers;
     private String blockStickers;
 
@@ -42,53 +61,61 @@ public final class SleepySettingsActivity extends Activity {
     private Switch clearUrlsToggle;
     private Switch pendingToggle;
     private Switch toastToggle;
+    private Switch fontToggle;
     private EditText silenceField;
     private EditText stickersField;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
         load();
+
         ScrollView scroll = new ScrollView(this);
-        // Discord dark, so the white labels stay readable even on a device
-        // running the light system theme.
-        scroll.setBackgroundColor(0xFF313338);
+        scroll.setBackgroundColor(BG);
         scroll.setFillViewport(true);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.TOP);
-        box.setPadding(dp(24), dp(32), dp(24), dp(32));
+        box.setPadding(dp(20), dp(28), dp(20), dp(32));
         scroll.addView(box);
 
         TextView title = new TextView(this);
         title.setText("Sleepy");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
-        title.setTextColor(Color.WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(TEXT);
         box.addView(title);
 
         TextView note = new TextView(this);
-        note.setText("Restart Discord to apply a change.");
+        note.setText("Native filters. Restart Discord to apply a change.");
         note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        note.setTextColor(Color.LTGRAY);
-        note.setPadding(0, dp(4), 0, dp(12));
+        note.setTextColor(MUTED);
+        note.setPadding(0, dp(6), 0, dp(18));
         box.addView(note);
 
-        section(box, "Privacy");
-        analyticsToggle = addSwitch(box, "Block analytics requests", "Drop analytics, shop and quest endpoints.", blockAnalytics);
-        hapticsToggle = addSwitch(box, "Disable haptics", "Drop Discord's vibration host calls.", noHaptics);
+        LinearLayout privacy = section(box, "Privacy");
+        analyticsToggle = addSwitch(privacy, "Block analytics requests", "Drop analytics, shop, quest and promotion endpoints.", blockAnalytics);
+        hapticsToggle = addSwitch(privacy, "Disable haptics", "Drop Discord's vibration host calls.", noHaptics);
 
-        section(box, "Interface");
-        declutterToggle = addSwitch(box, "Declutter promotional UI", "Hide promo rows such as Orbs and Wishlist. Settings and names stay.", declutterUi);
-        clearUrlsToggle = addSwitch(box, "Clear tracking links", "Strip tracking parameters from links in messages.", clearUrls);
-        pendingToggle = addSwitch(box, "Hide pending counts", "Hide the friend and message request badges. The requests stay listed.", hidePendingCounts);
+        LinearLayout interfaceCard = section(box, "Interface");
+        declutterToggle = addSwitch(interfaceCard, "Declutter promotional UI", "Hide upsells, promo rows, boosts and shop tabs. Settings and names stay.", declutterUi);
+        clearUrlsToggle = addSwitch(interfaceCard, "Clear tracking links", "Strip tracking parameters from links in messages.", clearUrls);
+        pendingToggle = addSwitch(interfaceCard, "Hide pending counts", "Hide the friend and message request badges. The requests stay listed.", hidePendingCounts);
+        fontToggle = addSwitch(interfaceCard, "Use the system font", "Draw Discord text with the device font instead of gg sans.", systemFont);
 
-        section(box, "Messages");
-        silenceField = addList(box, "Silenced user IDs", "Messages from these users are not shown.", silenceUsers);
-        stickersField = addList(box, "Blocked sticker IDs", "Messages from these stickers are hidden.", blockStickers);
-        toastToggle = addSwitch(box, "Message notifications", "Show an Android toast for new direct and group messages.", toastMessages);
+        LinearLayout messages = section(box, "Messages");
+        silenceField = addList(messages, "Silenced user IDs", "Messages from these users are not shown.", silenceUsers);
+        stickersField = addList(messages, "Blocked sticker IDs", "Messages from these stickers are hidden.", blockStickers);
+        toastToggle = addSwitch(messages, "Message notifications", "Show an Android toast for new direct and group messages.", toastMessages);
 
         Button save = new Button(this);
         save.setText("Save");
+        save.setAllCaps(false);
+        save.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        save.setTextColor(Color.WHITE);
+        save.setBackground(rounded(ACCENT, 10));
         save.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
@@ -97,39 +124,58 @@ public final class SleepySettingsActivity extends Activity {
         });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(24);
+        params.topMargin = dp(12);
         box.addView(save, params);
 
         setContentView(scroll);
     }
 
-    private void section(LinearLayout parent, String text) {
+    private LinearLayout section(LinearLayout parent, String text) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(CARD, 18));
+        card.setPadding(dp(16), dp(6), dp(16), dp(6));
         TextView heading = new TextView(this);
         heading.setText(text);
-        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        heading.setTextColor(Color.LTGRAY);
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        heading.setTextColor(MUTED);
         heading.setAllCaps(true);
-        heading.setPadding(0, dp(24), 0, dp(4));
-        parent.addView(heading);
+        heading.setLetterSpacing(0.08f);
+        heading.setPadding(dp(4), dp(12), 0, dp(2));
+        card.addView(heading);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = dp(12);
+        parent.addView(card, params);
+        return card;
     }
 
     private Switch addSwitch(LinearLayout parent, String label, String description, boolean checked) {
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(12), 0, dp(12));
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(this);
         title.setText(label);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        title.setTextColor(Color.WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.setTextColor(TEXT);
         TextView sub = new TextView(this);
         sub.setText(description);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        sub.setTextColor(Color.LTGRAY);
+        sub.setTextColor(MUTED);
+        sub.setPadding(0, dp(2), dp(12), 0);
+        text.addView(title);
+        text.addView(sub);
         Switch toggle = new Switch(this);
         toggle.setChecked(checked);
-        toggle.setPadding(0, dp(8), 0, 0);
-        row.addView(title);
-        row.addView(sub);
+        toggle.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        toggle.setTrackTintList(new ColorStateList(
+                new int[][] {new int[] {android.R.attr.state_checked}, new int[] {}},
+                new int[] {ACCENT, TRACK_OFF}));
+        row.addView(text, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
         row.addView(toggle);
         parent.addView(row);
         return toggle;
@@ -141,18 +187,22 @@ public final class SleepySettingsActivity extends Activity {
         row.setPadding(0, dp(12), 0, dp(12));
         TextView title = new TextView(this);
         title.setText(label);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        title.setTextColor(Color.WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.setTextColor(TEXT);
         TextView sub = new TextView(this);
         sub.setText(description);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        sub.setTextColor(Color.LTGRAY);
+        sub.setTextColor(MUTED);
+        sub.setPadding(0, dp(2), 0, dp(6));
         EditText field = new EditText(this);
         field.setText(value);
         field.setHint("IDs separated by spaces");
-        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        field.setTextColor(Color.WHITE);
-        field.setHintTextColor(Color.GRAY);
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        field.setTextColor(TEXT);
+        field.setHintTextColor(0xFF949BA4);
+        field.setBackground(rounded(FIELD, 10));
+        field.setPadding(dp(12), dp(10), dp(12), dp(10));
+        field.setMinLines(2);
         // Text, not a number pad: the list is several ids separated by spaces.
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         row.addView(title);
@@ -162,20 +212,28 @@ public final class SleepySettingsActivity extends Activity {
         return field;
     }
 
+    private GradientDrawable rounded(int color, int radiusDp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radiusDp));
+        return drawable;
+    }
+
     private void load() {
-        JSONObject json = read();
+        JSONObject json = read(this);
         declutterUi = json.optBoolean("declutterUi", true);
         blockAnalytics = json.optBoolean("blockAnalytics", true);
         noHaptics = json.optBoolean("noHaptics", false);
         clearUrls = json.optBoolean("clearUrls", true);
         hidePendingCounts = json.optBoolean("hidePendingCounts", true);
         toastMessages = json.optBoolean("toastNotifications", true);
+        systemFont = json.optBoolean("systemFont", true);
         silenceUsers = json.optString("silenceUsers", "");
         blockStickers = json.optString("blockStickers", "");
     }
 
-    private JSONObject read() {
-        try (InputStream in = openFileInput("quiet.json")) {
+    private static JSONObject read(Context context) {
+        try (InputStream in = context.openFileInput("quiet.json")) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[512];
             int n;
@@ -184,6 +242,40 @@ public final class SleepySettingsActivity extends Activity {
         } catch (Exception ignored) {
             return new JSONObject();
         }
+    }
+
+    /**
+     * The native host's Typeface resolver calls this before its own lookup. A
+     * null result keeps gg sans; a Typeface uses the device font instead.
+     *
+     * <p>The class lives in classes4.dex, which the app class loader reads on
+     * every process start. The setting is read once, like the other filters.
+     */
+    public static Typeface systemFontTypeface(Context context, String family, int style, boolean italic) {
+        if (context == null || family == null) {
+            return null;
+        }
+        String lower = family.toLowerCase(java.util.Locale.ROOT);
+        // Keep monospace, code and icon families. The body family is
+        // "gg sans" or "ggsans"; its style variants keep the same prefix.
+        if (lower.contains("mono")
+                || lower.contains("emoji")
+                || lower.contains("icon")
+                || !(lower.startsWith("gg sans") || lower.startsWith("ggsans"))) {
+            return null;
+        }
+        int state = systemFontState;
+        if (state == 0) {
+            state = read(context).optBoolean("systemFont", true) ? 1 : 2;
+            systemFontState = state;
+            if (state == 1) {
+                Log.i("PhoenixJS", "quiet: system font active");
+            }
+        }
+        if (state != 1) {
+            return null;
+        }
+        return Typeface.create(Typeface.DEFAULT, italic ? style | Typeface.ITALIC : style);
     }
 
     /**
@@ -200,6 +292,7 @@ public final class SleepySettingsActivity extends Activity {
             json.put("clearUrls", clearUrlsToggle.isChecked());
             json.put("hidePendingCounts", pendingToggle.isChecked());
             json.put("toastNotifications", toastToggle.isChecked());
+            json.put("systemFont", fontToggle.isChecked());
             json.put("silenceUsers", silenceField.getText().toString());
             json.put("blockStickers", stickersField.getText().toString());
             byte[] bytes = (json.toString() + "\n").getBytes("UTF-8");

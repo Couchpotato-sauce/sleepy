@@ -39,8 +39,16 @@ const PROMO_KEYS: &[&str] = &[
    "premium_marketing",
    "promotions",
    "promotion",
+   "outbound_promotion",
+   "outbound_promotions",
    "billing_promotions",
    "user_offers",
+   "trial",
+   "trial_offer",
+   "premium_trial",
+   "upsell",
+   "upsell_type",
+   "gift_promo",
 ];
 
 fn should_delete(key: &str, config: &Declutter) -> bool {
@@ -69,18 +77,17 @@ fn strip_object(object: &mut Map<String, Value>, config: &Declutter, depth: usiz
    }
    let mut changed = false;
    // Keep `global_name`: removing it turned people with a display name back
-   // into their lowercase username in every user object.
-   let keys = object.keys().cloned().collect::<Vec<_>>();
-   for key in keys {
-      if should_delete(&key, config) {
-         object.remove(&key);
+   // into their lowercase username in every user object. `retain` walks the
+   // entries once; cloning every key first doubled the allocation cost on
+   // every guild and channel payload.
+   object.retain(|key, value| {
+      if should_delete(key, config) {
          changed = true;
-         continue;
+         return false;
       }
-      if let Some(value) = object.get_mut(&key) {
-         changed = strip_value(value, config, depth + 1) || changed;
-      }
-   }
+      changed |= strip_value(value, config, depth + 1);
+      true
+   });
    changed
 }
 
@@ -132,6 +139,9 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
    let is_promo = path.starts_with("/storefront/promotions")
       || path.starts_with("/billing/promotions")
       || path.starts_with("/promotions")
+      || path.starts_with("/outbound-promotions")
+      || path.starts_with("/trial")
+      || path.starts_with("/upsell")
       || path.starts_with("/storefront")
       || path.starts_with("/billing")
       || path.starts_with("/users/@me/billing")
@@ -141,6 +151,8 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
       || path.starts_with("/premium")
       || path.starts_with("/entitlements")
       || path.starts_with("/orbs")
+      || path.starts_with("/virtual-currency")
+      || path.starts_with("/iap")
       || path.starts_with("/users/@me/entitlements")
       || path.ends_with("/entitlements")
       || path.contains("storefront")
@@ -195,8 +207,12 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
             "promotion",
             "offers",
             "user_offers",
+            "outbound_promotions",
+            "trials",
+            "upsells",
             "announcements",
             "marketing_banners",
+            "banners",
          ],
       ) || changed;
    }

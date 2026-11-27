@@ -542,9 +542,12 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
          // SAFETY: reading live fields of the request.
          let url_text = unsafe { read_str(url) }.unwrap_or_default().to_owned();
          let method_text = unsafe { read_method(method) }.into_owned();
-         let header_pairs = unsafe { read_headers(headers) };
-         net::record_session(&url_text, &header_pairs);
-         if let Some(path) = net::api_path(&url_text) {
+         let api = net::api_path(&url_text);
+         if api.is_some() {
+            let header_pairs = unsafe { read_headers(headers) };
+            net::record_session(&url_text, header_pairs);
+         }
+         if let Some(path) = api {
             log::debug!(
                "http {method_text} {}",
                path.split('?').next().unwrap_or(path)

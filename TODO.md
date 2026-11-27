@@ -1,29 +1,27 @@
 # TODO — native rewrite
 
-Updated: 2026-11-26 23:26 CET. Full status and hashes: [TASKS.md](TASKS.md).
+Updated: 2026-11-27 21:12 CET. Full status and hashes: [TASKS.md](TASKS.md).
 
-## Verify on the phone (when ADB is back)
+## Verify on the phone
 
-- [ ] Install the 357.4 APK (re-signed with Sleepy Signer).
-- [ ] Log in once and force-stop/relaunch: confirm the login survives.
-- [ ] If it does not, capture logcat for the keychain/`wasm_storage` path.
-- [ ] Check that quest/storefront requests get the synthetic 204 and that the
-      Nitro/Shop/Quests rows are gone.
+- [x] Install the 357.4 APK with Sleepy Signer.
+- [x] Confirm the login survives and the promo/upsell rows leave Settings.
+- [x] Confirm `quiet: system font active` and the AMOLED Sleepy activity.
+- [ ] Observe the haptics strip on a real press (compiled and unit-tested).
+- [ ] Observe a shop-enabled guild to confirm the Guild Shop tab is gone.
 
 ## Desktop
 
-- [x] Blank Nitro/Shop/Quests/Family Center row space removed from GPUI layout
-      (`declutter.promoRows`).
-- [ ] Verify Go Live shows 1080p/1440p/Source/60 FPS without Nitro (stream
-      quality detour).
-- [ ] NoPendingCount (open PR #77) needs GPUI count hooks.
-- [ ] HideComposerButtons still needs a GPUI child filter.
-- [ ] Install pkgrel 9 system-wide with `sudo pacman -U`; the rebuilt loader
-      is already verified in the running session.
+- [x] Hide the promo, boost and shop families through the GPUI `Div::id` hook.
+- [x] Hook the pending counts and add the Sleepy switches.
+- [x] Write the desktop system font into the hooked GPUI styles.
+- [x] Build `discord-phoenix 0.1.0.2233-20` and install the user copy.
+- [ ] Restart Discord to load the new loader, then verify the Sleepy tab,
+      the system font, the boost/shop hides and the memory trim in a call.
+- [ ] Install pkgrel 20 system-wide with `sudo pacman -U`.
 
 ## Release
 
-- [ ] Re-sign the 357.4 APK with Sleepy Signer on the phone.
-- [x] Update the webhook with the final report and hashes (no APK upload).
-- [ ] Run `tools/install-phone.sh` when ADB is connected.
-- [x] Do not shut down; the PC stays on for ADB.
+- [x] Re-sign the 357.4 APK with Sleepy Signer on the phone.
+- [x] Push the branch and update the task board.
+- [ ] Run `tools/install-phone.sh` again only after a new APK is built.

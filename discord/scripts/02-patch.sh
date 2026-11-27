@@ -29,6 +29,7 @@ CORE_LOG="$VDIR/patch-core.log"
 CORE_LOG_1="$VDIR/patch-core-pass1.log"
 BLOCK_LOG="$VDIR/patch-blocklist.log"
 PHOENIX_LOG="$VDIR/patch-phoenix.log"
+FONT_LOG="$VDIR/patch-system-font.log"
 
 echo "### core.py"
 # A large target set can leave a handful of shared-body stubs deferred on the
@@ -59,10 +60,13 @@ echo "### settings.py"
 SETTINGS_LOG="$VDIR/patch-settings.log"
 python3 -I "$PATCHES/settings.py" "$BASE" 2>&1 | tee "$SETTINGS_LOG" || rc=1
 echo
+echo "### system-font.py"
+python3 -I "$PATCHES/system-font.py" "$BASE" 2>&1 | tee "$FONT_LOG" || rc=1
+echo
 
-okn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" 2>/dev/null | grep -c '\[OK\]')
-skipn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" 2>/dev/null | grep -c '\[SKIP\]')
-failn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" 2>/dev/null | grep -c '\[FAIL\]')
+okn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" "$FONT_LOG" 2>/dev/null | grep -c '\[OK\]')
+skipn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" "$FONT_LOG" 2>/dev/null | grep -c '\[SKIP\]')
+failn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" "$FONT_LOG" 2>/dev/null | grep -c '\[FAIL\]')
 echo "[patch] summary: $okn applied, $skipn skipped, $failn failed"
 echo "[patch] logs: $CORE_LOG, $BLOCK_LOG, $PHOENIX_LOG"
 echo "[patch] first-pass log: $CORE_LOG_1"

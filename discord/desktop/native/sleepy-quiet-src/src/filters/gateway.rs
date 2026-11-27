@@ -375,7 +375,7 @@ fn handled(name: &str) -> bool {
 /// a `Value` was measurable allocator churn; a substring test over the raw
 /// bytes is enough to skip the parse.
 fn may_have_declutter(data: &str) -> bool {
-   const MARKERS: [&str; 19] = [
+   const MARKERS: [&str; 23] = [
       "decoration",
       "collectibles",
       "nameplate",
@@ -393,8 +393,12 @@ fn may_have_declutter(data: &str) -> bool {
       "bount",
       "orb",
       "promotion",
+      "outbound_promotion",
       "user_offers",
       "special_events",
+      "trial",
+      "upsell",
+      "gift_promo",
    ];
    MARKERS.iter().any(|marker| data.contains(marker))
 }
@@ -495,6 +499,10 @@ mod prefilter_tests {
          r#"{"quests":[]}"#,
          r#"{"orb_balance":0}"#,
          r#"{"promotions":[]}"#,
+         r#"{"outbound_promotion":{}}"#,
+         r#"{"trial_offer":{}}"#,
+         r#"{"upsell_type":1}"#,
+         r#"{"gift_promo":{}}"#,
       ] {
          assert!(may_have_declutter(data), "{data}");
       }

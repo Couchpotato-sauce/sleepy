@@ -11,7 +11,7 @@
 mod gateway;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     sync::{Mutex, OnceLock},
 };
 
@@ -188,7 +188,9 @@ fn filter_invoke(frame: &[u8]) -> Action {
     // Keep `/track` from matching a Spotify or media request by requiring the
     // frame to look like a Discord API call.
     let api = has(frame, b"discord.com") || has(frame, b"/api/");
-    const ALWAYS: [&[u8]; 19] = [
+    // Every path that exists to sell, upsell or promote something. The
+    // settings, profile and message endpoints are deliberately absent.
+    const ALWAYS: [&[u8]; 28] = [
         b"/science",
         b"/analytics",
         b"/metrics",
@@ -202,9 +204,18 @@ fn filter_invoke(frame: &[u8]) -> Action {
         b"/premium",
         b"/billing",
         b"/promotions",
+        b"/outbound-promotions",
         b"/entitlements",
         b"/content-inventory",
         b"/partner-sdk/storefront",
+        b"/subscriptions",
+        b"/skus",
+        b"/payment-sources",
+        b"/user-offer",
+        b"/trial",
+        b"/upsell",
+        b"/virtual-currency",
+        b"/iap",
         b"/sentry",
         b"/crash-report",
         b"/external-reports",
@@ -730,11 +741,6 @@ fn encode_ops(ops: &[Op]) -> Vec<u8> {
 
 #[derive(Default)]
 struct State {
-    parents: HashMap<i32, i32>,
-    kids: HashMap<i32, Vec<i32>>,
-    pressable: HashSet<i32>,
-    hidden: HashSet<i32>,
-    aid: HashMap<i32, String>,
     /// The native settings row repurposed as the Sleepy settings entry.
     sleepy_row: Option<i32>,
 }
@@ -771,59 +777,111 @@ fn pressable(props: &[(u16, Value)]) -> bool {
     from_on || role.contains("button") || role.contains("link")
 }
 
-fn promo_strings(props: &[(u16, Value)]) -> (String, String, String, String) {
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let needle = needle.as_bytes();
+    !needle.is_empty()
+        && haystack.len() >= needle.len()
+        && haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|part| part.eq_ignore_ascii_case(needle))
+}
+
+fn starts_with_ignore_ascii_case(value: &str, prefix: &str) -> bool {
+    value.len() >= prefix.len()
+        && value.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+fn promo_strings(props: &[(u16, Value)]) -> (&str, &str, &str, &str) {
     (
-        prop_str(props, ACCESSIBILITY_ID)
-            .unwrap_or_default()
-            .to_ascii_lowercase(),
-        prop_str(props, ACCESSIBILITY_LABEL)
-            .unwrap_or_default()
-            .to_ascii_lowercase(),
-        prop_str(props, TEXT)
-            .unwrap_or_default()
-            .to_ascii_lowercase(),
-        prop_str(props, URI)
-            .unwrap_or_default()
-            .to_ascii_lowercase(),
+        prop_str(props, ACCESSIBILITY_ID).unwrap_or_default(),
+        prop_str(props, ACCESSIBILITY_LABEL).unwrap_or_default(),
+        prop_str(props, TEXT).unwrap_or_default(),
+        prop_str(props, URI).unwrap_or_default(),
     )
 }
 
 fn in_message(aid: &str, label: &str) -> bool {
-    aid.starts_with("message.")
-        || aid.starts_with("message_")
-        || aid.contains("message.content")
-        || label.contains("message")
+    starts_with_ignore_ascii_case(aid, "message.")
+        || starts_with_ignore_ascii_case(aid, "message_")
+        || starts_with_ignore_ascii_case(aid, "message-")
+        || contains_ignore_ascii_case(aid, "message.content")
+        || contains_ignore_ascii_case(label, "message")
 }
 
-fn matches_promo(props: &[(u16, Value)]) -> bool {
+fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
     let (aid, label, text, uri) = promo_strings(props);
-    if in_message(&aid, &label) {
+    if in_message(aid, label) {
         return false;
     }
-    // Settings, profiles and avatars are never promotion surfaces.
-    if aid.contains("settings")
-        || aid.contains("profile")
-        || aid.contains("member")
-        || aid.contains("user")
-        || aid.contains("avatar")
-    {
-        return false;
-    }
-    // Exact view ids only. A broad word match hid channels, settings rows and
-    // people's names on 357.4.
-    const IDS: [&str; 21] = [
+    // Exact view ids and explicit marketing ids come first. They are
+    // unambiguous even when the id mentions a profile, as the profile upsell
+    // CTAs do.
+    // A broad word match hid channels, settings rows and people's names on
+    // 357.4.
+    const IDS: &[&str] = &[
         "dm-nitro-row",
         "dm-shop-row",
         "dm-quests",
         "dm-orbs",
+        "dm-premium-row",
+        "dm-store-row",
+        "dm-wishlist-row",
         "dm-family-center",
+        // The Settings overview rows use the visible label as their id.
+        "shop",
+        "quests",
+        "nitro",
+        "premium",
+        "orbs",
+        "wishlist",
+        "boost",
+        "boosts",
+        "server boost",
+        "server boosts",
         "orbs-balance",
         "orb-balance",
         "wishlist-tab",
         "shop-tab",
+        "store-tab",
         "nitro-tab",
+        "premium-tab",
         "quests-tab",
+        "gift-tab",
+        "collectibles-tab",
         "promo-card",
+        "promo-banner",
+        "upsell-banner",
+        "nitro-home",
+        "nitro-upsell",
+        "premium-upsell",
+        "boost-upsell",
+        "shop-upsell",
+        "gift-upsell",
+        "server-tag-upsell",
+        "profile-upsell",
+        "guild-profile-cta",
+        "you-expiring-trial-card",
+        "you-expiring-trial-copy",
+        "you-expiring-trial-close",
+        "you-expiring-trial-claim",
+        "trial-card",
+        "premium-plan-select",
+        "plan-select",
+        "bundle-banner",
+        "gift-promo",
+        "gift-promo-claim-title",
+        "gift-promo-copy",
+        "gift-promo-more",
+        "gift-promo-button-box",
+        "gift-subscriptions",
+        "gift-tier-0",
+        "gift-tier-2",
+        "collectibles-shop",
+        "storefront-product-details",
+        "storefront-gift-modal",
+        "social-layer-storefront",
+        "quest-home",
         "guild.action:server_boosts",
         "tab-boost",
         "tab-shop",
@@ -834,66 +892,106 @@ fn matches_promo(props: &[(u16, Value)]) -> bool {
         "guild-shop",
         "server-shop",
     ];
-    if IDS.iter().any(|id| aid == *id) {
+    if IDS.iter().any(|id| aid.eq_ignore_ascii_case(id)) {
         return true;
     }
-    // Server boost and Guild Shop surfaces carry family prefixes; each child
-    // (hero, tab, row, checkout) belongs to the same surface.
-    const PREFIXES: [&str; 4] = [
+    // Server boost, shop and marketing surfaces carry family prefixes; each
+    // child (hero, tab, row, checkout) belongs to the same surface.
+    const PREFIXES: &[&str] = &[
         "guild-shop",
+        "server-shop",
         "game-server-shop",
         "guild-powerups",
         "guild-boosting",
+        "guild.action:server_boosts",
+        "premium-",
+        "premium_",
+        "promo-",
+        "upsell-",
+        "trial-",
+        "bundle-",
+        "gift-promo",
+        "server-tag-upsell",
+        "profile-upsell",
+        "guild-profile-cta",
+        "collectibles-shop",
+        "storefront-",
+        "plan-select",
+        "orbs-",
+        "quest-home",
     ];
-    if PREFIXES.iter().any(|prefix| aid.starts_with(prefix)) {
+    if PREFIXES
+        .iter()
+        .any(|prefix| starts_with_ignore_ascii_case(aid, prefix))
+    {
         return true;
     }
-    if uri.contains("ic_mana_shop")
-        || uri.contains("ic_mana_nitro")
-        || uri.contains("ic_mana_quest")
-        || uri.contains("ic_mana_orb")
-        || uri.contains("ic_mana_gift")
+    if [
+        "ic_mana_shop",
+        "ic_mana_nitro",
+        "ic_mana_quest",
+        "ic_mana_orb",
+        "ic_mana_gift",
+        "ic_mana_boost",
+        "ic_mana_premium",
+        "ic_mana_store",
+        "ic_mana_wishlist",
+        "ic_mana_collectible",
+    ]
+    .iter()
+    .any(|icon| contains_ignore_ascii_case(uri, icon))
     {
         return true;
     }
     // Exact short row labels, matched on the label or text, never a substring.
-    const EXACT: [&str; 14] = [
-        "shop",
-        "quests",
-        "nitro",
-        "orbs",
+    // Settings, profiles and avatars are never promotion surfaces by label.
+    if ["settings", "profile", "member", "user", "avatar"]
+        .iter()
+        .any(|part| contains_ignore_ascii_case(aid, part))
+    {
+        return false;
+    }
+    // A phrase label is only a promotion row when the node is pressable; a
+    // message body can contain the same words.
+    if !is_pressable {
+        return false;
+    }
+    // Phrases only. A single word like "shop" can be a channel name, and a
+    // broad label match once hid real channels on 357.4.
+    const EXACT: &[&str] = &[
         "orbs balance",
-        "wishlist",
-        "boost",
-        "boosts",
         "server boost",
         "server boosts",
-        "powerups",
-        "gifts",
         "server shop",
         "server store",
+        "try nitro",
+        "get nitro",
+        "get boosts",
+        "gift nitro",
+        "nitro gift",
     ];
     let exact = |value: &str| {
         let value = value.trim();
-        !value.is_empty() && value.len() <= 24 && EXACT.contains(&value)
+        !value.is_empty()
+            && value.len() <= 24
+            && EXACT.iter().any(|phrase| value.eq_ignore_ascii_case(phrase))
     };
-    exact(&label) || exact(&text)
+    exact(label) || exact(text)
 }
 
 /// Exact accessibility ids of the pending-request badges. The request rows and
 /// the Pending tab stay; only the number disappears.
 fn matches_pending_count(props: &[(u16, Value)]) -> bool {
-    let aid = prop_str(props, ACCESSIBILITY_ID)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    matches!(
-        aid.as_str(),
-        "dm-friends-badge" | "dm-message-requests-badge" | "dm-premium-offers-badge"
-    )
+    let aid = prop_str(props, ACCESSIBILITY_ID).unwrap_or_default();
+    ["dm-friends-badge", "dm-message-requests-badge", "dm-premium-offers-badge"]
+        .iter()
+        .any(|id| aid.eq_ignore_ascii_case(id))
 }
 
-fn strip_haptics(props: &mut Vec<(u16, Value)>) {
+fn strip_haptics(props: &mut Vec<(u16, Value)>) -> bool {
+    let before = props.len();
     props.retain(|(key, _)| !HAPTIC.contains(key));
+    props.len() != before
 }
 
 fn set_string_prop(props: &mut Vec<(u16, Value)>, key: u16, value: &str) {
@@ -907,18 +1005,22 @@ fn set_string_prop(props: &mut Vec<(u16, Value)>, key: u16, value: &str) {
 /// The native Settings row that opens Phoenix's Early Access page. The
 /// minimal build has no Phoenix plugins, so this row becomes the Sleepy
 /// settings entry; its press is intercepted in the dispatch sink.
-fn matches_sleepy_row(props: &[(u16, Value)]) -> bool {
-    if !pressable(props) {
+fn matches_sleepy_row(props: &[(u16, Value)], is_pressable: bool) -> bool {
+    if !is_pressable {
         return false;
     }
     let (_, label, text, _) = promo_strings(props);
     // The Settings row is "Phoenix, Early Access" (label) with the visible
     // text "Phoenix". The developer "Phoenix Build Active" row starts with a
     // space after Phoenix, so it must not match.
-    label == "phoenix" || label.starts_with("phoenix,") || text == "phoenix"
+    label.eq_ignore_ascii_case("phoenix")
+        || starts_with_ignore_ascii_case(label, "phoenix,")
+        || text.eq_ignore_ascii_case("phoenix")
 }
 
-fn rewrite_sleepy_row(props: &mut Vec<(u16, Value)>) {
+fn rewrite_sleepy_row(props: &mut Vec<(u16, Value)>) -> bool {
+    let mut changed = prop_str(props, ACCESSIBILITY_LABEL) != Some(SLEEPY_LABEL)
+        || prop_str(props, ACCESSIBILITY_ID) != Some(SLEEPY_ID);
     set_string_prop(props, ACCESSIBILITY_LABEL, SLEEPY_LABEL);
     set_string_prop(props, ACCESSIBILITY_ID, SLEEPY_ID);
     if let Some(Value::Str(text)) = props
@@ -928,13 +1030,28 @@ fn rewrite_sleepy_row(props: &mut Vec<(u16, Value)>) {
     {
         if text.eq_ignore_ascii_case("phoenix") {
             *text = SLEEPY_LABEL.to_owned();
+            changed = true;
         }
     }
+    changed
 }
 
 /// The row's visible label and "EARLY ACCESS" child are separate nodes; rename
 /// them in the same batch and in later updates while the row exists.
-fn rename_sleepy_text(props: &mut [(u16, Value)]) {
+fn rename_sleepy_text(props: &mut [(u16, Value)]) -> bool {
+    let aid = prop_str(props, ACCESSIBILITY_ID).unwrap_or_default();
+    let label = prop_str(props, ACCESSIBILITY_LABEL).unwrap_or_default();
+    // While Settings is open, message bodies, channel names and profile text
+    // can also contain "phoenix" or "early access"; only the settings row's
+    // copy is renamed.
+    if in_message(aid, label)
+        || ["channel", "user", "profile", "member", "avatar"]
+            .iter()
+            .any(|part| contains_ignore_ascii_case(aid, part))
+    {
+        return false;
+    }
+    let mut changed = false;
     for (key, value) in props {
         if !matches!(*key, TEXT | ACCESSIBILITY_LABEL) {
             continue;
@@ -945,10 +1062,13 @@ fn rename_sleepy_text(props: &mut [(u16, Value)]) {
         let lower = text.to_ascii_lowercase();
         if lower == "phoenix" || lower.starts_with("phoenix,") {
             *text = SLEEPY_LABEL.to_owned();
+            changed = true;
         } else if lower == "early access" {
             *text = "Native filters".to_owned();
+            changed = true;
         }
     }
+    changed
 }
 
 fn hide_props() -> Vec<(u16, Value)> {
@@ -1001,7 +1121,7 @@ fn filter_ops(batch: &[u8]) -> Action {
             return Action::Pass;
         }
     };
-    let before = format!("{:?}", ops);
+    let mut changed = false;
     let mut hide: HashSet<i32> = HashSet::new();
     let mut seen: HashSet<i32> = HashSet::new();
 
@@ -1009,73 +1129,35 @@ fn filter_ops(batch: &[u8]) -> Action {
         match op {
             Op::Create { id, props, .. } | Op::Update { id, props } => {
                 seen.insert(*id);
-                if let Some(aid) = prop_str(props, ACCESSIBILITY_ID) {
-                    state.aid.insert(*id, aid.to_ascii_lowercase());
-                }
-                if pressable(props) {
-                    state.pressable.insert(*id);
-                }
-                if declutter && matches_promo(props) {
+                let is_pressable = pressable(props);
+                if declutter && matches_promo(props, is_pressable) {
                     hide.insert(*id);
-                    state.hidden.insert(*id);
+                    changed = true;
                 }
                 if pending && matches_pending_count(props) {
                     hide.insert(*id);
-                    state.hidden.insert(*id);
+                    changed = true;
                 }
                 if haptics {
-                    strip_haptics(props);
+                    changed |= strip_haptics(props);
                 }
-                if matches_sleepy_row(props) && state.sleepy_row.is_none() {
+                if matches_sleepy_row(props, is_pressable) && state.sleepy_row.is_none() {
                     state.sleepy_row = Some(*id);
                     // Only parse dispatch frames while the settings row is in
                     // the tree; outside it every press would pay for a lookup.
                     hook::jni::listen(hook::jni::DISPATCH, 1);
                 }
                 if state.sleepy_row == Some(*id) {
-                    rewrite_sleepy_row(props);
-                }
-            }
-            Op::Children { id, ids } => {
-                state.kids.insert(*id, ids.clone());
-                for child in ids {
-                    state.parents.insert(*child, *id);
+                    changed |= rewrite_sleepy_row(props);
                 }
             }
             Op::Delete { ids } => {
                 for id in ids {
-                    state.parents.remove(id);
-                    state.kids.remove(id);
-                    state.pressable.remove(id);
-                    state.hidden.remove(id);
-                    state.aid.remove(id);
                     if state.sleepy_row == Some(*id) {
                         state.sleepy_row = None;
                         hook::jni::listen(hook::jni::DISPATCH, -1);
                     }
                     hide.remove(id);
-                }
-            }
-            Op::ChildEdits { id, edits } => {
-                let mut current = state.kids.get(id).cloned().unwrap_or_default();
-                let mut next = Vec::new();
-                let mut cursor = 0usize;
-                for (keep, del, ins) in edits {
-                    let keep = (*keep).max(0) as usize;
-                    let del = (*del).max(0) as usize;
-                    if cursor + keep <= current.len() {
-                        next.extend_from_slice(&current[cursor..cursor + keep]);
-                    }
-                    cursor = (cursor + keep + del).min(current.len());
-                    next.extend(ins.iter().copied());
-                }
-                if cursor < current.len() {
-                    next.extend_from_slice(&current[cursor..]);
-                }
-                current = next.clone();
-                state.kids.insert(*id, current);
-                for child in &next {
-                    state.parents.insert(*child, *id);
                 }
             }
             _ => {}
@@ -1085,7 +1167,7 @@ fn filter_ops(batch: &[u8]) -> Action {
     if state.sleepy_row.is_some() {
         for op in &mut ops {
             if let Op::Create { props, .. } | Op::Update { props, .. } = op {
-                rename_sleepy_text(props);
+                changed |= rename_sleepy_text(props);
             }
         }
     }
@@ -1093,6 +1175,7 @@ fn filter_ops(batch: &[u8]) -> Action {
         if let Op::Create { id, props, .. } | Op::Update { id, props } = op {
             if hide.contains(id) {
                 apply_hide(props);
+                changed = true;
             }
         }
     }
@@ -1102,10 +1185,11 @@ fn filter_ops(batch: &[u8]) -> Action {
                 id: *id,
                 props: hide_props(),
             });
+            changed = true;
         }
     }
 
-    if format!("{:?}", ops) == before {
+    if !changed {
         Action::Pass
     } else {
         info!("quiet: collapsed {} promotion node(s)", hide.len());
@@ -1233,9 +1317,22 @@ mod tests {
 
     #[test]
     fn collapses_a_quest_row_and_keeps_friends() {
+        let quest = Op::Create {
+            id: 2,
+            kind: "view".to_owned(),
+            props: vec![
+                (
+                    ACCESSIBILITY_ID,
+                    Value::Str("dm-quests".to_owned()),
+                ),
+                (ACCESSIBILITY_LABEL, Value::Str("Quests".to_owned())),
+                (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+                (HEIGHT, Value::F64(40.0)),
+            ],
+        };
         let data = batch(&[
             create(1, "Friends"),
-            create(2, "Quests"),
+            quest,
             Op::Children {
                 id: 0,
                 ids: vec![1, 2],
@@ -1307,6 +1404,28 @@ mod tests {
         assert!(matches!(
             filter_invoke(b"https://discord.com/api/v9/users/@me"),
             Action::Pass
+        ));
+        for path in [
+            "/outbound-promotions",
+            "/premium",
+            "/billing",
+            "/subscriptions",
+            "/skus",
+            "/payment-sources",
+            "/user-offer",
+            "/trial",
+            "/upsell",
+            "/virtual-currency",
+        ] {
+            let frame = format!("https://discord.com/api/v9/users/@me{path}");
+            assert!(
+                matches!(filter_invoke(frame.as_bytes()), Action::Drop),
+                "{path} was kept"
+            );
+        }
+        assert!(matches!(
+            filter_invoke(b"https://discord.com/api/v9/users/@me/gifts"),
+            Action::Drop
         ));
     }
 
@@ -1384,15 +1503,48 @@ mod tests {
             "game-server-shop-card-x",
             "boost-goal-menu",
             "applied-boosts",
+            "profile-upsell",
+            "guild-profile-cta",
+            "nitro-upsell",
+            "premium-plan-select",
+            "gift-promo-button-box",
+            "you-expiring-trial-claim",
+            "collectibles-shop",
+            "storefront-gift-modal",
         ] {
-            assert!(matches_promo(&with_id(id)), "{id} was kept");
+            assert!(matches_promo(&with_id(id), false), "{id} was kept");
+        }
+        for id in ["Shop", "Quests", "Nitro", "Boosts", "My Subscriptions"] {
+            let settings_row = vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
+            if id == "My Subscriptions" {
+                assert!(!matches_promo(&settings_row, false), "{id} was hidden");
+            } else {
+                assert!(matches_promo(&settings_row, false), "{id} was kept");
+            }
         }
         let row = vec![
             (ACCESSIBILITY_LABEL, Value::Str("Server Boosts".to_owned())),
             (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
         ];
-        assert!(matches_promo(&row));
-        assert!(!matches_promo(&with_id("navigation.channel:1")));
+        assert!(matches_promo(&row, true));
+        // Message text and non-pressable text can contain the same phrase.
+        let message = vec![
+            (
+                ACCESSIBILITY_ID,
+                Value::Str("message-content-1".to_owned()),
+            ),
+            (TEXT, Value::Str("server boosts".to_owned())),
+        ];
+        assert!(!matches_promo(&message, false));
+        let plain = vec![(TEXT, Value::Str("try nitro".to_owned()))];
+        assert!(!matches_promo(&plain, false));
+        assert!(!matches_promo(&with_id("navigation.channel:1"), false));
+        // A channel can be named Shop or Store; only the explicit promo ids
+        // and multi-word labels may match.
+        for name in ["Shop", "Store", "Quests", "Nitro", "Orbs"] {
+            let channel = vec![(ACCESSIBILITY_LABEL, Value::Str(name.to_owned()))];
+            assert!(!matches_promo(&channel, true), "{name} channel was hidden");
+        }
     }
 
     #[test]
@@ -1404,7 +1556,7 @@ mod tests {
             ),
             (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
         ];
-        assert!(matches_sleepy_row(&row));
+        assert!(matches_sleepy_row(&row, true));
         let developer = vec![
             (
                 ACCESSIBILITY_LABEL,
@@ -1412,13 +1564,22 @@ mod tests {
             ),
             (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
         ];
-        assert!(!matches_sleepy_row(&developer));
+        assert!(!matches_sleepy_row(&developer, true));
         rewrite_sleepy_row(&mut row);
         assert_eq!(prop_str(&row, ACCESSIBILITY_LABEL), Some("Sleepy settings"));
         assert_eq!(prop_str(&row, ACCESSIBILITY_ID), Some("sleepy.settings"));
         let mut child = vec![(TEXT, Value::Str("EARLY ACCESS".to_owned()))];
-        rename_sleepy_text(&mut child);
+        assert!(rename_sleepy_text(&mut child));
         assert_eq!(prop_str(&child, TEXT), Some("Native filters"));
+        let mut message = vec![
+            (
+                ACCESSIBILITY_ID,
+                Value::Str("message-content-1".to_owned()),
+            ),
+            (TEXT, Value::Str("Phoenix".to_owned())),
+        ];
+        assert!(!rename_sleepy_text(&mut message));
+        assert_eq!(prop_str(&message, TEXT), Some("Phoenix"));
     }
 
     #[test]

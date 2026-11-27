@@ -544,6 +544,12 @@ mod gpui {
          value: |config| config.declutter.composer_buttons,
       },
       Row {
+         key: "systemFont",
+         label: "System font",
+         description: "Draw text with the desktop font instead of gg sans.",
+         value: |config| config.system_font,
+      },
+      Row {
          key: "declutter.quests",
          label: "Quests",
          description: "Remove quest payloads and surfaces.",

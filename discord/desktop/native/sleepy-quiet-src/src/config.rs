@@ -6,7 +6,13 @@
 use std::{
    collections::HashSet,
    path::PathBuf,
-   sync::{Arc, Mutex, OnceLock, PoisonError},
+   sync::{
+      Arc,
+      Mutex,
+      OnceLock,
+      PoisonError,
+      atomic::{AtomicBool, AtomicU8, Ordering},
+   },
    time::{Duration, Instant, SystemTime},
 };
 
@@ -28,6 +34,8 @@ pub struct Config {
    /// Set the staff flag so Discord exposes its Experiments page. There is no
    /// separate staff switch.
    pub experiments: bool,
+   /// Draw text with the desktop's default font instead of gg sans.
+   pub system_font: bool,
    /// Load the native Vulkan paint layer on the next launch. Read by the
    /// launcher, not by this library. The GPUI row hook does the normal hide;
    /// the paint layer is an opt-in fallback and is off by default.
@@ -46,9 +54,76 @@ impl Default for Config {
          fakenitro: FakeNitro::default(),
          hide_counts: HideCounts::default(),
          experiments: false,
+         system_font: true,
          visual_hide: false,
       }
    }
+}
+
+/// The settings the render hooks read on every element. A watcher publishes
+/// them to atomics so `Div::id` and `TextBlock::new` never take the config
+/// mutex or stat the file on a draw.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Flags {
+   pub promo_rows: bool,
+   pub composer_buttons: bool,
+   pub server_boost: bool,
+   pub server_shop: bool,
+   pub staff_tag: bool,
+   pub system_font: bool,
+}
+
+const FLAG_PROMO_ROWS: u8 = 1 << 0;
+const FLAG_COMPOSER_BUTTONS: u8 = 1 << 1;
+const FLAG_SERVER_BOOST: u8 = 1 << 2;
+const FLAG_SERVER_SHOP: u8 = 1 << 3;
+const FLAG_STAFF_TAG: u8 = 1 << 4;
+const FLAG_SYSTEM_FONT: u8 = 1 << 5;
+
+static FLAGS: AtomicU8 = AtomicU8::new(0);
+static FLAGS_READY: AtomicBool = AtomicBool::new(false);
+
+fn publish(config: &Config) {
+   let mut bits = 0;
+   if config.declutter.promo_rows {
+      bits |= FLAG_PROMO_ROWS;
+   }
+   if config.declutter.composer_buttons {
+      bits |= FLAG_COMPOSER_BUTTONS;
+   }
+   if config.declutter.server_boost {
+      bits |= FLAG_SERVER_BOOST;
+   }
+   if config.declutter.server_shop {
+      bits |= FLAG_SERVER_SHOP;
+   }
+   if config.declutter.staff_tag {
+      bits |= FLAG_STAFF_TAG;
+   }
+   if config.system_font {
+      bits |= FLAG_SYSTEM_FONT;
+   }
+   FLAGS.store(bits, Ordering::Release);
+   FLAGS_READY.store(true, Ordering::Release);
+}
+
+fn flags_from_bits(bits: u8) -> Flags {
+   Flags {
+      promo_rows: bits & FLAG_PROMO_ROWS != 0,
+      composer_buttons: bits & FLAG_COMPOSER_BUTTONS != 0,
+      server_boost: bits & FLAG_SERVER_BOOST != 0,
+      server_shop: bits & FLAG_SERVER_SHOP != 0,
+      staff_tag: bits & FLAG_STAFF_TAG != 0,
+      system_font: bits & FLAG_SYSTEM_FONT != 0,
+   }
+}
+
+/// The hot-path snapshot. The config watcher refreshes it once a second.
+pub fn flags() -> Flags {
+   if !FLAGS_READY.load(Ordering::Acquire) {
+      let _ = get();
+   }
+   flags_from_bits(FLAGS.load(Ordering::Acquire))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -175,6 +250,13 @@ pub struct Extras {
    pub toast_group_messages: bool,
    pub toast_friend_servers: bool,
    pub toast_ignore_users: String,
+   /// Parsed once per config load; a message is not worth three new sets.
+   #[serde(skip)]
+   silenced_cache: OnceLock<HashSet<String>>,
+   #[serde(skip)]
+   stickers_cache: OnceLock<HashSet<String>>,
+   #[serde(skip)]
+   toast_ignore_cache: OnceLock<HashSet<String>>,
 }
 
 impl Default for Extras {
@@ -187,6 +269,9 @@ impl Default for Extras {
          toast_group_messages: true,
          toast_friend_servers: true,
          toast_ignore_users: String::new(),
+         silenced_cache: OnceLock::new(),
+         stickers_cache: OnceLock::new(),
+         toast_ignore_cache: OnceLock::new(),
       }
    }
 }
@@ -207,14 +292,15 @@ impl Default for FakeNitro {
 }
 
 impl Extras {
-   pub fn silenced(&self) -> HashSet<String> {
-      id_set(&self.silenced_users)
+   pub fn silenced(&self) -> &HashSet<String> {
+      self.silenced_cache.get_or_init(|| id_set(&self.silenced_users))
    }
-   pub fn blocked_stickers(&self) -> HashSet<String> {
-      id_set(&self.blocked_stickers)
+   pub fn blocked_stickers(&self) -> &HashSet<String> {
+      self.stickers_cache.get_or_init(|| id_set(&self.blocked_stickers))
    }
-   pub fn toast_ignored(&self) -> HashSet<String> {
-      id_set(&self.toast_ignore_users)
+   pub fn toast_ignored(&self) -> &HashSet<String> {
+      self.toast_ignore_cache
+         .get_or_init(|| id_set(&self.toast_ignore_users))
    }
 }
 
@@ -264,17 +350,22 @@ pub fn path() -> PathBuf {
 /// Creates the config with defaults on first run so it is easy to find and edit.
 pub fn init() {
    let path = path();
-   if path.exists() {
-      return;
+   if !path.exists() {
+      if let Some(parent) = path.parent() {
+         let _ = std::fs::create_dir_all(parent);
+      }
+      if let Ok(text) = serde_json::to_string_pretty(&Config::default())
+         && let Err(err) = std::fs::write(&path, text + "\n")
+      {
+         log::warn!("quiet: could not write {}: {err}", path.display());
+      }
    }
-   if let Some(parent) = path.parent() {
-      let _ = std::fs::create_dir_all(parent);
-   }
-   if let Ok(text) = serde_json::to_string_pretty(&Config::default())
-      && let Err(err) = std::fs::write(&path, text + "\n")
-   {
-      log::warn!("quiet: could not write {}: {err}", path.display());
-   }
+   // The render hooks read atomics. This is the only thread that stats the
+   // file; `get` also publishes after a settings-page write.
+   std::thread::spawn(|| loop {
+      let _ = get();
+      std::thread::sleep(Duration::from_secs(1));
+   });
 }
 
 /// Writes one boolean, preserving every other key in the file. The settings
@@ -320,6 +411,7 @@ pub fn set_bool(key: &str, value: bool) -> bool {
    if let Some(cache) = CACHE.get() {
       *cache.lock().unwrap_or_else(PoisonError::into_inner) = None;
    }
+   let _ = get();
    true
 }
 
@@ -354,6 +446,7 @@ pub fn get() -> Arc<Config> {
          Arc::new(Config::default())
       },
    };
+   publish(&config);
    *guard = Some((modified, now, Arc::clone(&config)));
    config
 }

@@ -9,6 +9,7 @@ Usage: settings.py <decompiled-base-dir>
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -53,7 +54,11 @@ def find_android_jar() -> str:
             jar = os.path.join(platforms, name, "android.jar")
             if os.path.exists(jar):
                 jars.append(jar)
-    return max(jars, default="", key=lambda path: os.path.basename(os.path.dirname(path)))
+    def version(path: str) -> list[int]:
+        name = os.path.basename(os.path.dirname(path))
+        return [int(part) for part in re.findall(r"\d+", name)]
+
+    return max(jars, default="", key=version)
 
 
 def run(args: list[str], env: dict[str, str]) -> None:

@@ -153,7 +153,8 @@ public final class SleepySettingsActivity extends Activity {
         field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         field.setTextColor(Color.WHITE);
         field.setHintTextColor(Color.GRAY);
-        field.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        // Text, not a number pad: the list is several ids separated by spaces.
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         row.addView(title);
         row.addView(sub);
         row.addView(field);

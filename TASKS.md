@@ -6,8 +6,8 @@ Updated: 2026-11-27 20:12 CET
 
 - [x] Install the latest 357.4 build on the phone with Sleepy signing
       (`discord-alpha-357.4-patched-phone-signed.apk`, SHA-256
-      `10a8e05c58f32f160b0154c0cd31ff9605186846fe4db4cf2a9437ebce479e57`,
-      installed 20:10).
+      `f09b25072dd024bc4047bac23e77c8fc16070090e9ce5c6e37718f69db5784cc`,
+      installed 20:18).
 - [x] Android: a minimal custom settings menu like the desktop Sleepy tab and
       Sunbird's Phoenix settings. It has Privacy, Interface and Messages
       sections, writes `quiet.json`, and runs in `:sleepy`.
@@ -135,7 +135,7 @@ Updated: 2026-11-27 20:12 CET
       the 350 KB native `libplg.so`), native UI-op/HTTP sink.
 - [x] **Installed on the phone.** The current phone-signed build was signed by
       the local Sleepy `SignActivity` with the phone key and installed over
-      `com.discord` on 2026-11-27 20:10 without uninstalling. The app is signed
+      `com.discord` on 2026-11-27 20:18 without uninstalling. The app is signed
       in and keeps its data.
 - [x] **Sleepy settings menu.** The launcher's **Sleepy settings** activity has
       Privacy, Interface and Messages sections: analytics blocking, haptics,
@@ -203,7 +203,7 @@ Updated: 2026-11-27 20:12 CET
       `com.discord`. Future updates can use `tools/install-phone.sh` without
       uninstalling.
 - [x] **Phone login survives.** The app was updated in place and is signed in;
-      the DM list and profile render after the 20:10 install.
+      the DM list and profile render after the 20:18 install.
 - [ ] ToastNotifications is partial on Android: direct and group messages
       toast; friend-server messages, Do Not Disturb, streamer mode, position
       and timeout are not implemented. VoiceJoinMessages, the FakeNitro tier
@@ -222,6 +222,9 @@ Updated: 2026-11-27 20:12 CET
 - [ ] A fresh decode needs the `MainApplication` `:sleepy` skip (RN/SoLoader
       thread, Discord init, TTI latch) applied again; it is currently only in
       the working tree, not in a patch script.
+- [ ] The settings dex assumes the base has three dex files; a future Discord
+      that ships a real `classes4.dex` would need the next free slot. The
+      build fails rather than replacing it.
 - [ ] FakeNitro's emoji/sticker/GIF spoofing was removed on purpose (the user
       has the other Nitro perks), so only the stream-quality bypass is native.
       The HD preset's `canUsePremiumFeature` gate from PR #82 is not hooked.
@@ -237,10 +240,10 @@ Updated: 2026-11-27 20:12 CET
 | --- | --- |
 | `discord/desktop/arch/discord-phoenix-0.1.0.2233-18-x86_64.pkg.tar.zst` | `0aacf9d3c7f1448188e84685683767ace2c14cd4f7efa84e7cffd4fd86c1b87f` |
 | `discord/desktop/native/libphoenix.so` | `43ca562446a5c435f9c3d1b9eea8c0fc75a9d3e5a0f272673894bcdf1325ce37` |
-| `discord/dist/discord-alpha-357.4-patched-phone-signed.apk` (installed 2026-11-27 20:10) | `10a8e05c58f32f160b0154c0cd31ff9605186846fe4db4cf2a9437ebce479e57` |
+| `discord/dist/discord-alpha-357.4-patched-phone-signed.apk` (installed 2026-11-27 20:18) | `f09b25072dd024bc4047bac23e77c8fc16070090e9ce5c6e37718f69db5784cc` |
 | `discord/desktop/layer/libsleepy_hide.so` | `0cc723d38e62b23d1865b6921dc1376a3ca79718dc82b00b157441599b3df2c3` |
-| `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk` | `649d04b26689adcdd587516b474da013495af2c1cf45cdbfde8700dae374f500` |
-| `discord/dist/discord-alpha-357.4-patched-unsigned.apk` | `12170511a5147347460db1942ef03454b74f7b03c3d25fe5feb979934bcc9c7c` |
+| `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk` | `6835a5ec0153eef91c77b92bf395c49a6d7b9c133fc349192ac71aca39963cb0` |
+| `discord/dist/discord-alpha-357.4-patched-unsigned.apk` | `0852cf66e7dd226b595d902a1ee3327e5a10df5e6f16f667373dba8ac687a28e` |
 | `discord/patches/native/libplg-arm64.so` (unconfigured template) | `b99a9634635d3d9cfbb6642e75453fc63daa0f73bfa9d5b38d784a27152e75db` |
 | Phoenix 2233 AppImage | `73808ee53da2ef0dc984571840bec0ed3311fa9e2ef1236ca01c5cd82f559abe` |
 

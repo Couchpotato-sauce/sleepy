@@ -39,8 +39,7 @@ Write entries for the reader, not for the author:
 ### Fixed
 
 - **Locators no longer accept calls into the middle of a function.** This is
-  upstream 8f71296; it keeps the GPUI settings and modal locators on build
-  2233.
+  upstream 8f71296; it keeps the GPUI settings locator on build 2233.
 
 ## [357.4.0-3] - 2026-11-27
 

@@ -18,7 +18,7 @@ before the original handler:
 | SilenceUsers | Drops a message whose author is in the silenced-user list. | Create and update. |
 | StickerBlocker | Removes listed sticker IDs; drops the message when no content, attachment or embed remains. | Reads `sticker_items` only. |
 | NoPendingCount | Hides the friend and message request badges by exact accessibility id; the request rows and Pending tab stay. | The premium-offer badge id is a best guess. |
-| ToastNotifications | Shows an Android toast for a new direct or group message. | Friend-server messages, Do Not Disturb, streamer mode, position and timeout are not implemented. |
+| ToastNotifications | Shows an Android toast for a new direct or group message. | Friend-server messages, Do Not Disturb, streamer mode, position and timeout are not implemented; a message sent from another client can toast because the sink has no account id. |
 | Declutter | Hides the promo rows and icons through the UI-op filter. | The enabled backup rows are covered. |
 | SilentTyping | The APK's `/typing` route rewrite. | Unchanged. |
 

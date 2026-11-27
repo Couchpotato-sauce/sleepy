@@ -1,13 +1,13 @@
 # Native Phoenix rewrite — task board
 
-Updated: 2026-11-27 21:50 CET
+Updated: 2026-11-27 21:58 CET
 
 ## Requests — current session
 
 - [x] Install the latest 357.4 build on the phone with Sleepy signing
       (`discord-alpha-357.4-patched-phone-signed.apk`, SHA-256
-      `a97204952591291310be072748ef84d3a930ed7dfbebae6597d72b2fdd9e2281`,
-      installed 21:27).
+      `0c86098cee762c8144d7ce8f079c91458efda510a88f6981b9bda28a4e310a7c`,
+      installed 21:56).
 - [x] Android: a minimal custom settings menu like the desktop Sleepy tab and
       Sunbird's Phoenix settings. It has Privacy, Interface and Messages
       sections, writes `quiet.json`, and runs in `:sleepy`.
@@ -90,9 +90,9 @@ Updated: 2026-11-27 21:50 CET
       Flex` and `relationships: 281 store entries`.
 - [x] **Memory measured.** After the first trim cycle the final loader runs
       at about 256 MiB RSS / 117 MiB private dirty idle (1:29 uptime).
-- [x] **Android APK rebuilt with the new switches.** ADB is disconnected, so
-      it is built but not installed yet. The unsigned build is
-      `1a9cf8be…`; install it when ADB returns.
+- [x] **Android APK installed with the new switches.** The phone runs the
+      21:56 build; the new server-tag, profile-decoration, silent-typing and
+      friend-toast switches are present.
 - [x] **Not Staff verified in a live DM.** The tag disappeared with the staff
       flag off; the Experiments switch brings it back.
 - [ ] Verify a friend-server toast on the next real friend message; the store
@@ -253,7 +253,7 @@ Updated: 2026-11-27 21:50 CET
       the native `libplg.so`), native UI-op/HTTP/gateway sink.
 - [x] **Installed on the phone.** The current phone-signed build was signed by
       the local Sleepy `SignActivity` with the phone key and installed over
-      `com.discord` on 2026-11-27 21:27 without uninstalling. The app is signed
+      `com.discord` on 2026-11-27 21:56 without uninstalling. The app is signed
       in and keeps its data.
 - [x] **Sleepy settings menu.** The launcher's **Sleepy settings** activity has
       Privacy, Interface and Messages sections: analytics blocking, haptics,
@@ -275,7 +275,7 @@ Updated: 2026-11-27 21:50 CET
       and toast switches now gate their filters.
 - [x] The install waiter no longer exits when the signed file does not exist
       yet (`set -e` plus a failed `wc` was ending it); it prints progress and
-      completed the 21:27 install.
+      completed the 21:56 install.
 - [x] **Sleepy settings is in Discord's settings.** The native Settings row
       "Phoenix, Early Access" is relabeled **Sleepy settings** (id
       `sleepy.settings`, subtitle "Native filters"). Its press event is
@@ -332,7 +332,7 @@ Updated: 2026-11-27 21:50 CET
       `com.discord`. Future updates can use `tools/install-phone.sh` without
       uninstalling.
 - [x] **Phone login survives.** The app was updated in place and is signed in;
-      the DM list and profile render after the 21:27 install.
+      the DM list and profile render after the 21:56 install.
 - [ ] ToastNotifications is partial on Android: direct and group messages
       toast; friend-server messages, Do Not Disturb, streamer mode, position
       and timeout are not implemented. VoiceJoinMessages, the FakeNitro tier
@@ -351,8 +351,8 @@ Updated: 2026-11-27 21:50 CET
 - [ ] No shop-enabled guild was available to observe the Android Guild Shop
       tab; the matcher covers `guild-shop*`, `server-shop*`,
       `game-server-shop*` and `tab-shop`.
-- [ ] The new Android APK (server-tag/profile-decoration/silent-typing/
-      friend-toast switches) is built but not installed; ADB is disconnected.
+- [x] The new Android APK with the server-tag/profile-decoration/
+      silent-typing/friend-toast switches is installed (21:56).
 - [ ] The Android Sleepy settings entry replaces Phoenix's Early Access page;
       that page is not reachable separately in this minimal build.
 - [ ] `tools/build-quiet.sh` now needs `javac` and an Android SDK platform
@@ -383,7 +383,7 @@ Updated: 2026-11-27 21:50 CET
 | --- | --- |
 | `discord/desktop/arch/discord-phoenix-0.1.0.2233-29-x86_64.pkg.tar.zst` | `fe069ba3b44b5f61cb138b94375bfabf481a97324dc87cc0dadd7c4a66d26e2f` |
 | `discord/desktop/native/libphoenix.so` | `6e6c91445681bbb18e0b57d11ea9c6b67c1a1b6fd1b05f12ce488f0191d37aee` |
-| `discord/dist/discord-alpha-357.4-patched-phone-signed.apk` (installed 2026-11-27 21:27) | `a97204952591291310be072748ef84d3a930ed7dfbebae6597d72b2fdd9e2281` |
+| `discord/dist/discord-alpha-357.4-patched-phone-signed.apk` (installed 2026-11-27 21:56) | `0c86098cee762c8144d7ce8f079c91458efda510a88f6981b9bda28a4e310a7c` |
 | `discord/desktop/layer/libsleepy_hide.so` | `0cc723d38e62b23d1865b6921dc1376a3ca79718dc82b00b157441599b3df2c3` |
 | `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk` | `d6ca401a7f017c41faf44201b21e15ce03da699558f48c64f69bf7da8c9794b3` |
 | `discord/dist/discord-alpha-357.4-patched-unsigned.apk` | `1a9cf8be11ed370e0723ea90ff93c03936675937409f72324b5960f0e7bb3135` |
@@ -391,17 +391,16 @@ Updated: 2026-11-27 21:50 CET
 | Phoenix 2233 AppImage | `73808ee53da2ef0dc984571840bec0ed3311fa9e2ef1236ca01c5cd82f559abe` |
 
 - `cargo test -p quiet`: 18 passed; `cargo clippy -p quiet --no-deps -- -D warnings` clean.
-- On the phone: `89 gateway events hooked; 2 message slots filtered`; the
-  Settings row **Sleepy settings** is present, the Server Boost row and the
-  Boost tab are gone, and the Settings overview has no `Shop`/`Quests` rows.
-  The final home dump has no Quests, Shop, Nitro or Wishlist bottom-nav
-  buttons. The log reports `quiet: system font active` and
-  `quiet: Google Sans loaded`; the activity renders the AMOLED page with the
-  **Use Google Sans** switch.
-- Desktop: the new loader writes the fontconfig family (`Google Sans Flex` on
-  this machine), hides the expanded promo/staff ids, and fixes the
-  relationship-response path used by friend-server toasts; the user copy is
-  installed and will apply on the next Discord restart.
+- On the phone: the 21:56 build logs `89 gateway events hooked; 2 message
+  slots filtered`, `quiet: system font active` and `quiet: Google Sans
+  loaded`. The Sleepy activity shows **Hide server tags**, **Hide profile
+  decorations**, **Silent typing** and **Use Google Sans**; the home dump has
+  no Quests/Shop/Nitro/Wishlist buttons and the Settings overview has no promo
+  rows.
+- Desktop: the restarted loader logs `system font: Google Sans Flex` and
+  `relationships: 281 store entries`; the Not Staff tag is gone with the staff
+  flag off, and the new server-tag/profile-decoration/notification switches
+  are present.
 - `cargo test -p sleepy-quiet`: 23 passed; `cargo clippy -p sleepy-quiet --all-targets -- -D warnings` clean.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings` clean;
   `sigscan check` on desktop 2233 reports every remaining locator `ok`,
@@ -452,7 +451,7 @@ discord-phoenix-quiet set visualHide false                   # next launch
   (`1a9cf8be...`) for phone signing,
   `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk`
   (`d6ca401a...`) for static verification, and the installed phone-signed copy
-  (`a9720495...`). The new APK is built but not installed until ADB returns.
+  (`0c86098c...`), installed 21:56.
 - Reports: `discord/reference/NATIVE_REWRITE_2026-11-26.html`,
   `discord/reference/SESSION_2026-11-27.html`,
   `discord/reference/SUNBIRD_2026-11-27.md` and

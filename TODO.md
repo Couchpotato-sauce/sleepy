@@ -1,6 +1,6 @@
 # TODO — native rewrite
 
-Updated: 2026-11-27 21:33 CET. Full status and hashes: [TASKS.md](TASKS.md).
+Updated: 2026-11-27 21:58 CET. Full status and hashes: [TASKS.md](TASKS.md).
 
 ## Verify on the phone
 
@@ -10,8 +10,8 @@ Updated: 2026-11-27 21:33 CET. Full status and hashes: [TASKS.md](TASKS.md).
 - [x] Confirm the bottom Quests/Shop/Nitro/Wishlist buttons are gone.
 - [ ] Observe the haptics strip on a real press (compiled and unit-tested).
 - [ ] Observe a shop-enabled guild to confirm the Guild Shop tab is gone.
-- [ ] Confirm the Not Staff tag stays hidden in a DM header.
-- [ ] Install the new Android APK when ADB returns.
+- [x] Confirm the Not Staff tag is hidden in a DM header when Experiments is off.
+- [x] Install the new Android APK when ADB returned (21:56).
 
 ## Desktop
 
@@ -27,5 +27,5 @@ Updated: 2026-11-27 21:33 CET. Full status and hashes: [TASKS.md](TASKS.md).
 ## Release
 
 - [x] Re-sign the 357.4 APK with Sleepy Signer on the phone.
-- [x] Push the branch and update the task board.
+- [x] Update the task board; the Phoenix branch is not pushed (removed from GitHub).
 - [ ] Run `tools/install-phone.sh` again only after a new APK is built.

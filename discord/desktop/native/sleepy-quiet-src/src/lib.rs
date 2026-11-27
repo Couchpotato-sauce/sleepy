@@ -362,7 +362,9 @@ fn prepare() -> Result<(), String> {
       // trim after the app has faulted its working set back in. The heap and
       // file walks are cheap enough for a minute; the two text walks scan more
       // mappings, so they keep their own (longer) interval.
-      if std::env::var_os("SLEEPY_NO_HEAP_TRIM").is_none() || text_trim {
+      let heap_trim = std::env::var_os("SLEEPY_NO_HEAP_TRIM").is_none();
+      let file_trim = std::env::var_os("SLEEPY_NO_FILE_TRIM").is_none();
+      if heap_trim || file_trim || text_trim {
          let target = target.clone();
          let heap_secs = std::env::var("SLEEPY_HEAP_TRIM_SECONDS")
             .ok()
@@ -378,12 +380,16 @@ fn prepare() -> Result<(), String> {
             std::thread::sleep(std::time::Duration::from_secs(20));
             let mut since_text = 0u64;
             loop {
-               // SAFETY: no preconditions; returns free arena pages.
-               unsafe { libc::malloc_trim(0) };
-               log_heap();
-               release_clean_files();
-               if std::env::var_os("SLEEPY_NO_LIB_TRIM").is_none() {
-                  release_clean_libraries();
+               if heap_trim {
+                  // SAFETY: no preconditions; returns free arena pages.
+                  unsafe { libc::malloc_trim(0) };
+                  log_heap();
+               }
+               if file_trim {
+                  release_clean_files();
+                  if std::env::var_os("SLEEPY_NO_LIB_TRIM").is_none() {
+                     release_clean_libraries();
+                  }
                }
                since_text += heap_secs;
                if text_trim && since_text >= text_secs {

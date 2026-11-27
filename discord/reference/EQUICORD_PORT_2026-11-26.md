@@ -38,16 +38,16 @@ Native fallback is not the UI Phoenix draws, so the native filters above do not
 depend on it. Re-derive the table from a pristine bundle before claiming a
 passing gate.
 
-## Historical phone build — Quiet Phoenix 2.1.0 (357.3 JS)
-
-The sections below describe the previous JavaScript port. They are kept for
-the mapping, not as the current behaviour.
-
 The desktop port is the `discord-phoenix 0.1.0.2233-18` package. Its filters
 are native; [DESKTOP_EQUICORD_2026-11-26.md](DESKTOP_EQUICORD_2026-11-26.md)
 holds the details. NoPendingCount is now native there too: the loader hooks the
 DM badges, the Friends-row count and the Home badge, with two switches in the
 Sleepy tab.
+
+## Historical phone build — Quiet Phoenix 2.1.0 (357.3 JS)
+
+The sections below describe the previous JavaScript port. They are kept for
+the mapping, not as the current behaviour.
 
 ## Phone: new behaviour in 2.1.0
 

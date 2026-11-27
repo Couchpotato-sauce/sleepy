@@ -1,6 +1,6 @@
 # Native Phoenix rewrite — task board
 
-Updated: 2026-11-27 20:12 CET
+Updated: 2026-11-27 20:23 CET
 
 ## Requests — current session
 
@@ -23,8 +23,7 @@ Updated: 2026-11-27 20:12 CET
       pre-existing `verify-stubs.py` remap gap is recorded below.
 - [x] Downloaded the Google developer documentation style guide rules and
       recorded them in `discord/reference/GOOGLE_STYLE.md`.
-- [x] Pushed the repository to `origin/sleepy-native-2026-11-27`; the tip is
-      `bf8a318` after the settings and artifact updates.
+- [x] Pushed the repository to `origin/sleepy-native-2026-11-27`.
 - [x] Kept the no-QuickJS minimal setup on both targets.
 - [x] Added the remaining portable Equicord plugins: Android NoPendingCount
       and message toasts, desktop NoPendingCount; the analytics, declutter,
@@ -35,8 +34,10 @@ Updated: 2026-11-27 20:12 CET
       installed for the next Discord restart; live measurement is pending.
 - [x] Included the new applicable Sunbird items: `8f71296`, `9956bc9` and
       PR #77 / `02088c5` NoPendingCount. No commits landed after `ce1388f`.
-- [ ] Verifier subagent: run the independent style, clippy and validation pass
-      and fix its findings.
+- [x] Verifier subagent: passed the tests, clippy, script, artifact, hash,
+      signature and style checks. Its two findings are fixed: the trim envs now
+      gate their own passes, and the current desktop paragraph moved above the
+      historical heading.
 
 ## Delivered
 
@@ -238,8 +239,8 @@ Updated: 2026-11-27 20:12 CET
 
 | Artifact | SHA-256 |
 | --- | --- |
-| `discord/desktop/arch/discord-phoenix-0.1.0.2233-18-x86_64.pkg.tar.zst` | `0aacf9d3c7f1448188e84685683767ace2c14cd4f7efa84e7cffd4fd86c1b87f` |
-| `discord/desktop/native/libphoenix.so` | `43ca562446a5c435f9c3d1b9eea8c0fc75a9d3e5a0f272673894bcdf1325ce37` |
+| `discord/desktop/arch/discord-phoenix-0.1.0.2233-18-x86_64.pkg.tar.zst` | `bb81f27d7e35e23a0decc09901078979fe40a1530eb402084ae8e486e382c8c0` |
+| `discord/desktop/native/libphoenix.so` | `7d5dd3c15add4f29a63c68d3045bcf32c4a177074bedb038f4f089a8415c5271` |
 | `discord/dist/discord-alpha-357.4-patched-phone-signed.apk` (installed 2026-11-27 20:18) | `f09b25072dd024bc4047bac23e77c8fc16070090e9ce5c6e37718f69db5784cc` |
 | `discord/desktop/layer/libsleepy_hide.so` | `0cc723d38e62b23d1865b6921dc1376a3ca79718dc82b00b157441599b3df2c3` |
 | `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk` | `6835a5ec0153eef91c77b92bf395c49a6d7b9c133fc349192ac71aca39963cb0` |

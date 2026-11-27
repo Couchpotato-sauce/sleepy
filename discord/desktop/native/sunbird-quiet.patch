@@ -5777,10 +5777,10 @@ index 0000000..62b23cd
 +}
 diff --git a/crates/sleepy-quiet/src/lib.rs b/crates/sleepy-quiet/src/lib.rs
 new file mode 100644
-index 0000000..8ff3ce5
+index 0000000..55c8bd5
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/lib.rs
-@@ -0,0 +1,751 @@
+@@ -0,0 +1,757 @@
 +// This is a low-level LD_PRELOAD hook: the casts mirror the target's pointer
 +// widths and the ABI structs, and some compatibility helpers are kept even
 +// when a build does not call them.
@@ -6145,7 +6145,9 @@ index 0000000..8ff3ce5
 +      // trim after the app has faulted its working set back in. The heap and
 +      // file walks are cheap enough for a minute; the two text walks scan more
 +      // mappings, so they keep their own (longer) interval.
-+      if std::env::var_os("SLEEPY_NO_HEAP_TRIM").is_none() || text_trim {
++      let heap_trim = std::env::var_os("SLEEPY_NO_HEAP_TRIM").is_none();
++      let file_trim = std::env::var_os("SLEEPY_NO_FILE_TRIM").is_none();
++      if heap_trim || file_trim || text_trim {
 +         let target = target.clone();
 +         let heap_secs = std::env::var("SLEEPY_HEAP_TRIM_SECONDS")
 +            .ok()
@@ -6161,12 +6163,16 @@ index 0000000..8ff3ce5
 +            std::thread::sleep(std::time::Duration::from_secs(20));
 +            let mut since_text = 0u64;
 +            loop {
-+               // SAFETY: no preconditions; returns free arena pages.
-+               unsafe { libc::malloc_trim(0) };
-+               log_heap();
-+               release_clean_files();
-+               if std::env::var_os("SLEEPY_NO_LIB_TRIM").is_none() {
-+                  release_clean_libraries();
++               if heap_trim {
++                  // SAFETY: no preconditions; returns free arena pages.
++                  unsafe { libc::malloc_trim(0) };
++                  log_heap();
++               }
++               if file_trim {
++                  release_clean_files();
++                  if std::env::var_os("SLEEPY_NO_LIB_TRIM").is_none() {
++                     release_clean_libraries();
++                  }
 +               }
 +               since_text += heap_secs;
 +               if text_trim && since_text >= text_secs {

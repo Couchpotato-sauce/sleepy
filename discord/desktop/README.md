@@ -24,8 +24,10 @@ natively.
 
 The trim thread returns heap and file pages every minute and the client's clean
 text every two. `SLEEPY_HEAP_TRIM_SECONDS` and `SLEEPY_TEXT_TRIM_SECONDS` tune
-the intervals; `SLEEPY_NO_TEXT_TRIM=1` disables the text pass and
-`SLEEPY_NO_LIB_TRIM=1` keeps the graphics-library pages resident.
+the intervals; `SLEEPY_NO_HEAP_TRIM=1` disables the heap pass,
+`SLEEPY_NO_FILE_TRIM=1` the cache/font/graphics-library pass,
+`SLEEPY_NO_TEXT_TRIM=1` the client-text pass, and `SLEEPY_NO_LIB_TRIM=1` keeps
+only the graphics-library pages resident.
 
 Build the loader from the Sunbird workspace and copy the stripped library:
 

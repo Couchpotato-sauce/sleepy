@@ -33,8 +33,10 @@ Write entries for the reader, not for the author:
   message no longer gets cloned three times before it is stored.
 - **The trim cycle is split.** Heap and file mappings are returned every
   minute and the client's text every two minutes; `SLEEPY_HEAP_TRIM_SECONDS`
-  and `SLEEPY_TEXT_TRIM_SECONDS` tune both. Large graphics libraries and the
-  game-detection cache join the clean-page pass.
+  and `SLEEPY_TEXT_TRIM_SECONDS` tune both, and the `SLEEPY_NO_*_TRIM`
+  switches disable the heap, file, text and graphics-library passes
+  separately. Large graphics libraries and the game-detection cache join the
+  clean-page pass.
 
 ### Fixed
 

@@ -6756,7 +6756,7 @@ index 0000000..3ed24f0
 +}
 diff --git a/crates/sleepy-quiet/src/settings.rs b/crates/sleepy-quiet/src/settings.rs
 new file mode 100644
-index 0000000..4d92641
+index 0000000..3dc612a
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/settings.rs
 @@ -0,0 +1,711 @@
@@ -7318,7 +7318,7 @@ index 0000000..4d92641
 +      Row {
 +         key: "declutter.staffTag",
 +         label: "Not Staff tag",
-+         description: "Hide the Not Staff header label.",
++         description: "Best-effort hide; Discord draws it from the staff flag, so keep Experiments off.",
 +         value: |config| config.declutter.staff_tag,
 +      },
 +      Row {
@@ -7426,7 +7426,7 @@ index 0000000..4d92641
 +      Row {
 +         key: "experiments",
 +         label: "Experiments page",
-+         description: "Set the staff flag only to expose Discord's Experiments page.",
++         description: "Expose the Experiments page; this also draws a Not Staff tag in DMs.",
 +         value: |config| config.experiments,
 +      },
 +      Row {

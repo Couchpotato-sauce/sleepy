@@ -1,7 +1,7 @@
 # Desktop Equicord port — 2026-11-26
 
 > Historical: this records the 2208 JavaScript port. The current package is
-> `discord-phoenix 0.1.0.2233-27` with the native loader; see
+> `discord-phoenix 0.1.0.2233-29` with the native loader; see
 > [`../desktop/README.md`](../desktop/README.md) and
 > [`EQUICORD_PORT_2026-11-26.md`](EQUICORD_PORT_2026-11-26.md).
 

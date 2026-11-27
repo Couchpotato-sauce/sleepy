@@ -1,6 +1,6 @@
 # Native Phoenix rewrite — task board
 
-Updated: 2026-11-27 21:42 CET
+Updated: 2026-11-27 21:50 CET
 
 ## Requests — current session
 
@@ -51,10 +51,9 @@ Updated: 2026-11-27 21:42 CET
       `/product/fonts/GoogleSansFlex-Regular.ttf` (falling back to
       `GoogleSans-Regular.ttf`) and applies it to gg sans text. On-device log:
       `quiet: Google Sans loaded` and `quiet: system font active`.
-- [x] **The Not Staff tag is hidden.** Android matches
-      `dm-header-staff-tag`, `member-group-staff-tag`, `staff-tag` and
-      `not-staff`; desktop hides the same Divs and matches `@Not Staff` in the
-      TextBlock hook.
+- [x] **The Not Staff tag is hidden when Experiments is off.** It is Discord
+      staff UI, not a data field; enabling **Experiments page** brings it back.
+      Android keeps the tag-id matchers as a best-effort fallback.
 - [x] **Desktop friend notifications fixed.** Relationship/channel responses
       now strip the query string before matching, so `/users/@me/relationships`
       populates the friend set and friend-server messages can toast.
@@ -86,7 +85,7 @@ Updated: 2026-11-27 21:42 CET
       suppression work before READY reaches the hook.
 - [x] **The nonce path no longer poisons self.** Only a known self author is
       suppressed; a friend message with a nonce still toasts.
-- [x] **Desktop installed and restarted.** Package `0.1.0.2233-27` is in
+- [x] **Desktop installed and restarted.** Package `0.1.0.2233-29` is in
       `/opt` and `~/.local`; the new loader logs `system font: Google Sans
       Flex` and `relationships: 281 store entries`.
 - [x] **Memory measured.** After the first trim cycle the final loader runs
@@ -94,8 +93,10 @@ Updated: 2026-11-27 21:42 CET
 - [x] **Android APK rebuilt with the new switches.** ADB is disconnected, so
       it is built but not installed yet. The unsigned build is
       `1a9cf8be…`; install it when ADB returns.
-- [ ] Verify friend-server toast and Not Staff hiding in a live DM after the
-      next message; the store and Div matchers are in place.
+- [x] **Not Staff verified in a live DM.** The tag disappeared with the staff
+      flag off; the Experiments switch brings it back.
+- [ ] Verify a friend-server toast on the next real friend message; the store
+      seed and nonce fix are in place.
 
 ## Promo, font and docs — 2026-11-27
 
@@ -147,7 +148,7 @@ Updated: 2026-11-27 21:42 CET
       build at 21:27; the home dump has no Quests/Shop/Nitro/Wishlist buttons,
       the Settings promo rows stay hidden, and the log reports
       `quiet: Google Sans loaded`.
-- [x] **Desktop package `0.1.0.2233-27`.** The user copy has the system-font
+- [x] **Desktop package `0.1.0.2233-29`.** The user copy has the system-font
       writes, the expanded upsell/staff families and the friend-relationship
       query fix; a Discord restart applies them.
 
@@ -160,7 +161,7 @@ Updated: 2026-11-27 21:42 CET
       `73808ee53da2ef0dc984571840bec0ed3311fa9e2ef1236ca01c5cd82f559abe`)
       is installed at `/opt/discord-phoenix`; the 2208 tree is kept at
       `/opt/discord-phoenix-2208`. The package is `discord-phoenix
-      0.1.0.2233-27`; the user copy is live, the system install is below.
+      0.1.0.2233-29`; the user copy is live, the system install is below.
 - [x] Native `libphoenix.so` is still the only injected runtime: access gate,
       175 gateway handlers, and HTTP send/poll hooks. No JavaScript engine and
       no Sunbird QuickJS runtime.
@@ -242,7 +243,7 @@ Updated: 2026-11-27 21:42 CET
       `guild-powerups*`, `guild-boosting*`, `tab-boost`, `bm-*`,
       `guild-shop*`, `server-shop*` and `game-server-shop*`; the Sleepy tab
       gains `declutter.serverBoost` and `declutter.serverShop` switches.
-- [x] Desktop package rebuilt and verified (`pkgrel 27`). The system install
+- [x] Desktop package rebuilt and verified (`pkgrel 29`). The system install
       needs one root command (below); the user copy is current and the loader
       applies on the next Discord restart.
 
@@ -322,7 +323,7 @@ Updated: 2026-11-27 21:42 CET
 
 ## Remaining / limits
 
-- [x] **Desktop system install:** `discord-phoenix 0.1.0.2233-27` is
+- [x] **Desktop system install:** `discord-phoenix 0.1.0.2233-29` is
       installed system-wide and as the user copy; the restarted client logs
       `relationships: 281 store entries` and `system font: Google Sans Flex`.
 - [x] **Phone-signed install.** The local Sleepy 3.15.9 build (versionCode
@@ -380,8 +381,8 @@ Updated: 2026-11-27 21:42 CET
 
 | Artifact | SHA-256 |
 | --- | --- |
-| `discord/desktop/arch/discord-phoenix-0.1.0.2233-27-x86_64.pkg.tar.zst` | `868db0971e7a79523408bb3a11eb05718ccd66fed0c8203e617209b728bb9f68` |
-| `discord/desktop/native/libphoenix.so` | `eca3a0251770a7224ff25c3fa18f7eef322564284427659cbdc3abc23023705f` |
+| `discord/desktop/arch/discord-phoenix-0.1.0.2233-29-x86_64.pkg.tar.zst` | `fe069ba3b44b5f61cb138b94375bfabf481a97324dc87cc0dadd7c4a66d26e2f` |
+| `discord/desktop/native/libphoenix.so` | `6e6c91445681bbb18e0b57d11ea9c6b67c1a1b6fd1b05f12ce488f0191d37aee` |
 | `discord/dist/discord-alpha-357.4-patched-phone-signed.apk` (installed 2026-11-27 21:27) | `a97204952591291310be072748ef84d3a930ed7dfbebae6597d72b2fdd9e2281` |
 | `discord/desktop/layer/libsleepy_hide.so` | `0cc723d38e62b23d1865b6921dc1376a3ca79718dc82b00b157441599b3df2c3` |
 | `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk` | `d6ca401a7f017c41faf44201b21e15ce03da699558f48c64f69bf7da8c9794b3` |
@@ -446,7 +447,7 @@ discord-phoenix-quiet set visualHide false                   # next launch
 
 ## Delivery
 
-- Desktop package: `discord/desktop/arch/discord-phoenix-0.1.0.2233-27-x86_64.pkg.tar.zst`; system and user copies live.
+- Desktop package: `discord/desktop/arch/discord-phoenix-0.1.0.2233-29-x86_64.pkg.tar.zst`; system and user copies live.
 - Android APK: `discord/dist/discord-alpha-357.4-patched-unsigned.apk`
   (`1a9cf8be...`) for phone signing,
   `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk`

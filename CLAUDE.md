@@ -62,7 +62,7 @@ cd ../.. && discord/tools/desktop-refresh.sh && discord/desktop/install-user.sh
 | `discord/patches/native/helper/Sleepy.java` | `phx.Sleepy.openSettings` helper dex. |
 | `discord/desktop/native/sleepy-quiet-src/` | Desktop loader source, mirrored from `.research/sunbird`. |
 | `discord/desktop/native/quietctl.py` | Desktop settings defaults and CLI. |
-| `discord/desktop/arch/` | Pacman package (`pkgrel 27`). |
+| `discord/desktop/arch/` | Pacman package (`pkgrel 29`). |
 | `.research/sunbird` | Upstream research checkout. Never push it. |
 | `discord/reference/` | Evidence, migration notes and the Google style rules. |
 

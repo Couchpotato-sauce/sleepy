@@ -15,7 +15,7 @@ Write entries for the reader, not for the author:
 - Use `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
   Omit a heading when it has no entries.
 
-## [Desktop 0.1.0.2233-27] - 2026-11-27
+## [Desktop 0.1.0.2233-29] - 2026-11-27
 
 ### Added
 
@@ -31,7 +31,9 @@ Write entries for the reader, not for the author:
 
 - **Friend messages are no longer suppressed as own messages.** Only a known
   self author with a nonce is dropped.
-- **The package is `discord-phoenix 0.1.0.2233-27`.**
+- **The Not Staff tag is off by default.** It comes from Discord's staff flag;
+  enabling **Experiments page** draws it again.
+- **The package is `discord-phoenix 0.1.0.2233-29`.**
 
 ## [357.4.0-7] - 2026-11-27
 

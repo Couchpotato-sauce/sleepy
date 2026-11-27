@@ -18,11 +18,11 @@ Updated: 2026-11-27 21:33 CET. Full status and hashes: [TASKS.md](TASKS.md).
 - [x] Hide the promo, boost and shop families through the GPUI `Div::id` hook.
 - [x] Hook the pending counts and add the Sleepy switches.
 - [x] Write the desktop system font into the hooked GPUI styles.
-- [x] Build `discord-phoenix 0.1.0.2233-27` and install the user copy.
+- [x] Build `discord-phoenix 0.1.0.2233-29` and install the user copy.
 - [x] Restart Discord and verify the new loader; idle memory is about
       256 MiB RSS / 117 MiB private dirty.
 - [ ] Receive a friend message and confirm the desktop toast.
-- [x] Install pkgrel 27 system-wide with `sudo pacman -U`.
+- [x] Install pkgrel 29 system-wide with `sudo pacman -U`.
 
 ## Release
 

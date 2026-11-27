@@ -556,7 +556,7 @@ mod gpui {
       Row {
          key: "declutter.staffTag",
          label: "Not Staff tag",
-         description: "Hide the Not Staff header label.",
+         description: "Best-effort hide; Discord draws it from the staff flag, so keep Experiments off.",
          value: |config| config.declutter.staff_tag,
       },
       Row {
@@ -664,7 +664,7 @@ mod gpui {
       Row {
          key: "experiments",
          label: "Experiments page",
-         description: "Set the staff flag only to expose Discord's Experiments page.",
+         description: "Expose the Experiments page; this also draws a Not Staff tag in DMs.",
          value: |config| config.experiments,
       },
       Row {

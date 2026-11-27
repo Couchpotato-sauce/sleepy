@@ -40,7 +40,7 @@ Native fallback is not the UI Phoenix draws, so the native filters above do not
 depend on it. Re-derive the table from a pristine bundle before claiming a
 passing gate.
 
-The desktop port is the `discord-phoenix 0.1.0.2233-27` package. Its filters
+The desktop port is the `discord-phoenix 0.1.0.2233-29` package. Its filters
 are native; [DESKTOP_EQUICORD_2026-11-26.md](DESKTOP_EQUICORD_2026-11-26.md)
 holds the details. NoPendingCount is now native there too: the loader hooks the
 DM badges, the Friends-row count and the Home badge, with two switches in the

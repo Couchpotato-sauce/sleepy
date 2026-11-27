@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Read and change the native quiet filters' settings.
+
+The loader reloads quiet.json while Discord runs; the native Vulkan paint
+layer is read by the launcher, so changing visualHide takes effect on the next
+launch.
+
+    discord-phoenix-quiet list
+    discord-phoenix-quiet get declutter.quests
+    discord-phoenix-quiet set declutter.quests off
+    discord-phoenix-quiet toggle silentTyping
+    discord-phoenix-quiet set extras.silencedUsers "123456789012345678"
+    discord-phoenix-quiet path
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+DEFAULTS = {
+    "declutter": {
+        "avatarDecorations": True,
+        "nameplates": True,
+        "profileEffects": True,
+        "profileFrames": True,
+        "clanTags": True,
+        "displayNameStyles": True,
+        "boostInfo": True,
+        "quests": True,
+        "orbs": True,
+        "promotions": True,
+        "shop": True,
+        "promoRows": True,
+        "composerButtons": True,
+        "staffTag": True,
+    },
+    "notrack": {"disableAnalytics": True, "allowBadgeTracking": True},
+    "clearUrls": True,
+    "silentTyping": True,
+    "fixEmbeds": {
+        "enabled": True,
+        "twitter": True,
+        "twitterDomain": "fixupx.com",
+        "instagram": True,
+        "instagramDomain": "kkinstagram.com",
+        "tiktok": True,
+        "tiktokDomain": "tnktok.com",
+        "customRules": "",
+    },
+    "extras": {
+        "silencedUsers": "",
+        "blockedStickers": "",
+        "toastNotifications": True,
+        "toastDirectMessages": True,
+        "toastGroupMessages": True,
+        "toastFriendServers": True,
+        "toastIgnoreUsers": "",
+    },
+    "fakenitro": {
+        "streamQualityBypass": True,
+    },
+    "experiments": False,
+    "visualHide": False,
+}
+
+
+def config_path() -> Path:
+    override = os.environ.get("QUIET_CONFIG")
+    if override:
+        return Path(override)
+    base = os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")
+    return Path(base) / "discord-phoenix" / "quiet.json"
+
+
+def load(path: Path) -> dict:
+    if path.exists():
+        try:
+            return json.loads(path.read_text())
+        except json.JSONDecodeError as error:
+            raise SystemExit(f"{path}: {error}")
+    return json.loads(json.dumps(DEFAULTS))
+
+
+def save(path: Path, config: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(config, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def walk(config: dict, dotted: str, create: bool = False):
+    node = config
+    parts = dotted.split(".")
+    for part in parts[:-1]:
+        if part not in node:
+            if not create:
+                raise SystemExit(f"no setting named {dotted}")
+            node[part] = {}
+        node = node[part]
+        if not isinstance(node, dict):
+            raise SystemExit(f"{dotted}: {part} is not a section")
+    return node, parts[-1]
+
+
+def coerce(old, raw: str):
+    if isinstance(old, bool):
+        lowered = raw.lower()
+        if lowered in ("on", "true", "yes", "1"):
+            return True
+        if lowered in ("off", "false", "no", "0"):
+            return False
+        raise SystemExit(f"expected on/off, got {raw!r}")
+    if isinstance(old, (int, float)):
+        try:
+            return type(old)(raw)
+        except ValueError:
+            raise SystemExit(f"expected a number, got {raw!r}")
+    return raw
+
+
+def main(argv: list[str]) -> int:
+    path = config_path()
+    if not argv or argv[0] in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    command = argv[0]
+    config = load(path)
+    if command == "path":
+        print(path)
+        return 0
+    if command == "list":
+        print(json.dumps(config, indent=2))
+        return 0
+    if command == "get":
+        if len(argv) != 2:
+            raise SystemExit("usage: discord-phoenix-quiet get <key>")
+        node, leaf = walk(config, argv[1])
+        if leaf not in node:
+            raise SystemExit(f"no setting named {argv[1]}")
+        print(json.dumps(node[leaf]) if isinstance(node[leaf], bool) else node[leaf])
+        return 0
+    if command == "set":
+        if len(argv) != 3:
+            raise SystemExit("usage: discord-phoenix-quiet set <key> <value>")
+        node, leaf = walk(config, argv[1])
+        if leaf not in node:
+            raise SystemExit(f"no setting named {argv[1]}")
+        node[leaf] = coerce(node[leaf], argv[2])
+        save(path, config)
+        value = json.dumps(node[leaf]) if isinstance(node[leaf], bool) else node[leaf]
+        print(f"{argv[1]} = {value}")
+        return 0
+    if command == "toggle":
+        if len(argv) != 2:
+            raise SystemExit("usage: discord-phoenix-quiet toggle <key>")
+        node, leaf = walk(config, argv[1])
+        if leaf not in node or not isinstance(node[leaf], bool):
+            raise SystemExit(f"{argv[1]} is not a switch")
+        node[leaf] = not node[leaf]
+        save(path, config)
+        print(f"{argv[1]} = {'on' if node[leaf] else 'off'}")
+        return 0
+    raise SystemExit(f"unknown command {command}")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

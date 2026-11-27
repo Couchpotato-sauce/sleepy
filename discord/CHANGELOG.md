@@ -15,6 +15,423 @@ Write entries for the reader, not for the author:
 - Use `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
   Omit a heading when it has no entries.
 
+## [Desktop 0.1.0.2233-17] - 2026-11-27
+
+### Added
+
+- **Gift button removed from the DM composer.** The native loader rewrites the
+  button's branch at launch. Set `declutter.composerButtons` to `false` to
+  restore it; the setting is read at launch.
+
+### Changed
+
+- **Desktop idle memory is lower.** The loader drops clean message-cache and
+  font page mappings on each trim, the launcher fixes malloc's mmap and trim
+  thresholds, and unhandled gateway events skip JSON parsing. Signed-in PSS
+  after a trim is about 300 MiB, down from 443 MiB.
+- **The desktop trim cycle runs every two minutes** instead of five, so pages
+  faulted in by rendering are returned sooner.
+- **Channel GET responses pass through the declutter filters,** so cached
+  recipient cosmetics are stripped like the gateway payloads.
+- **The desktop package is `discord-phoenix 0.1.0.2233-17`.**
+
+## [357.4.0-2] - 2026-11-27
+
+### Added
+
+- **A native Sleepy settings screen.** Open **Sleepy settings** from the
+  launcher to switch analytics blocking, haptics, promo decluttering and link
+  cleaning, and to list silenced users or blocked stickers. Changes apply after
+  Discord restarts.
+- **Native gateway filters.** ClearURLs strips tracking parameters from message
+  text and embeds. SilenceUsers and StickerBlocker drop or rewrite a message
+  before Phoenix stores it.
+- **The sink checks Discord's build ID.** A host library that does not match
+  the patched build runs without gateway filters instead of attaching to the
+  wrong bytes.
+
+### Changed
+
+- **The settings activity is compiled by the build.** `settings.py` compiles
+  the Java and adds `classes4.dex`; the dex list stays `classes.dex` through
+  `classes4.dex`.
+- **The native sink is larger.** It grows to 420,928 bytes with the JSON
+  gateway filters.
+
+### Security
+
+- **A silenced user's message never reaches Phoenix's store.** The gateway hook
+  drops the event on the store thread before the original handler runs.
+
+## [357.4.0] - 2026-11-26
+
+### Added
+
+- **Native Android promotion sink.** `libplg.so` is a 350 KB Rust library that
+  collapses Nitro, Shop, Quests, Orbs and composer gift UI and drops analytics,
+  shop and quest host calls. It replaces the QuickJS plugin host.
+- **Desktop GPUI row removal.** The loader sets `display: none` on the DM
+  Nitro, Shop, Quests and Family Center row Divs, so the rows leave GPUI
+  layout with no blank space. A scoped native Vulkan paint layer is packaged as
+  an optional fallback and is off by default.
+- **Native Sleepy settings tab.** User Settings page 24 opens a native page of
+  Mana switches; each switch writes its key to `quiet.json` and the filters
+  reload it. The separate staff flag control is removed; an Experiments switch sets the
+  flag only for Discord's Experiments page. The declutter filters strip staff
+  badge data; while Experiments is on, Discord still draws a NOT STAFF pill on
+  DM recipients. No webview or JavaScript runtime is added.
+- **Phone-signed 357.4 install.** The local Sleepy 3.15.9 build keeps
+  `SignActivity`; it signed the APK with the phone key and installed over
+  `com.discord` without uninstalling.
+- **Native desktop hooks.** The desktop package uses the no-QuickJS loader,
+  drops promo and telemetry endpoints at the transport, and pages scanned
+  binary pages back out after hook discovery.
+- **Desktop login file store.** The launcher passes Discord's `--secrets file`
+  flag, so the token is saved in a 0600 `secrets.json` instead of being kept in
+  memory when the secret service does not answer.
+
+### Changed
+
+- **Target Discord 357.4 Alpha (357204).** PhoenixLaunch now patches both
+  boolean anchors; the 357.4 host, OkHttp and typing offsets are re-derived.
+- **Broader telemetry blocklist.** 51 analytics/ad hosts and 68 Discord API
+  paths are blocked, including Firebase/Google Analytics, AppsFlyer, Adjust,
+  Sentry, Mux/Litix, Datadog, Braze, Amplitude and Segment.
+- **Hooks no longer leave the scanned executable resident.** Linux uses
+  `MADV_DONTNEED` on clean text and read-only mappings after hook installation,
+  keeping the pages this loader patched. Runs are batched, and a mapping with
+  unexplained dirty pages is left alone.
+- **The paint layer is opt-in.** `visualHide` defaults to false; the GPUI row
+  hook is the normal hide, and the layer runs only when the setting is true.
+
+### Removed
+
+- **FakeNitro emoji and sticker spoofing.** Only the native Go Live
+  quality bypass remains, keeping the desktop loader slim.
+- **NoReplyMention, NoProfileThemes and DeArrow.** These are disabled in the
+  supplied backup, so their filters, settings and JS files are gone.
+- **QuickJS from the Android APK.** There is no `libplg.js.so`, no bundled JS
+  plugin bundle and no JavaScript plugin pages. Quiet Phoenix's promo hiding and
+  endpoint blocking are native; its message-level JS plugins are not included.
+- **QuickJS from the desktop package.** The 11 JS plugins are native.
+- **Sentry crash reporting.** Every DSN in smali and the Hermes bundle is
+  blanked, the manifest DSN is removed, and `libcrash-reporting.so` and the
+  Sentry native libraries are gone from the APK.
+
+### Fixed
+
+- **Sleepy settings opens instead of a blank window.** In the `:sleepy`
+  process, `MainApplication` now skips the React Native/SoLoader thread in
+  `attachBaseContext`, skips Discord init in `onCreate`, and releases the TTI
+  latch that blocked activity creation for 30 seconds.
+- **The settings activity ships inside the dex sequence.** Its classes are
+  assembled from `smali_classes4/` as `classes4.dex`, so Android always loads
+  them; a hand-inserted `classes4.dex` had worked only by accident.
+- **The Android Declutter switch starts on.** A missing `quiet.json` now reads
+  as on, matching the native sink's default instead of showing off.
+- **Desktop login no longer falls back to memory-only secrets.** The secrets
+  file store survives restarts without gnome-keyring or kwallet.
+- **357.4's two PhoenixLaunch anchors no longer abort the unlock.** Both
+  boolean methods return true.
+- **The paint layer no longer hides server channel icons or labels.** It
+  checks the primitive's content-mask origin, so only DM sidebar rows match.
+- **Clean text release cannot revert another writer's code.** A mapping whose
+  private-dirty pages exceed the loader's own patch set is skipped.
+- **Android promotion hiding uses exact matches.** The first broad matcher
+  also removed settings, channel names and profile text. The sink now matches
+  exact accessibility ids, labels and icon URIs and never promotes a hit to an
+  ancestor; Orbs Balance and Wishlist stay hidden while names and settings
+  render. The endpoint blocklist still drops analytics, shop and quest calls.
+- **Display names render normally.** The loader no longer removes
+  `global_name` from user objects.
+- **Notifications ignore your own messages and carry Discord's name.** They use
+  `notify-send --app-name=Discord`; the Sunbird UI crate is no longer linked.
+
+## [357.3.2] - 2026-11-26
+
+### Added
+
+- **Desktop Phoenix gets Declutter, NoTrack and the rest of the enabled
+  Equicord set.** `discord-phoenix 0.1.0.2208-2` adds Declutter, NoTrack,
+  silenced-user filtering, sticker blocking, message toasts and voice-join
+  messages to ClearURLs, FakeNitro, SilentTyping, the embed fixer and the
+  profile-cosmetic filter. See
+  [`reference/EQUICORD_PORT_2026-11-26.md`](reference/EQUICORD_PORT_2026-11-26.md).
+- **Desktop NoTrack filters the science, analytics, metrics, track and
+  telemetry paths and keeps the badge and broadcaster-stream events.** The
+  package also points the embedded Sentry DSN at an unresolvable host, removes
+  the standalone crash handler, and clears queued Sentry envelopes and local
+  analytics rows once per package version.
+- **Desktop Declutter strips the data behind decorations, clan tags, boosts,
+  quests, Orbs and promotions.** It cannot hide buttons and rows that exist
+  only in the native view tree, because the 2208 desktop runtime does not
+  expose UI hiding to plugins. The Nitro, Shop and Quests rows in the DM
+  sidebar remain; hiding them needs a runtime hook.
+
+### Changed
+
+- **The desktop package ships 11 plugins, down from 18.** The ten plugins
+  disabled in Phoenix Desktop settings are removed. The launcher deletes the
+  old seeded files from the per-user plugin directory on first start.
+- **Phoenix Toolkit is 1.1.0 and the phone build removes the Equicord-plugin
+  mirrors that were disabled in the backup.** Spoiler mode, social embed fixes
+  and dashless channel names remain.
+- **The rebuilt APK is ready for on-device signing.**
+  `dist/discord-alpha-357.3-patched-aligned-signed.apk` is the aligned input
+  for Sleepy Signer; the unsigned copy is also in `dist/`. The previous
+  `phone-signed` APK is archived as
+  `dist/archive/discord-alpha-357.3-patched-phone-signed-2.1.0-superseded.apk`.
+
+### Removed
+
+- **Desktop plugins removed:** global-badges, message-latency, message-logger,
+  reviewdb, spoiler-mode, taptap, text-replace, toolkit-desktop, translate and
+  view-raw.
+- **Phoenix Toolkit removed:** ReviewDB, pronouns, custom timestamps, Translate,
+  View Raw, Text Replace, Global Badges, Message Logger, send latency,
+  DeArrow and blocked-message hiding. Those Equicord plugins are disabled in
+  the backup, and the build now shows blocked messages.
+
+## [357.3.1] - 2026-11-26
+
+### Added
+
+- **Quiet Phoenix 2.1.0 ports the Equicord plugins Phoenix can support.**
+  Settings → Phoenix gains link cleaning, silenced users, sticker blocking,
+  pending-count hiding, clan-tag and username-style hiding, Library and Family
+  Center row hiding, the adopt-tag prompt switch, message toasts, and
+  voice-join messages. See
+  [`reference/EQUICORD_PORT_2026-11-26.md`](reference/EQUICORD_PORT_2026-11-26.md).
+- **Phoenix Toolkit 1.0.0 adds the portable Valenced, Revenge and desktop plugin-set
+  features.** It covers PronounDB pronouns, read-only ReviewDB ratings,
+  community badges, deleted-message logging with edit history, spoiler mode, text replacement,
+  social embed fixes, DeArrow titles, translation, raw-message view, dashless
+  channel names, blocked-message hiding and send-latency timing.
+- **Quiet Phoenix hides extra composer and call buttons.** One switch removes
+  the Gift and Apps buttons, a separate switch (off by default) removes the
+  voice-message button, and another removes the start-call and video-call
+  buttons.
+- **FakeNitro reports Nitro tier 2 to this device.** Phoenix offers the Nitro
+  client controls; Discord can still reject the entitlement.
+- **The phone-signed build updates the existing app in place.** Sleepy's
+  on-device AndroidKeyStore key signs it, so `com.discord` keeps its app data.
+- **The desktop build is a pacman package.** `discord-phoenix` installs the
+  client, the desktop runtime and 18 plugins; no AppImage is kept. It is pinned
+  to build 2208 because the newest public build, 2233, crashes in the desktop
+  runtime. See
+  [`reference/DESKTOP_PHOENIX_2026-11-26.md`](reference/DESKTOP_PHOENIX_2026-11-26.md).
+
+### Changed
+
+- **Quiet Phoenix is version 2.1.0 and Phoenix Toolkit is version 1.0.0.**
+  The new switches default to the values in sleepy's Equicord backup, and the
+  toolkit switches default to the ported plugin's defaults.
+- **Two Phoenix plugins are bundled.** `00-unlock.sh` bundles every JavaScript
+  file in `plugins/phoenix/`, so both plugin pages appear under
+  Settings → Phoenix.
+
+## [357.3] - 2026-11-25
+
+### Added
+
+- **Phoenix has a runtime mod menu.** Quiet Phoenix 2.0.1 adds switches for
+  silent typing, games friends are playing, Wishlist and Board tabs, message
+  cards, app-rating prompts, the ICYMI feed, jump-to-present, call-screen
+  extras, and Conjure AI. They live under Settings → Phoenix and apply without
+  rebuilding the APK.
+- **Sleepy's Discord mod set is available for the React Native fallback.**
+  `DISCORD_SLEEPY_MODS` applies 209 constant stubs re-derived from sleepy's
+  353.2.0 catalog, covering its declutter, upsell, premium, quest and
+  separator switches.
+
+### Changed
+
+- **Target Discord 357.3 Alpha (357203).**
+- **phoenix-unlock patched the new host library structurally** — access
+  `0x2ef1ac8`, `is_staff` `0x20ba73c`, plugin gateway `0x676d090` — without a
+  new upstream commit.
+- **Hermes targets were re-derived for the 357.3 bundle.** 183 IDs: 124 agreed
+  from both remaps, 59 name-only, zero conflicts and zero unresolved.
+- **Native host patches were re-derived.** Telemetry flag `0x2228390`,
+  `client_telemetry` gate `0x2225284`, log PLT `0x65cf6b0`, and the external
+  reports, Adjust and Spotify host strings.
+- **The OkHttp blocklist follows 357.3's obfuscation.** Responses are `j90/o0`,
+  requests `j90/i0`, chain `o90/e`, and the stats interceptor is `ke/e`.
+- **Sentry and TelemetryRing targets follow 357.3's R8 names.** The event-type
+  parameter classes moved, and TelemetryRing is now `crash_reporting/s`.
+- **The media scope supervisor was re-derived.** SupervisorJob and the
+  pre-handler are `h80/r1` and `i80/b`; `y40/g` is CoroutineContext.
+- **The camera-mirror forwarder is found structurally.** Its name changed from
+  `v` to `q`; the patch now locates the `nativeVideoTileSetMirror` call.
+- **The patch suite retries deferred shared-body targets.** The core stage now
+  runs twice, so a large target set cannot leave first-pass stubs unapplied.
+- **All 357.0 behaviour carries over**: right-edge helper, media supervisor,
+  Add Friends protection and Quiet Phoenix's original filters.
+
+### Fixed
+
+- **Empty DM calls stay open again.** The call-idle patch resolves on 357.3
+  after being skipped for 357.0. Outgoing typing suppression remains skipped
+  for the React Native bundle.
+- **Silent typing covers Phoenix.** The host library's `/typing` route is
+  rewritten, and the plugin's switch restores or re-applies it at runtime.
+- **Channels named like promotions keep their titles.** Channel-list rows and
+  the channel header are exempt from the promo-text filter, so channels such as
+  `boosts`, `shop` and `gifts` no longer render blank. The message-card matcher
+  is restricted to explicit message-reaction, reply, embed, gift and activity
+  ids.
+- **The permanent logcat child no longer starts.** 357.3 moved the reader into
+  `qd/c.t()J`; the suite now returns 0 from it, and the caller stops after ten
+  immediate exits. Bug-report `-d` dumps are left alone.
+
+### Removed
+
+- **The ten React Native body edits remain retired.** Their stored before-images
+  still do not match the 357.3 bundle.
+- **The OTA kill-switch patch is not re-derived for 357.3.** Do not build this
+  version with `PHOENIX_ENABLE_OTA=1`; the old anchor belongs to 356207.
+
+## [357.0] - 2026-11-23
+
+### Changed
+
+- **Target Discord 357.0 Alpha (357200).**
+- **phoenix-unlock patched the new host library structurally** — access
+  `0x2b14ce0`, `is_staff` `0x1d4db5c`, plugin gateway `0x6014920` — without a
+  new upstream commit.
+- **Hermes targets were re-derived for the 357.0 bundle.** 183 IDs: 130 agreed
+  from both remaps, 53 name-only, zero conflicts and zero unresolved.
+- **Native host patches were re-derived.** Telemetry flag `0x1eb3f74`,
+  `client_telemetry` gate `0x1eb0e68`, log PLT `0x5e92a00`, and the external
+  reports, Adjust and Spotify host strings.
+- **The OkHttp blocklist rebuilt without a profile change.** 357.0 kept the
+  `ie/e`, `g90/*` and `m90/e` R8 names.
+- **All 356.7 behaviour carries over**: right-edge helper, camera unmirror,
+  media-scope supervisor, Add Friends protection and Quiet Phoenix 1.7.2.
+
+### Removed
+
+- **The OTA kill-switch patch is not re-derived for 357.0.** Do not build this
+  version with `PHOENIX_ENABLE_OTA=1`; the old anchor belongs to 356207.
+
+## [356.7] - 2026-11-22
+
+### Added
+
+- **Phoenix is unlocked.** Discord's Phoenix native client starts on an account
+  without Phoenix access, with the Staff Settings and DevTools sections enabled.
+- **The Phoenix plugin host is enabled.** You can install JS plugins from
+  Settings → Phoenix.
+- **More interface patches are on by default.** Static sticker previews,
+  higher stream and video upload tiers, masked-link warning bypass, blocked
+  users' messages, and list dividers.
+- **Quiet Phoenix is bundled.** The plugin adds switches for promotion
+  surfaces, profile decorations, Super Reactions, list dividers and typing
+  indicators, and neutralizes the matching nodes in Phoenix's UI op stream. It matches
+  accessibility ids, labels and visible text outside message rows, and
+  re-checks nodes when their props are updated.
+- **Phoenix OTA has an optional kill-switch bypass.** Build with
+  `PHOENIX_ENABLE_OTA=1` to bypass the local check. The OTA Test page still
+  reports the local flag as off, and the Vibeyard manifest host requires a
+  staff access token.
+- **A pinned phoenix-unlock stage** (`scripts/00-unlock.sh` and
+  `tools/phoenix-unlock.sh`) merges the splits and applies the upstream Phoenix
+  patches before this suite runs.
+
+### Changed
+
+- **Target Discord 356.7 Alpha (356207).**
+- **Hermes targets were re-derived for the 356.7 bundle.** 183 function IDs
+  were remapped; six conflicts were resolved by decompiling both candidates.
+- **The OkHttp blocklist follows 356.7's obfuscation.** The interceptor is
+  `ie/e.a`, and the `g90`/`m90` types replace 354.1's `k50`/`p50` names.
+- **Fragile targets are located structurally.** Contacts, the RN Fabric flag
+  provider, Sentry's crash-persistence signature, the foreground-service
+  promotion method, and the incoming-call image fetch now follow their
+  descriptors instead of a name that changes each release.
+- **Phoenix native telemetry is off.** The host library's client-state gate is
+  stored as zero at construction, and `client_telemetry` always takes its
+  disabled result.
+- **Phoenix's native logcat writer is silenced.** Its `__android_log_write`
+  PLT entry returns 0; Java and plugin logs are unaffected.
+- **Two optional JS targets are skipped on 356.7.** Outgoing typing
+  suppression and the DM call-idle patch resolve to thousands of candidate
+  functions, so the suite reports a skip instead of guessing. The plugin's
+  typing switch still hides incoming indicators.
+- **`01-decode.sh` decodes `apk/unlocked.apk` when it exists.** Without it, the
+  script keeps the old split-merge path for inspecting a build before unlock.
+
+### Fixed
+
+- **A failing media child no longer cancels every media call.** The app scope
+  now carries a SupervisorJob and the Android exception pre-handler, using
+  356.7's renamed coroutine classes.
+- **Your camera preview is not mirrored.** The native video tile's mirror flag
+  is forced off, so the preview matches the stream other people receive.
+- **Add Friend controls are not treated as promotion clutter.** Quiet Phoenix
+  skips any node whose subtree carries Add Friends, Find Friends or a friend
+  request, and the contact-sync CTA is no longer nulled.
+- **Swipe from the right edge to go back.** A small host-activity filter turns
+  a right-edge leftward swipe into the visible Back / Navigate up action.
+  Swipe-to-reply in DMs keeps its native behaviour.
+- **Quiet Phoenix hides profile decorations**, including avatar decorations,
+  nameplates, profile frames, profile effects and badges.
+- **Quiet Phoenix hides non-clickable promotion containers**, including the
+  quest dock and Orb chips, instead of only actionable buttons. Chat messages
+  and decorative image badges are left alone.
+- **Quiet Phoenix no longer blanks the screen or the account sheet.** It hides
+  a matched container itself, never a screen-level ancestor, and ignores a
+  label-only match on a large container that aggregates its children's text.
+- **Quiet Phoenix leaves chat messages alone.** Message-row ids are recognized
+  as message content, so a message that mentions a store term is not hidden.
+- **Quiet Phoenix clears the layout slot of a hidden promotion.** Flex, margins
+  and padding are zeroed too, so no blank gap is left beside the settings icon
+  or the buttons that remain.
+- **The empty Billing Settings header is collapsed** once its rows are hidden.
+- **Calls keep the microphone foreground-service type when backgrounded**, using
+  356.7's renamed promotion method.
+- **Incoming calls draw without waiting on the caller's avatar**, using the
+  renamed continuation type. The caller's name still appears.
+- **Opening a link always leaves Discord**, by delegating `openInAppURL` to
+  `openInChromeURL`.
+- **Sentry's last-crash persistence is stubbed**; the Sentry event type is read
+  from the build instead of hardcoded.
+- **The last two Sentry bridge call sites are inert.** The screenshot lambda
+  settles its latch without capturing, and the breadcrumb lambda is a no-op.
+- **The network blocklist applies again** to every client that shares the stats
+  interceptor, and its two network-list registrations are moved to the
+  application list so a synthetic 204 is legal.
+- **The blocklist interceptor passes Android's verifier.** 356.7's `ie/e.a` is
+  an instance method, so the chain is `p1`, not `p0`; the first build using
+  `p0` failed at class verification on device.
+
+### Removed
+
+- **Coroutine exception logging stays off.** The media-scope supervisor is
+  restored, but the diagnostic log line is deliberately not added.
+- **The native experiment pins are retired for 356.7.** The central experiment
+  class was removed.
+- **The JavaScript metric-aggregator stubs are retired.** The class is no
+  longer in the 356.7 bundle.
+- **Ten React Native body edits are retired for 356.7.** The stored before-images
+  no longer match the bundle: the profile tabs, markup-cache bound, wishlist
+  index, four Settings rows, Server Boost row and guild-tag upsell. The patch
+  reports a skip rather than forcing them; they affect the RN fallback only.
+
+### Security
+
+- **Phoenix's external-reports endpoint is unreachable.** Both host-library
+  copies of `phoenix-external-reports.vibeyard.tools` are rewritten to an
+  invalid domain, and the host is added to the Java blocklist.
+- **Native Adjust attribution and Spotify API hosts are unreachable.** The host
+  library's own copies are rewritten, not just the Java interceptor rules.
+- **Quiet Phoenix diagnostics are off by default and no longer print message
+  text.** Message subtrees are skipped, and other text is logged as a character
+  count only. Turn on **Verbose diagnostics** on its page when needed.
+- **Final builds use `build/signing.keystore`, not phoenix-unlock's public
+  signing key.** Uninstall a phoenix-unlock web build before installing one of
+  these; updates between our builds install in place.
+
 ## [354.1] - 2026-11-04
 
 ### Added

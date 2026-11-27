@@ -1,0 +1,22 @@
+[package]
+name = "sleepy-quiet"
+description = "Native, QuickJS-free desktop hooks: privacy filters, declutter and WASM themes"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+phoenix-hook = { workspace = true }
+phoenix-sigs = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[lints]
+workspace = true

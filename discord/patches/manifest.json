@@ -3,8 +3,8 @@
   "app": {
     "package": "com.discord",
     "name": "Discord",
-    "version": "354.1 - Alpha",
-    "version_code": 354201
+    "version": "357.4 - Alpha",
+    "version_code": 357204
   },
   "categories": [
     {
@@ -28,6 +28,11 @@
       "description": "What the app shows and how it opens links."
     },
     {
+      "id": "sleepy",
+      "name": "Sleepy mod set",
+      "description": "The rest of sleepy's Discord patch set, beyond the privacy and interface defaults."
+    },
+    {
       "id": "media",
       "name": "Media & data",
       "description": "Animations, uploads, streams, and translations."
@@ -47,7 +52,7 @@
     {
       "id": "remove-crash-reporting",
       "name": "Remove crash reporting",
-      "summary": "Sentry is dead at every layer: native libraries, Java integration, and the JavaScript SDK.",
+      "summary": "Sentry's Java and JavaScript SDKs are disabled, every DSN is blanked, and the native crash-reporting libraries are removed.",
       "category": "privacy",
       "type": "core",
       "default": true,
@@ -57,6 +62,15 @@
       "id": "remove-telemetry",
       "name": "Remove telemetry and analytics",
       "summary": "Analytics events, metrics, jank reports, NetStats, watchdog traces, and the telemetry ring are stubbed.",
+      "category": "privacy",
+      "type": "core",
+      "default": true,
+      "risk": "safe"
+    },
+    {
+      "id": "strip-phoenix-telemetry",
+      "name": "Turn off Phoenix telemetry and native logs",
+      "summary": "The Phoenix host library's telemetry gate is forced off at construction, and its native logcat writer is silenced.",
       "category": "privacy",
       "type": "core",
       "default": true,
@@ -154,7 +168,18 @@
       "option": "DISCORD_HIDE_EXTRA_PROMOTIONS",
       "default": true,
       "risk": "safe",
-      "notes": "Complements the core Shop/Nitro/Quests removal. Each surface is a separate component and is stubbed independently."
+      "notes": "Complements the core Shop/Nitro/Quests removal. Each surface is a separate component and is stubbed independently. React Native only; Phoenix draws its own surfaces."
+    },
+    {
+      "id": "sleepy-mods",
+      "name": "Sleepy's Discord mod set",
+      "summary": "Applies the rest of sleepy's Discord switches: games and activity declutter, extra upsells and trials, message cards, spoilers, swipe actions and more.",
+      "category": "sleepy",
+      "type": "option",
+      "option": "DISCORD_SLEEPY_MODS",
+      "default": true,
+      "risk": "warning",
+      "notes": "Whole-function constant stubs re-derived from sleepy's 353.2.0 catalog against the 357.3 bundle. React Native only; Phoenix draws its own screens. The silent-typing part is also enforced natively for Phoenix by patches/phoenix.py."
     },
     {
       "id": "quiet-super-reactions",
@@ -164,7 +189,8 @@
       "type": "option",
       "option": "DISCORD_QUIET_SUPER_REACTIONS",
       "default": true,
-      "risk": "safe"
+      "risk": "safe",
+      "notes": "React Native only; Phoenix draws its own reactions."
     },
     {
       "id": "hide-list-dividers",
@@ -173,9 +199,9 @@
       "category": "interface",
       "type": "option",
       "option": "DISCORD_HIDE_LIST_DIVIDERS",
-      "default": false,
+      "default": true,
       "risk": "safe",
-      "notes": "Cosmetic. The divider component is replaced with a null renderer; the rows themselves are untouched."
+      "notes": "Cosmetic. The divider component is replaced with a null renderer; the rows themselves are untouched. React Native only."
     },
     {
       "id": "hide-typing-indicator",
@@ -186,7 +212,7 @@
       "option": "DISCORD_HIDE_TYPING_INDICATOR",
       "default": false,
       "risk": "warning",
-      "notes": "This changes what other people see. It does not hide other people's typing from you."
+      "notes": "This changes what other people see. It does not hide other people's typing from you. Covers the React Native client and Phoenix: the host library's /typing route is rewritten so the native client cannot send a typing event."
     },
     {
       "id": "disable-call-idle",
@@ -197,7 +223,7 @@
       "option": "DISCORD_DISABLE_CALL_IDLE",
       "default": false,
       "risk": "device-test",
-      "notes": "The idle disconnect still runs on Discord's servers; this only removes the client-side trigger."
+      "notes": "The idle disconnect still runs on Discord's servers; this only removes the React Native client-side trigger."
     },
     {
       "id": "static-stickers",
@@ -206,8 +232,9 @@
       "category": "media",
       "type": "option",
       "option": "DISCORD_STATIC_STICKERS",
-      "default": false,
-      "risk": "safe"
+      "default": true,
+      "risk": "safe",
+      "notes": "React Native only; Phoenix draws its own sticker previews."
     },
     {
       "id": "better-stream-quality",
@@ -216,9 +243,9 @@
       "category": "media",
       "type": "option",
       "option": "DISCORD_BETTER_STREAM_QUALITY",
-      "default": false,
+      "default": true,
       "risk": "warning",
-      "notes": "Discord can reject the tier on its side. This does not grant an entitlement; it only stops the client from gating the option."
+      "notes": "Discord can reject the tier on its side. This does not grant an entitlement; it only stops the client from gating the option. React Native only."
     },
     {
       "id": "better-video-quality",
@@ -227,9 +254,9 @@
       "category": "media",
       "type": "option",
       "option": "DISCORD_BETTER_VIDEO_QUALITY",
-      "default": false,
+      "default": true,
       "risk": "warning",
-      "notes": "Discord can reject the tier on its side. This does not grant an entitlement."
+      "notes": "Discord can reject the tier on its side. This does not grant an entitlement. React Native only."
     },
     {
       "id": "skip-masked-link-warnings",
@@ -238,9 +265,9 @@
       "category": "interface",
       "type": "option",
       "option": "DISCORD_SKIP_MASKED_LINK_WARNINGS",
-      "default": false,
+      "default": true,
       "risk": "warning",
-      "notes": "The warning exists to stop phishing. Leave this off unless you accept that risk."
+      "notes": "The warning exists to stop phishing. Leave this off unless you accept that risk. React Native only."
     },
     {
       "id": "show-blocked-messages",
@@ -250,7 +277,8 @@
       "type": "option",
       "option": "DISCORD_SHOW_BLOCKED_MESSAGES",
       "default": false,
-      "risk": "warning"
+      "risk": "warning",
+      "notes": "React Native only; Phoenix draws its own message list."
     },
     {
       "id": "create-video-surfaces-off-thread",
@@ -261,7 +289,7 @@
       "option": "DISCORD_EGL_NONBLOCKING",
       "default": true,
       "risk": "device-test",
-      "notes": "Pairs the off-thread post with a released-guard, so a tile closed mid-start cannot leak an EGL context."
+      "notes": "Pairs the off-thread post with a released-guard, so a tile closed mid-start cannot leak an EGL context. Retired for 356.7: Discord's EglRenderer fork is gone, so the option has no effect until the edit is re-derived."
     },
     {
       "id": "incoming-call-no-block",
@@ -305,7 +333,7 @@
       "option": "DISCORD_REACT_COMPILER",
       "default": false,
       "risk": "experimental",
-      "notes": "Selects a code path Discord has not shipped to users. It also brings back the Wishlist and Board profile tabs."
+      "notes": "Selects a code path Discord has not shipped to users. It also brings back the Wishlist and Board profile tabs. React Native only."
     },
     {
       "id": "strip-unused-translations",

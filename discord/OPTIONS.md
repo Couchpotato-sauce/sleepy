@@ -1,6 +1,6 @@
 # Options
 
-This is the option list for Discord 354.1 - Alpha (`com.discord`).
+This is the option list for Discord 357.4 - Alpha (`com.discord`).
 
 Change an option with the patch manager. It writes `options.json`; the next `scripts/02-patch.sh` run applies it:
 
@@ -56,10 +56,18 @@ What the app shows and how it opens links.
 | --- | --- | --- | --- | --- |
 | Open links in your browser | On | On | safe | `EXTERNAL_BROWSER` |
 | Quiet Super Reactions | On | On | safe | `DISCORD_QUIET_SUPER_REACTIONS` |
-| Hide list dividers | Off | Off | safe | `DISCORD_HIDE_LIST_DIVIDERS` |
-| Skip masked link warnings | Off | Off | warning | `DISCORD_SKIP_MASKED_LINK_WARNINGS` |
+| Hide list dividers | On | On | safe | `DISCORD_HIDE_LIST_DIVIDERS` |
+| Skip masked link warnings | On | On | warning | `DISCORD_SKIP_MASKED_LINK_WARNINGS` |
 | Show blocked users' messages | Off | Off | warning | `DISCORD_SHOW_BLOCKED_MESSAGES` |
 | React Compiler components | Off | Off | experimental | `DISCORD_REACT_COMPILER` |
+
+### Sleepy mod set
+
+The rest of sleepy's Discord patch set, beyond the privacy and interface defaults.
+
+| Patch | Default | Current | Risk | Option |
+| --- | --- | --- | --- | --- |
+| Sleepy's Discord mod set | On | On | warning | `DISCORD_SLEEPY_MODS` |
 
 ### Media & data
 
@@ -67,9 +75,9 @@ Animations, uploads, streams, and translations.
 
 | Patch | Default | Current | Risk | Option |
 | --- | --- | --- | --- | --- |
-| Static sticker previews | Off | Off | safe | `DISCORD_STATIC_STICKERS` |
-| Higher stream quality | Off | Off | warning | `DISCORD_BETTER_STREAM_QUALITY` |
-| Higher video upload quality | Off | Off | warning | `DISCORD_BETTER_VIDEO_QUALITY` |
+| Static sticker previews | On | On | safe | `DISCORD_STATIC_STICKERS` |
+| Higher stream quality | On | On | warning | `DISCORD_BETTER_STREAM_QUALITY` |
+| Higher video upload quality | On | On | warning | `DISCORD_BETTER_VIDEO_QUALITY` |
 | Remove unused translations | On | On | test on device | `DISCORD_STRIP_INTL` |
 
 ### Build & diagnostics
@@ -85,8 +93,9 @@ Packaging, logging, and developer instrumentation.
 
 These are always applied.
 
-- **Remove crash reporting** (safe). Sentry is dead at every layer: native libraries, Java integration, and the JavaScript SDK.
+- **Remove crash reporting** (safe). Sentry's Java and JavaScript SDKs are disabled, every DSN is blanked, and the native crash-reporting libraries are removed.
 - **Remove telemetry and analytics** (safe). Analytics events, metrics, jank reports, NetStats, watchdog traces, and the telemetry ring are stubbed.
+- **Turn off Phoenix telemetry and native logs** (safe). The Phoenix host library's telemetry gate is forced off at construction, and its native logcat writer is silenced.
 - **Disable ad and attribution SDKs** (safe). AppsFlyer, Google Analytics, Firebase Analytics, Install Referrer, and the advertising ID are disabled.
 - **Close privacy side channels** (safe). No address-book read, no installed-app enumeration, no exported Discord RPC service, and dead permissions removed.
 - **Block tracking and storefront endpoints** (safe). A rebuilt OkHttp interceptor answers analytics, storefront, quest, promotion, and Spotify requests with a local 204.
@@ -106,7 +115,7 @@ These are always applied.
 
 Stops outgoing TYPING events, so other people do not see you typing.
 
-This changes what other people see. It does not hide other people's typing from you.
+This changes what other people see. It does not hide other people's typing from you. Covers the React Native client and Phoenix: the host library's /typing route is rewritten so the native client cannot send a typing event.
 
 ### Ads & monetisation
 
@@ -116,7 +125,7 @@ This changes what other people see. It does not hide other people's typing from 
 
 Hides Nitro upsell pills, the contact-sync prompt, group-chat Nitro banners, picker promotions, and activity previews.
 
-Complements the core Shop/Nitro/Quests removal. Each surface is a separate component and is stubbed independently.
+Complements the core Shop/Nitro/Quests removal. Each surface is a separate component and is stubbed independently. React Native only; Phoenix draws its own surfaces.
 
 ### Calls & stability
 
@@ -126,7 +135,7 @@ Complements the core Shop/Nitro/Quests removal. Each surface is a separate compo
 
 Stops Discord from leaving an empty DM call after three minutes.
 
-The idle disconnect still runs on Discord's servers; this only removes the client-side trigger.
+The idle disconnect still runs on Discord's servers; this only removes the React Native client-side trigger.
 
 #### Create video surfaces off the main thread
 
@@ -134,7 +143,7 @@ The idle disconnect still runs on Discord's servers; this only removes the clien
 
 Stops a video tile from freezing the interface while its EGL surface starts.
 
-Pairs the off-thread post with a released-guard, so a tile closed mid-start cannot leak an EGL context.
+Pairs the off-thread post with a released-guard, so a tile closed mid-start cannot leak an EGL context. Retired for 356.7: Discord's EglRenderer fork is gone, so the option has no effect until the edit is re-derived.
 
 #### Stop incoming calls freezing the interface
 
@@ -176,21 +185,23 @@ Discord already ships the external-browser path. Nothing new runs; the app does 
 
 Stops looping Super Reaction decorations from animating over messages.
 
+React Native only; Phoenix draws its own reactions.
+
 #### Hide list dividers
 
-`DISCORD_HIDE_LIST_DIVIDERS` · default **off** · currently **off** · safe
+`DISCORD_HIDE_LIST_DIVIDERS` · default **on** · currently **on** · safe
 
 Removes the thin separator lines between settings and other list rows.
 
-Cosmetic. The divider component is replaced with a null renderer; the rows themselves are untouched.
+Cosmetic. The divider component is replaced with a null renderer; the rows themselves are untouched. React Native only.
 
 #### Skip masked link warnings
 
-`DISCORD_SKIP_MASKED_LINK_WARNINGS` · default **off** · currently **off** · warning
+`DISCORD_SKIP_MASKED_LINK_WARNINGS` · default **on** · currently **on** · warning
 
 Opens masked links without Discord's destination warning.
 
-The warning exists to stop phishing. Leave this off unless you accept that risk.
+The warning exists to stop phishing. Leave this off unless you accept that risk. React Native only.
 
 #### Show blocked users' messages
 
@@ -198,37 +209,51 @@ The warning exists to stop phishing. Leave this off unless you accept that risk.
 
 Shows messages from blocked users without unblocking them.
 
+React Native only; Phoenix draws its own message list.
+
 #### React Compiler components
 
 `DISCORD_REACT_COMPILER` · default **off** · currently **off** · experimental
 
 Runs Discord's compiled component variants instead of the uncompiled ones.
 
-Selects a code path Discord has not shipped to users. It also brings back the Wishlist and Board profile tabs.
+Selects a code path Discord has not shipped to users. It also brings back the Wishlist and Board profile tabs. React Native only.
+
+### Sleepy mod set
+
+#### Sleepy's Discord mod set
+
+`DISCORD_SLEEPY_MODS` · default **on** · currently **on** · warning
+
+Applies the rest of sleepy's Discord switches: games and activity declutter, extra upsells and trials, message cards, spoilers, swipe actions and more.
+
+Whole-function constant stubs re-derived from sleepy's 353.2.0 catalog against the 357.3 bundle. React Native only; Phoenix draws its own screens. The silent-typing part is also enforced natively for Phoenix by patches/phoenix.py.
 
 ### Media & data
 
 #### Static sticker previews
 
-`DISCORD_STATIC_STICKERS` · default **off** · currently **off** · safe
+`DISCORD_STATIC_STICKERS` · default **on** · currently **on** · safe
 
 Uses still sticker previews and chat images instead of animated ones.
 
+React Native only; Phoenix draws its own sticker previews.
+
 #### Higher stream quality
 
-`DISCORD_BETTER_STREAM_QUALITY` · default **off** · currently **off** · warning
+`DISCORD_BETTER_STREAM_QUALITY` · default **on** · currently **on** · warning
 
 Reports the Nitro high and mid stream tiers as available.
 
-Discord can reject the tier on its side. This does not grant an entitlement; it only stops the client from gating the option.
+Discord can reject the tier on its side. This does not grant an entitlement; it only stops the client from gating the option. React Native only.
 
 #### Higher video upload quality
 
-`DISCORD_BETTER_VIDEO_QUALITY` · default **off** · currently **off** · warning
+`DISCORD_BETTER_VIDEO_QUALITY` · default **on** · currently **on** · warning
 
 Reports the increased video upload quality tier as available. Upload limits are unchanged.
 
-Discord can reject the tier on its side. This does not grant an entitlement.
+Discord can reject the tier on its side. This does not grant an entitlement. React Native only.
 
 #### Remove unused translations
 

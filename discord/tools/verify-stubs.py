@@ -32,7 +32,8 @@ PAIR_RE = re.compile(r'^\s*"(\d+)":\s*"([A-Za-z_][\w$]*)",')
 # and arity at patch time, so they are not in the module-level tables above.
 EXTRA_STUBS = {
     "PremiumFeatureUpsellPill": "return null;",
-    "ContactSyncUpsellCTA": "return null;",
+    # ContactSyncUpsellCTA is deliberately left live: nulling the contact-sync
+    # prompt also removed the Add Friends entry point on the Friends screen.
     "GroupDMNitroUpsellBanner": "return null;",
     "PremiumExpressionPickerSearchUpsell": "return null;",
     "ActivityCardsItem": "return null;",
@@ -49,6 +50,7 @@ STUB_LINES = {
     "return undefined;",
     "return 0;",
     "return false;",
+    "return true;",
     # NULL_TARGETS (React function components). `undefined` is only a legal
     # component return from React 18 on and `0` renders as the text "0", so
     # "draw nothing" has its own shape.

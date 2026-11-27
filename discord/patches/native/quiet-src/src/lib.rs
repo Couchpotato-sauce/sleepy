@@ -1,0 +1,1101 @@
+//! Native Android quiet hooks: host-call, gateway and UI filters with no
+//! QuickJS.
+//!
+//! This is a `libplg.so` replacement. The patcher renames the host library's
+//! `liblog.so` DT_NEEDED entry to `libplg.so` and fills the `sigs` config
+//! block with the gateway registry anchor, so our constructor can hook the
+//! event table before Phoenix handles its first event. `hook::jni` patches
+//! ART's JNI table for UI batches and host calls, exactly as the JavaScript
+//! host did, but the filtering here is Rust.
+
+mod gateway;
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Mutex, OnceLock},
+};
+
+use hook::{info, registry::Action, warn};
+
+// UI-op prop ids from plugin/ui/uiops.js (855-entry table).
+const ACCESSIBILITY_HIDDEN: u16 = 7;
+const ACCESSIBILITY_ID: u16 = 9;
+const ACCESSIBILITY_LABEL: u16 = 11;
+const ACTIVE_HIDDEN: u16 = 39;
+const ACTIVE_HEIGHT: u16 = 38;
+const ACTIVE_OPACITY: u16 = 49;
+const ACTIVE_WIDTH: u16 = 60;
+const FLEX: u16 = 198;
+const FLEX_BASIS: u16 = 199;
+const HEIGHT: u16 = 235;
+const HIDDEN: u16 = 236;
+const MARGIN: u16 = 287;
+const MAX_HEIGHT: u16 = 292;
+const MAX_WIDTH: u16 = 296;
+const MIN_HEIGHT: u16 = 299;
+const MIN_WIDTH: u16 = 301;
+const ON: u16 = 320;
+const OPACITY: u16 = 322;
+const PADDING: u16 = 332;
+const ROLE: u16 = 414;
+const TEXT: u16 = 499;
+const URI: u16 = 542;
+const VISIBLE: u16 = 550;
+const WIDTH: u16 = 553;
+
+struct Config {
+    declutter_ui: bool,
+    block_analytics: bool,
+    no_haptics: bool,
+    clear_urls: bool,
+    silenced: HashSet<String>,
+    blocked_stickers: HashSet<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            declutter_ui: true,
+            block_analytics: true,
+            no_haptics: false,
+            clear_urls: true,
+            silenced: HashSet::new(),
+            blocked_stickers: HashSet::new(),
+        }
+    }
+}
+
+static CONFIG: OnceLock<Config> = OnceLock::new();
+
+/// The subset of `quiet.json` the Android filters read. Missing keys keep the
+/// defaults, so the file can grow without a migration.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct FileConfig {
+    #[serde(rename = "declutterUi")]
+    declutter_ui: Option<bool>,
+    #[serde(rename = "blockAnalytics")]
+    block_analytics: Option<bool>,
+    #[serde(rename = "noHaptics")]
+    no_haptics: Option<bool>,
+    #[serde(rename = "clearUrls")]
+    clear_urls: Option<bool>,
+    #[serde(rename = "silenceUsers")]
+    silence_users: String,
+    #[serde(rename = "blockStickers")]
+    block_stickers: String,
+}
+
+/// Splits a list setting into snowflake ids. Anything shorter than 15 digits
+/// is not a Discord id, so a stray number in the text is ignored.
+fn ids(text: &str) -> HashSet<String> {
+    text.split(|c: char| !c.is_ascii_digit())
+        .filter(|id| id.len() >= 15)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn load_config() -> Config {
+    let defaults = Config::default();
+    for path in [
+        "/data/user/0/com.discord/files/quiet.json",
+        "/data/data/com.discord/files/quiet.json",
+    ] {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let file = serde_json::from_str::<FileConfig>(&text).unwrap_or_default();
+        return Config {
+            declutter_ui: file.declutter_ui.unwrap_or(defaults.declutter_ui),
+            block_analytics: file.block_analytics.unwrap_or(defaults.block_analytics),
+            no_haptics: file.no_haptics.unwrap_or(defaults.no_haptics),
+            clear_urls: file.clear_urls.unwrap_or(defaults.clear_urls),
+            silenced: ids(&file.silence_users),
+            blocked_stickers: ids(&file.block_stickers),
+        };
+    }
+    defaults
+}
+
+#[used]
+#[link_section = ".init_array"]
+static INIT: extern "C" fn() = init;
+
+extern "C" fn init() {
+    let _ = CONFIG.set(load_config());
+    hook::jni::attach();
+    hook::jni::listen(hook::jni::OPS, 1);
+    hook::jni::listen(hook::jni::INVOKE, 1);
+    hook::jni::set_sink(sink);
+    gateway::install();
+    info!("quiet: native UI, host-call and gateway filters installed");
+}
+
+fn sink(kind: usize, a: &[u8], _b: Option<&[u8]>) -> Action {
+    match kind {
+        hook::jni::OPS => filter_ops(a),
+        hook::jni::INVOKE => filter_invoke(a),
+        _ => Action::Pass,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Host calls: endpoint blocklist
+// ---------------------------------------------------------------------------
+
+fn has(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+fn filter_invoke(frame: &[u8]) -> Action {
+    // Keep `/track` from matching a Spotify or media request by requiring the
+    // frame to look like a Discord API call.
+    let api = has(frame, b"discord.com") || has(frame, b"/api/");
+    const ALWAYS: [&[u8]; 20] = [
+        b"/science",
+        b"/analytics",
+        b"/metrics",
+        b"/telemetry",
+        b"/beaker",
+        b"/quests",
+        b"/quest-home",
+        b"/storefront",
+        b"/collectibles",
+        b"/orbs",
+        b"/premium",
+        b"/billing",
+        b"/promotions",
+        b"/entitlements",
+        b"/content-inventory",
+        b"/partner-sdk/storefront",
+        b"/typing",
+        b"/sentry",
+        b"/crash-report",
+        b"/external-reports",
+    ];
+    for needle in ALWAYS {
+        if has(frame, needle) {
+            info!("quiet: blocked {}", String::from_utf8_lossy(needle));
+            return Action::Drop;
+        }
+    }
+    const HOSTS: [&[u8]; 14] = [
+        b"app.adjust.com",
+        b"api.spotify.com",
+        b"dealer.spotify.com",
+        b"appsflyer",
+        b"onelink.me",
+        b"firebaselogging",
+        b"app-measurement.com",
+        b"google-analytics.com",
+        b"googletagmanager.com",
+        b"sentry.io",
+        b"litix.io",
+        b"amplitude",
+        b"segment.io",
+        b"phoenix-external-reports",
+    ];
+    for host in HOSTS {
+        if has(frame, host) {
+            info!("quiet: blocked host {}", String::from_utf8_lossy(host));
+            return Action::Drop;
+        }
+    }
+    if api && (has(frame, b"/track") || has(frame, b"/shop") || has(frame, b"/gift")) {
+        info!("quiet: blocked API path");
+        return Action::Drop;
+    }
+    Action::Pass
+}
+
+// ---------------------------------------------------------------------------
+// UI ops: decoder, promotion matcher and encoder
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+enum Value {
+    Null,
+    Bool(bool),
+    I32(i32),
+    I64(i64),
+    F64(f64),
+    Str(String),
+    Arr(Vec<Value>),
+    Obj(Vec<(u16, Value)>),
+    Rect([f32; 4]),
+    Map(Vec<(String, Value)>),
+    Words(Vec<i32>),
+    WPatch { list: i32, set: Vec<(u16, i32)> },
+}
+
+#[derive(Clone, Debug)]
+enum Op {
+    Create {
+        id: i32,
+        kind: String,
+        props: Vec<(u16, Value)>,
+    },
+    Update {
+        id: i32,
+        props: Vec<(u16, Value)>,
+    },
+    Children {
+        id: i32,
+        ids: Vec<i32>,
+    },
+    Delete {
+        ids: Vec<i32>,
+    },
+    Root {
+        id: i32,
+    },
+    Focus {
+        id: Option<i32>,
+    },
+    ScrollTo {
+        id: i32,
+        value: Value,
+    },
+    RequestFrame,
+    Motion {
+        words: Vec<i32>,
+    },
+    ChildEdits {
+        id: i32,
+        edits: Vec<(i32, i32, Vec<i32>)>,
+    },
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, at: 0 }
+    }
+    fn need(&self, n: usize) -> Result<(), &'static str> {
+        if self.at + n > self.data.len() {
+            Err("ui-op frame underflow")
+        } else {
+            Ok(())
+        }
+    }
+    fn u8(&mut self) -> Result<u8, &'static str> {
+        self.need(1)?;
+        let v = self.data[self.at];
+        self.at += 1;
+        Ok(v)
+    }
+    fn u16(&mut self) -> Result<u16, &'static str> {
+        self.need(2)?;
+        let v = u16::from_le_bytes(self.data[self.at..self.at + 2].try_into().unwrap());
+        self.at += 2;
+        Ok(v)
+    }
+    fn i32(&mut self) -> Result<i32, &'static str> {
+        self.need(4)?;
+        let v = i32::from_le_bytes(self.data[self.at..self.at + 4].try_into().unwrap());
+        self.at += 4;
+        Ok(v)
+    }
+    fn i64(&mut self) -> Result<i64, &'static str> {
+        self.need(8)?;
+        let v = i64::from_le_bytes(self.data[self.at..self.at + 8].try_into().unwrap());
+        self.at += 8;
+        Ok(v)
+    }
+    fn f32(&mut self) -> Result<f32, &'static str> {
+        self.need(4)?;
+        let v = f32::from_le_bytes(self.data[self.at..self.at + 4].try_into().unwrap());
+        self.at += 4;
+        Ok(v)
+    }
+    fn f64(&mut self) -> Result<f64, &'static str> {
+        self.need(8)?;
+        let v = f64::from_le_bytes(self.data[self.at..self.at + 8].try_into().unwrap());
+        self.at += 8;
+        Ok(v)
+    }
+    fn str(&mut self, len: usize) -> Result<String, &'static str> {
+        self.need(len)?;
+        let v = String::from_utf8_lossy(&self.data[self.at..self.at + len]).into_owned();
+        self.at += len;
+        Ok(v)
+    }
+    fn value(&mut self, tag: u8) -> Result<Value, &'static str> {
+        Ok(match tag {
+            0 => Value::Null,
+            1 => Value::Bool(false),
+            2 => Value::Bool(true),
+            3 => Value::I32(self.i32()?),
+            4 => Value::I64(self.i64()?),
+            5 => Value::F64(self.f64()?),
+            6 => {
+                let n = self.i32()?;
+                if !(0..=1 << 20).contains(&n) {
+                    return Err("bad string length");
+                }
+                Value::Str(self.str(n as usize)?)
+            }
+            7 => {
+                let n = self.i32()?;
+                if !(0..=1 << 16).contains(&n) {
+                    return Err("bad array length");
+                }
+                let mut items = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    let tag = self.u8()?;
+                    items.push(self.value(tag)?);
+                }
+                Value::Arr(items)
+            }
+            8 => {
+                let n = self.i32()?;
+                if !(0..=1 << 16).contains(&n) {
+                    return Err("bad object length");
+                }
+                let mut items = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    let key = self.u16()?;
+                    let tag = self.u8()?;
+                    items.push((key, self.value(tag)?));
+                }
+                Value::Obj(items)
+            }
+            9 => Value::Rect([self.f32()?, self.f32()?, self.f32()?, self.f32()?]),
+            10 => {
+                let n = self.i32()?;
+                if !(0..=1 << 16).contains(&n) {
+                    return Err("bad map length");
+                }
+                let mut items = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    let len = self.i32()?;
+                    if !(0..=1 << 20).contains(&len) {
+                        return Err("bad map key length");
+                    }
+                    let key = self.str(len as usize)?;
+                    let tag = self.u8()?;
+                    items.push((key, self.value(tag)?));
+                }
+                Value::Map(items)
+            }
+            11 => {
+                let n = self.i32()?;
+                if !(0..=1 << 20).contains(&n) {
+                    return Err("bad words length");
+                }
+                let mut words = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    words.push(self.i32()?);
+                }
+                Value::Words(words)
+            }
+            12 => {
+                let list = self.i32()?;
+                let n = self.u16()?;
+                let mut set = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    set.push((self.u16()?, self.i32()?));
+                }
+                Value::WPatch { list, set }
+            }
+            _ => return Err("unknown value tag"),
+        })
+    }
+    fn props(&mut self) -> Result<Vec<(u16, Value)>, &'static str> {
+        let n = self.u16()?;
+        let mut props = Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            let key = self.u16()?;
+            let tag = self.u8()?;
+            props.push((key, self.value(tag)?));
+        }
+        Ok(props)
+    }
+}
+
+fn w_u8(out: &mut Vec<u8>, v: u8) {
+    out.push(v);
+}
+fn w_u16(out: &mut Vec<u8>, v: u16) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn w_i32(out: &mut Vec<u8>, v: i32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn w_i64(out: &mut Vec<u8>, v: i64) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn w_f32(out: &mut Vec<u8>, v: f32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn w_f64(out: &mut Vec<u8>, v: f64) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn w_str(out: &mut Vec<u8>, v: &str) {
+    w_i32(out, v.len() as i32);
+    out.extend_from_slice(v.as_bytes());
+}
+
+fn w_value(out: &mut Vec<u8>, value: &Value) {
+    match value {
+        Value::Null => w_u8(out, 0),
+        Value::Bool(false) => w_u8(out, 1),
+        Value::Bool(true) => w_u8(out, 2),
+        Value::I32(v) => {
+            w_u8(out, 3);
+            w_i32(out, *v);
+        }
+        Value::I64(v) => {
+            w_u8(out, 4);
+            w_i64(out, *v);
+        }
+        Value::F64(v) => {
+            w_u8(out, 5);
+            w_f64(out, *v);
+        }
+        Value::Str(v) => {
+            w_u8(out, 6);
+            w_str(out, v);
+        }
+        Value::Arr(items) => {
+            w_u8(out, 7);
+            w_i32(out, items.len() as i32);
+            for item in items {
+                w_value(out, item);
+            }
+        }
+        Value::Obj(items) => {
+            w_u8(out, 8);
+            w_i32(out, items.len() as i32);
+            for (key, value) in items {
+                w_u16(out, *key);
+                w_value(out, value);
+            }
+        }
+        Value::Rect(v) => {
+            w_u8(out, 9);
+            for part in v {
+                w_f32(out, *part);
+            }
+        }
+        Value::Map(items) => {
+            w_u8(out, 10);
+            w_i32(out, items.len() as i32);
+            for (key, value) in items {
+                w_str(out, key);
+                w_value(out, value);
+            }
+        }
+        Value::Words(words) => {
+            w_u8(out, 11);
+            w_i32(out, words.len() as i32);
+            for word in words {
+                w_i32(out, *word);
+            }
+        }
+        Value::WPatch { list, set } => {
+            w_u8(out, 12);
+            w_i32(out, *list);
+            w_u16(out, set.len() as u16);
+            for (idx, word) in set {
+                w_u16(out, *idx);
+                w_i32(out, *word);
+            }
+        }
+    }
+}
+
+fn w_props(out: &mut Vec<u8>, props: &[(u16, Value)]) {
+    w_u16(out, props.len() as u16);
+    for (key, value) in props {
+        w_u16(out, *key);
+        w_value(out, value);
+    }
+}
+
+fn decode_ops(batch: &[u8]) -> Result<Vec<Op>, &'static str> {
+    let mut r = Reader::new(batch);
+    if r.u8()? != 1 {
+        return Err("view wire version");
+    }
+    let mut ops = Vec::new();
+    while r.at < batch.len() {
+        let code = r.u8()?;
+        ops.push(match code {
+            1 => {
+                let id = r.i32()?;
+                let len = r.u16()? as usize;
+                let kind = r.str(len)?;
+                Op::Create {
+                    id,
+                    kind,
+                    props: r.props()?,
+                }
+            }
+            2 => Op::Update {
+                id: r.i32()?,
+                props: r.props()?,
+            },
+            3 => {
+                let id = r.i32()?;
+                let n = r.i32()?;
+                if !(0..=1 << 20).contains(&n) {
+                    return Err("bad children count");
+                }
+                let mut ids = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    ids.push(r.i32()?);
+                }
+                Op::Children { id, ids }
+            }
+            4 => {
+                let n = r.i32()?;
+                if !(0..=1 << 20).contains(&n) {
+                    return Err("bad delete count");
+                }
+                let mut ids = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    ids.push(r.i32()?);
+                }
+                Op::Delete { ids }
+            }
+            5 => Op::Root { id: r.i32()? },
+            6 => Op::Focus {
+                id: if r.u8()? != 0 { Some(r.i32()?) } else { None },
+            },
+            7 => {
+                let id = r.i32()?;
+                let tag = r.u8()?;
+                Op::ScrollTo {
+                    id,
+                    value: r.value(tag)?,
+                }
+            }
+            8 => Op::RequestFrame,
+            9 => {
+                let n = r.i32()?;
+                if !(0..=1 << 20).contains(&n) {
+                    return Err("bad motion count");
+                }
+                let mut words = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    words.push(r.i32()?);
+                }
+                Op::Motion { words }
+            }
+            10 => {
+                let id = r.i32()?;
+                let n = r.i32()?;
+                if !(0..=1 << 16).contains(&n) {
+                    return Err("bad edit count");
+                }
+                let mut edits = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    let keep = r.i32()?;
+                    let del = r.i32()?;
+                    let m = r.i32()?;
+                    if !(0..=1 << 16).contains(&m) {
+                        return Err("bad insert count");
+                    }
+                    let mut ins = Vec::with_capacity(m as usize);
+                    for _ in 0..m {
+                        ins.push(r.i32()?);
+                    }
+                    edits.push((keep, del, ins));
+                }
+                Op::ChildEdits { id, edits }
+            }
+            _ => return Err("unknown op"),
+        });
+    }
+    Ok(ops)
+}
+
+fn encode_ops(ops: &[Op]) -> Vec<u8> {
+    let mut out = Vec::new();
+    w_u8(&mut out, 1);
+    for op in ops {
+        match op {
+            Op::Create { id, kind, props } => {
+                w_u8(&mut out, 1);
+                w_i32(&mut out, *id);
+                w_u16(&mut out, kind.len() as u16);
+                out.extend_from_slice(kind.as_bytes());
+                w_props(&mut out, props);
+            }
+            Op::Update { id, props } => {
+                w_u8(&mut out, 2);
+                w_i32(&mut out, *id);
+                w_props(&mut out, props);
+            }
+            Op::Children { id, ids } => {
+                w_u8(&mut out, 3);
+                w_i32(&mut out, *id);
+                w_i32(&mut out, ids.len() as i32);
+                for child in ids {
+                    w_i32(&mut out, *child);
+                }
+            }
+            Op::Delete { ids } => {
+                w_u8(&mut out, 4);
+                w_i32(&mut out, ids.len() as i32);
+                for child in ids {
+                    w_i32(&mut out, *child);
+                }
+            }
+            Op::Root { id } => {
+                w_u8(&mut out, 5);
+                w_i32(&mut out, *id);
+            }
+            Op::Focus { id } => {
+                w_u8(&mut out, 6);
+                match id {
+                    Some(id) => {
+                        w_u8(&mut out, 1);
+                        w_i32(&mut out, *id);
+                    }
+                    None => w_u8(&mut out, 0),
+                }
+            }
+            Op::ScrollTo { id, value } => {
+                w_u8(&mut out, 7);
+                w_i32(&mut out, *id);
+                w_value(&mut out, value);
+            }
+            Op::RequestFrame => w_u8(&mut out, 8),
+            Op::Motion { words } => {
+                w_u8(&mut out, 9);
+                w_i32(&mut out, words.len() as i32);
+                for word in words {
+                    w_i32(&mut out, *word);
+                }
+            }
+            Op::ChildEdits { id, edits } => {
+                w_u8(&mut out, 10);
+                w_i32(&mut out, *id);
+                w_i32(&mut out, edits.len() as i32);
+                for (keep, del, ins) in edits {
+                    w_i32(&mut out, *keep);
+                    w_i32(&mut out, *del);
+                    w_i32(&mut out, ins.len() as i32);
+                    for child in ins {
+                        w_i32(&mut out, *child);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+struct State {
+    parents: HashMap<i32, i32>,
+    kids: HashMap<i32, Vec<i32>>,
+    pressable: HashSet<i32>,
+    hidden: HashSet<i32>,
+    aid: HashMap<i32, String>,
+}
+
+fn prop_str(props: &[(u16, Value)], key: u16) -> Option<&str> {
+    props
+        .iter()
+        .find(|(k, _)| *k == key)
+        .and_then(|(_, value)| match value {
+            Value::Str(s) => Some(s.as_str()),
+            _ => None,
+        })
+}
+
+fn pressable(props: &[(u16, Value)]) -> bool {
+    let from_on = props
+        .iter()
+        .find(|(k, _)| *k == ON)
+        .is_some_and(|(_, value)| match value {
+            Value::Arr(items) => items.iter().any(|item| match item {
+                Value::Str(event) => {
+                    let lower = event.to_ascii_lowercase();
+                    lower.contains("press")
+                        || lower.contains("navigate")
+                        || lower.contains("longpress")
+                }
+                _ => false,
+            }),
+            _ => false,
+        });
+    let role = prop_str(props, ROLE)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    from_on || role.contains("button") || role.contains("link")
+}
+
+fn promo_strings(props: &[(u16, Value)]) -> (String, String, String, String) {
+    (
+        prop_str(props, ACCESSIBILITY_ID)
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
+        prop_str(props, ACCESSIBILITY_LABEL)
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
+        prop_str(props, TEXT)
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
+        prop_str(props, URI)
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
+    )
+}
+
+fn in_message(aid: &str, label: &str) -> bool {
+    aid.starts_with("message.")
+        || aid.starts_with("message_")
+        || aid.contains("message.content")
+        || label.contains("message")
+}
+
+fn matches_promo(props: &[(u16, Value)]) -> bool {
+    let (aid, label, text, uri) = promo_strings(props);
+    if in_message(&aid, &label) {
+        return false;
+    }
+    // Settings, profiles and avatars are never promotion surfaces.
+    if aid.contains("settings")
+        || aid.contains("profile")
+        || aid.contains("member")
+        || aid.contains("user")
+        || aid.contains("avatar")
+    {
+        return false;
+    }
+    // Exact view ids only. A broad word match hid channels, settings rows and
+    // people's names on 357.4.
+    const IDS: [&str; 12] = [
+        "dm-nitro-row",
+        "dm-shop-row",
+        "dm-quests",
+        "dm-orbs",
+        "dm-family-center",
+        "orbs-balance",
+        "orb-balance",
+        "wishlist-tab",
+        "shop-tab",
+        "nitro-tab",
+        "quests-tab",
+        "promo-card",
+    ];
+    if IDS.iter().any(|id| aid == *id) {
+        return true;
+    }
+    if uri.contains("ic_mana_shop")
+        || uri.contains("ic_mana_nitro")
+        || uri.contains("ic_mana_quest")
+        || uri.contains("ic_mana_orb")
+        || uri.contains("ic_mana_gift")
+    {
+        return true;
+    }
+    // Exact short row labels, matched on the label or text, never a substring.
+    const EXACT: [&str; 8] = [
+        "shop",
+        "quests",
+        "nitro",
+        "orbs",
+        "orbs balance",
+        "wishlist",
+        "boosts",
+        "gifts",
+    ];
+    let exact = |value: &str| {
+        let value = value.trim();
+        !value.is_empty() && value.len() <= 24 && EXACT.contains(&value)
+    };
+    exact(&label) || exact(&text)
+}
+
+fn hide_props() -> Vec<(u16, Value)> {
+    vec![
+        (HIDDEN, Value::Bool(true)),
+        (VISIBLE, Value::Bool(false)),
+        (ACCESSIBILITY_HIDDEN, Value::Bool(true)),
+        (ACTIVE_HIDDEN, Value::Bool(true)),
+        (WIDTH, Value::F64(0.0)),
+        (HEIGHT, Value::F64(0.0)),
+        (ACTIVE_WIDTH, Value::F64(0.0)),
+        (ACTIVE_HEIGHT, Value::F64(0.0)),
+        (FLEX, Value::F64(0.0)),
+        (FLEX_BASIS, Value::F64(0.0)),
+        (MIN_WIDTH, Value::F64(0.0)),
+        (MIN_HEIGHT, Value::F64(0.0)),
+        (MAX_WIDTH, Value::F64(0.0)),
+        (MAX_HEIGHT, Value::F64(0.0)),
+        (MARGIN, Value::Rect([0.0; 4])),
+        (PADDING, Value::Rect([0.0; 4])),
+        (OPACITY, Value::F64(0.0)),
+        (ACTIVE_OPACITY, Value::F64(0.0)),
+        (ON, Value::Arr(Vec::new())),
+    ]
+}
+
+fn apply_hide(props: &mut Vec<(u16, Value)>) {
+    for (key, value) in hide_props() {
+        if let Some(slot) = props.iter_mut().find(|(k, _)| *k == key) {
+            slot.1 = value;
+        } else {
+            props.push((key, value));
+        }
+    }
+}
+
+fn filter_ops(batch: &[u8]) -> Action {
+    let mut state = STATE
+        .get_or_init(|| Mutex::new(State::default()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut ops = match decode_ops(batch) {
+        Ok(ops) => ops,
+        Err(err) => {
+            warn!("quiet: {err}");
+            return Action::Pass;
+        }
+    };
+    let before = format!("{:?}", ops);
+    let mut hide: HashSet<i32> = HashSet::new();
+    let mut seen: HashSet<i32> = HashSet::new();
+
+    for op in &mut ops {
+        match op {
+            Op::Create { id, props, .. } | Op::Update { id, props } => {
+                seen.insert(*id);
+                if let Some(aid) = prop_str(props, ACCESSIBILITY_ID) {
+                    state.aid.insert(*id, aid.to_ascii_lowercase());
+                }
+                if pressable(props) {
+                    state.pressable.insert(*id);
+                }
+                if matches_promo(props) {
+                    hide.insert(*id);
+                    state.hidden.insert(*id);
+                }
+            }
+            Op::Children { id, ids } => {
+                state.kids.insert(*id, ids.clone());
+                for child in ids {
+                    state.parents.insert(*child, *id);
+                }
+            }
+            Op::Delete { ids } => {
+                for id in ids {
+                    state.parents.remove(id);
+                    state.kids.remove(id);
+                    state.pressable.remove(id);
+                    state.hidden.remove(id);
+                    state.aid.remove(id);
+                    hide.remove(id);
+                }
+            }
+            Op::ChildEdits { id, edits } => {
+                let mut current = state.kids.get(id).cloned().unwrap_or_default();
+                let mut next = Vec::new();
+                let mut cursor = 0usize;
+                for (keep, del, ins) in edits {
+                    let keep = (*keep).max(0) as usize;
+                    let del = (*del).max(0) as usize;
+                    if cursor + keep <= current.len() {
+                        next.extend_from_slice(&current[cursor..cursor + keep]);
+                    }
+                    cursor = (cursor + keep + del).min(current.len());
+                    next.extend(ins.iter().copied());
+                }
+                if cursor < current.len() {
+                    next.extend_from_slice(&current[cursor..]);
+                }
+                current = next.clone();
+                state.kids.insert(*id, current);
+                for child in &next {
+                    state.parents.insert(*child, *id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for op in &mut ops {
+        if let Op::Create { id, props, .. } | Op::Update { id, props } = op {
+            if hide.contains(id) {
+                apply_hide(props);
+            }
+        }
+    }
+    for id in &hide {
+        if !seen.contains(id) {
+            ops.push(Op::Update {
+                id: *id,
+                props: hide_props(),
+            });
+        }
+    }
+
+    if format!("{:?}", ops) == before {
+        Action::Pass
+    } else {
+        info!("quiet: collapsed {} promotion node(s)", hide.len());
+        Action::Replace(encode_ops(&ops))
+    }
+}
+
+static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+
+#[cfg(test)]
+fn prop_bool(props: &[(u16, Value)], key: u16) -> Option<bool> {
+    props.iter().find_map(|&(candidate, ref value)| {
+        if candidate == key {
+            if let Value::Bool(flag) = value {
+                return Some(*flag);
+            }
+        }
+        None
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(test)]
+    #[unsafe(no_mangle)]
+    extern "C" fn __android_log_write(_prio: i32, _tag: *const u8, _text: *const u8) -> i32 {
+        0
+    }
+
+    fn batch(ops: &[Op]) -> Vec<u8> {
+        encode_ops(ops)
+    }
+
+    fn create(id: i32, label: &str) -> Op {
+        Op::Create {
+            id,
+            kind: "view".to_owned(),
+            props: vec![
+                (ACCESSIBILITY_LABEL, Value::Str(label.to_owned())),
+                (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+                (HEIGHT, Value::F64(40.0)),
+            ],
+        }
+    }
+
+    #[test]
+    fn collapses_a_quest_row_and_keeps_friends() {
+        let data = batch(&[
+            create(1, "Friends"),
+            create(2, "Quests"),
+            Op::Children {
+                id: 0,
+                ids: vec![1, 2],
+            },
+        ]);
+        let Action::Replace(out) = filter_ops(&data) else {
+            panic!("expected a replacement");
+        };
+        let ops = decode_ops(&out).unwrap();
+        let row = ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Create { id: 2, props, .. } => Some(props),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(prop_bool(row, HIDDEN), Some(true));
+        assert_eq!(prop_bool(row, VISIBLE), Some(false));
+        let friends = ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Create { id: 1, props, .. } => Some(props),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(prop_bool(friends, HIDDEN), None);
+    }
+
+    #[test]
+    fn leaves_a_non_promo_batch_alone() {
+        let data = batch(&[create(1, "Friends")]);
+        assert!(matches!(filter_ops(&data), Action::Pass));
+    }
+
+    #[test]
+    fn keeps_gift_and_billing_settings_rows() {
+        let rows = [
+            ("settings.gift_inventory", "Gift Inventory"),
+            ("settings.billing", "Billing"),
+            ("settings.subscriptions", "Subscriptions"),
+        ];
+        for (at, (aid, label)) in rows.into_iter().enumerate() {
+            let data = batch(&[Op::Create {
+                id: at as i32 + 1,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str(aid.to_owned())),
+                    (ACCESSIBILITY_LABEL, Value::Str(label.to_owned())),
+                    (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+                ],
+            }]);
+            assert!(
+                matches!(filter_ops(&data), Action::Pass),
+                "{label} was hidden"
+            );
+        }
+    }
+
+    #[test]
+    fn blocks_analytics_host_calls() {
+        assert!(matches!(
+            filter_invoke(b"https://discord.com/api/v9/science"),
+            Action::Drop
+        ));
+        assert!(matches!(
+            filter_invoke(b"https://api.spotify.com/v1/me/player"),
+            Action::Drop
+        ));
+        assert!(matches!(
+            filter_invoke(b"https://discord.com/api/v9/users/@me"),
+            Action::Pass
+        ));
+    }
+
+    #[test]
+    fn roundtrips_every_value_tag() {
+        let ops = vec![Op::Update {
+            id: 7,
+            props: vec![
+                (1, Value::Null),
+                (2, Value::Bool(true)),
+                (3, Value::I32(-5)),
+                (4, Value::I64(9)),
+                (5, Value::F64(1.5)),
+                (6, Value::Str("x".to_owned())),
+                (7, Value::Arr(vec![Value::I32(1)])),
+                (8, Value::Obj(vec![(1, Value::Bool(false))])),
+                (9, Value::Rect([1.0, 2.0, 3.0, 4.0])),
+                (10, Value::Map(vec![("k".to_owned(), Value::Null)])),
+                (11, Value::Words(vec![1, 2])),
+                (
+                    12,
+                    Value::WPatch {
+                        list: 0,
+                        set: vec![(1, 2)],
+                    },
+                ),
+            ],
+        }];
+        let data = batch(&ops);
+        let decoded = decode_ops(&data).unwrap();
+        assert_eq!(encode_ops(&decoded), data);
+    }
+}

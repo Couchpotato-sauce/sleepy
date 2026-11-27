@@ -10,13 +10,22 @@ reference/logs/
 tools/*
 !tools/*.py
 !tools/*.sh
+!tools/*.mjs
 
 # Python
 __pycache__/
 *.py[cod]
 
+# merge_remap.py keeps the pre-rewrite core.py next to it
+patches/*.bak
+
 # Toolchain state
 tools/framework/
+
+# Arch package artifacts are built locally from desktop/arch/PKGBUILD.
+desktop/arch/*.pkg.tar.zst
+desktop/arch/pkg/
+desktop/arch/src/
 
 # Webhook credential — never commit
 .webhook

@@ -3,7 +3,7 @@
 #
 # Usage: 02-patch.sh <version-dir>
 #
-# Both scripts are idempotent, so re-running after a failed marker is safe.
+# The patch scripts are idempotent, so re-running after a failed marker is safe.
 set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 VDIR="$(cd "${1:?usage: 02-patch.sh <version-dir>}" && pwd)"
@@ -26,20 +26,46 @@ fi
 
 rc=0
 CORE_LOG="$VDIR/patch-core.log"
+CORE_LOG_1="$VDIR/patch-core-pass1.log"
 BLOCK_LOG="$VDIR/patch-blocklist.log"
+PHOENIX_LOG="$VDIR/patch-phoenix.log"
 
 echo "### core.py"
+# A large target set can leave a handful of shared-body stubs deferred on the
+# first pass because patch-function shrinks bodies and the cached alias map
+# shifts under it. The suite is idempotent: a second pass settles those and
+# reports them normally. Keep the first pass out of the failure count, but
+# keep its log for diagnosis.
+echo "[patch] core pass 1 (deferred targets are retried on pass 2)"
+python3 -I "$PATCHES/core.py" "$BASE" > "$CORE_LOG_1" 2>&1 || true
+echo "[patch] core pass 1: $(grep -c '\[OK\]' "$CORE_LOG_1" 2>/dev/null || true) applied, $(grep -c '\[FAIL\]' "$CORE_LOG_1" 2>/dev/null || true) deferred"
 python3 -I "$PATCHES/core.py" "$BASE" 2>&1 | tee "$CORE_LOG" || rc=1
 echo
 echo "### blocklist.py"
 python3 -I "$PATCHES/blocklist.py" "$BASE" 2>&1 | tee "$BLOCK_LOG" || rc=1
 echo
+echo "### phoenix.py"
+python3 -I "$PATCHES/phoenix.py" "$BASE" 2>&1 | tee "$PHOENIX_LOG" || rc=1
+echo
+echo "### keychain.py"
+KEYCHAIN_LOG="$VDIR/patch-keychain.log"
+python3 -I "$PATCHES/keychain.py" "$BASE" 2>&1 | tee "$KEYCHAIN_LOG" || rc=1
+echo
+echo "### native-sink.py"
+SINK_LOG="$VDIR/patch-native-sink.log"
+python3 -I "$PATCHES/native-sink.py" "$BASE" 2>&1 | tee "$SINK_LOG" || rc=1
+echo
+echo "### settings.py"
+SETTINGS_LOG="$VDIR/patch-settings.log"
+python3 -I "$PATCHES/settings.py" "$BASE" 2>&1 | tee "$SETTINGS_LOG" || rc=1
+echo
 
-okn=$(cat "$CORE_LOG" "$BLOCK_LOG" 2>/dev/null | grep -c '\[OK\]')
-skipn=$(cat "$CORE_LOG" "$BLOCK_LOG" 2>/dev/null | grep -c '\[SKIP\]')
-failn=$(cat "$CORE_LOG" "$BLOCK_LOG" 2>/dev/null | grep -c '\[FAIL\]')
+okn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" 2>/dev/null | grep -c '\[OK\]')
+skipn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" 2>/dev/null | grep -c '\[SKIP\]')
+failn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" 2>/dev/null | grep -c '\[FAIL\]')
 echo "[patch] summary: $okn applied, $skipn skipped, $failn failed"
-echo "[patch] logs: $CORE_LOG, $BLOCK_LOG"
+echo "[patch] logs: $CORE_LOG, $BLOCK_LOG, $PHOENIX_LOG"
+echo "[patch] first-pass log: $CORE_LOG_1"
 
 if [ "$rc" -ne 0 ] || [ "$failn" -gt 0 ]; then
   echo "[patch] FINISHED WITH FAILURES - review the [FAIL]/[SKIP] lines above"

@@ -53,6 +53,27 @@ echo "[build] apktool b $BASE"
 timeout 3600 apktool b -o "$OUT/$NAME-unsigned.apk" "$BASE" 2>&1 | tail -8
 ls -la "$OUT/$NAME-unsigned.apk"
 
+# The settings activity is compiled outside apktool (patches/settings.py) and
+# stored uncompressed so ART can map it without unpacking.
+SETTINGS_DEX="$VDIR/out/classes4.dex"
+if [ -f "$SETTINGS_DEX" ]; then
+  echo "[build] adding classes4.dex"
+  python3 -I - "$OUT/$NAME-unsigned.apk" "$SETTINGS_DEX" <<'PY'
+import sys
+import zipfile
+
+apk, dex = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(apk, "a", compression=zipfile.ZIP_STORED) as archive:
+    if "classes4.dex" in archive.namelist():
+        raise SystemExit("[build] classes4.dex is already in the APK")
+    info = zipfile.ZipInfo("classes4.dex")
+    info.compress_type = zipfile.ZIP_STORED
+    info.external_attr = 0o644 << 16
+    with open(dex, "rb") as source:
+        archive.writestr(info, source.read())
+PY
+fi
+
 if [ ! -f "$KS" ]; then
   echo "[build] generating keystore"
   "$JAVA_HOME/bin/keytool" -genkeypair -v -keystore "$KS" -alias discord \

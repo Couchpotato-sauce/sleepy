@@ -7,6 +7,12 @@ lives), the media download client, the bundle updater and Fresco. Requests whose
 URL matches a tracking / monetisation entry are answered with a synthetic HTTP
 204 instead of being sent.
 
+In 357.3 the recorder is `ke/e`, and its method forwards to `tj/b.b(chain, stats)`.
+Patched by rewriting `ke/e.a`, so the change stays in one place even though the
+stats helper is shared. The interceptor interface (`j90/a0`) now takes the
+Chain interface (`j90/z`), so the body casts the chain to the concrete
+`o90/e` before reading its request field.
+
 The 204 (rather than a dropped response) is deliberate: JS treats it as a
 successful empty response and clears its retry buffer. Dropping the response
 makes the client retry forever.
@@ -26,6 +32,10 @@ SMALI_DIRS = ["smali", "smali_classes2", "smali_classes3", "smali_classes4"]
 # oversight. An audit flagged it as a feature regression; the user confirmed the
 # block is deliberate.
 HOST_BLOCKLIST = [
+    # Phoenix's external-reports endpoint (staff diagnostics / reporting).
+    # The host library's own copy of this host is patched by phoenix.py; this
+    # entry covers any Java/OkHttp request to the same endpoint.
+    "phoenix-external-reports.vibeyard.tools",
     "api.spotify.com",
     "dealer.spotify.com",
     # video QoE analytics beacon (Mux/Litix) hit by the media player
@@ -70,6 +80,37 @@ HOST_BLOCKLIST = [
     "api.segment.io",
     "client-analytics.braintreegateway.com",
     "app.adjust.com",
+    # Remaining SDK analytics hosts. Push/FCM hosts are deliberately not
+    # listed; only their analytics siblings are.
+    "firebasecrashlytics",
+    "crashlytics.com",
+    "bugsnag.com",
+    "rollbar.com",
+    "instabug.com",
+    "embrace.io",
+    "newrelic.com",
+    "mixpanel.com",
+    "hotjar.com",
+    "fullstory.com",
+    "smartlook.com",
+    "heap.io",
+    "braze.com",
+    "iterable.com",
+    "airship.com",
+    "leanplum.com",
+    "clevertap.com",
+    "moengage.com",
+    "singular.net",
+    "kochava.com",
+    "branch.io",
+    "tenjin.io",
+    "conviva.com",
+    "mux.com",
+    "amplitude.com",
+    "segment.io",
+    "quantserve.com",
+    "scorecardresearch.com",
+    "bugsnag.com",
 ]
 
 # API path patterns: matched only on Discord API URLs (those containing
@@ -187,30 +228,37 @@ DEFAULT_BASE = os.path.join(
 )
 
 
-# 354.1 ships an R8-obfuscated OkHttp. These are the descriptors this version
+# 357.3 ships an R8-obfuscated OkHttp. These are the descriptors this version
 # actually uses; every one is verified below before anything is written.
 OKHTTP = {
-    "response": "k50/j0",
+    # 357.4 renamed the classes and split Response/Builder: p0 is Response,
+    # o0 is its Builder. Response's constructor grew the handshake argument;
+    # Headers is still x and Request still j0.
+    "response": "j90/p0",
     "response_ctor": (
-        "(Lb5/a;Lk50/e0;Ljava/lang/String;ILk50/t;Lk50/u;Lk50/l0;"
-        "Lk50/j0;Lk50/j0;Lk50/j0;JJLo50/e;)V"
+        "(Lj90/j0;Lj90/i0;Ljava/lang/String;ILj90/w;Lj90/x;"
+        "Lj90/r0;Lj90/p0;Lj90/p0;Lj90/p0;JJLn90/e;)V"
     ),
-    "protocol": "k50/e0",
+    "protocol": "j90/i0",
     "protocol_field": "i",          # HTTP_1_1
-    "request": "b5/a",
-    "request_url_field": "e",
-    # The field is declared as Object because R8 merged unrelated classes into
-    # b5/a; the constructor still stores an HttpUrl in it. Reading it as
-    # Lk50/w; would be a NoSuchFieldError at runtime, so read Object and cast.
-    "request_url_field_type": "Ljava/lang/Object;",
-    "url": "k50/w",
-    "headers": "k50/u",
-    "chain": "p50/e",
-    "chain_field": "e",             # Lb5/a; (Request)
-    "chain_proceed": "b",           # b(Request)Response
-    "interceptor": "ng/b",
-    "interceptor_method": "b",
-    "interceptor_desc": "(Lp50/e;Lng/c;)Lk50/j0;",
+    "request": "j90/j0",
+    "request_url_field": "a",
+    "request_url_field_type": "Lj90/y;",
+    "url": "j90/y",
+    "headers": "j90/x",
+    "chain": "o90/e",
+    "chain_field": "w",             # Lj90/j0; (Request)
+    "chain_proceed": "d",           # d(Request)Response
+    "interceptor": "ke/e",
+    "interceptor_method": "a",
+    "interceptor_modifiers": "public final",
+    "interceptor_desc": "(Lj90/z;)Lj90/p0;",
+    # The interceptor method takes the Chain *interface*, so the body must
+    # cast the argument before reading the RealInterceptorChain request field.
+    "chain_cast": True,
+    # The interceptor is an instance method, so p0 is `this` and the chain is
+    # p1. Using p0 here is a VerifyError, not a silent miss.
+    "chain_reg": "p1",
 }
 
 
@@ -313,8 +361,10 @@ def build_interceptor(profile):
     cache-control/prior-response slots are null, which OkHttp accepts.
     """
     p = profile
+    modifiers = p.get("interceptor_modifiers", "public static")
+    chain_reg = p.get("chain_reg", "p0")
     lines = [
-        f".method public static {p['interceptor_method']}"
+        f".method {modifiers} {p['interceptor_method']}"
         f"{p['interceptor_desc']}",
         # Keep the original frame. `patch-function` rewrites the body only and
         # cannot grow the register file, so the 204 is built in a small helper
@@ -322,7 +372,12 @@ def build_interceptor(profile):
         "    .locals 5",
         "",
         "    # Patch: blocklist - match the URL only.",
-        f"    iget-object v1, p0, L{p['chain']};->{p['chain_field']}:L{p['request']};",
+    ]
+    if p.get("chain_cast"):
+        lines += [f"    check-cast {chain_reg}, L{p['chain']};"]
+    lines += [
+        f"    iget-object v1, {chain_reg}, "
+        f"L{p['chain']};->{p['chain_field']}:L{p['request']};",
         f"    iget-object v2, v1, L{p['request']};->{p['request_url_field']}:"
         f"{p['request_url_field_type']}",
         f"    check-cast v2, L{p['url']};",
@@ -363,7 +418,8 @@ def build_interceptor(profile):
         ]
     lines += [
         "    # Not blocked - proceed.",
-        f"    invoke-virtual {{p0, v1}}, L{p['chain']};->{p['chain_proceed']}"
+        f"    invoke-virtual {{{chain_reg}, v1}}, "
+        f"L{p['chain']};->{p['chain_proceed']}"
         f"(L{p['request']};)L{p['response']};",
         "    move-result-object v0",
         "    return-object v0",
@@ -458,8 +514,9 @@ def main():
     _write_atomic(os.path.join(helper_dir, "BlockedResponse.smali"),
                   build_helper(profile))
 
+    modifiers = profile.get("interceptor_modifiers", "public static")
     marker = (
-        f".method public static {profile['interceptor_method']}"
+        f".method {modifiers} {profile['interceptor_method']}"
         f"{profile['interceptor_desc']}"
     )
     with open(path, encoding="utf-8") as f:

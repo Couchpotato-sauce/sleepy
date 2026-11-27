@@ -361,6 +361,9 @@ def main():
     a.add_argument("--map", required=True)
     a.add_argument("--out", required=True)
     a.add_argument("--no-fanout", dest="fanout", action="store_false")
+    # The documented flow writes the JSON and lets merge_remap.py rewrite
+    # core.py, so this defaults off. cmd_apply still reads the flag.
+    a.add_argument("--write", action="store_true")
     a.set_defaults(func=cmd_apply, fanout=True)
 
     args = ap.parse_args()

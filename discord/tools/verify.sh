@@ -26,6 +26,8 @@ check dex2jar     ./bin/dex2jar --help
 check signer      ./bin/uber-apk-signer --version
 check ecj         ./bin/ecj -version
 check hermes-dec  ./bin/hermes-decomp versions
+# The unlock stage runs phoenix-unlock's JavaScript patcher.
+check node        node --version
 
 echo
 echo "components:"

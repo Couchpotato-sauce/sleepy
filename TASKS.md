@@ -1,0 +1,264 @@
+# Native Phoenix rewrite — task board
+
+Updated: 2026-11-27 19:55 CET
+
+## Requests — current session
+
+- [x] Install the latest 357.4 build on the phone with Sleepy signing
+      (`discord-alpha-357.4-patched-phone-signed.apk`, SHA-256
+      `b9e8ce59fffa3a59ba42784bc0821585905e83244e10173ac1008e4dc011aa82`,
+      installed 19:57).
+- [x] Android: a minimal custom settings menu like the desktop Sleepy tab and
+      Sunbird's Phoenix settings. It has Privacy, Interface and Messages
+      sections, writes `quiet.json`, and runs in `:sleepy`.
+- [x] Port the enabled Equicord plugins the native setup can carry: ClearURLs,
+      SilenceUsers and StickerBlocker now run in the gateway hook; the settings
+      menu has their switches and ID lists.
+- [x] Sunbird: reviewed the new commits and open PRs; the applicable ones and
+      the exclusions are in
+      [`reference/SUNBIRD_2026-11-27.md`](discord/reference/SUNBIRD_2026-11-27.md).
+- [x] Learned from Sunbird's `AGENTS.md`; added the root `AGENTS.md`, the
+      `sleepy-android` skill and the refreshed desktop skill.
+- [x] Clippy, tests and `sigscan check` pass on the code this build uses. The
+      pre-existing `verify-stubs.py` remap gap is recorded below.
+- [x] Downloaded the Google developer documentation style guide rules and
+      recorded them in `discord/reference/GOOGLE_STYLE.md`.
+- [ ] Push the repository.
+- [x] Kept the no-QuickJS minimal setup on both targets.
+
+## Delivered
+
+### Desktop — Phoenix 2233
+
+- [x] **Build 2233 is the desktop base now.** The 2233 AppImage
+      (`0.1.0-dev.20261123215338.gcc530fb`, SHA-256
+      `73808ee53da2ef0dc984571840bec0ed3311fa9e2ef1236ca01c5cd82f559abe`)
+      is installed at `/opt/discord-phoenix`; the 2208 tree is kept at
+      `/opt/discord-phoenix-2208`. The package is `discord-phoenix
+      0.1.0.2233-17`; the user copy is live, the system install is below.
+- [x] Native `libphoenix.so` is still the only injected runtime: access gate,
+      175 gateway handlers, and HTTP send/poll hooks. No JavaScript engine and
+      no Sunbird QuickJS runtime.
+- [x] **2233 HTTP transport fixed.** `SendFuture::poll` returns 0x1C8 bytes on
+      2233; the detour now forwards the caller's own sret buffer and reads the
+      status/body through the layout located from `poll`'s stores. This was the
+      SIGSEGV at 0x1 in the old 2233 build.
+- [x] **Layer scoped to the DM sidebar.** The window's guild channel list has
+      the same x/y coordinates as the promo rows; the layer now also checks the
+      primitive's content-mask origin, so it no longer hides channel icons or
+      text in the server view (the "only an s" corruption).
+- [x] **Erebus is gone.** `discord/desktop/layer-src` is a native Vulkan layer
+      derived from Erebus's primitive detection: the same bounds rules zero the
+      Nitro/Shop/Quests icons, labels and hover quads, with no wasmtime and no
+      wasm theme. Layer: `libsleepy_hide.so` plus `VK_LAYER_sleepy_hide.json`;
+      the launcher exports it only when `visualHide` is true. The layer is an
+      opt-in fallback: the GPUI row hook does the normal hide.
+- [x] **Disabled patches removed.** NoReplyMention, NoProfileThemes and
+      DeArrow are no longer compiled, configured, or shipped; their old JS
+      files were deleted too. The backup marks all three disabled.
+- [x] **Telemetry parity with sleepy.** Desktop filters now block the sleepy
+      host/path set: Braintree client analytics, Adjust, Spotify, Sentry,
+      Firebase/GA, AppsFlyer, Amplitude, Segment, and the `/track`, `scienc0`,
+      `/billing`, `/gift-codes`, `/subscriptions`, `/skus`, `/payment-sources`,
+      `/user-offer`, `/nitro`, quest/storefront/Orb/shop/entitlement paths.
+- [x] **FakeNitro is now only the Go Live quality bypass (open PR #82).**
+      The loader locates `meetsApplicationStreamRequirements` from the
+      18-entry requirements table and replaces its branchy entry with a detour
+      that answers yes while `fakenitro.streamQualityBypass` is on. The
+      emoji/sticker/GIF spoofing and their render filters were removed to keep
+      the loader slim; the setting is read at launch.
+- [x] **Memory.** Clean read-only and clean executable pages are returned with
+      `MADV_DONTNEED` after hook installation, in one call per run instead of
+      one per page. A mapping whose private-dirty pages exceed the loader's
+      own patch set is left alone, so another text writer is never reverted.
+      A post-startup trim repeats every two minutes and now also drops the
+      message-cache and font file mappings. The launcher fixes malloc's mmap,
+      trim and top-pad thresholds, and unhandled gateway events are forwarded
+      without JSON parsing. Signed-in 2233 measures **342-388 MiB RSS /
+      280-324 MiB PSS** across 28 samples between trims (startup peak
+      ~600 MiB before the first trim); the previous build settled at
+      517 MiB RSS / 443 MiB PSS, and the old 2208+Erebus build measured
+      ~744 MB RSS.
+- [x] **Promo rows removed from GPUI layout.** The loader hooks `Div::id` and
+      sets `display: none` on the Nitro, Shop, Quests and Family Center row
+      Divs (`declutter.promoRows`, default true). Direct Messages follows
+      Friends directly; no blank space or hit targets remain. The paint layer
+      is optional and off by default (`visualHide=false`).
+- [x] **Native Sleepy settings tab.** User Settings page 24 is relabeled and
+      rendered with native Mana switches; each switch writes its key to
+      `quiet.json`, and the filters reload it. The page exposes the declutter,
+      analytics, URL, typing, stream-quality and paint-layer switches without
+      a JavaScript runtime. The separate staff flag control was removed; the
+      Experiments switch sets the flag only for Discord's Experiments page.
+      While that flag is on, Discord's staff-only UI draws a "NOT STAFF" tag on
+      DM recipients; it disappears when Experiments is off. The declutter
+      filters strip `staff_badge` data and a TextBlock fallback hides the
+      settings copy, but the DM header pill is drawn from the staff flag
+      itself, so there is no data field left to remove. Hiding it without
+      giving up the Experiments page needs a GPUI badge hook.
+- [x] **Composer gift button hidden.** The loader locates the `jne` that
+      leaves the gift button out of the composer and rewrites it to
+      `nop; jmp` at launch (`declutter.composerButtons`). The 2233 DM composer
+      now shows GIF, sticker, emoji and apps only; a screenshot confirms the
+      gift icon is gone. The patch is read at launch, like the paint layer.
+- [x] Desktop package rebuilt and verified (`pkgrel 17`). The running session
+      was restarted with the rebuilt loader; the system install needs one root
+      command (below). The user copy is current.
+
+### Android — Discord 357.4 Alpha (357204)
+
+- [x] 357.4 unlock, no QuickJS (`libplg.js.so` absent; host `DT_NEEDED` is
+      the 350 KB native `libplg.so`), native UI-op/HTTP sink.
+- [x] **Installed on the phone.** The current phone-signed build was signed by
+      the local Sleepy `SignActivity` with the phone key and installed over
+      `com.discord` on 2026-11-27 19:57 without uninstalling. The app is signed
+      in and keeps its data.
+- [x] **Sleepy settings menu.** The launcher's **Sleepy settings** activity has
+      Privacy, Interface and Messages sections: analytics blocking, haptics,
+      promo declutter and link cleaning switches, plus silenced-user and
+      blocked-sticker ID lists. It writes `quiet.json` atomically; the sink
+      reads it at process start, so a change applies after Discord restarts.
+      `settings.py` compiles the Java with the bundled ECJ and dexes it with
+      the bundled dx; `03-build.sh` adds it stored as `classes4.dex`.
+      Verified on the phone: every section renders, and the dex list is
+      `classes.dex` through `classes4.dex`.
+- [x] **Native gateway filters.** The sink hooks the gateway registry before
+      Phoenix's first event, verifies the host build ID, and filters
+      `MESSAGE_CREATE`/`MESSAGE_UPDATE` for ClearURLs, SilenceUsers and
+      StickerBlocker. On-device log: `89 gateway events hooked; 2 message slots
+      filtered`. The build ID is `d4185b6e5ea1…` for 357.4.
+- [x] **Display names restored.** The loader no longer strips `global_name`
+      from user objects, so people who use a display name keep it. The old
+      `alwaysShowUsername` switch is gone.
+- [x] **Sunbird branding removed from the app.** The loader no longer links
+      `phoenix-ui-desktop`; notifications run `notify-send --app-name=Discord`,
+      and the release binary contains no `Sunbird` string.
+- [x] **Own messages are not toasted.** A MESSAGE_CREATE with a nonce is the
+      sender's own; the toast records that author as self and drops it. READY
+      and `/users/@me` also populate the self id.
+- [x] **Android UI-op rewriter uses strict matches.** The first broad matcher
+      hid settings, channel names and profile text. The sink now matches only
+      exact accessibility ids (`dm-nitro-row`, `dm-shop-row`, `dm-quests`,
+      `dm-orbs`, `orbs-balance`, `wishlist-tab`, `nitro-tab`, `quests-tab`,
+      `promo-card`, ...), exact labels and `ic_mana_*` icons, and never promotes
+      a hit to an ancestor. Verified on the phone: Orbs Balance and Wishlist
+      are hidden, while Settings, channel names and profile names render.
+- [x] 357.4 OkHttp blocklist is applied: `j90/p0` Response, 13-argument
+      constructor, 51 host rules and 68 API path rules. The final
+      `classes.dex` contains `BlockedResponse` and the patched `ke/e`
+      interceptor.
+- [x] Sentry is fully stripped: Java/JS init is disabled, every DSN literal
+      in smali and the Hermes bundle is blanked, the manifest DSN is removed,
+      `NativeCrashReporting` no longer loads, and
+      `libcrash-reporting.so`/`libsentry*.so` are gone from the APK.
+- [x] Sleepy-parity native telemetry patches are in the APK:
+      TelemetryRingModule (`append`, `clear`, `snapshot`), MetricMonitorModule
+      listeners, JankSession/JankStats, TTIManager, PushNotificationMonitor,
+      CrashReporting/Sentry, AppsFlyer/InstallReferrer/AdsModule, GA/GMS
+      components `enabled=false`, AD_ID permission removed, Firebase/GA hosts
+      blocked.
+- [x] Secure-storage data key no longer depends on AndroidKeyStore
+      (`patches/keychain.py`); not device-tested yet.
+
+## Remaining / limits
+
+- [ ] **Desktop system install:** run
+      `sudo pacman -U discord/desktop/arch/discord-phoenix-0.1.0.2233-17-x86_64.pkg.tar.zst`
+      once a terminal can answer the password prompt. The rebuilt loader and
+      the user copy are already verified in the running session.
+- [x] **Phone-signed install.** The local Sleepy 3.15.9 build (versionCode
+      31519) has `SignActivity`; it signed the unsigned APK with the phone
+      keystore (`CN=sleepy, OU=Personal Patch`) and the result installed over
+      `com.discord`. Future updates can use `tools/install-phone.sh` without
+      uninstalling.
+- [x] **Phone login survives.** The app was updated in place and is signed in;
+      the DM list and profile render after the 19:57 install.
+- [ ] NoPendingCount, ToastNotifications, VoiceJoinMessages and the FakeNitro
+      tier are not native on Android yet. The first needs captured badge ids;
+      the next two need host toast/call support; `READY` does not pass through
+      the hooked registry.
+- [ ] `verify-stubs.py` does not pass on the 357.4 tree (15/392). The table's
+      ids no longer match the bundle's function names; re-derive it from a
+      pristine bundle. Phoenix's native UI does not use the React Native
+      fallback these stubs target.
+- [ ] A fresh decode needs the `MainApplication` `:sleepy` skip (RN/SoLoader
+      thread, Discord init, TTI latch) applied again; it is currently only in
+      the working tree, not in a patch script.
+- [ ] FakeNitro's emoji/sticker/GIF spoofing was removed on purpose (the user
+      has the other Nitro perks), so only the stream-quality bypass is native.
+      The HD preset's `canUsePremiumFeature` gate from PR #82 is not hooked.
+- [ ] Stock Sleepy Signer 3.15.9 from the store has no `SignActivity`; the
+      local `intelligent-hopper` build (versionCode 31519) keeps it. Reinstall
+      that build if the store app replaces it.
+- [ ] The APK still carries `res/xml/splits0.xml`; it is an Android split
+      resource, not telemetry, and removing it can break resource resolution.
+
+## Verification
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `discord/desktop/arch/discord-phoenix-0.1.0.2233-17-x86_64.pkg.tar.zst` | `cb10a7e73f61ff517c2ac27f94fd7a8766af08427175b5c1a4ee39fa75b2ef95` |
+| `discord/desktop/native/libphoenix.so` | `079642629d33128c0abb69523483b4add9eb78308bc0a66610f3413abb3145fd` |
+| `discord/dist/discord-alpha-357.4-patched-phone-signed.apk` (installed 2026-11-27 19:57) | `b9e8ce59fffa3a59ba42784bc0821585905e83244e10173ac1008e4dc011aa82` |
+| `discord/desktop/layer/libsleepy_hide.so` | `0cc723d38e62b23d1865b6921dc1376a3ca79718dc82b00b157441599b3df2c3` |
+| `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk` | `0696b708fc6d6331b304c8a4b7f5b1699b0bbebade8565991bd519bcf85f45d5` |
+| `discord/dist/discord-alpha-357.4-patched-unsigned.apk` | `e0f408d7128f0f75160f89d63750391102e485b8bdbce5717f99fccf4b5d7924` |
+| `discord/patches/native/libplg-arm64.so` (unconfigured template) | `7e9df981a47a52acd022392c64402ef1f70de98805e0495d8f3478bbb788393b` |
+| Phoenix 2233 AppImage | `73808ee53da2ef0dc984571840bec0ed3311fa9e2ef1236ca01c5cd82f559abe` |
+
+- `cargo test -p quiet`: 11 passed; `cargo clippy -p quiet --no-deps -- -D warnings` clean.
+- On the phone: `89 gateway events hooked; 2 message slots filtered`; Sleepy
+  settings shows all sections and writes `quiet.json`.
+- `cargo test -p sleepy-quiet`: 19 passed; `cargo clippy -p sleepy-quiet --all-targets -- -D warnings` clean.
+- `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings` clean;
+  `sigscan check` on desktop 2233 reports every remaining locator `ok`.
+- `verify-stubs.py` on the 357.4 tree reports 15/392: the target table's ids no
+  longer match the bundle's function names. The React Native fallback is not
+  the UI Phoenix draws, so the native filters do not depend on it. This is a
+  pre-existing remap gap, not a regression from this build.
+- 2233 run: signed in, 175 gateway handlers, HTTP send + one poll slot
+  hooked, stream quality hooked, Sleepy settings page rendered, gift button
+  branch rewritten, no fatal signal. Between two-minute trims: 342-388 MiB
+  RSS / 280-324 MiB PSS. 65982 clean text pages and 854 file mappings were
+  dropped in the first pass.
+- Live blocked requests on 2233: `/quests/@me`, `/quests/get-decisions`,
+  `/storefront/promotions`, `/collectibles-shop`,
+  `/partner-sdk/storefront-config`, `/promotions`, `/users/@me/entitlements`,
+  `/content-inventory/users/@me`, `/science`, Spotify.
+- 357.4 APK: `versionCode=357204`, no `libplg.js.so`, host `DT_NEEDED`
+  `libplg.so`, `BlockedResponse` present. Dex list is exactly
+  `classes.dex` … `classes4.dex`; `classes4.dex` holds only
+  `SleepySettingsActivity` and its listener; the manifest `activity` has
+  `android:process=":sleepy"` and `Theme.Material.NoActionBar`.
+- The signed APK passes `zipalign` and APK Signature Scheme v2/v3 with the
+  build key `CN=Discord Patched`. The phone key remains on the phone; use
+  `tools/install-phone.sh` for the installable copy.
+
+## Toggles
+
+`$XDG_CONFIG_HOME/discord-phoenix/quiet.json` is reloaded while Discord runs.
+
+```sh
+discord-phoenix-quiet list
+discord-phoenix-quiet set declutter.quests off
+discord-phoenix-quiet toggle silentTyping
+discord-phoenix-quiet set fakenitro.streamQualityBypass off  # next launch
+discord-phoenix-quiet set visualHide false                   # next launch
+```
+
+## Delivery
+
+- Desktop package: `discord/desktop/arch/discord-phoenix-0.1.0.2233-17-x86_64.pkg.tar.zst`; user copy live, system install pending one password prompt.
+- Android APK: `discord/dist/discord-alpha-357.4-patched-unsigned.apk`
+  (`e0f408d7...`) for phone signing,
+  `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk`
+  (`0696b708...`) for static verification, and the installed phone-signed copy
+  (`b9e8ce59...`).
+- Reports: `discord/reference/NATIVE_REWRITE_2026-11-26.html`,
+  `discord/reference/SESSION_2026-11-27.html`,
+  `discord/reference/SUNBIRD_2026-11-27.md` and
+  `discord/reference/GOOGLE_STYLE.md`.
+- Loader source: `discord/desktop/native/sleepy-quiet-src/` plus
+  `discord/desktop/native/sunbird-quiet.patch` for the sigs, hook and module
+  changes.
+- Layer source: `discord/desktop/layer-src/`.

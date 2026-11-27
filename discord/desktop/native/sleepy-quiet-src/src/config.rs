@@ -1,0 +1,355 @@
+//! The native filters' settings, stored as JSON and reloaded while Discord runs.
+//!
+//! `$XDG_CONFIG_HOME/discord-phoenix/quiet.json` (or
+//! `~/.config/discord-phoenix/quiet.json`); `QUIET_CONFIG` overrides the path.
+
+use std::{
+   collections::HashSet,
+   path::PathBuf,
+   sync::{Arc, Mutex, OnceLock, PoisonError},
+   time::{Duration, Instant, SystemTime},
+};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Config {
+   pub declutter: Declutter,
+   pub notrack: NoTrack,
+   pub clear_urls: bool,
+   pub silent_typing: bool,
+   pub fix_embeds: FixEmbeds,
+   pub extras: Extras,
+   pub fakenitro: FakeNitro,
+   /// Set the staff flag so Discord exposes its Experiments page. There is no
+   /// separate staff switch.
+   pub experiments: bool,
+   /// Load the native Vulkan paint layer on the next launch. Read by the
+   /// launcher, not by this library. The GPUI row hook does the normal hide;
+   /// the paint layer is an opt-in fallback and is off by default.
+   pub visual_hide: bool,
+}
+
+impl Default for Config {
+   fn default() -> Self {
+      Self {
+         declutter: Declutter::default(),
+         notrack: NoTrack::default(),
+         clear_urls: true,
+         silent_typing: true,
+         fix_embeds: FixEmbeds::default(),
+         extras: Extras::default(),
+         fakenitro: FakeNitro::default(),
+         experiments: false,
+         visual_hide: false,
+      }
+   }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Declutter {
+   pub avatar_decorations: bool,
+   pub nameplates: bool,
+   pub profile_effects: bool,
+   pub profile_frames: bool,
+   pub clan_tags: bool,
+   pub display_name_styles: bool,
+   pub boost_info: bool,
+   pub quests: bool,
+   pub orbs: bool,
+   pub promotions: bool,
+   /// Empty the storefront, shop and billing surfaces too.
+   pub shop: bool,
+   /// Remove the Nitro/Shop/Quests/Family Center rows from the DM sidebar
+   /// layout, not just paint them out.
+   pub promo_rows: bool,
+   /// Hide the composer's gift and voice-message buttons.
+   pub composer_buttons: bool,
+   /// Hide the "Not Staff" header tag.
+   pub staff_tag: bool,
+}
+
+impl Default for Declutter {
+   fn default() -> Self {
+      Self {
+         avatar_decorations: true,
+         nameplates: true,
+         profile_effects: true,
+         profile_frames: true,
+         clan_tags: true,
+         display_name_styles: true,
+         boost_info: true,
+         quests: true,
+         orbs: true,
+         promotions: true,
+         shop: true,
+         promo_rows: true,
+         composer_buttons: true,
+         staff_tag: true,
+      }
+   }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NoTrack {
+   pub disable_analytics: bool,
+   pub allow_badge_tracking: bool,
+}
+
+impl Default for NoTrack {
+   fn default() -> Self {
+      Self {
+         disable_analytics: true,
+         allow_badge_tracking: true,
+      }
+   }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FixEmbeds {
+   pub enabled: bool,
+   pub twitter: bool,
+   pub twitter_domain: String,
+   pub instagram: bool,
+   pub instagram_domain: String,
+   pub tiktok: bool,
+   pub tiktok_domain: String,
+   /// Comma-separated `from=to` pairs.
+   pub custom_rules: String,
+}
+
+impl Default for FixEmbeds {
+   fn default() -> Self {
+      Self {
+         enabled: true,
+         twitter: true,
+         twitter_domain: "fixupx.com".to_owned(),
+         instagram: true,
+         instagram_domain: "kkinstagram.com".to_owned(),
+         tiktok: true,
+         tiktok_domain: "tnktok.com".to_owned(),
+         custom_rules: String::new(),
+      }
+   }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Extras {
+   /// Space- or comma-separated user IDs whose messages are dropped.
+   pub silenced_users: String,
+   /// Space- or comma-separated sticker IDs removed from messages.
+   pub blocked_stickers: String,
+   pub toast_notifications: bool,
+   pub toast_direct_messages: bool,
+   pub toast_group_messages: bool,
+   pub toast_friend_servers: bool,
+   pub toast_ignore_users: String,
+}
+
+impl Default for Extras {
+   fn default() -> Self {
+      Self {
+         silenced_users: String::new(),
+         blocked_stickers: String::new(),
+         toast_notifications: true,
+         toast_direct_messages: true,
+         toast_group_messages: true,
+         toast_friend_servers: true,
+         toast_ignore_users: String::new(),
+      }
+   }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FakeNitro {
+   /// Treat every Go Live resolution and frame rate as available.
+   pub stream_quality_bypass: bool,
+}
+
+impl Default for FakeNitro {
+   fn default() -> Self {
+      Self {
+         stream_quality_bypass: true,
+      }
+   }
+}
+
+impl Extras {
+   pub fn silenced(&self) -> HashSet<String> {
+      id_set(&self.silenced_users)
+   }
+   pub fn blocked_stickers(&self) -> HashSet<String> {
+      id_set(&self.blocked_stickers)
+   }
+   pub fn toast_ignored(&self) -> HashSet<String> {
+      id_set(&self.toast_ignore_users)
+   }
+}
+
+fn id_set(value: &str) -> HashSet<String> {
+   let mut out = HashSet::new();
+   let bytes = value.as_bytes();
+   let mut start = None;
+   for (at, byte) in bytes.iter().enumerate() {
+      if byte.is_ascii_digit() {
+         start.get_or_insert(at);
+      } else if let Some(begin) = start.take()
+         && at - begin >= 5
+         && at - begin <= 25
+      {
+         out.insert(value[begin..at].to_owned());
+      }
+   }
+   if let Some(begin) = start
+      && value.len() - begin >= 5
+      && value.len() - begin <= 25
+   {
+      out.insert(value[begin..].to_owned());
+   }
+   out
+}
+
+type CacheEntry = Option<(Option<SystemTime>, Instant, Arc<Config>)>;
+
+static CACHE: OnceLock<Mutex<CacheEntry>> = OnceLock::new();
+
+pub fn path() -> PathBuf {
+   if let Some(path) = std::env::var_os("QUIET_CONFIG").filter(|v| !v.is_empty()) {
+      return PathBuf::from(path);
+   }
+   let base = std::env::var_os("XDG_CONFIG_HOME")
+      .filter(|v| !v.is_empty())
+      .map(PathBuf::from)
+      .or_else(|| {
+         std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|home| PathBuf::from(home).join(".config"))
+      })
+      .unwrap_or_else(std::env::temp_dir);
+   base.join("discord-phoenix").join("quiet.json")
+}
+
+/// Creates the config with defaults on first run so it is easy to find and edit.
+pub fn init() {
+   let path = path();
+   if path.exists() {
+      return;
+   }
+   if let Some(parent) = path.parent() {
+      let _ = std::fs::create_dir_all(parent);
+   }
+   if let Ok(text) = serde_json::to_string_pretty(&Config::default())
+      && let Err(err) = std::fs::write(&path, text + "\n")
+   {
+      log::warn!("quiet: could not write {}: {err}", path.display());
+   }
+}
+
+/// Writes one boolean, preserving every other key in the file. The settings
+/// page uses this so a toggle never rewrites or loses hand-edited values.
+pub fn set_bool(key: &str, value: bool) -> bool {
+   let path = path();
+   let mut root = std::fs::read(&path)
+      .ok()
+      .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+      .unwrap_or_else(|| {
+         serde_json::to_value(Config::default()).unwrap_or(serde_json::Value::Null)
+      });
+   let parts = key.split('.').collect::<Vec<_>>();
+   let Some((last, parents)) = parts.split_last() else {
+      return false;
+   };
+   let mut node = &mut root;
+   for part in parents {
+      if !node.is_object() {
+         *node = serde_json::Value::Object(serde_json::Map::new());
+      }
+      let Some(map) = node.as_object_mut() else {
+         return false;
+      };
+      node = map
+         .entry((*part).to_owned())
+         .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+   }
+   let Some(map) = node.as_object_mut() else {
+      return false;
+   };
+   map.insert((*last).to_owned(), serde_json::Value::Bool(value));
+   let Ok(text) = serde_json::to_string_pretty(&root) else {
+      return false;
+   };
+   let tmp = path.with_extension("tmp");
+   if std::fs::write(&tmp, text + "\n").is_err() {
+      return false;
+   }
+   if std::fs::rename(tmp, path).is_err() {
+      return false;
+   }
+   if let Some(cache) = CACHE.get() {
+      *cache.lock().unwrap_or_else(PoisonError::into_inner) = None;
+   }
+   true
+}
+
+/// The current settings. A change on disk is picked up within a second.
+pub fn get() -> Arc<Config> {
+   let cache = CACHE.get_or_init(|| Mutex::new(None));
+   let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
+   let now = Instant::now();
+   if let Some((_, checked, config)) = guard.as_ref()
+      && now.duration_since(*checked) < Duration::from_millis(750)
+   {
+      return Arc::clone(config);
+   }
+   let path = path();
+   let modified = std::fs::metadata(&path)
+      .and_then(|meta| meta.modified())
+      .ok();
+   let unchanged = matches!(guard.as_ref(), Some((known, _, _)) if *known == modified);
+   if unchanged {
+      let config = Arc::clone(&guard.as_ref().expect("checked above").2);
+      *guard = Some((modified, now, Arc::clone(&config)));
+      return config;
+   }
+   let config = match std::fs::read(&path) {
+      Ok(bytes) => serde_json::from_slice::<Config>(&bytes).map_err(|err| err.to_string()),
+      Err(err) => Err(err.to_string()),
+   };
+   let config = match config {
+      Ok(config) => Arc::new(config),
+      Err(err) => {
+         log::warn!("quiet: {}: {err}; using defaults", path.display());
+         Arc::new(Config::default())
+      },
+   };
+   *guard = Some((modified, now, Arc::clone(&config)));
+   config
+}
+
+#[cfg(test)]
+mod tests {
+   use super::*;
+
+   #[test]
+   fn id_sets_ignore_short_numbers() {
+      let set = id_set("12345, 999, some 6789012345 text");
+      assert!(set.contains("12345"));
+      assert!(set.contains("6789012345"));
+      assert!(!set.contains("999"));
+   }
+
+   #[test]
+   fn defaults_keep_the_privacy_filters_on() {
+      let config = Config::default();
+      assert!(config.notrack.disable_analytics);
+      assert!(config.declutter.quests);
+      assert!(config.silent_typing);
+      assert!(config.clear_urls);
+   }
+}

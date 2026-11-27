@@ -1,6 +1,8 @@
 # What's different in this Discord build
 
-This version is based on **Discord 354.1 Alpha (354201)**.
+This version is based on **Discord 357.4 Alpha (357204)** and runs Discord's
+Phoenix native client, unlocked with
+[phoenix-unlock](https://github.com/mantikafasi/phoenix-unlock).
 
 The changes are the same kind as before: no crash reporting, no telemetry, no
 ads or storefront prompts, and fixes for calls that froze or dropped. This
@@ -8,14 +10,88 @@ release also adds an option picker: run `tools/patches.py edit`, or read
 [`OPTIONS.md`](OPTIONS.md), to turn individual behaviour patches on or off
 before building.
 
+## Phoenix
+
+Phoenix is Discord's new native client. phoenix-unlock removes its access gate,
+so it starts on any account, and enables the Staff Settings and DevTools pages.
+The QuickJS plugin host is **not included**. `libplg.so` is a 345 KB native
+Rust library instead: it reads Phoenix's UI-op wire format and collapses
+promotion rows, Orbs, quest cards and composer gift nodes to zero layout size,
+and drops analytics, shop, quest and Orb host calls. There is no JavaScript
+engine or bundled plugin bundle in the APK.
+
+The privacy, network and call patches edit the Android host app and the OkHttp
+clients that both clients use. Phoenix's own telemetry gate is switched off,
+its native logcat writer is silenced, and the external-reports, Adjust and
+Spotify hosts are patched to unresolvable names.
+
+The native sink replaces Quiet Phoenix's promotional filtering. Message-level
+plugins that needed JS (ClearURLs content rewrites, FixEmbeds, FakeNitro
+sending, toasts and voice-join messages) are not in this build. See
+[`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md) for the split.
+
+### Equicord plugins, ported
+
+If you used Equibop, most of the plugins you had on are now part of the Phoenix
+build. Under Settings → Phoenix you can:
+
+- clean tracking parameters out of links in messages;
+- hide messages from listed user IDs and remove listed stickers;
+- hide pending request counts, clan tags, username styles, the Library and
+  Family Center rows, and the adopt-tag prompt;
+- show a toast for new DMs, group messages and friends' server messages;
+- post a local message in a friend's DM when they join a voice call;
+- report a Nitro tier to this device only. Discord can still refuse the
+  entitlement, so this does not grant Nitro.
+
+Silent typing, call-idle, quest and Nitro removal, and the telemetry stripping
+were already in the build. Voice rejoin, scheduled messages, voice
+transcription, the embed fixes and the desktop-only plugins have no Phoenix
+equivalent. The full list is in
+[`reference/EQUICORD_PORT_2026-11-26.md`](reference/EQUICORD_PORT_2026-11-26.md).
+
+The desktop client carries the same enabled set through its own plugin API:
+Declutter, NoTrack, silenced users, sticker blocking, message toasts and
+voice-join messages, plus ClearURLs, FakeNitro, SilentTyping, the embed fixer
+and the profile-cosmetic filter. Desktop Declutter removes the data behind
+decorations, clan tags, boosts, quests, Orbs and promotions; the 2208 desktop
+runtime cannot hide buttons and rows that live only in its native view tree,
+so the Nitro, Shop and Quests rows remain. Desktop NoTrack filters the
+science, analytics, metrics, track and telemetry paths, and the package kills
+crash reporting with a patched Sentry DSN, no crash-handler binary and a
+one-time local analytics purge.
+
+### More plugin ports
+
+Phoenix Toolkit keeps the portable parts of the desktop plugin set that are not
+Equicord mirrors. Under **Settings → Phoenix → Phoenix Toolkit** you can turn
+on:
+
+- spoiler mode for everything you send;
+- X, Instagram and TikTok embed fixes;
+- spaces in channel names.
+
+Native-only plugins such as themes, chat bubbles, voice effects, file
+uploaders and multi-account switching have no Phoenix API. The full matrix is
+in [`reference/PLUGIN_UNION_2026-11-26.md`](reference/PLUGIN_UNION_2026-11-26.md).
+
+### Installing this build
+
+The phone APK in `dist/` is aligned and signed with the build key; re-sign
+`dist/discord-alpha-357.3-patched-aligned-signed.apk` with Sleepy Signer to
+install over your existing Discord and keep your login and app data. The
+unsigned copy is also there for a signer that wants one. The desktop copy is
+the `discord-phoenix 0.1.0.2208-2` pacman package; see the README for its paths
+and launcher.
+
 This is a modified copy of the Discord Android app. Nothing about how you chat,
 call or use Discord has been redesigned — the changes are all about what the app
 does **behind the scenes**.
 
 The short version: **this version stops the app's analytics and crash
-reporting, removes the store and promotion surfaces, and fixes the call-freeze
-paths described below.** Messaging, voice, video, notifications, and file
-uploads are unchanged.
+reporting, removes the store and promotion surfaces from the React Native
+client, and fixes the call-freeze paths described below.** Messaging, voice,
+video, notifications, and file uploads are unchanged.
 
 ---
 
@@ -25,14 +101,19 @@ uploads are unchanged.
   be does nothing instead of opening a sales page.
 - **No Spotify.** The integration is gone on purpose (see below).
 - **The Shop and Quest areas are gone** from the app.
+- **Static stickers, higher stream and upload tiers, masked-link bypass,
+  visible blocked messages, and no list dividers** are on by default in the
+  React Native fallback.
+- **The plugin has switches for what you keep.** Under Settings → Phoenix you
+  can turn silent typing, game activity, Wishlist and Board tabs, message cards,
+  rating prompts, ICYMI, jump-to-present, call-screen extras and Conjure AI on
+  or off without rebuilding the APK.
 - **Calls are more stable.** The specific bug where a call would drop but the
   notification still said you were connected is fixed.
-- **Camera failures no longer take the call down.** A failing media task is
-  contained, and the reason is written to logcat under `DiscordCoroutines`.
-- **Performance experiments match the previous build.** Fresco, Hermes, chat
-  mosaic, per-screen jank and the RMLE mounting mode use the same arms as the
-  349.5 build. The three new October experiments stay at Discord's defaults.
-  See [`reference/EXPERIMENTS_3541.md`](reference/EXPERIMENTS_3541.md).
+- **Your camera preview is not mirrored.** Your own video no longer appears
+  left-right flipped.
+- **Add Friends controls stay put, and swiping from the right goes back.**
+  Swipe-to-reply in DMs keeps its native behaviour.
 - **Background work is lower.** Analytics, jank recording, the permanent
   logcat child, and several startup loads no longer run, which can reduce
   battery use and stutter.
@@ -53,10 +134,10 @@ In this build:
 - **The crash reporter is dead at every level** — the part built into the app,
   the part that runs inside the JavaScript engine, and the part that would
   normally start automatically when the app launches.
-- **The app no longer reads your phone's system log.** It used to keep a
-  background `logcat` process running for the whole time the app was open,
-  reading every line the system wrote and matching it against a list of
-  patterns. That process no longer starts.
+- **The app no longer keeps a background `logcat` process.** Discord used to
+  read every system log line into its crash-report buffer for as long as the
+  app was open. The reader's start method now returns immediately, so the
+  child never starts. Crash reports are not assembled or sent anyway.
 - **Debug-level logging is off.** The app's own debug logging is silenced; real
   errors are still recorded so problems remain diagnosable.
 - **The app no longer describes itself as modified** to Discord's servers.
@@ -99,10 +180,10 @@ Everything that exists to take payment or drive engagement is blocked or hidden:
 - **Guild boosts, gifts, wishlists, virtual currency, role subscriptions,
   referral programmes and promotions** — all blocked.
 - **The guild shop row** in the channel sidebar is hidden.
-- **New 354.1 sales prompts** — the Nitro-locked toast, premium try-it-out
-  section and popup, referral sheet, guild-profile tag upsell, Orbs Arcade
-  section and Hexagon campaign surfaces are hidden.
-- **New 354.1 billing paths and PayPal's analytics logger** are blocked.
+- **Newer sales prompts** — the Nitro-locked toast, premium try-it-out section
+  and popup, referral sheet, guild-profile tag upsell, Orbs Arcade section and
+  Hexagon campaign surfaces are hidden in the React Native client.
+- **Newer billing paths and PayPal's analytics logger** are blocked.
 
 If you already have Nitro, it still works. The app stops advertising it and
 stops opening the store surfaces.
@@ -141,11 +222,6 @@ were found and fixed:
   background during a call, Android was demoting the call from a "microphone" task
   to a "background data" task — which silently cuts your microphone. The app now
   keeps claiming the microphone. *This is the main fix and the one worth testing.*
-- **A camera failure can no longer cancel every media call.** The media engine
-  ran its work in a scope that cancelled itself and every other media call on
-  the first exception, then passed that exception to the process crash handler.
-  It now uses a supervisor and a coroutine exception handler, so a camera
-  failure leaves the call and the rest of the media engine running.
 - **The app was making freezes worse.** When the app noticed its JavaScript was
   struggling, it responded by taking a full performance profile of the struggling
   code, writing it to disk and reading it back. It now doesn't.

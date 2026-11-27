@@ -1,0 +1,431 @@
+//! Gateway payload filters: declutter, message privacy and message toasts.
+
+use std::{
+   collections::{HashMap, HashSet},
+   sync::{LazyLock, Mutex, PoisonError},
+};
+
+use serde_json::Value;
+
+use crate::{
+   config,
+   filters::{declutter, urls},
+};
+
+/// What to do with the gateway event.
+pub enum Action {
+   Keep,
+   Drop,
+   Replace(String),
+}
+
+static SELF_ID: Mutex<Option<String>> = Mutex::new(None);
+static FRIENDS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+static BLOCKED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+static CHANNEL_TYPES: LazyLock<Mutex<HashMap<String, u8>>> = LazyLock::new(Mutex::default);
+
+fn remember_relationship(entry: &Value) {
+   let other = entry
+      .get("user_id")
+      .and_then(Value::as_str)
+      .or_else(|| entry.get("id").and_then(Value::as_str))
+      .or_else(|| {
+         entry
+            .get("user")
+            .and_then(|user| user.get("id"))
+            .and_then(Value::as_str)
+      });
+   let Some(other) = other else {
+      return;
+   };
+   let kind = entry
+      .get("type")
+      .and_then(Value::as_u64)
+      .unwrap_or_default();
+   let mut friends = FRIENDS.lock().unwrap_or_else(PoisonError::into_inner);
+   let mut blocked = BLOCKED.lock().unwrap_or_else(PoisonError::into_inner);
+   match kind {
+      1 => {
+         friends.insert(other.to_owned());
+         blocked.remove(other);
+      },
+      2 => {
+         blocked.insert(other.to_owned());
+         friends.remove(other);
+      },
+      _ => {
+         friends.remove(other);
+         blocked.remove(other);
+      },
+   }
+}
+
+fn remember_relationships(entries: &[Value]) {
+   for entry in entries {
+      remember_relationship(entry);
+   }
+}
+
+/// The signed-in user id, once an account response or READY supplied it.
+pub fn self_id() -> Option<String> {
+   SELF_ID
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clone()
+}
+
+/// Records the signed-in user id seen in an account response.
+pub fn remember_self_id(value: &Value) {
+   if let Some(id) = value.get("id").and_then(Value::as_str) {
+      log::info!("self id: {id}");
+      *SELF_ID.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.to_owned());
+   }
+}
+
+/// Records relationship entries from an account response.
+pub fn remember_relationship_list(value: &Value) {
+   if let Some(entries) = value.as_array() {
+      remember_relationships(entries);
+   }
+}
+
+/// Records private channel types from an account response.
+pub fn remember_channel_list(value: &Value) {
+   if let Some(channels) = value.as_array() {
+      for channel in channels {
+         remember_channel(channel);
+      }
+   }
+}
+
+fn remember_channel(channel: &Value) {
+   let Some(id) = channel.get("id").and_then(Value::as_str) else {
+      return;
+   };
+   let Some(kind) = channel.get("type").and_then(Value::as_u64) else {
+      return;
+   };
+   CHANNEL_TYPES
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .insert(id.to_owned(), kind as u8);
+}
+
+fn short_text(value: &str, max: usize) -> String {
+   if value.chars().count() <= max {
+      return value.to_owned();
+   }
+   let mut out = value
+      .chars()
+      .take(max.saturating_sub(1))
+      .collect::<String>();
+   out.push('…');
+   out
+}
+
+fn toast(message: &Value, config: &config::Config) {
+   if !config.extras.toast_notifications {
+      return;
+   }
+   let author = message.get("author").unwrap_or(&Value::Null);
+   let author_id = author
+      .get("id")
+      .and_then(Value::as_str)
+      .unwrap_or_default()
+      .to_owned();
+   // Discord echoes a `nonce` on MESSAGE_CREATE for the sender's own
+   // messages, even when READY never reached this loader. Record that author
+   // as self, then suppress the toast.
+   if message.get("nonce").is_some_and(|nonce| !nonce.is_null()) {
+      if !author_id.is_empty() {
+         *SELF_ID.lock().unwrap_or_else(PoisonError::into_inner) = Some(author_id);
+      }
+      return;
+   }
+   if author_id.is_empty()
+      || author.get("bot").and_then(Value::as_bool) == Some(true)
+      || SELF_ID
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner)
+         .as_deref()
+         == Some(author_id.as_str())
+      || config.extras.toast_ignored().contains(&author_id)
+   {
+      return;
+   }
+   let guild = message.get("guild_id").and_then(Value::as_str);
+   if let Some(_guild) = guild {
+      if !config.extras.toast_friend_servers
+         || !FRIENDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&author_id)
+      {
+         return;
+      }
+   } else {
+      let kind = message
+         .get("channel_type")
+         .and_then(Value::as_u64)
+         .map(|kind| kind as u8)
+         .or_else(|| {
+            message
+               .get("channel_id")
+               .and_then(Value::as_str)
+               .and_then(|id| {
+                  CHANNEL_TYPES
+                     .lock()
+                     .unwrap_or_else(PoisonError::into_inner)
+                     .get(id)
+                     .copied()
+               })
+         });
+      match kind {
+         Some(1) if !config.extras.toast_direct_messages => return,
+         Some(3) if !config.extras.toast_group_messages => return,
+         Some(1 | 3) => {},
+         _ if !config.extras.toast_direct_messages && !config.extras.toast_group_messages => {
+            return;
+         },
+         _ => {},
+      }
+   }
+   let name = author
+      .get("global_name")
+      .and_then(Value::as_str)
+      .or_else(|| author.get("username").and_then(Value::as_str))
+      .unwrap_or("Someone");
+   let content = message
+      .get("content")
+      .and_then(Value::as_str)
+      .unwrap_or_default();
+   let mut body = short_text(content, 140);
+   if body.is_empty() {
+      if message
+         .get("attachments")
+         .and_then(Value::as_array)
+         .is_some_and(|items| !items.is_empty())
+      {
+         body = "[attachment]".to_owned();
+      } else if message
+         .get("sticker_items")
+         .and_then(Value::as_array)
+         .is_some_and(|items| !items.is_empty())
+      {
+         body = "[sticker]".to_owned();
+      } else {
+         body = "[message]".to_owned();
+      }
+   }
+   log::info!(
+      "toast: author {author_id}, self {}",
+      SELF_ID
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner)
+         .as_deref()
+         .unwrap_or("?")
+   );
+   match std::process::Command::new("notify-send")
+      .args(["--app-name=Discord", "--", name, &body])
+      .spawn()
+   {
+      Ok(mut child) => {
+         std::thread::spawn(move || {
+            let _ = child.wait();
+         });
+      },
+      Err(err) => log::debug!("notify: {err}"),
+   }
+}
+
+fn filter_message(
+   object: &mut serde_json::Map<String, Value>,
+   config: &config::Config,
+) -> Option<bool> {
+   let author = object
+      .get("author")
+      .and_then(|author| author.get("id"))
+      .and_then(Value::as_str)
+      .unwrap_or_default();
+   if !author.is_empty() && config.extras.silenced().contains(author) {
+      return None;
+   }
+   let blocked = config.extras.blocked_stickers();
+   let mut removed_all = false;
+   if !blocked.is_empty()
+      && let Some(Value::Array(stickers)) = object.get_mut("sticker_items")
+   {
+      let before = stickers.len();
+      stickers.retain(|sticker| {
+         sticker
+            .get("id")
+            .and_then(Value::as_str)
+            .is_none_or(|id| !blocked.contains(id))
+      });
+      removed_all = stickers.len() != before && stickers.is_empty();
+   }
+   if removed_all {
+      let has_content = object
+         .get("content")
+         .and_then(Value::as_str)
+         .is_some_and(|text| !text.is_empty());
+      let has_attachments = object
+         .get("attachments")
+         .and_then(Value::as_array)
+         .is_some_and(|items| !items.is_empty());
+      let has_embeds = object
+         .get("embeds")
+         .and_then(Value::as_array)
+         .is_some_and(|items| !items.is_empty());
+      if !has_content && !has_attachments && !has_embeds {
+         return None;
+      }
+   }
+   let mut changed = false;
+   if config.clear_urls {
+      if let Some(Value::String(content)) = object.get_mut("content") {
+         let cleaned = urls::clean_links(content);
+         if cleaned != *content {
+            *content = cleaned;
+            changed = true;
+         }
+      }
+      if let Some(Value::Array(embeds)) = object.get_mut("embeds") {
+         for embed in embeds {
+            if let Some(Value::String(url)) = embed.get_mut("url") {
+               let cleaned = urls::clean_links(url);
+               if cleaned != *url {
+                  *url = cleaned;
+                  changed = true;
+               }
+            }
+         }
+      }
+   }
+   Some(changed)
+}
+
+fn replace_message(value: &mut Value, config: &config::Config) -> Action {
+   let Some(object) = value.as_object_mut() else {
+      return Action::Keep;
+   };
+   let original = Value::Object(object.clone());
+   let Some(changed) = filter_message(object, config) else {
+      return Action::Drop;
+   };
+   let mut updated = Value::Object(object.clone());
+   let stripped = declutter::strip(&mut updated, config);
+   if let Value::Object(updated) = updated {
+      *object = updated;
+   }
+   if !changed && !stripped && Value::Object(object.clone()) == original {
+      Action::Keep
+   } else {
+      match serde_json::to_string(&value) {
+         Ok(json) => Action::Replace(json),
+         Err(_) => Action::Keep,
+      }
+   }
+}
+
+fn strip_only(value: &mut Value, config: &config::Config) -> Action {
+   if declutter::strip(value, config) {
+      match serde_json::to_string(value) {
+         Ok(json) => Action::Replace(json),
+         Err(_) => Action::Keep,
+      }
+   } else {
+      Action::Keep
+   }
+}
+
+/// Whether `run` changes anything for `name`. Every other event is forwarded
+/// as received, without parsing it into a `Value`; typing and presence events
+/// are the most frequent gateway traffic, so skipping them keeps both the
+/// allocator and the CPU out of the hot path.
+fn handled(name: &str) -> bool {
+   matches!(
+      name,
+      "READY"
+         | "READY_SUPPLEMENTAL"
+         | "MESSAGE_CREATE"
+         | "MESSAGE_UPDATE"
+         | "RELATIONSHIP_ADD"
+         | "RELATIONSHIP_UPDATE"
+         | "CHANNEL_CREATE"
+         | "CHANNEL_UPDATE"
+         | "PRESENCE_UPDATE"
+         | "PRESENCES_REPLACE"
+         | "THREAD_MEMBERS_UPDATE"
+         | "GUILD_CREATE"
+         | "INITIAL_GUILD"
+         | "GUILD_MEMBER_ADD"
+         | "GUILD_MEMBER_UPDATE"
+         | "GUILD_MEMBERS_CHUNK"
+         | "GUILD_MEMBER_LIST_UPDATE"
+         | "MESSAGE_CREATE_DECLUTTER"
+         | "VOICE_STATE_UPDATE"
+   )
+}
+
+/// Runs the native gateway filters for `name` and `data`.
+pub fn run(name: &str, data: &str) -> Action {
+   log::debug!("gateway {name}");
+   if !handled(name) {
+      return Action::Keep;
+   }
+   let config = config::get();
+   let Ok(mut value) = serde_json::from_str::<Value>(data) else {
+      return Action::Keep;
+   };
+
+   match name {
+      "READY" | "READY_SUPPLEMENTAL" => {
+         if name == "READY"
+            && let Some(id) = value
+               .get("user")
+               .and_then(|user| user.get("id"))
+               .and_then(Value::as_str)
+         {
+            log::info!("self id: {id}");
+            *SELF_ID.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.to_owned());
+         }
+         if let Some(channels) = value.get("private_channels").and_then(Value::as_array) {
+            for channel in channels {
+               remember_channel(channel);
+            }
+         }
+         if let Some(entries) = value.get("relationships").and_then(Value::as_array) {
+            remember_relationships(entries);
+         }
+         strip_only(&mut value, &config)
+      },
+      "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
+         let action = replace_message(&mut value, &config);
+         if name == "MESSAGE_CREATE" && !matches!(action, Action::Drop) {
+            toast(&value, &config);
+         }
+         action
+      },
+      "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
+         remember_relationship(&value);
+         strip_only(&mut value, &config)
+      },
+      "CHANNEL_CREATE" | "CHANNEL_UPDATE" => {
+         remember_channel(&value);
+         strip_only(&mut value, &config)
+      },
+      "PRESENCE_UPDATE" | "PRESENCES_REPLACE" | "THREAD_MEMBERS_UPDATE" => {
+         strip_only(&mut value, &config)
+      },
+      "GUILD_CREATE"
+      | "INITIAL_GUILD"
+      | "GUILD_MEMBER_ADD"
+      | "GUILD_MEMBER_UPDATE"
+      | "GUILD_MEMBERS_CHUNK"
+      | "GUILD_MEMBER_LIST_UPDATE"
+      | "MESSAGE_CREATE_DECLUTTER"
+      | "VOICE_STATE_UPDATE" => strip_only(&mut value, &config),
+      _ => Action::Keep,
+   }
+}

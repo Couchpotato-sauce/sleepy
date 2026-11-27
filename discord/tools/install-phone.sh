@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Install the built 357.4 APK on Sleepy's phone once ADB is connected.
+#
+# The phone's Discord is signed by a non-exportable AndroidKeyStore key. The
+# unsigned build is pushed to Sleepy Signer's external files directory, signed
+# there, pulled back, checked for the sleepy certificate, then installed over
+# com.discord.
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+DISCORD="$(cd "$HERE/.." && pwd)"
+WORK="$DISCORD/build/signing.keystore"
+APK="${1:-$DISCORD/dist/discord-alpha-357.4-patched-unsigned.apk}"
+[ -f "$APK" ] || { echo "missing $APK" >&2; exit 1; }
+command -v adb >/dev/null || { echo "adb is not on PATH" >&2; exit 1; }
+adb get-state >/dev/null 2>&1 || { echo "no ADB device" >&2; exit 1; }
+
+NAME="discord-alpha-357.4-patched-phone-signed.apk"
+IN="/sdcard/Android/data/dev.sleepy.app/files/discord-unsigned.apk"
+OUT="/sdcard/Android/data/dev.sleepy.app/files/$NAME"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+adb push "$APK" "$IN"
+adb shell am force-stop dev.sleepy.app
+adb shell rm -f "$OUT"
+adb shell am start -n dev.sleepy.app/.SignActivity --es input "$IN" --es output "$OUT"
+
+echo "[phone] waiting for Sleepy Signer..."
+last=0
+stable=0
+for _ in $(seq 1 180); do
+  size=$(adb shell "wc -c < '$OUT'" 2>/dev/null | tr -d ' \r')
+  case "$size" in ''|*[!0-9]*) size=0 ;; esac
+  if [ "$size" -gt 0 ] && [ "$size" = "$last" ]; then
+    stable=$((stable + 1))
+    [ "$stable" -ge 10 ] && break
+  else
+    stable=0
+  fi
+  last=$size
+  sleep 1
+done
+[ "$last" -gt 0 ] || {
+  echo "[phone] signing did not produce $OUT" >&2
+  exit 1
+}
+
+adb pull "$OUT" "$TMP/$NAME"
+APKSIGNER=("$DISCORD/tools/jre17/bin/java" -jar "$DISCORD/tools/apksigner/apksigner.jar")
+"${APKSIGNER[@]}" verify --print-certs "$TMP/$NAME" 2>/dev/null || true
+CERTS="$("${APKSIGNER[@]}" verify --print-certs "$TMP/$NAME" 2>/dev/null || true)"
+case "$CERTS" in
+  *"CN=sleepy"*) ;;
+  *) echo "[phone] signed APK is not the sleepy certificate" >&2; exit 1 ;;
+esac
+adb install -r "$TMP/$NAME"
+cp "$TMP/$NAME" "$DISCORD/dist/$NAME"
+echo "[phone] installed $NAME"

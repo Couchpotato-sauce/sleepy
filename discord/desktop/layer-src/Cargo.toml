@@ -1,0 +1,17 @@
+[package]
+name = "sleepy-hide-layer"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "sleepy_hide"
+crate-type = ["cdylib"]
+
+[features]
+default = ["phoenix"]
+phoenix = []
+
+[dependencies]
+erebus-theme = { workspace = true }
+fxhash = "0.2.1"
+log = "0.4"

@@ -293,6 +293,18 @@
       <strong>stops trying to sell you things</strong>, and <strong>doesn't freeze
       in calls</strong>.
     </p>
+    <p class="lede">
+      This build runs Discord's <strong>Phoenix</strong> client, unlocked for any
+      account. The privacy, network and call changes apply to the app underneath
+      both clients, and Phoenix's own telemetry and native logging are switched
+      off. A bundled <strong>Quiet Phoenix</strong> plugin, under Settings →
+      Phoenix, hides promotion surfaces, Super Reactions and more, ports the
+      Equicord plugins Phoenix can support, and its switches let you choose
+      what stays. The other visual changes — dividers,
+      stickers, typing, link warnings — apply to Discord's React Native
+      interface; Phoenix draws its own screens, so one of those surfaces can
+      still appear there.
+    </p>
 
     <dl class="tally">
       <div><dt>Reporters disabled</dt><dd>~100</dd></div>
@@ -337,6 +349,45 @@
         <div class="row-body">
           <b>Lighter on the phone</b>
           <p>Less happening in the background means better battery life and fewer stutters.</p>
+        </div>
+      </li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Choose what stays</h2>
+    <p class="lede">
+      Open <strong>Settings → Phoenix → Quiet Phoenix</strong> to switch individual
+      changes on or off. The choices are remembered and take effect without
+      rebuilding the APK.
+    </p>
+    <ul class="rows">
+      <li>
+        <span class="chip">Switch</span>
+        <div class="row-body">
+          <b>Silent typing, games, profile tabs and message cards</b>
+          <p>Hide the Wishlist and Board tabs, games friends are playing, reaction chips, embeds, reply previews, gift cards and activity invites, or stop Phoenix sending a typing status.</p>
+        </div>
+      </li>
+      <li>
+        <span class="chip">Switch</span>
+        <div class="row-body">
+          <b>Prompts and clutter</b>
+          <p>Hide app-rating surveys, the ICYMI feed, the jump-to-present button, call-screen extras and Conjure AI shortcuts, with the promotion, decoration, Super Reaction, divider and incoming-typing filters from earlier builds.</p>
+        </div>
+      </li>
+      <li>
+        <span class="chip">New</span>
+        <div class="row-body">
+          <b>Equicord plugins, ported</b>
+          <p>Clean tracking parameters from message links, hide silenced users' messages and blocked stickers, hide pending request counts, clan tags and username styles, hide the Library and Family Center rows, show message toasts, post a local DM message when a friend joins a call, and report a Nitro tier to this device only.</p>
+        </div>
+      </li>
+      <li>
+        <span class="chip">New</span>
+        <div class="row-body">
+          <b>More plugin ports</b>
+          <p>Spoiler mode, X/Instagram/TikTok embed fixes and spaces instead of dashes in channel names. The Equicord plugins you had disabled are not included.</p>
         </div>
       </li>
     </ul>
@@ -540,7 +591,7 @@
     <ul>
       <li><strong>Messaging, voice, video, notifications and file uploads all work normally.</strong></li>
       <li><strong>Push notifications work.</strong> An earlier version broke them; that was fixed.</li>
-      <li><strong>Wishlist and profile decorations were not hidden.</strong> Those screens still work as normal — that piece wasn't finished.</li>
+      <li><strong>Phoenix has its own screens.</strong> The visual changes here apply to Discord's React Native interface. A promotion surface can still appear in Phoenix.</li>
       <li><strong>A few Nitro elements remain inside the app's compiled code</strong> — some emoji picker decorations. They can't be removed without editing compiled binaries.</li>
       <li><strong>You can't buy anything.</strong> That's a consequence, not a bug. If you need to make a purchase, use the official Discord app.</li>
       <li><strong>You are not anonymous.</strong> This build stops the extra reporting; Discord can still identify you from your account, your IP address and normal usage.</li>
@@ -552,6 +603,7 @@
     <ol class="steps">
       <li><strong>Start a call, then press home.</strong> Wait a minute and come back. If the call is still connected, the main fix is working.</li>
       <li><strong>Check audio and video still behave</strong> normally in a call.</li>
+      <li><strong>Open Settings → Phoenix.</strong> The plugin page and the Staff Settings section should be there.</li>
     </ol>
   </section>
 

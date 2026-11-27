@@ -1,0 +1,366 @@
+//! Gateway filters: ClearURLs, silenced users and blocked stickers.
+//!
+//! Phoenix gives each gateway event's JSON to the handler in its event
+//! registry. The patcher wrote that table's anchor into the `sigs` block, so
+//! the constructor can hook the table before the first event and answer
+//! `Drop` or `Replace` from the store thread.
+
+use hook::{
+    info,
+    module::Module,
+    registry::{self, Action, Sink},
+    warn,
+};
+use serde_json::Value;
+
+use crate::{CONFIG, Config};
+
+pub fn install() {
+    let Some(cfg) = sigs::get() else {
+        warn!("quiet: libplg has no sigs config; gateway filters off");
+        return;
+    };
+    let Some(host) = Module::find("liblibdiscord_wasm_host.so") else {
+        warn!("quiet: host library not loaded; gateway filters off");
+        return;
+    };
+    if host.build_id() != Some(cfg.build_id.as_slice()) {
+        warn!("quiet: host library is not the build this APK was patched for; gateway filters off");
+        return;
+    }
+    let n = unsafe { registry::install(&host, host.base + cfg.registry_anchor as usize) };
+    if n == 0 {
+        warn!("quiet: gateway registry not found; filters off");
+        return;
+    }
+    let names = registry::names();
+    let slots = names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| is_message_event(name))
+        .map(|(slot, _)| slot)
+        .collect::<Vec<_>>();
+    let filtered = slots.len();
+    registry::set_sink(Box::new(Filters { slots }));
+    for name in ["MESSAGE_CREATE", "MESSAGE_UPDATE"] {
+        if !registry::listen(name, 0, 1) {
+            warn!("quiet: {name} is not in this build's registry");
+        }
+    }
+    info!("quiet: {n} gateway events hooked; {filtered} message slots filtered");
+}
+
+fn is_message_event(name: &str) -> bool {
+    matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
+}
+
+struct Filters {
+    slots: Vec<usize>,
+}
+
+impl Sink for Filters {
+    fn sync(&self, slot: usize, data: &[u8]) -> Action {
+        let Some(config) = CONFIG.get() else {
+            return Action::Pass;
+        };
+        if !self.slots.contains(&slot) {
+            return Action::Pass;
+        }
+        filter_message(data, config)
+    }
+
+    fn observe(&self, _slot: usize, _data: &[u8]) {}
+}
+
+fn filter_message(data: &[u8], config: &Config) -> Action {
+    let Ok(mut value) = serde_json::from_slice::<Value>(data) else {
+        return Action::Pass;
+    };
+    let Some(object) = value.as_object_mut() else {
+        return Action::Pass;
+    };
+    let author = object
+        .get("author")
+        .and_then(|author| author.get("id"))
+        .and_then(Value::as_str);
+    if author.is_some_and(|id| config.silenced.contains(id)) {
+        return Action::Drop;
+    }
+    let mut changed = false;
+    if config.clear_urls {
+        if let Some(Value::String(content)) = object.get_mut("content") {
+            let clean = clean_text(content);
+            if clean != *content {
+                *content = clean;
+                changed = true;
+            }
+        }
+        if let Some(Value::Array(embeds)) = object.get_mut("embeds") {
+            for embed in embeds {
+                changed |= clean_urls(embed);
+            }
+        }
+    }
+    if !config.blocked_stickers.is_empty() {
+        if let Some(Value::Array(stickers)) = object.get_mut("sticker_items") {
+            let before = stickers.len();
+            stickers.retain(|sticker| {
+                sticker
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_none_or(|id| !config.blocked_stickers.contains(id))
+            });
+            changed |= stickers.len() != before;
+            if stickers.is_empty()
+                && object
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+                && object
+                    .get("attachments")
+                    .and_then(Value::as_array)
+                    .is_none_or(Vec::is_empty)
+                && object
+                    .get("embeds")
+                    .and_then(Value::as_array)
+                    .is_none_or(Vec::is_empty)
+            {
+                return Action::Drop;
+            }
+        }
+    }
+    if !changed {
+        return Action::Pass;
+    }
+    serde_json::to_vec(&value).map_or(Action::Pass, Action::Replace)
+}
+
+/// Cleans every `url`-shaped string in an embed object, including the nested
+/// thumbnail, image, video, author, provider and footer objects.
+fn clean_urls(value: &mut Value) -> bool {
+    match value {
+        Value::Object(object) => {
+            let mut changed = false;
+            for (key, child) in object {
+                if key.ends_with("url") {
+                    if let Value::String(url) = child {
+                        let clean = clean_url(url);
+                        if clean != *url {
+                            *url = clean;
+                            changed = true;
+                        }
+                        continue;
+                    }
+                }
+                changed |= clean_urls(child);
+            }
+            changed
+        }
+        Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                changed |= clean_urls(item);
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+/// Cleans the links in a message body and leaves the rest of the text alone.
+fn clean_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = find_url(rest) {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let end = tail
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '>' | ')' | ']' | '"' | '\'' | '`')
+            })
+            .unwrap_or(tail.len());
+        let (url, punctuation) = split_punctuation(&tail[..end]);
+        out.push_str(&clean_url(url));
+        out.push_str(punctuation);
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn find_url(text: &str) -> Option<usize> {
+    let mut found = None;
+    for scheme in ["http://", "https://"] {
+        let mut from = 0;
+        while let Some(at) = text[from..].find(scheme) {
+            let at = from + at;
+            let boundary = at == 0
+                || !text[..at]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric());
+            if boundary {
+                found = Some(found.map_or(at, |current: usize| current.min(at)));
+                break;
+            }
+            from = at + scheme.len();
+        }
+    }
+    found
+}
+
+fn split_punctuation(url: &str) -> (&str, &str) {
+    let mut end = url.len();
+    while let Some((at, _)) = url[..end].char_indices().next_back() {
+        if matches!(url.as_bytes()[at], b'.' | b',' | b'!' | b'?' | b';' | b':') {
+            end = at;
+        } else {
+            break;
+        }
+    }
+    url.split_at(end)
+}
+
+fn clean_url(url: &str) -> String {
+    let Some((base, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    let (query, fragment) = query
+        .split_once('#')
+        .map_or((query, ""), |(query, fragment)| (query, fragment));
+    let host = base
+        .split_once("://")
+        .map_or("", |(_, rest)| rest.split('/').next().unwrap_or_default())
+        .to_ascii_lowercase();
+    let kept = query
+        .split('&')
+        .filter(|pair| {
+            let key = pair
+                .split('=')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            !is_tracking(&key, &host)
+        })
+        .collect::<Vec<_>>();
+    let mut clean = base.to_owned();
+    if !kept.is_empty() {
+        clean.push('?');
+        clean.push_str(&kept.join("&"));
+    }
+    if !fragment.is_empty() {
+        clean.push('#');
+        clean.push_str(fragment);
+    }
+    clean
+}
+
+fn is_tracking(key: &str, host: &str) -> bool {
+    if key.starts_with("utm_") {
+        return true;
+    }
+    if matches!(
+        key,
+        "fbclid"
+            | "gclid"
+            | "dclid"
+            | "gbraid"
+            | "wbraid"
+            | "msclkid"
+            | "igshid"
+            | "twclid"
+            | "ttclid"
+            | "yclid"
+            | "srsltid"
+            | "mc_cid"
+            | "mc_eid"
+            | "_hsenc"
+            | "_hsmi"
+            | "vero_id"
+            | "oly_anon_id"
+            | "oly_enc_id"
+            | "wickedid"
+            | "rb_clickid"
+    ) {
+        return true;
+    }
+    // `si`, `ref` and `source` are ordinary query keys on most sites; only
+    // drop them where they are share-tracking parameters.
+    matches!(key, "si" | "ref" | "ref_src" | "source")
+        && (host == "youtu.be"
+            || host.ends_with("youtube.com")
+            || host.ends_with("instagram.com"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> Config {
+        Config {
+            clear_urls: true,
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn clears_tracking_parameters() {
+        assert_eq!(
+            clean_text("see https://example.com/a?utm_source=x&id=1 now"),
+            "see https://example.com/a?id=1 now"
+        );
+        assert_eq!(
+            clean_text("https://youtu.be/abc?si=share&t=4"),
+            "https://youtu.be/abc?t=4"
+        );
+        assert_eq!(clean_text("no links"), "no links");
+    }
+
+    #[test]
+    fn keeps_punctuation_outside_the_url() {
+        assert_eq!(
+            clean_text("link (https://example.com/a?utm_medium=mail)."),
+            "link (https://example.com/a)."
+        );
+    }
+
+    #[test]
+    fn drops_a_silenced_author() {
+        let mut config = config();
+        config.silenced.insert("123456789012345678".to_owned());
+        let message = br#"{"author":{"id":"123456789012345678"},"content":"hi"}"#;
+        assert!(matches!(filter_message(message, &config), Action::Drop));
+    }
+
+    #[test]
+    fn removes_a_blocked_sticker() {
+        let mut config = config();
+        config.blocked_stickers.insert("999".to_owned());
+        let message = br#"{"author":{"id":"1"},"content":"text","sticker_items":[{"id":"999"},{"id":"5"}]}"#;
+        match filter_message(message, &config) {
+            Action::Replace(bytes) => {
+                let value: Value = serde_json::from_slice(&bytes).unwrap();
+                let stickers = value["sticker_items"].as_array().unwrap();
+                assert_eq!(stickers.len(), 1);
+                assert_eq!(stickers[0]["id"], "5");
+            }
+            _ => panic!("expected a replacement"),
+        }
+    }
+
+    #[test]
+    fn drops_a_message_that_only_held_a_blocked_sticker() {
+        let mut config = config();
+        config.blocked_stickers.insert("999".to_owned());
+        let message = br#"{"author":{"id":"1"},"content":"","sticker_items":[{"id":"999"}]}"#;
+        assert!(matches!(filter_message(message, &config), Action::Drop));
+    }
+
+    #[test]
+    fn ignores_malformed_json() {
+        assert!(matches!(
+            filter_message(b"not json", &config()),
+            Action::Pass
+        ));
+    }
+}

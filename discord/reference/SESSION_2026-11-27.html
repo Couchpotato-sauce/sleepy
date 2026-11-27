@@ -1,0 +1,190 @@
+<title>Sleepy Discord Session</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  :root {
+    --ground: #f4f3ee;
+    --surface: #ffffff;
+    --surface-2: #ecebe4;
+    --ink: #1b1d1c;
+    --ink-muted: #5d625f;
+    --ink-faint: #8a8f8c;
+    --rule: #dcdcd4;
+    --accent: #316b5c;
+    --accent-soft: #dfeae5;
+    --warn: #8a5a22;
+    --warn-soft: #f2e7d7;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #141715;
+      --surface: #1c201e;
+      --surface-2: #242926;
+      --ink: #e7e9e6;
+      --ink-muted: #a3aaa6;
+      --ink-faint: #7d8480;
+      --rule: #303632;
+      --accent: #7fc3ae;
+      --accent-soft: #233a33;
+      --warn: #d9a86c;
+      --warn-soft: #392c1d;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --ground: #141715;
+    --surface: #1c201e;
+    --surface-2: #242926;
+    --ink: #e7e9e6;
+    --ink-muted: #a3aaa6;
+    --ink-faint: #7d8480;
+    --rule: #303632;
+    --accent: #7fc3ae;
+    --accent-soft: #233a33;
+    --warn: #d9a86c;
+    --warn-soft: #392c1d;
+    color-scheme: dark;
+  }
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 16px;
+    line-height: 1.55;
+    margin: 0;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 44px 0 64px; }
+  header { border-bottom: 1px solid var(--rule); padding-bottom: 24px; margin-bottom: 32px; }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0 0 10px;
+  }
+  h1 { font-size: clamp(28px, 5vw, 40px); line-height: 1.12; letter-spacing: -.02em; margin: 0 0 12px; text-wrap: balance; }
+  .lede { color: var(--ink-muted); max-width: 62ch; margin: 0; }
+  h2 { font-size: 21px; letter-spacing: -.01em; margin: 40px 0 14px; }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p { margin: 0 0 12px; }
+  ul { margin: 0 0 14px; padding-left: 1.2em; }
+  li { margin: 0 0 7px; }
+  code {
+    font-family: var(--mono);
+    font-size: .88em;
+    background: var(--surface-2);
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+  .table-wrap { overflow-x: auto; margin: 16px 0 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-family: var(--mono); font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); font-weight: 500; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 18px 0 8px; }
+  .card { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 14px 16px; }
+  .card .label { font-family: var(--mono); font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--ink-muted); margin: 0 0 6px; }
+  .card .value { font-size: 21px; font-weight: 600; margin: 0; font-variant-numeric: tabular-nums; }
+  .card .note { font-size: 13px; color: var(--ink-muted); margin: 4px 0 0; }
+  .note { background: var(--accent-soft); border-left: 3px solid var(--accent); padding: 12px 14px; border-radius: 0 6px 6px 0; margin: 18px 0; }
+  .note.warn { background: var(--warn-soft); border-left-color: var(--warn); }
+  .hash { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; color: var(--ink-muted); }
+  .hash strong { color: var(--ink); font-weight: 600; }
+  footer { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--rule); color: var(--ink-faint); font-size: 13px; }
+  @media (max-width: 520px) {
+    main { padding-top: 30px; }
+    .card .value { font-size: 19px; }
+  }
+</style>
+
+<main>
+  <header>
+    <p class="eyebrow">Session report · 27 Nov 2026</p>
+    <h1>Desktop memory, the gift button, and a working Android settings menu</h1>
+    <p class="lede">Desktop Phoenix 2233 is on <code>pkgrel 17</code>: the last promo control in the DM composer is gone, and signed-in PSS is down roughly a third. The Android 357.4 APK has a real Sleepy settings activity; it still needs phone-key signing and a device test.</p>
+  </header>
+
+  <section>
+    <h2>Desktop Phoenix 2233</h2>
+    <div class="grid">
+      <div class="card">
+        <p class="label">Signed-in PSS</p>
+        <p class="value">280–324 MiB</p>
+        <p class="note">from 443 MiB on pkgrel 16; 28 samples between trims</p>
+      </div>
+      <div class="card">
+        <p class="label">Signed-in RSS</p>
+        <p class="value">342–388 MiB</p>
+        <p class="note">from 517 MiB; ~744 MB before the native loader</p>
+      </div>
+      <div class="card">
+        <p class="label">Gift button</p>
+        <p class="value">Hidden</p>
+        <p class="note">branch rewritten at launch; toggled by <code>declutter.composerButtons</code></p>
+      </div>
+    </div>
+    <ul>
+      <li>The two-minute trim now returns clean executable and read-only pages, the message-cache SQLite mapping, and font files. The page cache keeps them warm, so the next read faults them back cheaply.</li>
+      <li>The launcher pins malloc's mmap, trim and top-pad thresholds (<code>131072</code>, <code>131072</code>, <code>65536</code>) and keeps <code>MALLOC_ARENA_MAX=2</code>.</li>
+      <li>Gateway events the filters do not touch are forwarded without a JSON parse. Message and presence events still go through the native declutter and toast filters.</li>
+      <li>Clean text drop is batched per mapping; a mapping with unexplained dirty pages is left alone so another writer's code is never reverted.</li>
+    </ul>
+    <h3>Gift button</h3>
+    <p>The composer builds the gift icon in its own layout function, not through <code>Div::id</code>. The loader locates the <code>jne</code> that skips the button's <code>None</code> store and rewrites its two opcode bytes to <code>nop; jmp</code>, keeping the displacement. The locator checks that both bytes share an aligned word, so the rewrite is one atomic store. The DM composer now shows GIF, sticker, emoji and apps only.</p>
+    <h3>Staff tag caveat</h3>
+    <p>While the Experiments switch sets Discord's fake staff flag, the staff-only UI draws a <code>NOT STAFF</code> pill on DM recipients. Turning <code>experiments</code> off removes it. The pill is rendered from the flag, not a data field, so hiding it while keeping Experiments needs a GPUI badge hook. The settings copy is hidden; the DM header pill is the remaining piece.</p>
+  </section>
+
+  <section>
+    <h2>Android 357.4 settings menu</h2>
+    <p>The settings activity now ships inside the dex sequence: apktool assembles <code>smali_classes4/</code> into <code>classes4.dex</code>, so Android loads it every time. A hand-inserted <code>classes4.dex</code> had worked only by accident and reproduced the old <code>classes5.dex</code> gap risk.</p>
+    <p>The blank window had two causes. <code>MainApplication.attachBaseContext</code> started the React Native/SoLoader thread before <code>onCreate</code> ever ran, and <code>TTIComponentFactory</code> waited on a latch that only <code>MainApplication.onCreate</code> counted down. In the <code>:sleepy</code> process the app now skips both, counts the latch down itself, and the activity opens with a dark <code>ScrollView</code> of three switches: declutter promotional UI, block analytics requests, and disable haptics.</p>
+    <p>The switches write <code>/data/user/0/com.discord/files/quiet.json</code> atomically. The native <code>libplg.so</code> sink reads <code>declutterUi</code>, <code>blockAnalytics</code> and <code>noHaptics</code> at process start, so a change applies after Discord restarts. A missing file reads Declutter as on, matching the sink's default. The new APK is built and statically verified but there was no ADB, so it is not installed yet and has not been phone-key signed.</p>
+    <div class="note warn">
+      <p><strong>Next on the phone.</strong> Run <code>discord/tools/install-phone.sh</code> to push the unsigned APK, sign it with the phone's AndroidKeyStore key through Sleepy Signer, and install over <code>com.discord</code>. Then open Sleepy settings, toggle each switch, restart Discord, and confirm the promo nodes and haptics change.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Sunbird watch</h2>
+    <p>Checked upstream <code>sunbird-tools/sunbird</code> through <code>bc75917</code>, every ten minutes until 02:00. New work since the last check: gift-button hiding (ported here), <code>phoenix.ui.hideCount</code> and the no-pending-count plugin, show-timeout-duration, signal typing for unknown gateway events, mobile haptics, and plugin install links. A later commit, <code>0b44524</code>, retunes the desktop locators for the 2026-11-26 Phoenix build and does not apply to this 2233 build. New PRs #103 (themes), #104 (macOS arm64), #105 (settings redesign) and #107 (modal anchor) were reviewed and are out of scope.</p>
+    <ul>
+      <li><strong>Ported:</strong> the composer gift button from commit <code>49e43c5</code>.</li>
+      <li><strong>Not ported:</strong> <code>hideCount</code>/no-pending-count. Its 500-line port needs three new signatures and a live call-site test; it is noted for a later session rather than rushed into a build before shutdown.</li>
+      <li><strong>Not relevant:</strong> Windows notification fixes, macOS ARM, the Wayland overlay branch, and the in-app banner branch; this build already uses <code>notify-send</code> and has a native Vulkan layer.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Verification</h2>
+    <ul>
+      <li><code>cargo test -p sleepy-quiet</code>: 19 passed.</li>
+      <li><code>cargo clippy -p sleepy-quiet -- -D warnings</code>: clean.</li>
+      <li>Running 2233: signed in, 175 gateway handlers hooked, HTTP send and poll slots hooked, stream quality unlocked, Sleepy settings page rendered, gift branch rewritten, no fatal signal.</li>
+      <li>First trim: 65,982 clean text pages and 854 file mappings dropped, 0 <code>madvise</code> failures.</li>
+      <li>Android static checks: exact dex sequence <code>classes.dex</code>–<code>classes4.dex</code>; manifest activity in <code>:sleepy</code> with <code>Theme.Material.NoActionBar</code>; no Sentry DSN literals; host <code>DT_NEEDED</code> is <code>libplg.so</code>; no <code>libplg.js.so</code>.</li>
+    </ul>
+    <h3>Artifacts</h3>
+    <p class="hash"><strong>discord-phoenix-0.1.0.2233-17-x86_64.pkg.tar.zst</strong><br>78e92d6d0d19a9b11cdcc854b8cc40f7440dabe595220c5da90e697d852cf8b1</p>
+    <p class="hash"><strong>libphoenix.so (desktop loader)</strong><br>079642629d33128c0abb69523483b4add9eb78308bc0a66610f3413abb3145fd</p>
+    <p class="hash"><strong>discord-alpha-357.4-patched-unsigned.apk</strong><br>5a9e8b18273633de30047ff2bf2b63a28a4d89f1ccc417bb90ecc472ceb56285</p>
+    <p class="hash"><strong>discord-alpha-357.4-patched-aligned-signed.apk (build key)</strong><br>b216ce2cb3bd65ffd67669339a517365a342bffc569f3aef0ebb013e3a0060e3</p>
+  </section>
+
+  <section>
+    <h2>Still open</h2>
+    <ul>
+      <li>The desktop package is installed for the user copy; the system install needs one password prompt: <code>sudo pacman -U discord/desktop/arch/discord-phoenix-0.1.0.2233-17-x86_64.pkg.tar.zst</code>.</li>
+      <li>The Android APK needs phone signing, an install, and a device test of the settings activity and declutter.</li>
+      <li>The <code>NOT STAFF</code> pill remains while Experiments is on.</li>
+      <li>Sunbird's <code>hideCount</code>/no-pending-count is the next upstream improvement worth porting.</li>
+    </ul>
+  </section>
+
+  <footer>
+    <p>Sleepy Discord · 27 Nov 2026 · report generated before shutdown. No private message content is included.</p>
+  </footer>
+</main>

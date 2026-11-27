@@ -6,9 +6,11 @@ Updated: 2026-11-27 21:33 CET. Full status and hashes: [TASKS.md](TASKS.md).
 
 - [x] Install the 357.4 APK with Sleepy Signer.
 - [x] Confirm the login survives and the promo/upsell rows leave Settings.
-- [x] Confirm `quiet: system font active` and the AMOLED Sleepy activity.
+- [x] Confirm Google Sans loads and the AMOLED Sleepy activity renders.
+- [x] Confirm the bottom Quests/Shop/Nitro/Wishlist buttons are gone.
 - [ ] Observe the haptics strip on a real press (compiled and unit-tested).
 - [ ] Observe a shop-enabled guild to confirm the Guild Shop tab is gone.
+- [ ] Confirm the Not Staff tag stays hidden in a DM header.
 
 ## Desktop
 

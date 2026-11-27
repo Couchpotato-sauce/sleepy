@@ -1,13 +1,13 @@
 # Native Phoenix rewrite — task board
 
-Updated: 2026-11-27 20:23 CET
+Updated: 2026-11-27 20:41 CET
 
 ## Requests — current session
 
 - [x] Install the latest 357.4 build on the phone with Sleepy signing
       (`discord-alpha-357.4-patched-phone-signed.apk`, SHA-256
-      `f09b25072dd024bc4047bac23e77c8fc16070090e9ce5c6e37718f69db5784cc`,
-      installed 20:18).
+      `2596c57bd1c703110f5b8fea5871e756ebc85f80c1534e30efab6c87492cb354`,
+      installed 20:39).
 - [x] Android: a minimal custom settings menu like the desktop Sleepy tab and
       Sunbird's Phoenix settings. It has Privacy, Interface and Messages
       sections, writes `quiet.json`, and runs in `:sleepy`.
@@ -38,6 +38,12 @@ Updated: 2026-11-27 20:23 CET
       signature and style checks. Its two findings are fixed: the trim envs now
       gate their own passes, and the current desktop paragraph moved above the
       historical heading.
+- [x] Remove server boosts and the Guild Shop on Android and desktop. Android
+      hides the `Server Boosts` row, the `Boost` tab and the shop ids; desktop
+      hides the boost and shop Div families through two Sleepy switches.
+- [x] Add a Sleepy settings entry inside Discord's Android settings. The
+      native Phoenix row becomes **Sleepy settings**; its press is swallowed
+      and opens the activity.
 
 ## Delivered
 
@@ -126,6 +132,10 @@ Updated: 2026-11-27 20:23 CET
 - [x] **Clip pipeline and locator fixes.** `9956bc9` skips the `vapostproc`
       lookup (`jne`→`jmp`, found at `0x12d115f8`); `8f71296` keeps byte-scanned
       calls out of the middle of functions.
+- [x] **Server boosts and the Guild Shop are hidden.** The Div hook removes
+      `guild-powerups*`, `guild-boosting*`, `tab-boost`, `bm-*`,
+      `guild-shop*`, `server-shop*` and `game-server-shop*`; the Sleepy tab
+      gains `declutter.serverBoost` and `declutter.serverShop` switches.
 - [x] Desktop package rebuilt and verified (`pkgrel 18`). The system install
       needs one root command (below); the user copy is current and the loader
       applies on the next Discord restart.
@@ -136,7 +146,7 @@ Updated: 2026-11-27 20:23 CET
       the native `libplg.so`), native UI-op/HTTP/gateway sink.
 - [x] **Installed on the phone.** The current phone-signed build was signed by
       the local Sleepy `SignActivity` with the phone key and installed over
-      `com.discord` on 2026-11-27 20:18 without uninstalling. The app is signed
+      `com.discord` on 2026-11-27 20:39 without uninstalling. The app is signed
       in and keeps its data.
 - [x] **Sleepy settings menu.** The launcher's **Sleepy settings** activity has
       Privacy, Interface and Messages sections: analytics blocking, haptics,
@@ -158,7 +168,19 @@ Updated: 2026-11-27 20:23 CET
       and toast switches now gate their filters.
 - [x] The install waiter no longer exits when the signed file does not exist
       yet (`set -e` plus a failed `wc` was ending it); it prints progress and
-      completed the 20:18 install.
+      completed the 20:39 install.
+- [x] **Sleepy settings is in Discord's settings.** The native Settings row
+      "Phoenix, Early Access" is relabeled **Sleepy settings** (id
+      `sleepy.settings`, subtitle "Native filters"). Its press event is
+      intercepted in `nativeDispatch` and opens
+      `dev.sleepy.discord.SleepySettingsActivity`; verified on the phone
+      (`quiet: opened Sleepy settings`).
+- [x] **Server boosts removed.** The `Server Boosts` row
+      (`guild.action:server_boosts`) and the `Boost` tab (`tab-boost`) are
+      gone; verified in the server home and menu.
+- [x] **Guild Shop surfaces removed.** `guild-shop*`, `game-server-shop*`,
+      `server-shop*` and the powerups/boost rows are collapsed by exact id or
+      family prefix. No shop-enabled guild was available to observe the tab.
 - [x] **Display names restored.** The loader no longer strips `global_name`
       from user objects, so people who use a display name keep it. The old
       `alwaysShowUsername` switch is gone.
@@ -204,7 +226,7 @@ Updated: 2026-11-27 20:23 CET
       `com.discord`. Future updates can use `tools/install-phone.sh` without
       uninstalling.
 - [x] **Phone login survives.** The app was updated in place and is signed in;
-      the DM list and profile render after the 20:18 install.
+      the DM list and profile render after the 20:39 install.
 - [ ] ToastNotifications is partial on Android: direct and group messages
       toast; friend-server messages, Do Not Disturb, streamer mode, position
       and timeout are not implemented. VoiceJoinMessages, the FakeNitro tier
@@ -215,7 +237,16 @@ Updated: 2026-11-27 20:23 CET
       removed props.
 - [ ] The new desktop loader is installed in `~/.local`; the running Discord
       still maps the previous loader. Measure RSS/PSS in a voice call after a
-      restart to verify the split trim and fast-path changes.
+      restart to verify the split trim and fast-path changes, and to see the
+      boost/shop Div hiding in the server UI.
+- [ ] No shop-enabled guild was available to observe the Android Guild Shop
+      tab; the matcher covers `guild-shop*`, `server-shop*`,
+      `game-server-shop*` and `tab-shop`.
+- [ ] The Android Sleepy settings entry replaces Phoenix's Early Access page;
+      that page is not reachable separately in this minimal build.
+- [ ] `tools/build-quiet.sh` now needs `javac` and an Android SDK platform
+      `android.jar` to rebuild the helper dex (`phx.Sleepy`). `ANDROID_JAR` or
+      `ANDROID_SDK` overrides the search.
 - [ ] `verify-stubs.py` does not pass on the 357.4 tree (15/392). The table's
       ids no longer match the bundle's function names; re-derive it from a
       pristine bundle. Phoenix's native UI does not use the React Native
@@ -239,18 +270,20 @@ Updated: 2026-11-27 20:23 CET
 
 | Artifact | SHA-256 |
 | --- | --- |
-| `discord/desktop/arch/discord-phoenix-0.1.0.2233-18-x86_64.pkg.tar.zst` | `bb81f27d7e35e23a0decc09901078979fe40a1530eb402084ae8e486e382c8c0` |
-| `discord/desktop/native/libphoenix.so` | `7d5dd3c15add4f29a63c68d3045bcf32c4a177074bedb038f4f089a8415c5271` |
-| `discord/dist/discord-alpha-357.4-patched-phone-signed.apk` (installed 2026-11-27 20:18) | `f09b25072dd024bc4047bac23e77c8fc16070090e9ce5c6e37718f69db5784cc` |
+| `discord/desktop/arch/discord-phoenix-0.1.0.2233-18-x86_64.pkg.tar.zst` | `f9ce0611944340c5737e04f69c1b7a38058c7e2f893508d1ee592ca48f9fff7d` |
+| `discord/desktop/native/libphoenix.so` | `6166c04f6c51e10fe08290c49ccf691da262191245c6976d9c4040380691109d` |
+| `discord/dist/discord-alpha-357.4-patched-phone-signed.apk` (installed 2026-11-27 20:39) | `2596c57bd1c703110f5b8fea5871e756ebc85f80c1534e30efab6c87492cb354` |
 | `discord/desktop/layer/libsleepy_hide.so` | `0cc723d38e62b23d1865b6921dc1376a3ca79718dc82b00b157441599b3df2c3` |
-| `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk` | `6835a5ec0153eef91c77b92bf395c49a6d7b9c133fc349192ac71aca39963cb0` |
-| `discord/dist/discord-alpha-357.4-patched-unsigned.apk` | `0852cf66e7dd226b595d902a1ee3327e5a10df5e6f16f667373dba8ac687a28e` |
-| `discord/patches/native/libplg-arm64.so` (unconfigured template) | `b99a9634635d3d9cfbb6642e75453fc63daa0f73bfa9d5b38d784a27152e75db` |
+| `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk` | `df63c3477382127c3eeb4ccf3b702a9e8df42224f0d051a342de85c1a9cb2e8e` |
+| `discord/dist/discord-alpha-357.4-patched-unsigned.apk` | `bb36c2ea0f3a54c3f5449f9cd984a79bd8391435308c83560c8a5226e137ff0b` |
+| `discord/patches/native/libplg-arm64.so` (unconfigured template) | `20e07c265a7990bd83415e0095beb5ced862096081f46fe8f745c662e17bf22e` |
 | Phoenix 2233 AppImage | `73808ee53da2ef0dc984571840bec0ed3311fa9e2ef1236ca01c5cd82f559abe` |
 
-- `cargo test -p quiet`: 13 passed; `cargo clippy -p quiet --no-deps -- -D warnings` clean.
+- `cargo test -p quiet`: 16 passed; `cargo clippy -p quiet --no-deps -- -D warnings` clean.
 - On the phone: `89 gateway events hooked; 2 message slots filtered`; Sleepy
-  settings shows the new pending-count and notification switches.
+  settings shows the new pending-count and notification switches. The Settings
+  row "Sleepy settings" opens the activity (`quiet: opened Sleepy settings`),
+  the Server Boost row and the Boost tab are gone.
 - `cargo test -p sleepy-quiet`: 19 passed; `cargo clippy -p sleepy-quiet --all-targets -- -D warnings` clean.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings` clean;
   `sigscan check` on desktop 2233 reports every remaining locator `ok`,
@@ -299,10 +332,10 @@ discord-phoenix-quiet set visualHide false                   # next launch
 
 - Desktop package: `discord/desktop/arch/discord-phoenix-0.1.0.2233-18-x86_64.pkg.tar.zst`; user copy live, system install pending one password prompt.
 - Android APK: `discord/dist/discord-alpha-357.4-patched-unsigned.apk`
-  (`e0f408d7...`) for phone signing,
+  (`bb36c2ea...`) for phone signing,
   `discord/dist/discord-alpha-357.4-patched-aligned-signed.apk`
-  (`0696b708...`) for static verification, and the installed phone-signed copy
-  (`10a8e05c...`).
+  (`df63c347...`) for static verification, and the installed phone-signed copy
+  (`2596c57b...`).
 - Reports: `discord/reference/NATIVE_REWRITE_2026-11-26.html`,
   `discord/reference/SESSION_2026-11-27.html`,
   `discord/reference/SUNBIRD_2026-11-27.md` and

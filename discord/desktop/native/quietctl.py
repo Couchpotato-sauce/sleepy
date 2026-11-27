@@ -34,6 +34,8 @@ DEFAULTS = {
         "promoRows": True,
         "composerButtons": True,
         "staffTag": True,
+        "serverBoost": True,
+        "serverShop": True,
     },
     "notrack": {"disableAnalytics": True, "allowBadgeTracking": True},
     "clearUrls": True,

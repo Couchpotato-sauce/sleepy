@@ -48,6 +48,13 @@ const WIDTH: u16 = 553;
 // "Disable haptics" switch real.
 const HAPTIC: [u16; 6] = [232, 233, 283, 475, 480, 581];
 
+/// The event key for a press, from the UI prop/event table.
+const PRESS_EVENT: u16 = 614;
+/// The native settings row that opens Phoenix's Early Access page; the minimal
+/// build has no Phoenix plugins, so it becomes the Sleepy settings entry.
+const SLEEPY_LABEL: &str = "Sleepy settings";
+const SLEEPY_ID: &str = "sleepy.settings";
+
 struct Config {
     declutter_ui: bool,
     block_analytics: bool,
@@ -152,6 +159,7 @@ fn sink(kind: usize, a: &[u8], _b: Option<&[u8]>) -> Action {
     match kind {
         hook::jni::OPS => filter_ops(a),
         hook::jni::INVOKE => filter_invoke(a),
+        hook::jni::DISPATCH => filter_dispatch(a),
         _ => Action::Pass,
     }
 }
@@ -727,6 +735,8 @@ struct State {
     pressable: HashSet<i32>,
     hidden: HashSet<i32>,
     aid: HashMap<i32, String>,
+    /// The native settings row repurposed as the Sleepy settings entry.
+    sleepy_row: Option<i32>,
 }
 
 fn prop_str(props: &[(u16, Value)], key: u16) -> Option<&str> {
@@ -801,7 +811,7 @@ fn matches_promo(props: &[(u16, Value)]) -> bool {
     }
     // Exact view ids only. A broad word match hid channels, settings rows and
     // people's names on 357.4.
-    const IDS: [&str; 12] = [
+    const IDS: [&str; 21] = [
         "dm-nitro-row",
         "dm-shop-row",
         "dm-quests",
@@ -814,8 +824,28 @@ fn matches_promo(props: &[(u16, Value)]) -> bool {
         "nitro-tab",
         "quests-tab",
         "promo-card",
+        "guild.action:server_boosts",
+        "tab-boost",
+        "tab-shop",
+        "applied-boosts",
+        "boost-goal-menu",
+        "gb-applied-card",
+        "gb-applied-row",
+        "guild-shop",
+        "server-shop",
     ];
     if IDS.iter().any(|id| aid == *id) {
+        return true;
+    }
+    // Server boost and Guild Shop surfaces carry family prefixes; each child
+    // (hero, tab, row, checkout) belongs to the same surface.
+    const PREFIXES: [&str; 4] = [
+        "guild-shop",
+        "game-server-shop",
+        "guild-powerups",
+        "guild-boosting",
+    ];
+    if PREFIXES.iter().any(|prefix| aid.starts_with(prefix)) {
         return true;
     }
     if uri.contains("ic_mana_shop")
@@ -827,15 +857,21 @@ fn matches_promo(props: &[(u16, Value)]) -> bool {
         return true;
     }
     // Exact short row labels, matched on the label or text, never a substring.
-    const EXACT: [&str; 8] = [
+    const EXACT: [&str; 14] = [
         "shop",
         "quests",
         "nitro",
         "orbs",
         "orbs balance",
         "wishlist",
+        "boost",
         "boosts",
+        "server boost",
+        "server boosts",
+        "powerups",
         "gifts",
+        "server shop",
+        "server store",
     ];
     let exact = |value: &str| {
         let value = value.trim();
@@ -858,6 +894,61 @@ fn matches_pending_count(props: &[(u16, Value)]) -> bool {
 
 fn strip_haptics(props: &mut Vec<(u16, Value)>) {
     props.retain(|(key, _)| !HAPTIC.contains(key));
+}
+
+fn set_string_prop(props: &mut Vec<(u16, Value)>, key: u16, value: &str) {
+    if let Some(slot) = props.iter_mut().find(|(candidate, _)| *candidate == key) {
+        slot.1 = Value::Str(value.to_owned());
+    } else {
+        props.push((key, Value::Str(value.to_owned())));
+    }
+}
+
+/// The native Settings row that opens Phoenix's Early Access page. The
+/// minimal build has no Phoenix plugins, so this row becomes the Sleepy
+/// settings entry; its press is intercepted in the dispatch sink.
+fn matches_sleepy_row(props: &[(u16, Value)]) -> bool {
+    if !pressable(props) {
+        return false;
+    }
+    let (_, label, text, _) = promo_strings(props);
+    // The Settings row is "Phoenix, Early Access" (label) with the visible
+    // text "Phoenix". The developer "Phoenix Build Active" row starts with a
+    // space after Phoenix, so it must not match.
+    label == "phoenix" || label.starts_with("phoenix,") || text == "phoenix"
+}
+
+fn rewrite_sleepy_row(props: &mut Vec<(u16, Value)>) {
+    set_string_prop(props, ACCESSIBILITY_LABEL, SLEEPY_LABEL);
+    set_string_prop(props, ACCESSIBILITY_ID, SLEEPY_ID);
+    if let Some(Value::Str(text)) = props
+        .iter_mut()
+        .find(|(key, _)| *key == TEXT)
+        .map(|(_, value)| value)
+    {
+        if text.eq_ignore_ascii_case("phoenix") {
+            *text = SLEEPY_LABEL.to_owned();
+        }
+    }
+}
+
+/// The row's visible label and "EARLY ACCESS" child are separate nodes; rename
+/// them in the same batch and in later updates while the row exists.
+fn rename_sleepy_text(props: &mut [(u16, Value)]) {
+    for (key, value) in props {
+        if !matches!(*key, TEXT | ACCESSIBILITY_LABEL) {
+            continue;
+        }
+        let Value::Str(text) = value else {
+            continue;
+        };
+        let lower = text.to_ascii_lowercase();
+        if lower == "phoenix" || lower.starts_with("phoenix,") {
+            *text = SLEEPY_LABEL.to_owned();
+        } else if lower == "early access" {
+            *text = "Native filters".to_owned();
+        }
+    }
 }
 
 fn hide_props() -> Vec<(u16, Value)> {
@@ -899,9 +990,6 @@ fn filter_ops(batch: &[u8]) -> Action {
     let declutter = cfg.is_none_or(|config| config.declutter_ui);
     let pending = cfg.is_some_and(|config| config.hide_pending_counts);
     let haptics = cfg.is_some_and(|config| config.no_haptics);
-    if !declutter && !pending && !haptics {
-        return Action::Pass;
-    }
     let mut state = STATE
         .get_or_init(|| Mutex::new(State::default()))
         .lock()
@@ -938,6 +1026,15 @@ fn filter_ops(batch: &[u8]) -> Action {
                 if haptics {
                     strip_haptics(props);
                 }
+                if matches_sleepy_row(props) && state.sleepy_row.is_none() {
+                    state.sleepy_row = Some(*id);
+                    // Only parse dispatch frames while the settings row is in
+                    // the tree; outside it every press would pay for a lookup.
+                    hook::jni::listen(hook::jni::DISPATCH, 1);
+                }
+                if state.sleepy_row == Some(*id) {
+                    rewrite_sleepy_row(props);
+                }
             }
             Op::Children { id, ids } => {
                 state.kids.insert(*id, ids.clone());
@@ -952,6 +1049,10 @@ fn filter_ops(batch: &[u8]) -> Action {
                     state.pressable.remove(id);
                     state.hidden.remove(id);
                     state.aid.remove(id);
+                    if state.sleepy_row == Some(*id) {
+                        state.sleepy_row = None;
+                        hook::jni::listen(hook::jni::DISPATCH, -1);
+                    }
                     hide.remove(id);
                 }
             }
@@ -981,6 +1082,13 @@ fn filter_ops(batch: &[u8]) -> Action {
         }
     }
 
+    if state.sleepy_row.is_some() {
+        for op in &mut ops {
+            if let Op::Create { props, .. } | Op::Update { props, .. } = op {
+                rename_sleepy_text(props);
+            }
+        }
+    }
     for op in &mut ops {
         if let Op::Create { id, props, .. } | Op::Update { id, props } = op {
             if hide.contains(id) {
@@ -1006,6 +1114,84 @@ fn filter_ops(batch: &[u8]) -> Action {
 }
 
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+
+/// The node id a view-event frame presses, if it is a press.
+///
+/// A single frame is `00000000 0101 i32 node u16 event u8 tag value`, with the
+/// press event key 614 and an empty-object payload.
+fn press_node(frame: &[u8]) -> Option<i32> {
+    if frame.len() < 12 || !frame.starts_with(&[0, 0, 0, 0, 1, 1]) {
+        return None;
+    }
+    let node = i32::from_le_bytes(frame[6..10].try_into().ok()?);
+    let event = u16::from_le_bytes(frame[10..12].try_into().ok()?);
+    (event == PRESS_EVENT).then_some(node)
+}
+
+/// The Sleepy settings row, read without holding the UI lock longer than the
+/// copy.
+fn sleepy_row() -> Option<i32> {
+    STATE
+        .get_or_init(|| Mutex::new(State::default()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sleepy_row
+}
+
+fn launch_sleepy_settings() {
+    match hook::jni::open_sleepy_settings() {
+        Ok(()) => info!("quiet: opened Sleepy settings"),
+        Err(err) => warn!("quiet: could not open Sleepy settings: {err}"),
+    }
+}
+
+/// Swallows a press on the repurposed Settings row and opens the activity.
+///
+/// A single view event is dropped whole. A kind-4 batch is rebuilt without the
+/// matching inner frame, so the other events reach Phoenix unchanged.
+fn filter_dispatch(batch: &[u8]) -> Action {
+    let Some(row) = sleepy_row() else {
+        return Action::Pass;
+    };
+    if press_node(batch) == Some(row) {
+        launch_sleepy_settings();
+        return Action::Drop;
+    }
+    if batch.len() < 16 || batch[0] != 4 {
+        return Action::Pass;
+    }
+    let header = u32::from_le_bytes(batch[12..16].try_into().unwrap_or([0; 4])) as usize;
+    let mut at = 16usize.saturating_add(header);
+    if at > batch.len() {
+        return Action::Pass;
+    }
+    let mut out = Vec::with_capacity(batch.len());
+    out.extend_from_slice(&batch[..at]);
+    let mut removed = false;
+    while at + 4 <= batch.len() {
+        let len = u32::from_le_bytes(batch[at..at + 4].try_into().unwrap_or([0; 4])) as usize;
+        let start = at + 4;
+        let Some(end) = start.checked_add(len).filter(|&end| end <= batch.len()) else {
+            return Action::Pass;
+        };
+        if press_node(&batch[start..end]) == Some(row) {
+            removed = true;
+        } else {
+            out.extend_from_slice(&batch[at..end]);
+        }
+        at = end;
+    }
+    if at != batch.len() || !removed {
+        return Action::Pass;
+    }
+    let header_len = 16 + header;
+    if out.len() == header_len {
+        launch_sleepy_settings();
+        return Action::Drop;
+    }
+    launch_sleepy_settings();
+    Action::Replace(out)
+}
 
 #[cfg(test)]
 fn prop_bool(props: &[(u16, Value)], key: u16) -> Option<bool> {
@@ -1181,5 +1367,69 @@ mod tests {
         assert_eq!(props.len(), 1);
         assert_eq!(props[0].0, TEXT);
         assert!(matches!(props[0].1, Value::Str(_)));
+    }
+
+    #[test]
+    fn hides_server_boost_and_shop_surfaces() {
+        let with_id = |id: &str| vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
+        for id in [
+            "guild.action:server_boosts",
+            "tab-boost",
+            "tab-shop",
+            "guild-shop",
+            "guild-shop-tab-container",
+            "guild-powerups-row",
+            "guild-boosting-marketing",
+            "server-shop",
+            "game-server-shop-card-x",
+            "boost-goal-menu",
+            "applied-boosts",
+        ] {
+            assert!(matches_promo(&with_id(id)), "{id} was kept");
+        }
+        let row = vec![
+            (ACCESSIBILITY_LABEL, Value::Str("Server Boosts".to_owned())),
+            (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+        ];
+        assert!(matches_promo(&row));
+        assert!(!matches_promo(&with_id("navigation.channel:1")));
+    }
+
+    #[test]
+    fn repurposes_the_phoenix_settings_row() {
+        let mut row = vec![
+            (
+                ACCESSIBILITY_LABEL,
+                Value::Str("Phoenix, Early Access".to_owned()),
+            ),
+            (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+        ];
+        assert!(matches_sleepy_row(&row));
+        let developer = vec![
+            (
+                ACCESSIBILITY_LABEL,
+                Value::Str("Phoenix Build Active".to_owned()),
+            ),
+            (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+        ];
+        assert!(!matches_sleepy_row(&developer));
+        rewrite_sleepy_row(&mut row);
+        assert_eq!(prop_str(&row, ACCESSIBILITY_LABEL), Some("Sleepy settings"));
+        assert_eq!(prop_str(&row, ACCESSIBILITY_ID), Some("sleepy.settings"));
+        let mut child = vec![(TEXT, Value::Str("EARLY ACCESS".to_owned()))];
+        rename_sleepy_text(&mut child);
+        assert_eq!(prop_str(&child, TEXT), Some("Native filters"));
+    }
+
+    #[test]
+    fn recognizes_the_press_frame() {
+        let mut frame = vec![0, 0, 0, 0, 1, 1];
+        frame.extend_from_slice(&0x5000_0000i32.to_le_bytes());
+        frame.extend_from_slice(&PRESS_EVENT.to_le_bytes());
+        frame.extend_from_slice(&[8, 0, 0, 0, 0]);
+        assert_eq!(press_node(&frame), Some(0x5000_0000));
+        let mut other = frame.clone();
+        other[10..12].copy_from_slice(&(PRESS_EVENT + 1).to_le_bytes());
+        assert_eq!(press_node(&other), None);
     }
 }

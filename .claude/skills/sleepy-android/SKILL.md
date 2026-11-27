@@ -14,9 +14,13 @@ settings service.
    discord/tools/build-quiet.sh
    ```
    The script runs `cargo test -p quiet` and
-   `cargo clippy -p quiet --no-deps -- -D warnings`, builds the arm64 library
-   and copies it to `discord/patches/native/libplg-arm64.so`. Set
-   `ANDROID_NDK` if the bundled r28c NDK is not in `.research/android-ndk/`.
+   `cargo clippy -p quiet --no-deps -- -D warnings`, rebuilds the helper dex
+   (`phx.Sleepy`) with `javac` + dx, builds the arm64 library and copies it to
+   `discord/patches/native/libplg-arm64.so`. Set `ANDROID_NDK` if the bundled
+   r28c NDK is not in `.research/android-ndk/`; set `ANDROID_SDK`/`ANDROID_JAR`
+   if `android.jar` is elsewhere.
+   The native Settings screen's "Phoenix, Early Access" row is relabeled
+   **Sleepy settings**; its press is swallowed and opens the activity.
 2. **Patch and build the APK** from the repo root:
    ```sh
    bash discord/scripts/02-patch.sh discord/build/357204

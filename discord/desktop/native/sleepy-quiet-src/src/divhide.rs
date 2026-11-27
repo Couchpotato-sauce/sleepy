@@ -52,6 +52,30 @@ const COMPOSER_PREFIXES: [&[u8]; 5] = [
    b"composer-voice-message",
 ];
 
+/// Server boost surfaces: the boost tab, the server settings page, the goal
+/// menu, applied boost cards and the boost marketing page.
+const BOOST_PREFIXES: [&[u8]; 9] = [
+   b"guild-powerups",
+   b"guild-boosting",
+   b"boost-goal-menu",
+   b"applied-boosts",
+   b"gb-applied-",
+   b"tab-boost",
+   b"premium_guild_subscriptions_sidebar_item",
+   b"guild.action:server_boosts",
+   b"bm-",
+];
+
+/// Guild Shop surfaces: the tab, page, hero, product rows and checkout.
+const SHOP_PREFIXES: [&[u8]; 6] = [
+   b"guild-shop",
+   b"server-shop",
+   b"game-server-shop",
+   b"tab-shop",
+   b"guild.action:server_shop",
+   b"guild.action:guild_shop",
+];
+
 pub fn install(image: &Image<'static>) {
    let funcs = image.find_bytes(&PROLOGUE);
    if funcs.is_empty() {
@@ -130,8 +154,9 @@ unsafe fn handle(
 ) -> *mut u8 {
    // Read the id before calling the original: the argument may be an owned
    // ElementId whose storage the original moves into the returned Div.
-   let (is_row, is_composer) = if id_ptr.is_null() || id_len == 0 || id_len >= 64 {
-      (false, false)
+   let (is_row, is_composer, is_boost, is_shop) = if id_ptr.is_null() || id_len == 0 || id_len >= 64
+   {
+      (false, false, false, false)
    } else {
       // SAFETY: Div::id's id argument is live for the duration of this call.
       let id = unsafe { std::slice::from_raw_parts(id_ptr, id_len) };
@@ -140,6 +165,8 @@ unsafe fn handle(
          .iter()
          .any(|prefix| id.starts_with(prefix))
          || id.windows(4).any(|part| part == b"gift");
+      let is_boost = BOOST_PREFIXES.iter().any(|prefix| id.starts_with(prefix));
+      let is_shop = SHOP_PREFIXES.iter().any(|prefix| id.starts_with(prefix));
       if std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some() {
          static LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
          let text = String::from_utf8_lossy(id).into_owned();
@@ -151,13 +178,15 @@ unsafe fn handle(
             log::info!("div id: {}", text.escape_debug());
          }
       }
-      (is_row, is_composer)
+      (is_row, is_composer, is_boost, is_shop)
    };
    // SAFETY: forwards Div::id's own arguments.
    let ret = unsafe { original(out, div, id_ptr, id_len) };
    let config = config::get();
    let hide = is_row && config.declutter.promo_rows
-      || is_composer && config.declutter.composer_buttons;
+      || is_composer && config.declutter.composer_buttons
+      || is_boost && config.declutter.server_boost
+      || is_shop && config.declutter.server_shop;
    if hide && !ret.is_null() {
       let style_mut = STYLE_MUT.load(Ordering::Acquire);
       if style_mut != 0 {

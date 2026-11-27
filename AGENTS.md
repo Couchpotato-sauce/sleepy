@@ -45,11 +45,14 @@ The sink source lives in `discord/patches/native/quiet-src/` and is built with:
 discord/tools/build-quiet.sh
 ```
 
-The script copies the source into the phoenix-unlock plugin workspace, runs
-`cargo test -p quiet` and `cargo clippy -p quiet --no-deps -- -D warnings`
-unless `SLEEPY_SKIP_CHECK=1`, builds for `aarch64-linux-android`, and writes
-`discord/patches/native/libplg-arm64.so`. The default NDK is
-`.research/android-ndk/android-ndk-r28c`; set `ANDROID_NDK` to override it.
+The script copies the source into the phoenix-unlock plugin workspace, applies
+`patches/native/hook-open-settings.patch`, rebuilds the helper dex from
+`patches/native/helper/Sleepy.java` (needs `javac` and an Android SDK
+`android.jar`), runs `cargo test -p quiet` and `cargo clippy -p quiet
+--no-deps -- -D warnings` unless `SLEEPY_SKIP_CHECK=1`, builds for
+`aarch64-linux-android`, and writes `discord/patches/native/libplg-arm64.so`.
+The default NDK is `.research/android-ndk/android-ndk-r28c`; set `ANDROID_NDK`,
+`ANDROID_SDK` or `ANDROID_JAR` to override the toolchain paths.
 
 The patch stage fills the sink's `PHXPLUG-CONFIG2` block with the host build
 ID and the `MESSAGE_CREATE` registry anchor. A build ID mismatch runs without
@@ -67,8 +70,10 @@ PATH=$HOME/.local/opt/platform-tools:$PATH \
 copy lands in `discord/dist/`.
 
 - Settings: `dev.sleepy.discord.SleepySettingsActivity` (launcher label
-  "Sleepy settings", process `:sleepy`). It writes `quiet.json`; restart
-  Discord to apply.
+  "Sleepy settings", process `:sleepy`). The native Settings screen's
+  "Phoenix, Early Access" row is relabeled **Sleepy settings** and its press
+  opens the activity; keep both entries working. It writes `quiet.json`;
+  restart Discord to apply.
 - Logs: `adb logcat -s PhoenixJS`.
 - Validation: `cargo test -p quiet`, `cargo clippy -p quiet --no-deps -- -D
   warnings`, and `discord/tools/smali-check.sh` for a single smali file.

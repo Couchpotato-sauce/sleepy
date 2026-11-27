@@ -23,6 +23,9 @@ Write entries for the reader, not for the author:
   Friends-row count and the Home badge, so friend and message request counts
   stay hidden while the requests remain listed. Two switches are in the Sleepy
   tab.
+- **Server boosts and the Guild Shop are hidden.** The boost tab, boost rows
+  and marketing page, and the shop tab, hero, product rows and checkout leave
+  layout. Two switches are in the Sleepy tab.
 - **Clip pipeline fix.** The loader skips the `vapostproc` lookup that freezes
   clips on Mesa radeonsi.
 
@@ -42,6 +45,21 @@ Write entries for the reader, not for the author:
 
 - **Locators no longer accept calls into the middle of a function.** This is
   upstream 8f71296; it keeps the GPUI settings locator on build 2233.
+
+## [357.4.0-4] - 2026-11-27
+
+### Added
+
+- **Sleepy settings in Discord's settings.** The native Settings screen's
+  Phoenix row becomes **Sleepy settings**; pressing it opens the Sleepy
+  activity.
+- **Server boosts and the Guild Shop are hidden.** The Server Boosts row, the
+  Boost tab, the powerups rows and the shop surfaces collapse.
+
+### Changed
+
+- **The native sink carries the settings helper.** The helper dex gains
+  `phx.Sleepy`, built by `tools/build-quiet.sh` from the committed source.
 
 ## [357.4.0-3] - 2026-11-27
 

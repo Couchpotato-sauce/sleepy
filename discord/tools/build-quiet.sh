@@ -33,6 +33,41 @@ BIN="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/bin | head -1)"
 echo "[quiet] syncing $SOURCE"
 cp -a "$SOURCE/." "$PLUGIN/quiet/"
 
+# The settings entry needs a Java helper in the dex libplg loads. Apply the
+# hook wrapper once, then rebuild picker.dex from the helper sources.
+HELPER_SRC="$DISCORD/patches/native/helper"
+JAVA_DIR="$PLUGIN/hook/java"
+HOOK_SRC="$PLUGIN/hook/src/jni.rs"
+if ! grep -q open_sleepy_settings "$HOOK_SRC"; then
+  echo "[quiet] adding the helper hook"
+  patch -p1 -d "$DISCORD/tools/phoenix-unlock" --forward \
+    < "$DISCORD/patches/native/hook-open-settings.patch"
+fi
+cp "$HELPER_SRC/Sleepy.java" "$JAVA_DIR/phx/Sleepy.java"
+ANDROID_JAR="${ANDROID_JAR:-$(for root in "${ANDROID_SDK:-}" "${ANDROID_HOME:-}" \
+  "$HOME/portable-tools/android-sdk" "$HOME/Android/Sdk"; do
+  [ -n "$root" ] && [ -d "$root/platforms" ] || continue
+  find "$root/platforms" -mindepth 2 -maxdepth 2 -name android.jar
+done | sort -V | tail -1)}"
+[ -f "$ANDROID_JAR" ] || {
+  echo "[quiet] android.jar not found; set ANDROID_JAR or ANDROID_SDK" >&2
+  exit 1
+}
+command -v javac >/dev/null || {
+  echo "[quiet] javac is required to build the settings helper" >&2
+  exit 1
+}
+HELPER_BUILD="$(mktemp -d)"
+trap 'rm -rf "$HELPER_BUILD"' EXIT
+javac --release 8 -nowarn -cp "$ANDROID_JAR" -d "$HELPER_BUILD/classes" \
+  "$JAVA_DIR"/phx/*.java
+"$DISCORD/tools/jre17/bin/java" \
+  -cp "$DISCORD/tools/dex2jar/dex-tools-v2.4/lib/dx-30.0.2.jar" \
+  com.android.dx.command.Main --dex --output="$HELPER_BUILD/picker.dex" \
+  "$HELPER_BUILD/classes"
+cp "$HELPER_BUILD/picker.dex" "$JAVA_DIR/picker.dex"
+echo "[quiet] helper dex: $(stat -c %s "$JAVA_DIR/picker.dex") bytes"
+
 cd "$PLUGIN"
 export CC_aarch64_linux_android="$BIN/aarch64-linux-android28-clang"
 export AR_aarch64_linux_android="$BIN/llvm-ar"

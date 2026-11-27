@@ -574,6 +574,18 @@ mod gpui {
          value: |config| config.declutter.boost_info,
       },
       Row {
+         key: "declutter.serverBoost",
+         label: "Server boosts",
+         description: "Hide the boost tab, rows and marketing surfaces.",
+         value: |config| config.declutter.server_boost,
+      },
+      Row {
+         key: "declutter.serverShop",
+         label: "Server shop",
+         description: "Hide the Guild Shop tab and its rows.",
+         value: |config| config.declutter.server_shop,
+      },
+      Row {
          key: "notrack.disableAnalytics",
          label: "Block analytics",
          description: "Drop analytics, metrics, track and telemetry events.",

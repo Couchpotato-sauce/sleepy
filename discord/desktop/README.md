@@ -11,8 +11,10 @@
 | `install-user.sh` | rootless copy under `~/.local` |
 
 The shipping path is the loader's GPUI `Div::id` hook: it sets `display: none`
-on `dm-nitro-row`, `dm-shop-row`, `dm-quests` and `dm-family-center`, so the
-rows leave layout completely. The Vulkan layer is a painted fallback and is
+on `dm-nitro-row`, `dm-shop-row`, `dm-quests` and `dm-family-center`, the
+server boost surfaces (`guild-powerups-*`, `guild-boosting-*`, `tab-boost`, …)
+and the Guild Shop surfaces (`guild-shop*`, `server-shop*`, `tab-shop`, …), so
+the rows leave layout completely. The Vulkan layer is a painted fallback and is
 off unless `visualHide` is true.
 
 The loader also injects a native **Sleepy** tab into User Settings page 24.

@@ -73,6 +73,10 @@ pub struct Declutter {
    pub composer_buttons: bool,
    /// Hide the "Not Staff" header tag.
    pub staff_tag: bool,
+   /// Hide server boost tabs, rows and marketing surfaces.
+   pub server_boost: bool,
+   /// Hide the Guild Shop tab and its rows.
+   pub server_shop: bool,
 }
 
 impl Default for Declutter {
@@ -92,6 +96,8 @@ impl Default for Declutter {
          promo_rows: true,
          composer_buttons: true,
          staff_tag: true,
+         server_boost: true,
+         server_shop: true,
       }
    }
 }

@@ -1,0 +1,19 @@
+diff --git a/plugin/hook/src/jni.rs b/plugin/hook/src/jni.rs
+index c190cc5..bfea735 100644
+--- a/plugin/hook/src/jni.rs
++++ b/plugin/hook/src/jni.rs
+@@ -427,6 +427,14 @@ pub fn toast(text: &str, long: bool) -> Result<(), String> {
+         helper_call("phx.Ui", c"toast", c"(Ljava/lang/Object;Ljava/lang/String;Z)V", vec![jvalue { l: new_jstr(env, text) }, jvalue { z: long as jboolean }])
+     }
+ }
++/// Opens Sleepy's native settings activity through the helper dex.
++pub fn open_sleepy_settings() -> Result<(), String> {
++    unsafe {
++        let _env = env().ok_or("no JNI env")?;
++        helper_call("phx.Sleepy", c"openSettings", c"(Ljava/lang/Object;)V", vec![])
++    }
++}
++
+ /// A dialog with two buttons; the answer arrives through set_confirmed's callback with `id`.
+ pub fn confirm(id: i32, title: &str, message: &str, ok: &str, cancel: &str) -> Result<(), String> {
+     unsafe {

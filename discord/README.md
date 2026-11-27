@@ -135,9 +135,11 @@ gift, boost, billing and collectibles — to zero layout size, hides the pending
 request badges, and removes haptic props when the switch is on. It also drops
 analytics, shop and quest host calls, and it filters message events on the
 gateway for ClearURLs, silenced users and blocked stickers, and shows a toast
-for new direct and group messages. Open **Sleepy settings** from the launcher
-to change these switches; the activity writes `quiet.json` and the filters read
-it at process start. See [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md).
+for new direct and group messages. It also hides the Server Boosts row, the
+Boost tab and the Guild Shop surfaces. The native Settings screen's Phoenix row
+becomes **Sleepy settings**, and the launcher entry still opens the same
+activity. The activity writes `quiet.json` and the filters read it at process
+start. See [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md).
 
 ## Desktop Phoenix (desktop build)
 

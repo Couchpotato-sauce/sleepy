@@ -2028,10 +2028,10 @@ index 0000000..5173d8e
 +}
 diff --git a/crates/sleepy-quiet/src/config.rs b/crates/sleepy-quiet/src/config.rs
 new file mode 100644
-index 0000000..b33bc2d
+index 0000000..4cf6734
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/config.rs
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,381 @@
 +//! The native filters' settings, stored as JSON and reloaded while Discord runs.
 +//!
 +//! `$XDG_CONFIG_HOME/discord-phoenix/quiet.json` (or
@@ -2107,6 +2107,10 @@ index 0000000..b33bc2d
 +   pub composer_buttons: bool,
 +   /// Hide the "Not Staff" header tag.
 +   pub staff_tag: bool,
++   /// Hide server boost tabs, rows and marketing surfaces.
++   pub server_boost: bool,
++   /// Hide the Guild Shop tab and its rows.
++   pub server_shop: bool,
 +}
 +
 +impl Default for Declutter {
@@ -2126,6 +2130,8 @@ index 0000000..b33bc2d
 +         promo_rows: true,
 +         composer_buttons: true,
 +         staff_tag: true,
++         server_boost: true,
++         server_shop: true,
 +      }
 +   }
 +}
@@ -2972,10 +2978,10 @@ index 0000000..1ff23d4
 +}
 diff --git a/crates/sleepy-quiet/src/divhide.rs b/crates/sleepy-quiet/src/divhide.rs
 new file mode 100644
-index 0000000..da40c20
+index 0000000..c950870
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/divhide.rs
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,202 @@
 +//! Hides the DM sidebar promo rows in GPUI itself.
 +//!
 +//! `Div::id` receives every element id as a `&str` in RDX/RCX on System V.
@@ -3028,6 +3034,30 @@ index 0000000..da40c20
 +   b"gift-icon",
 +   b"voice-message-send",
 +   b"composer-voice-message",
++];
++
++/// Server boost surfaces: the boost tab, the server settings page, the goal
++/// menu, applied boost cards and the boost marketing page.
++const BOOST_PREFIXES: [&[u8]; 9] = [
++   b"guild-powerups",
++   b"guild-boosting",
++   b"boost-goal-menu",
++   b"applied-boosts",
++   b"gb-applied-",
++   b"tab-boost",
++   b"premium_guild_subscriptions_sidebar_item",
++   b"guild.action:server_boosts",
++   b"bm-",
++];
++
++/// Guild Shop surfaces: the tab, page, hero, product rows and checkout.
++const SHOP_PREFIXES: [&[u8]; 6] = [
++   b"guild-shop",
++   b"server-shop",
++   b"game-server-shop",
++   b"tab-shop",
++   b"guild.action:server_shop",
++   b"guild.action:guild_shop",
 +];
 +
 +pub fn install(image: &Image<'static>) {
@@ -3108,8 +3138,9 @@ index 0000000..da40c20
 +) -> *mut u8 {
 +   // Read the id before calling the original: the argument may be an owned
 +   // ElementId whose storage the original moves into the returned Div.
-+   let (is_row, is_composer) = if id_ptr.is_null() || id_len == 0 || id_len >= 64 {
-+      (false, false)
++   let (is_row, is_composer, is_boost, is_shop) = if id_ptr.is_null() || id_len == 0 || id_len >= 64
++   {
++      (false, false, false, false)
 +   } else {
 +      // SAFETY: Div::id's id argument is live for the duration of this call.
 +      let id = unsafe { std::slice::from_raw_parts(id_ptr, id_len) };
@@ -3118,6 +3149,8 @@ index 0000000..da40c20
 +         .iter()
 +         .any(|prefix| id.starts_with(prefix))
 +         || id.windows(4).any(|part| part == b"gift");
++      let is_boost = BOOST_PREFIXES.iter().any(|prefix| id.starts_with(prefix));
++      let is_shop = SHOP_PREFIXES.iter().any(|prefix| id.starts_with(prefix));
 +      if std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some() {
 +         static LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 +         let text = String::from_utf8_lossy(id).into_owned();
@@ -3129,13 +3162,15 @@ index 0000000..da40c20
 +            log::info!("div id: {}", text.escape_debug());
 +         }
 +      }
-+      (is_row, is_composer)
++      (is_row, is_composer, is_boost, is_shop)
 +   };
 +   // SAFETY: forwards Div::id's own arguments.
 +   let ret = unsafe { original(out, div, id_ptr, id_len) };
 +   let config = config::get();
 +   let hide = is_row && config.declutter.promo_rows
-+      || is_composer && config.declutter.composer_buttons;
++      || is_composer && config.declutter.composer_buttons
++      || is_boost && config.declutter.server_boost
++      || is_shop && config.declutter.server_shop;
 +   if hide && !ret.is_null() {
 +      let style_mut = STYLE_MUT.load(Ordering::Acquire);
 +      if style_mut != 0 {
@@ -6698,10 +6733,10 @@ index 0000000..f4e3d29
 +}
 diff --git a/crates/sleepy-quiet/src/settings.rs b/crates/sleepy-quiet/src/settings.rs
 new file mode 100644
-index 0000000..6cfa513
+index 0000000..f440339
 --- /dev/null
 +++ b/crates/sleepy-quiet/src/settings.rs
-@@ -0,0 +1,659 @@
+@@ -0,0 +1,671 @@
 +//! A native **Sleepy** tab in Desktop Phoenix's User Settings.
 +//!
 +//! The page is injected the same way the earlier settings-page design is: page 24 (`Phoenix`) is
@@ -7276,6 +7311,18 @@ index 0000000..6cfa513
 +         label: "Boost info",
 +         description: "Remove boost status and boost marketing.",
 +         value: |config| config.declutter.boost_info,
++      },
++      Row {
++         key: "declutter.serverBoost",
++         label: "Server boosts",
++         description: "Hide the boost tab, rows and marketing surfaces.",
++         value: |config| config.declutter.server_boost,
++      },
++      Row {
++         key: "declutter.serverShop",
++         label: "Server shop",
++         description: "Hide the Guild Shop tab and its rows.",
++         value: |config| config.declutter.server_shop,
 +      },
 +      Row {
 +         key: "notrack.disableAnalytics",

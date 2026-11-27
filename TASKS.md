@@ -23,8 +23,8 @@ Updated: 2026-11-27 20:12 CET
       pre-existing `verify-stubs.py` remap gap is recorded below.
 - [x] Downloaded the Google developer documentation style guide rules and
       recorded them in `discord/reference/GOOGLE_STYLE.md`.
-- [x] Pushed the repository to `origin/sleepy-native-2026-11-27`
-      (commit `8366e3a`).
+- [x] Pushed the repository to `origin/sleepy-native-2026-11-27`; the tip is
+      `bf8a318` after the settings and artifact updates.
 - [x] Kept the no-QuickJS minimal setup on both targets.
 - [x] Added the remaining portable Equicord plugins: Android NoPendingCount
       and message toasts, desktop NoPendingCount; the analytics, declutter,
@@ -132,7 +132,7 @@ Updated: 2026-11-27 20:12 CET
 ### Android — Discord 357.4 Alpha (357204)
 
 - [x] 357.4 unlock, no QuickJS (`libplg.js.so` absent; host `DT_NEEDED` is
-      the 350 KB native `libplg.so`), native UI-op/HTTP sink.
+      the native `libplg.so`), native UI-op/HTTP/gateway sink.
 - [x] **Installed on the phone.** The current phone-signed build was signed by
       the local Sleepy `SignActivity` with the phone key and installed over
       `com.discord` on 2026-11-27 20:18 without uninstalling. The app is signed
@@ -157,7 +157,7 @@ Updated: 2026-11-27 20:12 CET
       and toast switches now gate their filters.
 - [x] The install waiter no longer exits when the signed file does not exist
       yet (`set -e` plus a failed `wc` was ending it); it prints progress and
-      completed the 20:10 install.
+      completed the 20:18 install.
 - [x] **Display names restored.** The loader no longer strips `global_name`
       from user objects, so people who use a display name keep it. The old
       `alwaysShowUsername` switch is gone.

@@ -28,7 +28,7 @@ The APK is built with `PHOENIX_PLUGINS=` (empty), so upstream adds no
 
 1. `liblibdiscord_wasm_host.so`'s only `liblog.so` string is renamed in place to
    `libplg.so`.
-2. `lib/arm64-v8a/libplg.so` is replaced with the 350 KB native Rust library
+2. `lib/arm64-v8a/libplg.so` is replaced with the native Rust library
    from `tools/phoenix-unlock/plugin/quiet`. It links only `liblog.so`,
    `libdl.so` and `libc.so`.
 

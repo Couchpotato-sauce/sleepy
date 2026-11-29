@@ -447,6 +447,23 @@ mod tests {
    }
 
    #[test]
+   fn strips_tags_from_message_history_arrays() {
+      let config = Config::default();
+      let mut value = serde_json::json!([{
+         "author": {
+            "id": "1",
+            "primary_guild": {"tag": "x"},
+            "clan_tag": "x"
+         },
+         "content": "hello"
+      }]);
+      assert!(response(&mut value, "/channels/42/messages", &config));
+      assert!(value[0]["author"].get("primary_guild").is_none());
+      assert!(value[0]["author"].get("clan_tag").is_none());
+      assert_eq!(value[0]["content"], "hello");
+   }
+
+   #[test]
    fn strips_account_server_tags() {
       let config = Config::default();
       let mut value = serde_json::json!({

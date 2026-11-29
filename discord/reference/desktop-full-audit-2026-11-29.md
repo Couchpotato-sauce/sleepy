@@ -63,7 +63,7 @@ to or restarted.
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 51 passed.
+- `cargo test -p sleepy-quiet`: 52 passed.
 - Stable and nightly workspace Clippy pass with `-D warnings`.
 - Release `phoenix-hook` and `phoenix-sigs` tests pass.
 - `sigscan check`: the five documented locator misses remain; every other

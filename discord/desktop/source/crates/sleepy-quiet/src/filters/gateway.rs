@@ -203,7 +203,7 @@ pub(crate) fn handled(name: &str) -> bool {
 /// a `Value` was measurable allocator churn; a substring test over the raw
 /// bytes is enough to skip the parse.
 fn may_have_declutter(data: &str) -> bool {
-   const MARKERS: [&str; 23] = [
+   const MARKERS: [&str; 25] = [
       "decoration",
       "collectibles",
       "nameplate",
@@ -215,6 +215,8 @@ fn may_have_declutter(data: &str) -> bool {
       "primary_guild",
       "guild_tag",
       "clan_tag",
+      "GUILD_TAGS",
+      "features",
       "premium_",
       "boost",
       "quest",
@@ -257,11 +259,24 @@ const MAX_GATEWAY_BODY: usize = 16 << 20;
 /// Runs the native gateway filters for `name` and `data`.
 pub fn run(name: &str, data: &str) -> Action {
    log::debug!("gateway {name}");
-   if !handled(name) {
-      return Action::Keep;
-   }
    if data.len() > MAX_GATEWAY_BODY {
       log::warn!("quiet: {name} is over {MAX_GATEWAY_BODY} bytes, forwarded unparsed");
+      return Action::Keep;
+   }
+   if !handled(name) {
+      // Unknown events can still update the user or message store: user
+      // updates, passive guild batches, saved messages and typing events all
+      // carry user objects. Parse only payloads that name a removable field.
+      if !may_have_declutter(data) {
+         return Action::Keep;
+      }
+      let config = config::get();
+      let Ok(mut value) = serde_json::from_str::<Value>(data) else {
+         return Action::Keep;
+      };
+      if declutter::strip(&mut value, &config) {
+         return serde_json::to_string(&value).map_or(Action::Keep, Action::Replace);
+      }
       return Action::Keep;
    }
    if strip_only_event(name) && !may_have_declutter(data) {
@@ -308,7 +323,7 @@ pub fn run(name: &str, data: &str) -> Action {
 
 #[cfg(test)]
 mod prefilter_tests {
-   use super::{handled, may_have_declutter, sort_guild_channels};
+   use super::{Action, handled, may_have_declutter, run, sort_guild_channels};
 
    #[test]
    fn sorts_channel_snapshots_by_position() {
@@ -344,6 +359,27 @@ mod prefilter_tests {
    fn handles_dm_recipient_updates() {
       assert!(handled("CHANNEL_RECIPIENT_ADD"));
       assert!(handled("CHANNEL_RECIPIENT_REMOVE"));
+   }
+
+   #[test]
+   fn strips_unknown_events_that_carry_user_objects() {
+      let data = r#"{"user":{"id":"1","primary_guild":{"tag":"x"},"collectibles":{}}}"#;
+      match run("USER_UPDATE", data) {
+         Action::Replace(json) => {
+            assert!(!json.contains("primary_guild"));
+            assert!(!json.contains("collectibles"));
+         },
+         Action::Keep | Action::Drop => panic!("USER_UPDATE kept its tag fields"),
+      }
+
+      let data = r#"{"guild":{"features":["GUILD_TAGS","COMMUNITY"]}}"#;
+      match run("PASSIVE_UPDATE_V2", data) {
+         Action::Replace(json) => {
+            assert!(!json.contains("GUILD_TAGS"));
+            assert!(json.contains("COMMUNITY"));
+         },
+         Action::Keep | Action::Drop => panic!("PASSIVE_UPDATE_V2 kept GUILD_TAGS"),
+      }
    }
 
    #[test]

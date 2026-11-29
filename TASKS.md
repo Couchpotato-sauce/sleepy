@@ -1,19 +1,21 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 23:23 CET
+Updated: 2026-11-29 23:34 CET
 
 ## Current requests
 
 - [x] **Verify the Server Boosts removal.** Confirmed gone after the restart;
       the kind branch and builder layers both apply.
-- [ ] **Restart and verify server and clan tags.** Loader `848e4e06…` is
+- [ ] **Restart and verify server and clan tags.** Loader `2e2c7758…` is
       installed, but the running client still maps an earlier loader inode;
       a restart is required. The start should log `host allocator ready`.
       Gateway and HTTP payloads lose the tag fields, `GUILD_TAGS` features are
-      removed, the tag Div elements are set to `display: none`, and the first
-      launch also removes old tag fields and tag features from `cache.sqlite`.
-      A marker at `$XDG_DATA_HOME/discord-phoenix/.server-tags-v1` records the
-      cache cleanup; it is skipped when `serverTags` is false.
+      removed, the tag Div elements are set to `display: none`, and unknown
+      gateway events with tag or cosmetic fields are parsed and stripped.
+      The first launch also removes old tag fields and tag features from
+      `cache.sqlite`. A marker at
+      `$XDG_DATA_HOME/discord-phoenix/.server-tags-v2` records the cache
+      cleanup; it is skipped when `serverTags` is false.
 - [x] **Sunbird and memory review.** Upstream tip `ebfc8b1` was checked. The
       parallel `find_in` change saves about 100 ms on a cold prepare but adds
       25,720 bytes and a constructor thread; it was measured and left out.
@@ -54,8 +56,9 @@ Updated: 2026-11-29 23:23 CET
   the ELF GOT shim to `0x970e711`/`0x97113f9`; a live probe allocated and
   wrote memory, and response bodies are now replaceable. Server and clan tags
   are stripped from fetched messages, profiles and member lists, plus the
-  account's own `/users/@me` object. `GUILD_TAGS` features, tag Div IDs and
-  the older cache are covered as well. See
+  account's own `/users/@me` object. `GUILD_TAGS` features, unknown gateway
+  events that update the store, tag Div IDs and the older cache are covered as
+  well. See
   [the full audit](discord/reference/desktop-full-audit-2026-11-29.md).
 
 - **Decoration and server-tag options.** The desktop settings page exposes
@@ -107,10 +110,10 @@ Updated: 2026-11-29 23:23 CET
   [`discord/reference/desktop-element-hiding-2026-11-29.md`](discord/reference/desktop-element-hiding-2026-11-29.md).
 - **Font cache.** The detected family is stored in
   `$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp. Warm
-  prepare is about 3.6 ms; a first start still runs `fc-match` once through an
+  prepare is about 3.9 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,302,608 bytes, 18% below 1,586,272. A full `z`
+  `sleepy-quiet` at `s`: 1,303,008 bytes, 18% below 1,586,272. A full `z`
   build is about 1.24 MB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
@@ -129,7 +132,7 @@ Updated: 2026-11-29 23:23 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `848e4e06...` and seed `0ee96e89...` under
+  `2e2c7758...` and seed `0ee96e89...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
@@ -143,13 +146,13 @@ Updated: 2026-11-29 23:23 CET
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 55 passed.
+- `cargo test -p sleepy-quiet`: 56 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.
 - `cargo test --release -p phoenix-hook -p phoenix-sigs`: passing.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.
 - `sigscan check`: all locators pass except the five known misses; the host
   allocator now reports `alloc 0x970e711, dealloc 0x97113f9`.
-- Isolated starts: seed reused, warm prepare median 3.64 ms (3.49–8.59 ms),
+- Isolated starts: seed reused, warm prepare median 3.86 ms (3.49–8.12 ms),
   no fatal signal, both Server Boosts layers applied and `host allocator
   ready`.
 - Cache migration tested on a copy: tag-bearing users and guild tag features

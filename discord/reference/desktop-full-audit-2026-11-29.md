@@ -39,8 +39,10 @@ to or restarted.
   and `/users/@me` now lose `primary_guild`, `guild_tag` and `clan_tag`.
 - **Tags.** The account object is filtered for tag keys explicitly because
   the response path skips the recursive declutter walk for `/users/@me`.
-  `GUILD_TAGS` and its badge-pack features are removed from guild features,
-  and the Div ids `profile-guild-tag`, `shell-profile-server-tag`,
+  `GUILD_TAGS` and its badge-pack features are removed from guild features.
+  Unlisted gateway events with a removable field are parsed and stripped, so
+  `USER_UPDATE`, `PASSIVE_UPDATE_V2` and `LAST_MESSAGES` cannot repopulate the
+  cache. The Div ids `profile-guild-tag`, `shell-profile-server-tag`,
   `guild-tag-*`, `guild_tag*`, `clan-tag*` and `clan_tag*` are set to
   `display: none` so the element leaves layout.
 - **Old cache.** The launcher cleans tag keys and `GUILD_TAGS` feature
@@ -72,7 +74,7 @@ to or restarted.
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 55 passed.
+- `cargo test -p sleepy-quiet`: 56 passed.
 - Stable and nightly workspace Clippy pass with `-D warnings`.
 - Release `phoenix-hook` and `phoenix-sigs` tests pass.
 - `sigscan check`: the five documented locator misses remain; every other
@@ -85,7 +87,7 @@ to or restarted.
   cache, 4,562 users and 14 guilds, including `GUILD_TAGS` features, and left
   message text and button ids untouched. A `serverTags: false` run left the
   cache unchanged and wrote no marker.
-- Loader `848e4e06c73b43e251bc34880fca9c977f6578ae23c963afd417afb4a1b53d65`,
-  1,302,608 bytes; seed
+- Loader `2e2c7758881611d868dfcf2508d88576197c015226d3f256587b1d01e3369be6`,
+  1,303,008 bytes; seed
   `0ee96e898b00094db116dcf044ce6795d4c971d728927d3190ced1fd8056569c`,
   22,685 bytes.

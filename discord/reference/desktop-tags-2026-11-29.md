@@ -29,6 +29,10 @@ by code through a `lea`. `profile-guild-tag` has four code references,
 
 - **Payloads.** The gateway and HTTP response filters remove the tag keys,
   including `/users/@me`. Guild feature lists drop the `GUILD_TAGS*` family.
+  Gateway names outside the branch table (`USER_UPDATE`,
+  `PASSIVE_UPDATE_V2`, `LAST_MESSAGES`, saved messages and member-list
+  variants) are parsed when their bytes name a removable field, so events
+  that update the store cannot put the tags back.
 - **Layout.** `Div::id` sets `display: none` on the tag ids: `guild-tag`,
   `guild_tag`, `clan-tag`, `clan_tag`, `server-tag`, `server_tag`,
   `profile-guild-tag`, `shell-profile-server-tag`, `live-clan-tag`,
@@ -37,20 +41,31 @@ by code through a `lea`. `profile-guild-tag` has four code references,
 - **Cache.** The launcher removes tag keys and `GUILD_TAGS*` feature strings
   from `meta`, `users`, `members`, `messages`, `guilds`, `relationships` and
   `channels` before the app starts. It runs only with no client, writes a
-  `0600` marker at `$XDG_DATA_HOME/discord-phoenix/.server-tags-v1`, never
+  `0600` marker at `$XDG_DATA_HOME/discord-phoenix/.server-tags-v2`, never
   prints cache content, and is skipped when `serverTags` is false.
+
+## Codex note
+
+The earlier codex audit found the boost row at its producer: the sidebar's
+kind-0x0a append (`74 0D` → `EB 0D`) and the descriptor registration call.
+That is why hiding the builder alone left a slot. The tag equivalent was not
+a layout section but the gateway/store ingest: the detour only called the
+filter for names in the handler table, so `USER_UPDATE`, `PASSIVE_UPDATE_V2`,
+`LAST_MESSAGES` and saved-message events updated the cache with raw tags. The
+detour now runs the byte-marker prefilter for every gateway event, then strips
+only the events that name a removable field.
 
 ## Validation
 
-- 55 `sleepy-quiet` tests pass; Clippy is clean.
+- 56 `sleepy-quiet` tests pass; Clippy is clean.
 - The tag classifier keeps channel, DM, forum-tag and game-tag ids out.
 - A sanitation run on a copy removed all tag fields from `meta`, `users`
   and `guilds` and all `GUILD_TAGS` features, with row counts unchanged. The
   26 remaining message matches were button `custom_id` strings; message text
   and component ids were not changed.
 - A `serverTags: false` run left the copy unchanged and wrote no marker.
-- Loader `848e4e06c73b43e251bc34880fca9c977f6578ae23c963afd417afb4a1b53d65`,
-  1,302,608 bytes. Seed
+- Loader `2e2c7758881611d868dfcf2508d88576197c015226d3f256587b1d01e3369be6`,
+  1,303,008 bytes. Seed
   `0ee96e898b00094db116dcf044ce6795d4c971d728927d3190ced1fd8056569c`,
   22,685 bytes.
 

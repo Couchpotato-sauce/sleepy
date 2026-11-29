@@ -162,11 +162,9 @@ unsafe extern "C" fn detour(
    let Some(name) = (unsafe { text(event.name) }) else {
       return call(gateway, id, out, store, event, ctx);
    };
-   // Typing and presence traffic is the bulk of the gateway; do not even
-   // validate their payload as UTF-8 when no filter reads it.
-   if !gateway::handled(name) {
-      return call(gateway, id, out, store, event, ctx);
-   }
+   // Unknown events still reach `run`: it applies the byte-marker prefilter
+   // there, so a user or message update that carries a removable field is
+   // stripped before the store sees it.
    // SAFETY: the event data is a live host string.
    let Some(data) = (unsafe { text(event.data) }) else {
       return call(gateway, id, out, store, event, ctx);

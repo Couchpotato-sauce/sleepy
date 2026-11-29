@@ -86,7 +86,7 @@ PY
   # Older caches keep server and clan tag fields that the loader now strips
   # from new traffic. Remove those fields once, before the app opens the
   # cache. The setting is checked so turning Server tags off keeps them.
-  marker="$base/discord-phoenix/.server-tags-v1"
+  marker="$base/discord-phoenix/.server-tags-v2"
   if [ ! -e "$marker" ] && [ -d "$base/discord-phoenix/store" ] &&
      [ -x /usr/bin/python3 ] &&
      { [ ! -f "$quiet" ] ||

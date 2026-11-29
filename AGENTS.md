@@ -51,7 +51,7 @@ discord/desktop/install-user.sh
 ```
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. That keeps warm prepare around 3.6 ms; a full `z`
+`sleepy-quiet` at `s`. That keeps warm prepare around 3.9 ms; a full `z`
 build made it 17 ms. The stripped loader is about 1.30 MB.
 
 `discord/desktop/source/` is the canonical workspace: it builds the shipped

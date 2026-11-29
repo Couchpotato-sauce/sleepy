@@ -13,7 +13,7 @@ checkout.
 
 The release profile builds dependencies at `opt-level = "z"` and
 `sleepy-quiet` at `s`. The stripped loader is about 1.30 MB and warm prepare
-is 3.2–3.5 ms.
+is about 3.7 ms.
 
 ## Build
 

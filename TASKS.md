@@ -1,15 +1,15 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 20:10 CET
+Updated: 2026-11-29 20:15 CET
 
 ## Current requests
 
-- [ ] **Restart and verify the Server Boosts removal.** Loader `62da348a…`
-      is installed, but the running client still maps the 18:37 loader inode;
-      a restart is required. On the next normal start the section builder should log
-      `boosting: section header skipped` and `boosting: section row skipped`,
-      and the `Server Boosts` header and row should not draw. Set
-      `SLEEPY_NO_BOOST_HEADER=1` for a fallback start if the header returns.
+- [ ] **Restart and verify the Server Boosts removal.** Loader `532bce5d…`
+      is installed, but the running client still maps the earlier loader inode;
+      a restart is required. On the next normal start the section builder should
+      log `boosting: section header skipped`, `boosting: section row skipped`
+      and `boosting: label blanked`, and no `Server Boosts` text should draw.
+      Set `SLEEPY_NO_BOOST_HEADER=1` to leave the header branch stock.
 - [ ] **Verify the system font after the cache change.** A warm start should
       log `system font: <family>` without spawning `fc-match` after the first
       launch.
@@ -58,14 +58,16 @@ Updated: 2026-11-29 20:10 CET
   The previous five-byte jump plus `nop` landed one byte short and crashed at
   `0xffffffffffffff85`. The row branch patch stays.
 - **Server Boosts labels.** Exact `Server Boosts`, `Boost Goal` and
-  `Boost this server` labels are hidden by `TextBlock`; the gateway filter
-  normalizes live premium fields.
+  `Boost this server` labels are hidden by `TextBlock`; the section builder
+  also takes its no-header and empty-row branches and the shared
+  `Server Boosts` literal is blanked. The gateway filter normalizes live
+  premium fields.
 - **Font cache.** The detected family is stored in
   `$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp. Warm
-  prepare is 3.2–3.5 ms; a first start still runs `fc-match` once through an
+  prepare is about 3.7 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,296,888 bytes, 18% below 1,586,272. A full `z`
+  `sleepy-quiet` at `s`: 1,297,864 bytes, 18% below 1,586,272. A full `z`
   build is about 1.24 MB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
@@ -84,7 +86,7 @@ Updated: 2026-11-29 20:10 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `62da348a...` and seed `fcebe4ff...` under
+  `532bce5d...` and seed `fcebe4ff...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
@@ -102,4 +104,4 @@ Updated: 2026-11-29 20:10 CET
 - `cargo test --release -p phoenix-hook -p phoenix-sigs`: passing.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.
 - `sigscan check`: all locators pass except the six known misses.
-- Isolated starts: seed reused, `prepare` 3.2–3.5 ms, no fatal signal.
+- Isolated starts: seed reused, `prepare` about 3.7 ms, no fatal signal.

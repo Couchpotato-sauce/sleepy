@@ -155,16 +155,18 @@ change. An isolated 2334 `--help` start with the packaged seed reached
 
 The seed has 25 results in 22,994 bytes; a fresh install reuses 30 results in
 about 7 ms. The diagnostic boost scans and UI hooks are gone; checked
-row and header branch patches plus exact label hides replace them, and the
-launcher no longer rewrites the guild cache. The detected font family is
-cached in `$XDG_CACHE_HOME/discord-phoenix/font-family` with a stamp over the
-fontconfig files; a warm start dropped from about 7 ms to 3.63 ms and no
-longer spawns `fc-match` (its stage fell to 46 µs). A first start still runs
-the lookup once. The modified release profile builds dependencies at
-`opt-level = "z"` and `sleepy-quiet` at `opt-level = "s"`. A full `z` build
-is 1,240,416 bytes but raises warm prepare to 17 ms because the locator-cache
-validators slow down. The `s` build is 1,296,888 bytes and keeps prepare at
-3.2–3.5 ms, 18% below the previous 1,586,272 bytes. The duplicate
+row and header branch patches, exact label hides and the blanked shared
+`Server Boosts` literal replace them, and the launcher no longer rewrites the
+guild cache. The detected font family is cached in
+`$XDG_CACHE_HOME/discord-phoenix/font-family` with a stamp over the fontconfig
+files; a warm start dropped from about 7 ms to 3.68 ms and no longer spawns
+`fc-match` (its stage fell to 46 µs). A first start still runs the lookup
+once. The modified release profile builds dependencies at `opt-level = "z"`
+and `sleepy-quiet` at `opt-level = "s"`. A full `z` build is 1,240,416 bytes
+but raises warm prepare to 17 ms because the locator-cache validators slow
+down.
+The `s` build is 1,297,864 bytes; ten warm `--help` runs prepared in 3.68 ms
+median (3.33–4.77 ms), 18% below the previous 1,586,272 bytes. The duplicate
 459,899,112-byte extracted binary at
 `discord/build/desktop-2334/discord-phoenix` was removed; the launcher uses
 `root/usr/bin/discord-phoenix`.
@@ -173,7 +175,7 @@ validators slow down. The `s` build is 1,296,888 bytes and keeps prepare at
 | --- | --- |
 | Package 76 archive | `8d4f4b29f10978d52b6c94be06cbe4a44d91cbf05dd53ad893d963a0f473b832` |
 | Loader (package 76) | `41d50da969a51f201c1a283545329d53a7a9240fc97d027d222e17846f7bd972` |
-| Loader (installed 2334) | `62da348a4700aa1a43691925ee051fd659eee741da22ef957971111b69dcb980` |
+| Loader (installed 2334, label blank) | `532bce5d1b5e32de3094214ce178eade2cedd7b9fbac5cd0838e243b51c5d674` |
 | 2334 seed | `fcebe4ffb6802a8e8717c1fd11db1de2e976d16312286e8ed76c055efa9b9281` |
 
 Package 76 was installed system-wide at 16:59 and removed at 17:09 with the

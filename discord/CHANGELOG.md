@@ -26,11 +26,12 @@ Write entries for the reader, not for the author:
   own disk-backed login and store.
 - **The loader source is published.** `discord/desktop/source/` builds the shipped loader and `sigscan` with the pinned workspace.
 - **The desktop loader is smaller.** Dependencies build at `opt-level = "z"`
-  and the loader crate at `s`; the stripped loader is 1,296,888 bytes, 18%
-  below the previous build, and warm prepare stays at 3.2–3.5 ms.
+  and the loader crate at `s`; the stripped loader is 1,297,864 bytes, 18%
+  below the previous build, and warm prepare is about 3.7 ms.
 - **The Server Boosts section is removed.** The loader forces the section
-  builder's own no-header and empty-row branches, so the header and row do
-  not draw. The boost goal and exact labels stay hidden.
+  builder's own no-header and empty-row branches and blanks the shared
+  `Server Boosts` label, so the header and row do not draw. The boost goal
+  and exact labels stay hidden.
 - **Desktop startup skips the font lookup after the first start.** The loader
   caches the system family with a fontconfig stamp and refreshes it when
   fonts change.

@@ -17,13 +17,13 @@ runtime: no QuickJS, no `.js` plugins, no webview and no daemon.
 
 ## Performance
 
-Measured on November 29, 2026, with loader `62da348a…`:
+Measured on November 29, 2026, with loader `532bce5d…`:
 
 | Workload | Result |
 | --- | ---: |
-| Stripped loader size | 1,296,888 bytes (18% below 1,586,272) |
-| Warm start, 10 runs | median 3.52 ms (3.18–3.86 ms) |
-| First start with the seed and an empty font cache | 18.1 ms |
+| Stripped loader size | 1,297,864 bytes (18% below 1,586,272) |
+| Warm start, 10 runs | median 3.68 ms (3.33–4.77 ms) |
+| First start with the seed and an empty font cache | 18.1 ms (cold file cache) |
 | Cold locator scan, no seed or cache | 1.80 s |
 | Desktop RSS / PSS / VRAM, last logged-in sample | 391 MB / 352 MB / 68 MiB |
 

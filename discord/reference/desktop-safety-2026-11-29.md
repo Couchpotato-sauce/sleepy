@@ -130,7 +130,7 @@ Phoenix build fixes the blank first right-click slot.
 Package 76 changes logging only. The launcher exports
 `SLEEPY_LOG_PATH=/dev/null`; `open_log` returns `None` without opening or
 chmodding the device, and the logger is set to `Off` unless `QUIET_STDERR` is
-set, so no record is formatted. The installed loader is
+set, so no record is formatted. The package 76 loader is
 `62da348a4700aa1a43691925ee051fd659eee741da22ef957971111b69dcb980`; the
 48 loader tests and the all-targets Clippy gate pass. The user launcher runs
 Phoenix with its own disk-backed data directory; the 2233 package is removed.
@@ -145,6 +145,20 @@ patch; a failed patch leaks one page instead of leaving a dangling published
 pointer. Poll output and gateway events are null-checked, zero-length mapped
 segments are skipped, and `swap_words` rejects unaligned or out-of-image
 slots.
+
+## Server Boosts label
+
+Package 76 left the label path open. The section builder loads the
+`Server Boosts` literal directly, and four analytics paths concatenate it
+with experiment ids. The loader now follows the section builder's `lea` at
+`func + 0x260`, requires the target to be the 13-byte literal and replaces it
+with 13 spaces through `write_code`. The write happens once during prepare
+against a mapped read-only page; no new `unsafe` hook is added. The resulting
+loader is
+`532bce5d1b5e32de3094214ce178eade2cedd7b9fbac5cd0838e243b51c5d674`,
+1,297,864 bytes. Ten isolated warm starts prepared in 3.68 ms median
+(3.33–4.77 ms), and each logged the row skip, header skip and label blank.
+The running client keeps its previous mapping until the next start.
 
 ## Remaining risks
 

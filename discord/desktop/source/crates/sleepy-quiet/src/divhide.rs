@@ -306,6 +306,34 @@ fn install_boost_section(image: &Image<'static>) {
    if std::env::var_os("SLEEPY_NO_BOOST_HEADER").is_none() {
       skip_boost_header(image, *func);
    }
+   blank_boost_label(image, *func);
+}
+
+/// Replaces the standalone `Server Boosts` label with spaces. The section
+/// builder loads this literal directly, and four analytics paths concatenate
+/// it with experiment ids; blanking it covers any header path that reuses it.
+fn blank_boost_label(image: &Image<'static>, func: usize) {
+   if std::env::var_os("SLEEPY_NO_BOOST_LABEL").is_some() {
+      return;
+   }
+   let lea = func + 0x260;
+   if image.read(lea, 3) != Some(&[0x48, 0x8D, 0x05][..]) {
+      return;
+   }
+   let Some(disp) = image.read(lea + 3, 4) else {
+      return;
+   };
+   let literal = (lea + 7)
+      .wrapping_add_signed(i32::from_le_bytes(disp.try_into().unwrap_or_default()) as isize);
+   if image.read(literal, 13) != Some(&b"Server Boosts"[..]) {
+      return;
+   }
+   // SAFETY: the literal is a mapped read-only string; `write_code` restores
+   // the page protection and this runs from the constructor.
+   match unsafe { image.write_code(literal, b"             ") } {
+      Ok(()) => log::info!("boosting: label blanked @ {literal:#x}"),
+      Err(err) => log::warn!("boosting: label: {err}"),
+   }
 }
 
 /// Takes the builder's normal null-content exit before it fills the row. The

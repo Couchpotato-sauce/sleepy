@@ -94,7 +94,7 @@ no network listener, no daemon, no webview and no JavaScript runtime.
 - `fc-match` still falls back to `PATH` when neither absolute path exists.
 - `cargo audit` was not available. Run it in CI or when the tool is installed.
 - The prebuilt loader is reproducible from `discord/desktop/source`; the
-  published workspace builds the same `62da348a...` hash with rustc 1.100.
+  published workspace builds the same `532bce5d...` hash with rustc 1.100.
   Record the toolchain and hash when publishing a binary.
 
 ## Verification
@@ -104,4 +104,4 @@ no network listener, no daemon, no webview and no JavaScript runtime.
   clean.
 - `cargo clippy` with `undocumented_unsafe_blocks`: clean.
 - `discord/desktop/native/quietctl.py` compiles with `python3 -m py_compile`.
-- Isolated start: seed reused, `prepare` 3.2–3.5 ms, no fatal signal.
+- Isolated start: seed reused, `prepare` about 3.7 ms, no fatal signal.

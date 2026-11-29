@@ -18,3 +18,6 @@ runtime: no QuickJS, no `.js` plugins, no webview and no daemon.
 The launcher keeps login, store and cache on disk under
 `~/.local/share/discord-phoenix`. The loader log is discarded to `/dev/null`
 unless `SLEEPY_LOG_PATH` names a file.
+
+Android work is not part of this repository. It lives on the local `android`
+branch and the separate `../sleepy-android` worktree.

@@ -217,3 +217,22 @@ Zed sources:
 [visual customization](https://zed.dev/docs/visual-customization),
 [TextStyle](https://docs.rs/gpui-ce/latest/gpui/struct.TextStyle.html),
 [extension UI discussion](https://github.com/zed-industries/zed/discussions/18880).
+
+## Size floor and rejected cuts (19:45)
+
+- `panic = "abort"` is 1,230,920 bytes, 64 KB below the shipped loader, but
+  `catch_unwind` would no longer contain a panic in the HTTP or gateway
+  filters. Rejected.
+- `panic_immediate_abort` through `build-std` shrinks similar cdylibs much
+  further, but it aborts on any panic and needs a nightly std build. Rejected.
+- A seed-only loader without iced-x86 and the locator scanners could drop
+  about 150 KB (iced-x86 alone is 114 KB), but every Discord update would
+  disable features until a new seed ships. Not taken.
+- The optional Vulkan layer and `visualHide` switch are removed. The launcher
+  never wired the layer, and the GPUI row hook does the hiding. That removes
+  444 KB from the tracked tree.
+- lld ICF saved 8 KB; rejected to avoid a second linker requirement.
+- The loader exports only the four interposers, so `-rdynamic` and
+  `--exclude-libs` have nothing to remove.
+- Zed/GPUI rebuilds only dirty views and spends its time in text shaping and
+  Taffy layout; the element hooks are far below that cost.

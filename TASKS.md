@@ -17,10 +17,11 @@ Updated: 2026-11-29 19:30 CET
       controlled startup did not call it on the login surface. Keep the
       per-element font writes unless a logged-in visual test proves full
       coverage.
-- [ ] **Further loader slimming.** The safe profile now builds dependencies
-      at `z` and `sleepy-quiet` at `s`. The remaining large pieces are
-      iced-x86, the locator scanners and std's backtrace support. Evaluate a
-      seed-only loader or a split locator helper before removing any of them.
+- [ ] **Further loader slimming.** Evaluated: full `z` raises prepare to
+      17 ms; `panic = "abort"` saves 64 KB but defeats `catch_unwind`;
+      seed-only would drop about 150 KB but breaks every Discord update until
+      a new seed ships; lld ICF saves 8 KB. No safe cut remains without a
+      separate locator helper.
 
 ## Delivered
 

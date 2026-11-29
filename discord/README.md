@@ -216,7 +216,7 @@ key from `build/signing.keystore` instead — that is expected.
 On a phone whose Discord was patched by Sleepy, the installed app uses the
 phone's AndroidKeyStore key instead. `tools/install-phone.sh` pushes the
 unsigned APK to the local Sleepy 3.15.9 build's `SignActivity`, verifies the
-`CN=sleepy, OU=Personal Patch` certificate and installs it; a desktop-signed
+`CN=sleepy, OU=Personal Patch` certificate and installs it; a build-key-signed
 APK cannot install over it. The signed copy is
 `dist/discord-alpha-357.6-patched-phone-signed.apk`.
 

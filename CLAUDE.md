@@ -98,7 +98,7 @@ discord/desktop/install-user.sh
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saves another 56 KB but raises warm
   prepare to 17 ms; `s` keeps it around 3.6 ms. The stripped loader is
-  1,299,080 bytes.
+  1,301,648 bytes.
 - A running Discord keeps the old loader mapping; restart to apply. Never
   restart or replace the mapped loader while Sleepy is in a voice call.
 

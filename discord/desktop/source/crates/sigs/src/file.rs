@@ -88,6 +88,8 @@ pub enum FileError {
       #[source]
       source: TryFromIntError,
    },
+   #[error("{path}: segment size {size} is too large")]
+   TooLarge { path: String, size: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,7 +187,12 @@ impl<'a> ElfFile<'a> {
             elf::PT_LOAD => {
                image.segments.push(Segment {
                   addr:       vaddr,
-                  bytes:      mapped(bytes, segment.p_memsz(endian).into()).map_err(address)?.into(),
+                  bytes:      mapped(bytes, segment.p_memsz(endian).into())
+                     .map_err(|size| FileError::TooLarge {
+                        path: path.to_owned(),
+                        size,
+                     })?
+                     .into(),
                   executable: flags.0 & elf::PF_X.0 != 0,
                   writable:   flags.0 & elf::PF_W.0 != 0,
                });
@@ -442,7 +449,12 @@ impl<'a> PeFile<'a> {
          let memsz = vsize.max(bytes.len() as u64);
          segments.push(Segment {
             addr:       image_base + rva,
-            bytes:      mapped(bytes, memsz).map_err(address)?.into(),
+            bytes:      mapped(bytes, memsz)
+               .map_err(|size| FileError::TooLarge {
+                  path: path.to_owned(),
+                  size,
+               })?
+               .into(),
             executable: chars & IMAGE_SCN_MEM_EXECUTE.0 != 0,
             writable:   chars & IMAGE_SCN_MEM_WRITE.0 != 0,
          });
@@ -530,8 +542,13 @@ impl<'a> BinaryFile<'a> {
 
 /// A segment as loaded. Only segments with `.bss` or relocations get copied,
 /// which keeps the large host library from doubling in memory.
-fn mapped(bytes: &[u8], size: u64) -> Result<Cow<'_, [u8]>, TryFromIntError> {
-   let length = usize::try_from(size)?;
+fn mapped(bytes: &[u8], size: u64) -> Result<Cow<'_, [u8]>, u64> {
+   // A malformed virtual size must not turn into an unbounded allocation.
+   const MAX_SEGMENT: u64 = 1 << 30;
+   if size > MAX_SEGMENT {
+      return Err(size);
+   }
+   let length = usize::try_from(size).map_err(|_| size)?;
    if length == bytes.len() {
       return Ok(Cow::Borrowed(bytes));
    }

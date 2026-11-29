@@ -1,10 +1,10 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 22:11 CET
+Updated: 2026-11-29 22:38 CET
 
 ## Current requests
 
-- [ ] **Restart and verify the Server Boosts removal.** Loader `f2e146c8…`
+- [ ] **Restart and verify the Server Boosts removal.** Loader `e6412b17…`
       is installed, but the running client still maps an earlier loader inode;
       a restart is required. On the next normal start the loader should log
       `boosting: section kind skipped`, and no `Server Boosts` text, gem or
@@ -32,10 +32,11 @@ Updated: 2026-11-29 22:11 CET
 
 ## Delivered
 
-- **Phoenix 2334 sidebar audit.** Verified the boost row omission before layout
-  and the missing-position default on channel updates. Voice ordering still
-  needs a verified fix. See the
-  [sidebar audit](discord/reference/desktop-sidebar-audit-2026-11-29.md).
+- **Phoenix 2334 sidebar audit.** Verified the boost kind omission before
+  layout and the missing-position default on channel updates. Voice ordering
+  uses a channel-array sort. See the
+  [sidebar audit](discord/reference/desktop-sidebar-audit-2026-11-29.md) and
+  [full audit](discord/reference/desktop-full-audit-2026-11-29.md).
 
 - **Self-contained loader source.** `discord/desktop/source/` contains the
   hook, sigs, loader and `sigscan` crates and reproduces the shipped loader
@@ -94,7 +95,7 @@ Updated: 2026-11-29 22:11 CET
   prepare is about 3.6 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,299,080 bytes, 18% below 1,586,272. A full `z`
+  `sleepy-quiet` at `s`: 1,301,648 bytes, 18% below 1,586,272. A full `z`
   build is about 1.24 MB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
@@ -113,7 +114,7 @@ Updated: 2026-11-29 22:11 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `f2e146c8...` and seed `33b8e3ca...` under
+  `e6412b17...` and seed `5c68454c...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:

@@ -7,9 +7,12 @@
 //! dumps what it finds.
 
 
-#[cfg(target_arch = "x86_64")] pub mod desktop;
-#[cfg(feature = "file")] pub mod file;
-#[cfg(target_arch = "x86_64")] pub mod http;
+#[cfg(target_arch = "x86_64")]
+pub mod desktop;
+#[cfg(feature = "file")]
+pub mod file;
+#[cfg(target_arch = "x86_64")]
+pub mod http;
 #[cfg(any(target_os = "ios", feature = "file"))]
 pub mod ios;
 #[cfg(any(target_os = "android", target_os = "ios", feature = "file"))]

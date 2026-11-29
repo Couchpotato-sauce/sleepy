@@ -266,7 +266,7 @@ pub fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
    if body.len() > MAX_FILTER_BODY {
       return RequestAction::Pass;
    }
-   if let Some(action) = notrack::request(clean, body, &config) {
+   if let Some(action) = notrack::request(&clean, body, &config) {
       match &action {
          RequestAction::Drop => log::debug!("request dropped {clean}"),
          RequestAction::Replace(_) => log::debug!("request filtered {clean}"),
@@ -313,9 +313,55 @@ pub fn wants_response(method: &str, path: &str) -> bool {
       || clean.starts_with("/users/")
 }
 
-/// A path without its query or fragment, for endpoint matching.
-fn clean_path(path: &str) -> &str {
-   path.split(['?', '#']).next().unwrap_or(path)
+/// A path without its query or fragment, percent-decoded and with dot
+/// segments resolved, for endpoint matching. Plain paths borrow the input.
+fn clean_path(path: &str) -> std::borrow::Cow<'_, str> {
+   let path = path.split(['?', '#']).next().unwrap_or(path);
+   let suspicious = path.contains('%')
+      || path.contains("/./")
+      || path.contains("/../")
+      || path.ends_with("/.")
+      || path.ends_with("/..");
+   if !suspicious {
+      return std::borrow::Cow::Borrowed(path);
+   }
+   let mut bytes = Vec::with_capacity(path.len());
+   let input = path.as_bytes();
+   let mut at = 0;
+   while at < input.len() {
+      if input[at] == b'%'
+         && at + 2 < input.len()
+         && let (Some(high), Some(low)) = (
+            char::from(input[at + 1]).to_digit(16),
+            char::from(input[at + 2]).to_digit(16),
+         )
+      {
+         bytes.push((high * 16 + low) as u8);
+         at += 3;
+      } else {
+         bytes.push(input[at]);
+         at += 1;
+      }
+   }
+   let decoded = String::from_utf8_lossy(&bytes);
+   let mut parts = Vec::new();
+   for part in decoded.split('/') {
+      match part {
+         "." => {},
+         ".." => {
+            parts.pop();
+         },
+         _ => parts.push(part),
+      }
+   }
+   let mut normalized = parts.join("/");
+   if decoded.starts_with('/') && !normalized.starts_with('/') {
+      normalized.insert(0, '/');
+   }
+   if decoded.ends_with('/') && !normalized.ends_with('/') {
+      normalized.push('/');
+   }
+   std::borrow::Cow::Owned(normalized)
 }
 
 /// Runs the native response filters on a borrowed body. Returns the new body
@@ -335,7 +381,7 @@ pub fn on_response(path: &str, status: i32, body: &[u8]) -> (i32, Option<Vec<u8>
    let Ok(mut value) = serde_json::from_slice::<Value>(body) else {
       return (status, None);
    };
-   let stripped = declutter::response(&mut value, clean, &config);
+   let stripped = declutter::response(&mut value, &clean, &config);
    if !stripped {
       return (status, None);
    }
@@ -387,6 +433,7 @@ mod tests {
          RequestAction::Pass
       ));
       for path in [
+         "/%74rack",
          "/track",
          "/billing",
          "/gift",
@@ -452,6 +499,12 @@ mod tests {
          "/users/@me/relationships"
       );
       assert!(clean_path("/users/@me/channels?x=1").ends_with("/users/@me/channels"));
+      assert_eq!(clean_path("/%73cience"), "/science");
+      assert_eq!(
+         clean_path("/users/@me/%65ntitlements?x=1"),
+         "/users/@me/entitlements"
+      );
+      assert_eq!(clean_path("/guilds/../quests"), "/quests");
    }
 
    #[test]

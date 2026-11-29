@@ -26,7 +26,7 @@ Write entries for the reader, not for the author:
   own disk-backed login and store.
 - **The loader source is published.** `discord/desktop/source/` builds the shipped loader and `sigscan` with the pinned workspace.
 - **The desktop loader is smaller.** Dependencies build at `opt-level = "z"`
-  and the loader crate at `s`; the stripped loader is 1,299,080 bytes, 18%
+  and the loader crate at `s`; the stripped loader is 1,301,648 bytes, 18%
   below the 1,586,272-byte build before the size pass, and warm prepare is
   about 3.6 ms.
 - **The Server Boosts section is skipped before layout.** The loader makes the

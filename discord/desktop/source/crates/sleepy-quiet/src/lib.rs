@@ -153,8 +153,12 @@ fn log_path() -> std::path::PathBuf {
 /// directory named by an environment variable could change `$HOME` or a
 /// shared path.
 pub(crate) fn private_dir(dir: &std::path::Path) {
-   let existed = dir.exists();
-   if std::fs::create_dir_all(dir).is_err() || existed {
+   if std::fs::symlink_metadata(dir).is_ok() {
+      // Never chmod or create through a symlink; an existing directory is
+      // left at its current mode.
+      return;
+   }
+   if std::fs::create_dir_all(dir).is_err() {
       return;
    }
    use std::os::unix::fs::PermissionsExt;

@@ -104,7 +104,8 @@ fn replace_message(value: &mut Value, config: &config::Config, strip_declutter: 
    }
 }
 
-fn strip_only(value: &mut Value, config: &config::Config, sort: bool) -> Action {
+/// Declutter, optionally followed by the guild channel order.
+fn strip_and_maybe_sort(value: &mut Value, config: &config::Config, sort: bool) -> Action {
    let stripped = declutter::strip(value, config);
    let sorted = sort && sort_guild_channels(value);
    if stripped || sorted {
@@ -161,19 +162,6 @@ fn sort_guild_channels(value: &mut Value) -> bool {
    }
 }
 
-/// Declutter plus the channel-array order; used for READY and guild snapshots.
-fn strip_and_sort(value: &mut Value, config: &config::Config, sort: bool) -> Action {
-   let stripped = declutter::strip(value, config);
-   let sorted = sort && sort_guild_channels(value);
-   if stripped || sorted {
-      match serde_json::to_string(value) {
-         Ok(json) => Action::Replace(json),
-         Err(_) => Action::Keep,
-      }
-   } else {
-      Action::Keep
-   }
-}
 
 /// Whether `run` changes anything for `name`. Every other event is forwarded
 /// as received, without parsing it into a `Value`; typing and presence events
@@ -289,8 +277,8 @@ pub fn run(name: &str, data: &str) -> Action {
    };
 
    match name {
-      "READY" | "READY_SUPPLEMENTAL" => strip_and_sort(&mut value, &config, true),
-      "USER_GUILD_SETTINGS_UPDATE" => strip_and_sort(&mut value, &config, false),
+      "READY" | "READY_SUPPLEMENTAL" => strip_and_maybe_sort(&mut value, &config, true),
+      "USER_GUILD_SETTINGS_UPDATE" => strip_and_maybe_sort(&mut value, &config, false),
       "MESSAGE_CREATE" | "MESSAGE_UPDATE" => replace_message(&mut value, &config, strip_declutter),
       "RELATIONSHIP_ADD"
       | "RELATIONSHIP_UPDATE"
@@ -309,7 +297,7 @@ pub fn run(name: &str, data: &str) -> Action {
       | "GUILD_MEMBERS_CHUNK"
       | "GUILD_MEMBER_LIST_UPDATE"
       | "MESSAGE_CREATE_DECLUTTER"
-      | "VOICE_STATE_UPDATE" => strip_only(
+      | "VOICE_STATE_UPDATE" => strip_and_maybe_sort(
          &mut value,
          &config,
          matches!(name, "GUILD_CREATE" | "GUILD_UPDATE" | "INITIAL_GUILD"),

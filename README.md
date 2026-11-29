@@ -17,7 +17,7 @@ runtime: no QuickJS, no `.js` plugins, no webview and no daemon.
 
 ## Performance
 
-Measured on November 29, 2026, with loader `328dbbbf…`:
+Measured on November 29, 2026, with loader `f2e146c8…`:
 
 | Workload | Result |
 | --- | ---: |

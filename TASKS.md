@@ -4,7 +4,7 @@ Updated: 2026-11-29 22:05 CET
 
 ## Current requests
 
-- [ ] **Restart and verify the Server Boosts removal.** Loader `328dbbbf…`
+- [ ] **Restart and verify the Server Boosts removal.** Loader `f2e146c8…`
       is installed, but the running client still maps an earlier loader inode;
       a restart is required. On the next normal start the loader should log
       `boosting: section kind skipped`, and no `Server Boosts` text, gem or
@@ -14,11 +14,8 @@ Updated: 2026-11-29 22:05 CET
       leave the ordinary list order unchanged. The gateway sorts guild
       `channels` by position; a server position change still controls order,
       so record whether the channel's position changes on join.
-- [ ] **Publish the desktop tree.** The local `public-desktop` branch mirrors
-      `desktop` and is ready to push, but the available GitHub credential does
-      not have write access to the mirror. Authenticate locally with an
-      account that can write, then authorize the force-with-lease update to
-      `desktop`; do not paste a token into chat.
+- [x] **Publish the desktop tree.** `public-desktop` was force-pushed to the
+      mirror as `desktop` at `3c01c76`.
 - [ ] **Verify the system font after the cache change.** A warm start should
       log `system font: <family>` without spawning `fc-match` after the first
       launch.
@@ -116,9 +113,10 @@ Updated: 2026-11-29 22:05 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `328dbbbf...` and seed `1c128070...` under
+  `f2e146c8...` and seed `33b8e3ca...` under
   `~/.local/lib/discord-phoenix`.
-- Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
+- Public mirror: <https://github.com/Couchpotato-sauce/sleepy>, `desktop` at
+  `3c01c76`.
 - Reports:
   [`discord/reference/desktop-performance-2026-11-29.md`](discord/reference/desktop-performance-2026-11-29.md),
   [`discord/reference/desktop-safety-2026-11-29.md`](discord/reference/desktop-safety-2026-11-29.md),

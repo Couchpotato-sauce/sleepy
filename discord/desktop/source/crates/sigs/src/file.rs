@@ -529,7 +529,7 @@ impl<'a> BinaryFile<'a> {
 }
 
 /// A segment as loaded. Only segments with `.bss` or relocations get copied,
-/// which keeps the 100 MB host library from doubling in the from doubling in memory..
+/// which keeps the large host library from doubling in memory.
 fn mapped(bytes: &[u8], size: u64) -> Result<Cow<'_, [u8]>, TryFromIntError> {
    let length = usize::try_from(size)?;
    if length == bytes.len() {
@@ -582,11 +582,17 @@ fn aps2(bytes: &[u8], relative: u32) -> Result<Vec<(usize, u64)>, &'static str> 
    };
 
    let count = next()?;
+   if !(0..=10_000_000).contains(&count) {
+      return Err("packed relocation count is out of range");
+   }
    let (mut offset, mut addend, mut done) = (next()?, 0i64, 0);
    let mut out = Vec::new();
 
    while done < count {
       let group_size = next()?;
+      if group_size < 0 || group_size > count - done {
+         return Err("packed relocation group is out of range");
+      }
       let flags = next()?;
       let offset_delta = if flags & BY_OFFSET_DELTA != 0 {
          next()?
@@ -672,9 +678,28 @@ where
                   offset,
                }
             })?;
-         let at = offset - segment.addr;
-         segment.bytes.owned_mut().expect("owned image")[at..at + 8]
-            .copy_from_slice(&addend.to_le_bytes());
+         let Some(at) = offset.checked_sub(segment.addr) else {
+            return Err(FileError::Relocation {
+               path: path.to_owned(),
+               offset,
+            });
+         };
+         let Some(bytes) = segment.bytes.owned_mut() else {
+            return Err(FileError::Relocation {
+               path: path.to_owned(),
+               offset,
+            });
+         };
+         let Some(slot) = at
+            .checked_add(8)
+            .and_then(|end| bytes.get_mut(at..end))
+         else {
+            return Err(FileError::Relocation {
+               path: path.to_owned(),
+               offset,
+            });
+         };
+         slot.copy_from_slice(&addend.to_le_bytes());
       }
    }
    Ok(())

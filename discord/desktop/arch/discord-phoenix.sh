@@ -70,8 +70,8 @@ except Exception:
     except OSError:
         pass
 PY
-fi
-chmod 600 "$perfs" "$perfs.pre-performance" 2>/dev/null || true
+  fi
+  chmod 600 "$perfs" "$perfs.pre-performance" 2>/dev/null || true
 fi
 
 export XDG_DATA_HOME="$base"

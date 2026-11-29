@@ -1,5 +1,11 @@
 # Desktop joined-voice-channel hoisting — 2026-11-29
 
+> Superseded by
+> [`desktop-voice-hoisting-2026-11-29.md`](desktop-voice-hoisting-2026-11-29.md).
+> The experiment is the hoisting gate; the loader now disables its generated
+> evaluator and removes its assignment. The per-guild `channel_hoisting`
+> setting alone did not stop the move.
+
 ## Symptom
 
 Joining a voice channel moves its row to the top of the guild's channel list

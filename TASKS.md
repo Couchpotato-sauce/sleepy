@@ -1,15 +1,23 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 20:45 CET
+Updated: 2026-11-29 21:29 CET
 
 ## Current requests
 
-- [ ] **Restart and verify the Server Boosts removal.** Loader `49962c83…`
+- [ ] **Restart and verify the Server Boosts removal.** Loader `3e3731ec…`
       is installed, but the running client still maps the earlier loader inode;
       a restart is required. On the next normal start the section builder should
-      log `boosting: section header skipped`, `boosting: section row skipped`
-      and `boosting: label blanked`, and no `Server Boosts` text should draw.
-      Set `SLEEPY_NO_BOOST_HEADER=1` to leave the header branch stock.
+      log `boosting: section header skipped`, `boosting: section row skipped`,
+      `boosting: label blanked` and `boosting: section badge cleared`, and no
+      `Server Boosts` text, gem or empty slot should draw. Set
+      `SLEEPY_NO_BOOST_HEADER=1` to leave the header branch stock.
+- [ ] **Verify voice channel hoisting.** Joining a custom voice channel should
+      leave the channel list order unchanged. The next start logs
+      `hoisting: voice channel experiment disabled`; the gateway and HTTP
+      filters also remove the experiment assignment.
+- [ ] **Publish the desktop tree.** The local `public-desktop` branch mirrors
+      `desktop` and is ready to push, but the available GitHub credential does
+      not have write access to the mirror. A token with write access is needed.
 - [ ] **Verify the system font after the cache change.** A warm start should
       log `system font: <family>` without spawning `fc-match` after the first
       launch.
@@ -65,6 +73,13 @@ Updated: 2026-11-29 20:45 CET
 - **Anchor-based Server Boosts locator.** The label `lea`, no-header exit and
   empty-row exit are found from their own bytes, so the section hide no longer
   depends on fixed function offsets.
+- **Server Boosts badge fields.** A return hook clears the two badge spans at
+  `ret+0x18` and `ret+0x28` after the section builder runs; the header and row
+  branch patches stay.
+- **Voice channel hoisting.** The loader finds the
+  `2025-12_voice_channel_hoisting` evaluator from its experiment id and makes
+  it return no treatment. The gateway and HTTP filters also remove the
+  assignment, and the per-guild `channel_hoisting` setting stays forced off.
 - **DM recipient updates keep decorations and tags off.** The gateway filter
   covers `CHANNEL_RECIPIENT_ADD` and `CHANNEL_RECIPIENT_REMOVE` on desktop and
   Android.
@@ -73,10 +88,10 @@ Updated: 2026-11-29 20:45 CET
   [`discord/reference/desktop-element-hiding-2026-11-29.md`](discord/reference/desktop-element-hiding-2026-11-29.md).
 - **Font cache.** The detected family is stored in
   `$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp. Warm
-  prepare is about 3.7 ms; a first start still runs `fc-match` once through an
+  prepare is about 3.6 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,299,896 bytes, 18% below 1,586,272. A full `z`
+  `sleepy-quiet` at `s`: 1,305,408 bytes, 18% below 1,586,272. A full `z`
   build is about 1.24 MB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
@@ -95,7 +110,7 @@ Updated: 2026-11-29 20:45 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `49962c83...` and seed `81dfbec7...` under
+  `3e3731ec...` and seed `675476c6...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
@@ -107,10 +122,11 @@ Updated: 2026-11-29 20:45 CET
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 50 passed.
+- `cargo test -p sleepy-quiet`: 51 passed.
 - `cargo test -p quiet` on Android: 24 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.
 - `cargo test --release -p phoenix-hook -p phoenix-sigs`: passing.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.
 - `sigscan check`: all locators pass except the six known misses.
-- Isolated starts: seed reused, `prepare` about 3.7 ms, no fatal signal.
+- Isolated starts: seed reused, `prepare` median 3.61 ms (3.53–3.74 ms), no
+  fatal signal, and the voice hoisting patch logged.

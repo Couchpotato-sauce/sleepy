@@ -17,6 +17,7 @@ mod divhide;
 mod filters;
 mod font;
 mod gateway_hook;
+mod hoisting;
 mod http;
 mod locs;
 mod logfile;
@@ -369,6 +370,7 @@ fn prepare() -> Result<(), String> {
    timed!("counts", counts::install(&image));
    timed!("font", font::install(&image, pending_font));
    timed!("div rows", divhide::install(&image));
+   timed!("hoisting", hoisting::install(&image));
    timed!("composer gift", composer::install(&image));
    timed!("text block", textblock::install(&image));
    timed!("ui css", ui::install(&image));

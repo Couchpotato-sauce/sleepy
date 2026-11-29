@@ -122,8 +122,11 @@ fn strip_only(value: &mut Value, config: &config::Config) -> Action {
 fn force_channel_hoisting(value: &mut Value) -> bool {
    match value {
       Value::Object(object) => {
-         let settings = object.contains_key("guild_id")
-            && (object.contains_key("muted") || object.contains_key("message_notifications"));
+         // The setting can arrive without the notification fields on a
+         // partial update. The key itself is specific enough to force.
+         let settings = object.contains_key("channel_hoisting")
+            || (object.contains_key("guild_id")
+               && (object.contains_key("muted") || object.contains_key("message_notifications")));
          let mut changed = false;
          if settings && object.get("channel_hoisting") != Some(&Value::Bool(false)) {
             object.insert("channel_hoisting".to_owned(), Value::Bool(false));
@@ -145,12 +148,61 @@ fn force_channel_hoisting(value: &mut Value) -> bool {
    }
 }
 
+/// The guild experiment that hoists a connected custom voice channel to the
+/// top of the channel list. Removing its assignment leaves the experiment at
+/// its default, where neither the waveform icon nor the highlight is on.
+const VOICE_HOISTING_EXPERIMENT: &str = "2025-12_voice_channel_hoisting";
+
+fn is_voice_hoisting_assignment(entry: &Value) -> bool {
+   entry.as_array().and_then(|fields| fields.first()).and_then(Value::as_str)
+      == Some(VOICE_HOISTING_EXPERIMENT)
+      || entry.get("id").and_then(Value::as_str) == Some(VOICE_HOISTING_EXPERIMENT)
+      || entry.get("experiment_id").and_then(Value::as_str)
+         == Some(VOICE_HOISTING_EXPERIMENT)
+}
+
+pub(crate) fn strip_voice_hoisting(value: &mut Value) -> bool {
+   fn walk(value: &mut Value, depth: u8) -> bool {
+      if depth > 12 {
+         return false;
+      }
+      match value {
+         Value::Object(object) => {
+            let mut changed = false;
+            for (key, child) in object {
+               if key == "guild_experiments" || key == "experiments" {
+                  if let Some(items) = child.as_array_mut() {
+                     let before = items.len();
+                     items.retain(|entry| !is_voice_hoisting_assignment(entry));
+                     changed |= items.len() != before;
+                  } else if let Some(map) = child.as_object_mut() {
+                     changed |= map.remove(VOICE_HOISTING_EXPERIMENT).is_some();
+                  }
+               }
+               changed |= walk(child, depth + 1);
+            }
+            changed
+         },
+         Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+               changed |= walk(item, depth + 1);
+            }
+            changed
+         },
+         _ => false,
+      }
+   }
+   walk(value, 0)
+}
+
 /// Declutter plus the hoisting override; used for READY and the per-guild
 /// settings update, the two payloads that carry the settings objects.
 fn strip_and_force(value: &mut Value, config: &config::Config) -> Action {
    let stripped = declutter::strip(value, config);
    let forced = force_channel_hoisting(value);
-   if stripped || forced {
+   let hoisting = strip_voice_hoisting(value);
+   if stripped || forced || hoisting {
       match serde_json::to_string(value) {
          Ok(json) => Action::Replace(json),
          Err(_) => Action::Keep,
@@ -302,7 +354,9 @@ pub fn run(name: &str, data: &str) -> Action {
 
 #[cfg(test)]
 mod prefilter_tests {
-   use super::{force_channel_hoisting, handled, may_have_declutter};
+   use super::{
+      force_channel_hoisting, handled, may_have_declutter, strip_voice_hoisting,
+   };
 
    #[test]
    fn forces_channel_hoisting_off() {
@@ -310,15 +364,17 @@ mod prefilter_tests {
          "user_guild_settings": [
             {"guild_id": "1", "muted": false},
             {"guild_id": "2", "muted": true, "channel_hoisting": true},
+            {"guild_id": "4", "channel_hoisting": true},
             {"id": "3", "name": "a channel"}
          ]
       });
       assert!(force_channel_hoisting(&mut value));
       assert_eq!(value["user_guild_settings"][0]["channel_hoisting"], false);
       assert_eq!(value["user_guild_settings"][1]["channel_hoisting"], false);
+      assert_eq!(value["user_guild_settings"][2]["channel_hoisting"], false);
       // A channel object is not a settings object.
       assert!(
-         value["user_guild_settings"][2]
+         value["user_guild_settings"][3]
             .get("channel_hoisting")
             .is_none()
       );
@@ -335,6 +391,23 @@ mod prefilter_tests {
    fn handles_dm_recipient_updates() {
       assert!(handled("CHANNEL_RECIPIENT_ADD"));
       assert!(handled("CHANNEL_RECIPIENT_REMOVE"));
+   }
+
+   #[test]
+   fn removes_the_voice_hoisting_experiment() {
+      let mut value = serde_json::json!({
+         "guild_experiments": [
+            ["2025-12_voice_channel_hoisting", 123, 1, [], [], [], null, null, null, null],
+            ["another_experiment", 456, 1, [], [], [], null, null, null, null]
+         ],
+         "experiments": [{"id": "2025-12_voice_channel_hoisting"}]
+      });
+      assert!(strip_voice_hoisting(&mut value));
+      let guild = value["guild_experiments"].as_array().unwrap();
+      assert_eq!(guild.len(), 1);
+      assert_eq!(guild[0][0], "another_experiment");
+      assert!(value["experiments"].as_array().unwrap().is_empty());
+      assert!(!strip_voice_hoisting(&mut value));
    }
 
    #[test]

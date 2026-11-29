@@ -83,6 +83,11 @@ discord/desktop/install-user.sh
   empty-row branches; the label `lea` and both exits are found from their own
   bytes, and the shared label is blanked. Set `SLEEPY_NO_BOOST_HEADER=1` to
   leave the header branch stock.
+- The loader disables the `2025-12_voice_channel_hoisting` guild experiment
+  by patching its generated evaluator to report no treatment. The gateway and
+  HTTP filters also strip the assignment, so joining a custom voice channel
+  does not move it to the top. The per-guild `channel_hoisting` setting is
+  still forced off.
 - The launcher enables the six Performance settings once and keeps the
   `device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
   at `0600`. The loader forces `channel_hoisting=false`
@@ -91,8 +96,8 @@ discord/desktop/install-user.sh
   offline `sigscan` and `patcher` file parsers still handle other formats.
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saves another 56 KB but raises warm
-  prepare to 17 ms; `s` keeps it around 3.7 ms. The stripped loader is
-  1,299,896 bytes.
+  prepare to 17 ms; `s` keeps it around 3.6 ms. The stripped loader is
+  1,305,408 bytes.
 - A running Discord keeps the old loader mapping; restart to apply. Never
   restart or replace the mapped loader while Sleepy is in a voice call.
 

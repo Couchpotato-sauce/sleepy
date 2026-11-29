@@ -16,12 +16,16 @@ use crate::{config, font};
 
 type IdFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
 type BoostRowFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8) -> *mut u8;
+type SectionFn =
+   unsafe extern "C" fn(*mut u8, usize, usize, usize, usize, usize) -> *mut u8;
 type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
 
 static ORIGINAL_A: OnceLock<IdFn> = OnceLock::new();
 static ORIGINAL_B: OnceLock<IdFn> = OnceLock::new();
 static ORIGINAL_BOOST_ROW: OnceLock<BoostRowFn> = OnceLock::new();
+static ORIGINAL_SECTION: OnceLock<SectionFn> = OnceLock::new();
 static BOOST_ROW_HIDDEN: AtomicBool = AtomicBool::new(false);
+static SECTION_BADGE_CLEARED: AtomicBool = AtomicBool::new(false);
 
 static STYLE_MUT: AtomicUsize = AtomicUsize::new(0);
 static DISPLAY: AtomicUsize = AtomicUsize::new(0);
@@ -307,6 +311,56 @@ fn install_boost_section(image: &Image<'static>) {
       skip_boost_header(image, *func);
    }
    blank_boost_label(image, *func);
+   hook_boost_section(image, *func);
+}
+
+/// The badge is the last non-null field the section builder returns. Clear
+/// both halves after the builder finishes so the caller has no icon or slot
+/// to lay out. The branch patches above cannot reach this field.
+fn hook_boost_section(image: &Image<'static>, func: usize) {
+   const PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 EC 78 07 00 00";
+   const HOOK_LEN: usize = 17;
+   // SAFETY: constructor time, before Discord's threads. Publish before the
+   // entry patch so the detour never observes an empty slot.
+   let hooked = unsafe {
+      image.hook_entry_with(
+         func,
+         phoenix_hook::pattern::Pattern::new(PROLOGUE),
+         HOOK_LEN,
+         detour_section as *const () as usize,
+         |trampoline| {
+            // SAFETY: the trampoline replays the displaced prologue.
+            let original = std::mem::transmute::<usize, SectionFn>(trampoline);
+            let _ = ORIGINAL_SECTION.set(original);
+         },
+      )
+   };
+   match hooked {
+      Ok(_) => log::info!("boosting: section builder hooked @ {func:#x}"),
+      Err(err) => log::warn!("boosting: section builder: {err}"),
+   }
+}
+
+unsafe extern "C" fn detour_section(
+   out: *mut u8,
+   a1: usize,
+   a2: usize,
+   a3: usize,
+   a4: usize,
+   a5: usize,
+) -> *mut u8 {
+   let original = *ORIGINAL_SECTION.wait();
+   // SAFETY: forwards the builder's own arguments.
+   let ret = unsafe { original(out, a1, a2, a3, a4, a5) };
+   if config::flags().server_boost && !ret.is_null() {
+      // SAFETY: `ret` is the section's initialized output buffer; the badge
+      // fields are the two 16-byte spans at +0x18 and +0x28.
+      unsafe { std::ptr::write_bytes(ret.add(0x18), 0, 0x20) };
+      if !SECTION_BADGE_CLEARED.swap(true, Ordering::Relaxed) {
+         log::info!("boosting: section badge cleared");
+      }
+   }
+   ret
 }
 
 /// The section builder's shared label and its two stock exits. Finding these
@@ -336,13 +390,13 @@ fn unique_bytes(image: &Image<'_>, start: usize, end: usize, needle: &[u8]) -> O
    hits.next().is_none().then_some(first)
 }
 
-/// The one `lea rax, [rip + disp]` in the builder that loads the shared label.
-fn boost_label_lea(image: &Image<'_>, func: usize) -> Option<usize> {
+/// The one `lea reg, [rip + disp]` in the builder that loads `needle`.
+fn boost_lea_to(image: &Image<'_>, func: usize, needle: &[u8]) -> Option<usize> {
    let (start, end) = section_range(image, func);
    let code = image.read(start, end.checked_sub(start)?)?;
    let mut hits = Vec::new();
    for at in 0..code.len().saturating_sub(7) {
-      if code[at] != 0x48 || code[at + 1] != 0x8D || code[at + 2] != 0x05 {
+      if code[at] & 0xF8 != 0x48 || code[at + 1] != 0x8D || code[at + 2] & 0xC7 != 0x05 {
          continue;
       }
       let Ok(disp) = <[u8; 4]>::try_from(&code[at + 3..at + 7]) else {
@@ -350,7 +404,7 @@ fn boost_label_lea(image: &Image<'_>, func: usize) -> Option<usize> {
       };
       let literal = (start + at + 7)
          .wrapping_add_signed(i32::from_le_bytes(disp) as isize);
-      if image.read(literal, BOOST_LABEL.len()) == Some(&BOOST_LABEL[..]) {
+      if image.read(literal, needle.len()) == Some(needle) {
          hits.push(start + at);
       }
    }
@@ -364,7 +418,7 @@ fn blank_boost_label(image: &Image<'static>, func: usize) {
    if std::env::var_os("SLEEPY_NO_BOOST_LABEL").is_some() {
       return;
    }
-   let Some(lea) = boost_label_lea(image, func) else {
+   let Some(lea) = boost_lea_to(image, func, BOOST_LABEL) else {
       return;
    };
    let Some(disp) = image.read(lea + 3, 4) else {
@@ -630,7 +684,7 @@ unsafe fn handle(
 
 #[cfg(test)]
 mod tests {
-   use super::{BOOST_LABEL, Image, boost_label_lea, is_boost, is_row, is_shop, is_staff};
+   use super::{BOOST_LABEL, Image, boost_lea_to, is_boost, is_row, is_shop, is_staff};
 
    #[test]
    fn classifies_marketing_rows_and_leaves_navigation_alone() {
@@ -711,7 +765,7 @@ mod tests {
          pdata:         None,
          pointer_width: 8,
       };
-      assert_eq!(boost_label_lea(&image, 0x1000), Some(lea));
+      assert_eq!(boost_lea_to(&image, 0x1000, BOOST_LABEL), Some(lea));
    }
 
    #[test]

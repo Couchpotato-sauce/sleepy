@@ -51,7 +51,7 @@ discord/desktop/install-user.sh
 ```
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. That keeps warm prepare around 3.7 ms; a full `z`
+`sleepy-quiet` at `s`. That keeps warm prepare around 3.6 ms; a full `z`
 build made it 17 ms. The stripped loader is about 1.30 MB.
 
 `discord/desktop/source/` is the canonical workspace: it builds the shipped
@@ -65,7 +65,8 @@ an optional upstream checkout for research only.
 | `Div::id` | `display: none` for promo rows and boost/shop families; writes `font_family` on every id'd Div |
 | `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block |
 | pending-count builders | Hides friend and message request badges |
-| gateway | Declutter, ClearURLs, SilenceUsers, StickerBlocker |
+| gateway | Declutter, ClearURLs, SilenceUsers, StickerBlocker, experiment assignment filter |
+| voice hoisting | Disables the `2025-12_voice_channel_hoisting` evaluator in code |
 | HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing |
 | va scaler | Skips the `vapostproc` lookup that freezes clips |
 | startup cleanup | Returns the locator index and free allocator pages once |
@@ -74,8 +75,13 @@ an optional upstream checkout for research only.
 The Server Boosts section is removed by forcing the section builder's own
 no-header and empty-row branches; it returns an sret buffer, so `Div::id`
 never sees it. The label `lea` and both exits are found from their own bytes,
-and the shared label is blanked. `SLEEPY_NO_BOOST_HEADER=1` leaves the header
-branch stock.
+the shared label is blanked, and the two badge spans are cleared after the
+builder returns. `SLEEPY_NO_BOOST_HEADER=1` leaves the header branch stock.
+
+The voice channel hoisting guild experiment is disabled in code: the loader
+finds its generated evaluator from the experiment id and makes it return no
+treatment. The gateway and HTTP filters also remove the experiment assignment.
+This is separate from the per-guild `channel_hoisting` setting.
 
 The system font comes from `fc-match -f %{family[0]} sans-serif`, overridable
 with `SLEEPY_SYSTEM_FONT`. The family is cached in

@@ -66,7 +66,7 @@ cd ../../..
 The user client is installed by `install-user.sh`; there is no package build
 path for the current tree. The release profile builds dependencies at
 `opt-level = "z"` and `sleepy-quiet` at `s`, which keeps warm prepare around
-3.7 ms; a full `z` build made it 17 ms.
+3.6 ms; a full `z` build made it 17 ms.
 
 Regenerate `native/quiet-locators.json` whenever `phoenix-sigs` sources or a
 loader-local scan change: delete the user cache at

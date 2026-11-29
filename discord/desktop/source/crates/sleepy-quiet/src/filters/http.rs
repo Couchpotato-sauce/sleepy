@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{
    config,
-   filters::{declutter, notrack, urls},
+   filters::{declutter, gateway, notrack, urls},
    net::RequestAction,
 };
 
@@ -302,6 +302,7 @@ pub fn wants_response(method: &str, path: &str) -> bool {
       || clean.contains("entitlements")
       || clean.starts_with("/guilds/")
       || clean.starts_with("/users/")
+      || clean == "/experiments"
 }
 
 /// A path without its query or fragment, for endpoint matching.
@@ -327,7 +328,8 @@ pub fn on_response(path: &str, status: i32, body: &[u8]) -> (i32, Option<Vec<u8>
       return (status, None);
    };
    let stripped = declutter::response(&mut value, clean, &config);
-   if !stripped {
+   let hoisting = clean == "/experiments" && gateway::strip_voice_hoisting(&mut value);
+   if !(stripped || hoisting) {
       return (status, None);
    }
    log::debug!("response filtered {clean}");
@@ -448,6 +450,10 @@ mod tests {
       assert!(wants_response("GET", "/quests/@me"));
       assert!(wants_response("GET", "/users/@me"));
       assert!(wants_response("GET", "/channels/42/messages"));
+      assert!(wants_response(
+         "GET",
+         "/experiments?with_guild_experiments=true"
+      ));
       assert!(!wants_response("POST", "/users/@me"));
    }
 }

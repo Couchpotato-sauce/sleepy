@@ -21,10 +21,17 @@ The shipping path is the loader's GPUI `Div::id` hooks: they set
 `CREATOR_STORE_PAGE`, subscription features) from guild and READY payloads,
 which removes the Server Shop row next to Browse Channels at its source. The
 current build builds the Server Boosts header and row in one section builder
-that returns an sret buffer, so the loader does not hook its `Div::id`; it
-forces the builder's own no-header and empty-row branches instead. The
-`Server Boosts` header is never constructed, and the gateway filter normalizes
-live guild premium fields.
+that returns an sret buffer, so the loader does not rely on its `Div::id`; it
+forces the builder's own no-header and empty-row branches, blanks the shared
+label and clears the section's badge fields on return. The gateway filter
+normalizes live guild premium fields.
+
+The loader also disables Discord's voice channel hoisting experiment, so
+joining a custom voice channel no longer moves it to the top of the channel
+list. It patches the experiment's generated evaluator to report no treatment;
+the gateway and HTTP filters also remove the experiment assignment as a second
+layer. This is separate from the per-guild `channel_hoisting` setting, which
+is forced off as well.
 
 The loader also injects a native **Sleepy** tab into User Settings page 24.
 Its Mana switches write `quiet.json` directly; the filters reload it. The page

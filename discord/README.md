@@ -47,7 +47,7 @@ The canonical defaults are in `desktop/native/quietctl.py` and `config.rs`.
 
 ## Support
 
-The current build misses six locators: host allocator, Wayland frame,
-settings label, message body, message context menu and native text fields.
+The current build misses five locators: Wayland frame, settings label, message
+body, message context menu and native text fields.
 Every other locator passes. See
 [`reference/phoenix-2334-2026-11-29.md`](reference/phoenix-2334-2026-11-29.md).

@@ -1,16 +1,17 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 22:38 CET
+Updated: 2026-11-29 22:58 CET
 
 ## Current requests
 
-- [ ] **Restart and verify the Server Boosts removal.** Loader `43b3465b…`
-      is installed, but the running client still maps an earlier loader inode;
-      a restart is required. On the next normal start the loader should log
-      `boosting: section kind skipped` and the builder fallback (`section rows
-      skipped`, `section header skipped`, `label blanked`), and no `Server
-      Boosts` text, gem or empty slot should draw. Set `SLEEPY_NO_BOOST_KIND=1`
-      to check the builder layer by itself.
+- [x] **Verify the Server Boosts removal.** Confirmed gone after the restart;
+      the kind branch and builder layers both apply.
+- [ ] **Restart and verify server and clan tags.** Loader `f5c830ac…` is
+      installed, but the running client still maps an earlier loader inode;
+      a restart is required. The start should log
+      `host allocator ready`; fetched messages, profiles and member lists are
+      then stripped of `primary_guild`, `guild_tag` and `clan_tag` alongside
+      the gateway events.
 - [ ] **Verify voice channel hoisting.** Joining a custom voice channel should
       leave the ordinary list order unchanged. The gateway sorts guild
       `channels` by position; a server position change still controls order,
@@ -42,10 +43,16 @@ Updated: 2026-11-29 22:38 CET
 - **Self-contained loader source.** `discord/desktop/source/` contains the
   hook, sigs, loader and `sigscan` crates and reproduces the shipped loader
   hash with rustc 1.100. Build it with `discord/desktop/source/build.sh`.
-- **Decoration and server-tag options.** The desktop settings page and the
-  Android Interface section both expose them; the defaults strip avatar
-  decorations, nameplates, effects, frames, and guild or clan tags. Tests
-  cover the default and off paths.
+- **Host allocator and HTTP response filters.** The allocator locator follows
+  the ELF GOT shim to `0x970e711`/`0x97113f9`; a live probe allocated and
+  wrote memory, and response bodies are now replaceable. Server and clan tags
+  are stripped from fetched messages, profiles and member lists, plus the
+  account's own `/users/@me` object. See
+  [the full audit](discord/reference/desktop-full-audit-2026-11-29.md).
+
+- **Decoration and server-tag options.** The desktop settings page exposes
+  them; the defaults strip avatar decorations, nameplates, effects, frames,
+  and guild or clan tags. Tests cover the default and off paths.
 - **Two separate branches.** `desktop` is this tree; `android` is the
   Android-only tree at `../sleepy-android`. `android-history` and the
   `android-357.6` tag keep the pre-split tree. The public mirror carries
@@ -93,10 +100,10 @@ Updated: 2026-11-29 22:38 CET
   [`discord/reference/desktop-element-hiding-2026-11-29.md`](discord/reference/desktop-element-hiding-2026-11-29.md).
 - **Font cache.** The detected family is stored in
   `$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp. Warm
-  prepare is about 4.0 ms; a first start still runs `fc-match` once through an
+  prepare is about 3.7 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,301,256 bytes, 18% below 1,586,272. A full `z`
+  `sleepy-quiet` at `s`: 1,301,792 bytes, 18% below 1,586,272. A full `z`
   build is about 1.24 MB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
@@ -115,7 +122,7 @@ Updated: 2026-11-29 22:38 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `43b3465b...` and seed `04098439...` under
+  `f5c830ac...` and seed `0ee96e89...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
@@ -132,6 +139,8 @@ Updated: 2026-11-29 22:38 CET
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.
 - `cargo test --release -p phoenix-hook -p phoenix-sigs`: passing.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.
-- `sigscan check`: all locators pass except the six known misses.
-- Isolated starts: seed reused, warm prepare median 3.99 ms (3.52–7.47 ms),
-  no fatal signal, and both Server Boosts layers applied.
+- `sigscan check`: all locators pass except the five known misses; the host
+  allocator now reports `alloc 0x970e711, dealloc 0x97113f9`.
+- Isolated starts: seed reused, warm prepare median 3.66 ms (3.51–8.47 ms),
+  no fatal signal, both Server Boosts layers applied and `host allocator
+  ready`.

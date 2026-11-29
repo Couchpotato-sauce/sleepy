@@ -528,4 +528,14 @@ mod tests {
       assert!(config.silent_typing);
       assert!(config.clear_urls);
    }
+
+   #[test]
+   fn a_missing_server_tags_key_stays_on() {
+      // Older quiet.json files predate `serverTags`; the container default
+      // must keep it on rather than falling back to `false`.
+      let config: Config = serde_json::from_str(r#"{"declutter":{"clanTags":true}}"#)
+         .expect("parse an older quiet.json");
+      assert!(config.declutter.server_tags);
+      assert!(config.declutter.clan_tags);
+   }
 }

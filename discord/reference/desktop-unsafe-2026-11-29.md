@@ -59,9 +59,9 @@ binary through the locator seed:
   programming errors. Changing the detour ABI to Rust would allow the host's
   catch to run, but it needs a live test on this build before shipping.
 - **`owned_bytes_to_mut` aborts.** The vtable slot cannot return a valid
-  `BytesMut`, so it aborts if a host calls it. Body replacement is disabled
-  on this build because `host_alloc` is null; the slot is only reachable when
-  the allocator locator succeeds.
+  `BytesMut`, so it aborts if a host calls it. Body replacement is enabled on
+  this build because the allocator locator resolves `0x970e711` and
+  `0x97113f9`; the slot is only reachable through a located allocator.
 - **Staff flag write race.** `staff::apply` does a read-modify-write of the
   host `StoreState` from the gateway dispatch thread. The host's
   synchronization is not proven; the experiments switch is off by default.
@@ -91,8 +91,9 @@ binary through the locator seed:
 - `TextBlock::new` is assumed to take two `SharedString` arguments. The
   tag-first guards fail closed for the shapes tested, not for every possible
   wrong shape.
-- HTTP body replacement is skipped when the host allocator is missing; URL
-  filtering still runs.
+- If a future build's host allocator is not located, HTTP body replacement is
+  skipped and URL filtering still runs. The current seed records both
+  allocator addresses.
 - The loader is build-specific. A new Discord build must regenerate the
   locator seed and pass `sigscan check` before the hooks are trusted.
 

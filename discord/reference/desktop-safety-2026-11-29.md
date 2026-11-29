@@ -52,8 +52,8 @@ longer exist.
   inactive payload may be uninitialized. The legacy poll layout is no longer
   read or written; only the located 2233 layout is used.
 - Replaced `Bytes` returns a valid dangling pointer for an empty `Vec`. Body
-  replacement is skipped when the host allocator is not located, so a host
-  `Vec` is never allocated by the loader's allocator.
+  replacement uses the located host allocator (`0x970e711` on 2334), so a
+  host `Vec` is never allocated by the loader's allocator.
 - Response tracking removes the record on a completed error and is enabled
   only when the poll hook is installed.
 - API recognition requires an exact Discord authority and an `/api/vN/` path,
@@ -170,8 +170,9 @@ previous mapping until the next start.
 - `TextBlock::new` is still assumed to take two `SharedString` arguments. The
   tag-first guards make a wrong argument fail closed in the cases tested, not
   prove the ABI.
-- HTTP body replacement is disabled when the host allocator is missing; the
-  request URL filters still run.
+- If a future build's host allocator is not located, HTTP body replacement is
+  skipped and the request URL filters still run. The 2334 allocator is located
+  and validated.
 - The vendored `sunbird-quiet.patch` was not regenerated for the hook and image
   changes. The shipped loader is built from `discord/desktop/source`.
 - The optional Vulkan layer and the package shell scripts were not re-audited

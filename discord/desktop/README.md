@@ -44,7 +44,9 @@ Discord's own notification settings and sounds. The settings-label locator
 still misses, so the row may keep its stock label; the section locator and the
 switches otherwise load. **Server tags** and **Profile decorations** strip
 guild and clan tags, avatar decorations, nameplates, effects and frames from
-the gateway and HTTP payloads. Both are on by default.
+the gateway and HTTP payloads. Both are on by default. The HTTP half now works
+because the host allocator locator follows the ELF GOT shim; without that
+allocator, only gateway payloads are filtered.
 
 The system-font switch rewrites `StyleRefinement.text.font_family` on every
 hooked `Div` and `TextBlock` to the desktop family from
@@ -110,11 +112,11 @@ discord/desktop/source/build.sh
 ```
 
 Regenerate `native/quiet-locators.json` when the sigs sources or a
-loader-local scan change: delete
+loader-local scan change: bump `locs::VERSION`, delete
 `~/.local/share/discord-phoenix/cache/discord-phoenix/quiet-locators.json`,
-run the launcher once, copy the regenerated cache into
-`native/quiet-locators.json`, and reinstall. The loader revalidates every
-seed hit before use.
+move the installed seed aside, run the launcher once, copy the regenerated
+cache into `native/quiet-locators.json`, and reinstall. The loader revalidates
+every seed hit before use.
 
 Run `discord/desktop/install-user.sh` to install the current launcher, loader
 and seed under `~/.local`. It requires `build/desktop-current/root`, which

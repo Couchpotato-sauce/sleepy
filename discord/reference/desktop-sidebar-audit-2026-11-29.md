@@ -131,10 +131,10 @@ name comparison, not proof of a typed per-guild settings read.
   objects. Writing `channel_hoisting: false` into a settings-looking object
   is not evidence the native sidebar uses it.
 - The response replacement at `http.rs:552` needs the host allocator. The
-  shipped 2334 seed records a miss, so `/experiments` replacements do not reach
-  the host on this build. Treat that fallback as unavailable, not as a second
-  verified path. Do not introduce unverified allocator ownership to make it
-  work.
+  current seed resolves `alloc 0x970e711` and `dealloc 0x97113f9`, and a live
+  probe validated the allocation, so response bodies can be replaced. A seed
+  that records a miss must still be treated as request-only; do not introduce
+  unverified allocator ownership.
 - The launcher diff only indents the existing `fi` and `chmod` lines. Their
   scope is unchanged, and `bash -n` passes. The existing path-based backup and
   `chmod` follow symlinks; treat the same-user data directory as trusted, or
@@ -154,7 +154,7 @@ name comparison, not proof of a typed per-guild settings read.
   These are design references, not a source of Phoenix offsets.
 - The baseline passed 51 loader tests, six release tests each for `phoenix-hook`
   and `phoenix-sigs`, both Clippy gates, and `bash -n`. Offline `sigscan check`
-  exited 1 for the six documented misses. `sigscan scan` found one boost kind
+  exited 1 for the five documented misses. `sigscan scan` found one boost kind
   anchor, in `0x17f682fe` at `+0x28a`.
 
 The audit did not start, attach to, restart, or install the user client and did

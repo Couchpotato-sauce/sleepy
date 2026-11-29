@@ -292,8 +292,13 @@ pub fn install(image: &Image<'static>) {
    match unsafe { image.swap_words(&polls) } {
       Ok(_) => {
          log::info!(
-            "discord desktop: hooked HTTP send and {} poll vtable slots",
+            "discord desktop: hooked HTTP send and {} poll vtable slots; host allocator {}",
             found.poll_slots.len(),
+            if host_alloc.is_some() {
+               "ready"
+            } else {
+               "missing"
+            },
          );
       },
       Err(err) => log::error!("discord desktop: failed to hook HTTP transport: {err}"),

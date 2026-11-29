@@ -42,13 +42,13 @@ server order and needs a logged-in observation to distinguish the two cases.
   (`section rows skipped`, `section header skipped`, `label blanked`) and exits
   without a fatal signal; `SLEEPY_NO_BOOST_KIND=1` exercises the builder layer
   alone.
-- `sigscan check` still reports the six known misses; every other locator
-  passes.
+- `sigscan check` still reports the five known misses; every other locator
+  passes, including the host allocator.
 - The loader is
-  `43b3465b857c83d463cf1aa17aa5fcc9376e4b02b38edd995bf5ab1c03f86176`,
-  1,301,256 bytes. The seed key is version 6 and the seed is
-  `040984397114d604f0f8525101ab7f9e38ce14965fb1ec5b1821c3220b676446`,
-  22,665 bytes.
+  `f5c830ac2ec598da6fce9cc9745984a9dbe086d4b4f1032d97b7be1320f5b650`,
+  1,301,792 bytes. The seed key is version 6 and the seed is
+  `0ee96e898b00094db116dcf044ce6795d4c971d728927d3190ced1fd8056569c`,
+  22,685 bytes.
 
 The running client keeps its earlier loader inode until the next start. A
 logged-in visual check of the channel list is still pending.

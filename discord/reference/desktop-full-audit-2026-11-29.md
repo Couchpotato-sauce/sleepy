@@ -32,6 +32,13 @@ to or restarted.
   before matching; log opens reject FIFOs and non-owner files; packed
   relocation counts, groups and segment sizes are capped; staff clears publish
   the tag before the value.
+- **HTTP response filters.** The host allocator locator now follows the ELF
+  GOT shim and ignores a `ret` thunk that shares the next function's bytes.
+  `sigscan` reports `alloc 0x970e711, dealloc 0x97113f9`; a live probe
+  allocated, wrote and read memory. Fetched messages, profiles, member lists
+  and `/users/@me` now lose `primary_guild`, `guild_tag` and `clan_tag`.
+- **Tags.** The account object is filtered for tag keys explicitly because
+  the response path skips the recursive declutter walk for `/users/@me`.
 - **Launcher.** A relative `XDG_DATA_HOME` is rejected; a missing `pgrep` is
   treated as a running client instead of deleting queued logs.
 - **Caches.** `locs::VERSION` is 6; the seed is regenerated for the current
@@ -46,8 +53,9 @@ to or restarted.
   handling if that model changes.
 - `TextBlock::new` still assumes two `SharedString` arguments. The tag-first
   guards fail closed for the tested shapes, not prove the ABI.
-- HTTP body replacement is unavailable when the host allocator locator misses;
-  request URL filters still run.
+- If a future build moves the host allocator, response body replacement falls
+  back to request-only filtering and HTTP-fetched tags can return. The seed
+  records both allocator addresses and revalidates them.
 - The offline `file` parser caps segment sizes at 1 GiB. A malformed PE or
   Mach-O with a larger declared size reports `TooLarge` instead of allocating.
 - The host panic across `extern "C"` and the staff write race described in
@@ -55,15 +63,16 @@ to or restarted.
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 49 passed.
+- `cargo test -p sleepy-quiet`: 51 passed.
 - Stable and nightly workspace Clippy pass with `-D warnings`.
 - Release `phoenix-hook` and `phoenix-sigs` tests pass.
-- `sigscan check`: the six documented locator misses remain; every other
-  locator passes.
+- `sigscan check`: the five documented locator misses remain; every other
+  locator passes, including `host allocator`.
 - Isolated starts log `boosting: section kind skipped`, `section rows skipped`,
-  `section header skipped` and `label blanked`, reuse the seed and exit without
-  a fatal signal. `SLEEPY_NO_BOOST_KIND=1` exercises the builder layer alone.
-- Loader `43b3465b857c83d463cf1aa17aa5fcc9376e4b02b38edd995bf5ab1c03f86176`,
-  1,301,256 bytes; seed
-  `040984397114d604f0f8525101ab7f9e38ce14965fb1ec5b1821c3220b676446`,
-  22,665 bytes.
+  `section header skipped`, `label blanked` and `host allocator ready`, reuse
+  the seed and exit without a fatal signal. `SLEEPY_NO_BOOST_KIND=1` exercises
+  the builder layer alone.
+- Loader `f5c830ac2ec598da6fce9cc9745984a9dbe086d4b4f1032d97b7be1320f5b650`,
+  1,301,792 bytes; seed
+  `0ee96e898b00094db116dcf044ce6795d4c971d728927d3190ced1fd8056569c`,
+  22,685 bytes.

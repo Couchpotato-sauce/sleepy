@@ -423,10 +423,11 @@ fn future_vtables(image: &Image<'_>, cs: usize, ce: usize) -> impl Iterator<Item
 /// Some call in `box_future` or a small callee passes the future's alignment,
 /// a constant 8, in an argument register. Win64 builds make that the call to
 /// `__rust_alloc`, System V ones a call to `Layout` wrappers that forward to
-/// it, so small callees are followed breadth-first to the first function
-/// shaped like `__rust_alloc`: its first call, whether the allocator is set
-/// up, is followed by `test al, al`. Bool helpers share that shape, so the
-/// first level with any must have exactly one.
+/// it through a resolved GOT slot. Callees are followed breadth-first without
+/// requiring unwind bounds because the allocator leaf has none, and candidates
+/// are kept only when their first call, the allocator set-up check, is followed
+/// by `test al, al`. Bool helpers share that shape, so the first level with any
+/// must have exactly one.
 fn find_host_alloc(image: &Image<'_>, abi: Abi, box_future: usize) -> Option<usize> {
    let (bs, be) = image.function_bounds(box_future)?;
    let align_8: Vec<Vec<u8>> = (0..2)
@@ -447,7 +448,7 @@ fn find_host_alloc(image: &Image<'_>, abi: Abi, box_future: usize) -> Option<usi
          if align_8
             .iter()
             .any(|load| before.windows(load.len()).any(|w| w == load))
-            && image.is_function(callee)
+            && image.is_code(callee)
          {
             frontier.push(callee);
          }
@@ -469,7 +470,7 @@ fn find_host_alloc(image: &Image<'_>, abi: Abi, box_future: usize) -> Option<usi
       frontier = frontier
          .iter()
          .filter_map(|&func| small(image, func, 0x60))
-         .flat_map(|(start, end)| calls(image, start, end))
+         .flat_map(|(start, end)| crate::desktop::callees(image, start, end))
          .collect();
    }
    None
@@ -480,6 +481,11 @@ fn checks_allocator(image: &Image<'_>, func: usize) -> bool {
    let Some(code) = image.read(func, 0x20) else {
       return false;
    };
+   // A `ret`-only thunk shares its bytes with the next function, whose call
+   // would otherwise make the thunk look like an allocator too.
+   if matches!(code[0], 0xC3 | 0xCC | 0x90) {
+      return false;
+   }
    phoenix_hook::x86::disasm(code, func, 12)
       .iter()
       .find(|line| line.text.starts_with("call "))
@@ -548,8 +554,9 @@ fn counts_down(image: &Image<'_>, func: usize) -> bool {
 /// `__rust_dealloc`, without `alloc`'s set-up check and counting the freed
 /// bytes down after.
 fn dealloc_beside(image: &Image<'_>, abi: Abi, alloc: usize) -> Option<usize> {
-   /// The shims are a few dozen bytes each.
-   const NEAR: usize = 0x400;
+   /// The shims are a few dozen bytes each, but optimized builds can place
+   /// `dealloc` several kilobytes away from `alloc`.
+   const NEAR: usize = 0x4000;
    let global = allocator_static(image, abi, alloc)?;
    let start = alloc.saturating_sub(NEAR);
    let mut found: Vec<usize> = lea_arg0(abi, image.read(start, 2 * NEAR)?, start)
@@ -607,6 +614,32 @@ mod tests {
       0x48, 0x8B, 0x43, 0x78, // mov rax, [rbx+0x78]
       0x49, 0x63, 0x04, 0x87, // movsxd rax, [r15+rax*4]
    ];
+
+   #[test]
+   fn rejects_a_ret_thunk_that_shares_the_next_function() {
+      let mut code = vec![0u8; 0x40];
+      code[0] = 0xC3;
+      // The allocator-shaped prologue starts at the next address.
+      code[1..12].copy_from_slice(&[
+         0x41, 0x56, 0x53, 0x50, 0xE8, 0, 0, 0, 0, 0x84, 0xC0,
+      ]);
+      let image = Image {
+         path:          String::new(),
+         build_id:      None,
+         segments:      vec![phoenix_hook::image::Segment {
+            addr:       0x1000,
+            bytes:      code.into(),
+            executable: true,
+            writable:   false,
+         }],
+         eh_frame_hdr:  None,
+         arm_exidx:     None,
+         pdata:         None,
+         pointer_width: 8,
+      };
+      assert!(!super::checks_allocator(&image, 0x1000));
+      assert!(super::checks_allocator(&image, 0x1001));
+   }
 
    #[test]
    fn reads_the_request_layout_from_send() {

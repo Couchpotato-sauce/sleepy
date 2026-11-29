@@ -49,9 +49,11 @@ discord/desktop/install-user.sh
   and seed.
 - The loader hooks `Div::id`, `TextBlock::new`, the GPUI style offsets, the
   pending-count builders, the gateway and the HTTP transport. `sigscan check`
-  reports the six known misses and `ok` for every other locator: host
-  allocator, Wayland frame, settings label, message body, message context
-  menu and native text fields.
+  reports the five known misses and `ok` for every other locator: Wayland
+  frame, settings label, message body, message context menu and native text
+  fields. The host allocator locator follows the ELF GOT shim, so HTTP
+  response bodies can be replaced and fetched tags and cosmetics are
+  stripped.
 - The loader caches the locators it uses in
   `$XDG_CACHE_HOME/discord-phoenix/quiet-locators.json`, keyed to the Discord
   file's size and build id, `locs::VERSION` and `phoenix_sigs::SOURCE`, and
@@ -97,8 +99,8 @@ discord/desktop/install-user.sh
   offline `sigscan` and `patcher` file parsers still handle other formats.
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saves another 56 KB but raises warm
-  prepare to 17 ms; `s` keeps it around 4.0 ms. The stripped loader is
-  1,301,256 bytes.
+  prepare to 17 ms; `s` keeps it around 3.7 ms. The stripped loader is
+  1,301,792 bytes.
 - A running Discord keeps the old loader mapping; restart to apply. Never
   restart or replace the mapped loader while Sleepy is in a voice call.
 
@@ -114,9 +116,8 @@ target/release/sigscan \
   ../../discord/build/desktop-current/root/usr/bin/discord-phoenix check
 ```
 
-The current build misses six locators: host allocator, Wayland frame,
-settings label, message body, message context menu and native text fields.
-The rest should pass.
+The current build misses five locators: Wayland frame, settings label, message
+body, message context menu and native text fields. The rest should pass.
 
 ## Skills
 

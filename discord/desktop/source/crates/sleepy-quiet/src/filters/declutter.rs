@@ -264,6 +264,14 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
    if (is_quest || is_account) && declutter.orbs {
       changed = remove_keys(body, ORB_KEYS) || changed;
    }
+   // The account object is not run through `strip_object`; remove its own
+   // server and clan tags here so `/users/@me` does not restore them.
+   if is_account && declutter.server_tags && declutter.clan_tags {
+      changed = remove_keys(
+         body,
+         &["primary_guild", "guild_tag", "clan_tag", "clan_tag_update"],
+      ) || changed;
+   }
    if is_promo && declutter.promotions {
       changed = empty_lists(
          body,
@@ -436,6 +444,23 @@ mod tests {
       assert!(value.get("avatar_decoration_data").is_some());
       assert!(value.get("primary_guild").is_some());
       assert!(value.get("guild_tag").is_some());
+   }
+
+   #[test]
+   fn strips_account_server_tags() {
+      let config = Config::default();
+      let mut value = serde_json::json!({
+         "id": "1",
+         "primary_guild": {"tag": "x"},
+         "guild_tag": "x",
+         "clan_tag": "x",
+         "keep": true
+      });
+      assert!(response(&mut value, "/users/@me", &config));
+      for key in ["primary_guild", "guild_tag", "clan_tag"] {
+         assert!(value.get(key).is_none(), "{key} was kept");
+      }
+      assert_eq!(value["keep"], true);
    }
 
    #[test]

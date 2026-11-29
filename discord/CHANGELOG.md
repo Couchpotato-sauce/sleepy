@@ -26,9 +26,12 @@ Write entries for the reader, not for the author:
   own disk-backed login and store.
 - **The loader source is published.** `discord/desktop/source/` builds the shipped loader and `sigscan` with the pinned workspace.
 - **The desktop loader is smaller.** Dependencies build at `opt-level = "z"`
-  and the loader crate at `s`; the stripped loader is 1,301,256 bytes, 18%
+  and the loader crate at `s`; the stripped loader is 1,301,792 bytes, 18%
   below the 1,586,272-byte build before the size pass, and warm prepare is
-  about 4.0 ms.
+  about 3.7 ms.
+- **HTTP response filters can replace bodies.** The host allocator is now
+  located through its ELF GOT shim, so fetched profiles, member lists and
+  message history are filtered as well as gateway events.
 - **The Server Boosts section is skipped before layout.** The loader makes the
   sidebar's kind-0x0a branch unconditional, so the section's layout row, icon
   and empty slot are never created. The registry stays stock; the builder row,
@@ -54,6 +57,9 @@ Write entries for the reader, not for the author:
 
 ### Fixed
 
+- **Server and clan tags are hidden.** Gateway events and HTTP-fetched
+  messages, profiles and member lists have `primary_guild`, `guild_tag` and
+  `clan_tag` removed, including the account's own `/users/@me` object.
 - **The blank first right-click reaction no longer appears.** Phoenix
   0.1.0.2334 fixes the issue; the 2233 fallback is removed.
 - **Joining a voice channel no longer reorders the channel list.** Guild

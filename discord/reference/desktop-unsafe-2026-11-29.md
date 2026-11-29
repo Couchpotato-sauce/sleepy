@@ -3,7 +3,7 @@
 ## Scope
 
 The audit covers every `unsafe` function and block in
-`discord/desktop/native/sleepy-quiet-src/src`. The target has 186 unsafe
+`discord/desktop/source/crates/sleepy-quiet/src`. The target has 186 unsafe
 constructs: 31 `unsafe fn` declarations, 146 `unsafe {}` blocks (including
 tests), 3 `unsafe impl` blocks and 6 unsafe attribute uses. Each block now has
 a `SAFETY:` comment; the workspace enables
@@ -98,7 +98,7 @@ binary through the locator seed:
 
 ## Verification
 
-- `cargo test -p sleepy-quiet`: 47 passed.
+- `cargo test -p sleepy-quiet`: 48 passed.
 - `cargo clippy -p sleepy-quiet --all-targets --all-features -- -D warnings`:
   clean.
 - `clippy::undocumented_unsafe_blocks` and `unsafe_op_in_unsafe_fn`: clean.

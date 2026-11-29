@@ -132,7 +132,7 @@ Package 76 changes logging only. The launcher exports
 chmodding the device, and the logger is set to `Off` unless `QUIET_STDERR` is
 set, so no record is formatted. The installed loader is
 `62da348a4700aa1a43691925ee051fd659eee741da22ef957971111b69dcb980`; the
-47 loader tests and the all-targets Clippy gate pass. The user launcher runs
+48 loader tests and the all-targets Clippy gate pass. The user launcher runs
 Phoenix with its own disk-backed data directory; the 2233 package is removed.
 The 2334 Server Boosts and goal hooks were deleted after testing: their
 builders return row/context buffers, not GPUI Divs, so the style write
@@ -158,6 +158,6 @@ slots.
 - HTTP body replacement is disabled when the host allocator is missing; the
   request URL filters still run.
 - The vendored `sunbird-quiet.patch` was not regenerated for the hook and image
-  changes. The shipped loader is built from `.research/sunbird`.
+  changes. The shipped loader is built from `discord/desktop/source`.
 - The optional Vulkan layer and the package shell scripts were not re-audited
   in this pass; the layer remains off by default.

@@ -5,7 +5,7 @@ loader. The client tree is Discord Phoenix 0.1.0.2334; the loader has no
 JavaScript runtime, no `.js` plugins and no second host.
 
 - Loader: [`desktop/native/libphoenix.so`](desktop/native/libphoenix.so)
-- Source: [`desktop/native/sleepy-quiet-src/`](desktop/native/sleepy-quiet-src/)
+- Source: [`desktop/source/`](desktop/source/)
 - Install: [`desktop/install-user.sh`](desktop/install-user.sh)
 - Guide: [`desktop/README.md`](desktop/README.md)
 - Settings: [`desktop/native/quietctl.py`](desktop/native/quietctl.py)

@@ -9,7 +9,7 @@ loader.
 
 - **No JavaScript runtime.** Do not add QuickJS, `.js` plugins, a webview, a
   daemon or a second host. Filters are Rust in
-  `discord/desktop/native/sleepy-quiet-src/`.
+  `discord/desktop/source/crates/sleepy-quiet/`.
 - **Privacy.** Never log, print or commit invoke frames, dispatch frames, HTTP
   headers, tokens, screenshots or private chat content. Test `phoenix.discord`
   writes against 404 paths only.
@@ -26,7 +26,7 @@ loader.
 
 | Path | What |
 | --- | --- |
-| `discord/desktop/native/sleepy-quiet-src/` | Loader source; a workspace crate from the Sunbird fork. |
+| `discord/desktop/source/` | Buildable loader workspace and all three crates. |
 | `discord/desktop/native/libphoenix.so` | The shipped stripped loader. |
 | `discord/desktop/native/quiet-locators.json` | Locator seed for the current Phoenix build. |
 | `discord/desktop/native/quietctl.py` | Settings defaults and CLI. |
@@ -39,15 +39,14 @@ loader.
 ## Build and install
 
 ```sh
-cd .research/sunbird
+cd discord/desktop/source
 cargo test -p sleepy-quiet
 cargo clippy -p sleepy-quiet --all-targets -- -D warnings
 cargo build -p sleepy-quiet --release
 strip --strip-all target/release/libsleepy_quiet.so
-cp target/release/libsleepy_quiet.so ../../discord/desktop/native/libphoenix.so
-cp -a crates/sleepy-quiet/src/. \
-  ../../discord/desktop/native/sleepy-quiet-src/src/
-cd ../..
+cp target/release/libsleepy_quiet.so ../native/libphoenix.so
+
+cd ../../..
 discord/desktop/install-user.sh
 ```
 
@@ -55,10 +54,9 @@ The release profile builds dependencies at `opt-level = "z"` and
 `sleepy-quiet` at `s`. That keeps warm prepare at 3.2–3.5 ms; a full `z`
 build made it 17 ms. The stripped loader is about 1.30 MB.
 
-The loader source also lives as a workspace crate in `.research/sunbird`;
-mirror `crates/sleepy-quiet/src` into
-`discord/desktop/native/sleepy-quiet-src/src` after every change. The mirror is
-what the repository ships.
+`discord/desktop/source/` is the canonical workspace: it builds the shipped
+loader and `sigscan` without the `.research` checkout. `.research/sunbird` is
+an optional upstream checkout for research only.
 
 ## Loader behavior
 

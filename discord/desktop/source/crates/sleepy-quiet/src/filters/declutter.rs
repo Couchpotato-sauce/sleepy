@@ -397,6 +397,32 @@ mod tests {
    }
 
    #[test]
+   fn default_options_strip_decorations_and_server_tags() {
+      let config = Config::default();
+      let mut value = serde_json::json!({
+         "avatar_decoration_data": {"asset": "x"},
+         "collectibles": {"nameplate": "x"},
+         "profile_effect": {"id": "x"},
+         "profile_frame": {"id": "x"},
+         "primary_guild": {"tag": "x"},
+         "guild_tag": "x",
+         "clan_tag": "x"
+      });
+      assert!(strip(&mut value, &config));
+      for key in [
+         "avatar_decoration_data",
+         "collectibles",
+         "profile_effect",
+         "profile_frame",
+         "primary_guild",
+         "guild_tag",
+         "clan_tag",
+      ] {
+         assert!(value.get(key).is_none(), "{key} was kept");
+      }
+   }
+
+   #[test]
    fn decoration_masters_can_be_turned_off() {
       let mut config = Config::default();
       config.declutter.profile_decorations = false;

@@ -12,8 +12,8 @@ no JavaScript runtime and no `.js` plugins.
 ## Before you start
 
 - Read `AGENTS.md` and `CLAUDE.md`.
-- Build from `.research/sunbird`, then mirror `crates/sleepy-quiet/src` into
-  `discord/desktop/native/sleepy-quiet-src/`.
+- Build from `discord/desktop/source`; it is the canonical workspace and
+  builds the loader and `sigscan` without `.research`.
 - Never add a webview, daemon, local server or QuickJS. The package must contain
   no `.js` files, no QuickJS strings and no crash-handler binary.
 - A running Discord keeps the old `LD_PRELOAD` mapping; restart to test.
@@ -35,9 +35,9 @@ Desktop progress:
 **Step 1: tests and lint**
 
 ```sh
-cd .research/sunbird
+cd discord/desktop/source
 cargo test -p sleepy-quiet
-cargo clippy -p sleepy-quiet --all-targets -- -D warnings
+cargo clippy -p sleepy-quiet --all-targets --all-features -- -D warnings
 cargo test --release -p phoenix-hook -p phoenix-sigs
 cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings
 ```
@@ -45,7 +45,7 @@ cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings
 **Step 2: locators**
 
 ```sh
-target/release/sigscan ../../discord/build/desktop-current/root/usr/bin/discord-phoenix check
+target/release/sigscan ../../build/desktop-current/root/usr/bin/discord-phoenix check
 ```
 
 The current build misses six locators: host allocator, Wayland frame, settings
@@ -59,9 +59,8 @@ leave that feature off; never guess an offset.
 ```sh
 cargo build -p sleepy-quiet --release
 strip --strip-all target/release/libsleepy_quiet.so
-cp target/release/libsleepy_quiet.so ../../discord/desktop/native/libphoenix.so
-cp -a crates/sleepy-quiet/src/. ../../discord/desktop/native/sleepy-quiet-src/src/
-cd ../..
+cp target/release/libsleepy_quiet.so ../native/libphoenix.so
+cd ../../..
 ```
 
 The user client is installed by `install-user.sh`; there is no package build

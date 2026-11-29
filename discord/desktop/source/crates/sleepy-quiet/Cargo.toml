@@ -8,6 +8,10 @@ version.workspace = true
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+# Enables the real-binary locator cache benchmark; the loader build leaves it off.
+file-bench = [ "phoenix-sigs/file" ]
+
 [dependencies]
 libc = { workspace = true }
 log = { workspace = true }

@@ -8,3 +8,6 @@ Error_in_Discord_*.txt
 # Local build output.
 discord/build/
 discord/dist/
+
+# Desktop loader build output.
+discord/desktop/source/target/

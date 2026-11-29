@@ -88,7 +88,7 @@ Updated: 2026-11-29 20:10 CET
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 47 passed.
+- `cargo test -p sleepy-quiet`: 48 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.
 - `cargo test --release -p phoenix-hook -p phoenix-sigs`: passing.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.

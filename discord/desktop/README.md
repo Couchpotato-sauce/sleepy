@@ -8,7 +8,7 @@ tree (0.1.0.2334). `arch/` holds the launcher, desktop entry and icon.
 | `arch/` | Current launcher, desktop entry, icon and Sentry patch helper |
 | `native/libphoenix.so` | release native loader (access gate, gateway, HTTP, GPUI row hide, pending counts) |
 | `native/quiet-locators.json` | locator seed for the current tree |
-| `native/sleepy-quiet-src/` | loader source; a workspace crate from the Sunbird fork |
+| `source/` | buildable loader workspace: hooks, signatures, loader and `sigscan` |
 | `install-user.sh` | rootless install under `~/.local` |
 
 The shipping path is the loader's GPUI `Div::id` hooks: they set
@@ -35,7 +35,9 @@ natively, plus **Server boosts**, **Server shop**, **Server tags**, **Profile
 decorations**, **Not Staff tag** and **System font**. Notifications stay with
 Discord's own notification settings and sounds. The settings-label locator
 still misses, so the row may keep its stock label; the section locator and the
-switches otherwise load.
+switches otherwise load. **Server tags** and **Profile decorations** strip
+guild and clan tags, avatar decorations, nameplates, effects and frames from
+the gateway and HTTP payloads. Both are on by default.
 
 The system-font switch rewrites `StyleRefinement.text.font_family` on every
 hooked `Div` and `TextBlock` to the desktop family from
@@ -93,14 +95,10 @@ files owned by another user. No `quiet.log` is created by default. The
 loader blocks the Sentry, errmon and external-reports hosts at the transport.
 The launcher clears queued crash files on every start.
 
-Build the loader from the Sunbird workspace and copy the stripped library:
+Build the loader from the published source workspace:
 
 ```sh
-cd .research/sunbird
-cargo build -p sleepy-quiet --release
-strip --strip-all target/release/libsleepy_quiet.so
-cp target/release/libsleepy_quiet.so ../../discord/desktop/native/libphoenix.so
-cp -a crates/sleepy-quiet/src/. ../../discord/desktop/native/sleepy-quiet-src/src/
+discord/desktop/source/build.sh
 ```
 
 Regenerate `native/quiet-locators.json` when the sigs sources or a

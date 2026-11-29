@@ -24,16 +24,7 @@ for daily work.
 
 ```sh
 # Loader tests, lint, release build and the user install
-cd .research/sunbird
-cargo test -p sleepy-quiet
-cargo clippy -p sleepy-quiet --all-targets -- -D warnings
-cargo build -p sleepy-quiet --release
-strip --strip-all target/release/libsleepy_quiet.so
-cp target/release/libsleepy_quiet.so \
-  ../../discord/desktop/native/libphoenix.so
-cp -a crates/sleepy-quiet/src/. \
-  ../../discord/desktop/native/sleepy-quiet-src/src/
-cd ../..
+discord/desktop/source/build.sh
 discord/desktop/install-user.sh
 ```
 
@@ -41,7 +32,8 @@ discord/desktop/install-user.sh
 
 | Path | What |
 | --- | --- |
-| `discord/desktop/native/sleepy-quiet-src/` | Loader source, mirrored from `.research/sunbird`. |
+| `discord/desktop/source/` | Buildable loader workspace and all three crates. |
+| `discord/desktop/source/` | Buildable loader workspace and all three crates. |
 | `discord/desktop/native/libphoenix.so` | The shipped stripped loader. |
 | `discord/desktop/native/quiet-locators.json` | Locator seed for the current tree. |
 | `discord/desktop/native/quietctl.py` | Settings defaults and CLI. |
@@ -107,7 +99,7 @@ discord/desktop/install-user.sh
 ## Validation gates
 
 ```sh
-cd .research/sunbird
+cd discord/desktop/source
 cargo test -p sleepy-quiet
 cargo clippy -p sleepy-quiet --all-targets -- -D warnings
 cargo test --release -p phoenix-hook -p phoenix-sigs

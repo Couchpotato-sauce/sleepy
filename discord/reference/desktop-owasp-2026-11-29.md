@@ -4,7 +4,7 @@
 
 The audit covers the tracked desktop client:
 
-- `discord/desktop/native/sleepy-quiet-src/` (loader source)
+- `discord/desktop/source/crates/sleepy-quiet/` (loader source)
 - `discord/desktop/native/quietctl.py` (settings CLI)
 - `discord/desktop/arch/discord-phoenix.sh` (launcher)
 - `discord/desktop/install-user.sh` (rootless installer)
@@ -93,13 +93,13 @@ no network listener, no daemon, no webview and no JavaScript runtime.
   could make the status/body reads wrong.
 - `fc-match` still falls back to `PATH` when neither absolute path exists.
 - `cargo audit` was not available. Run it in CI or when the tool is installed.
-- The prebuilt loader is not reproducible from the tracked mirror alone; the
-  workspace and toolchain live in `.research/sunbird`. Record the build recipe
-  and hash when publishing a binary.
+- The prebuilt loader is reproducible from `discord/desktop/source`; the
+  published workspace builds the same `62da348a...` hash with rustc 1.100.
+  Record the toolchain and hash when publishing a binary.
 
 ## Verification
 
-- `cargo test -p sleepy-quiet`: 47 passed.
+- `cargo test -p sleepy-quiet`: 48 passed.
 - `cargo clippy -p sleepy-quiet --all-targets --all-features -- -D warnings`:
   clean.
 - `cargo clippy` with `undocumented_unsafe_blocks`: clean.

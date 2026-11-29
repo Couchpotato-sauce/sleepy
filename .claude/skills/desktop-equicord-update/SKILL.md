@@ -136,7 +136,7 @@ and in `config.rs`, never in a second file.
 ## References
 
 - GPUI offsets, hooks and memory: [references/desktop-internals.md](references/desktop-internals.md)
-- Desktop memory and safety audit: `discord/reference/DESKTOP_SAFETY_2026-11-29.md`
-- Historical in-call measurements: `discord/reference/DESKTOP_MEMORY_2026-11-27.md`
+- Desktop memory and safety audit: `discord/reference/desktop-safety-2026-11-29.md`
+- Historical in-call measurements: `discord/reference/desktop-memory-2026-11-27.md`
 - The packaged defaults: `discord/desktop/native/quietctl.py`
-- Phoenix 2334 notes: `discord/reference/PHOENIX_2334_2026-11-29.md`
+- Phoenix 2334 notes: `discord/reference/phoenix-2334-2026-11-29.md`

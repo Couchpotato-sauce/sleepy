@@ -58,7 +58,7 @@ Linux manages page reclaim and swap after that. The
 loader no longer forces periodic pageout or drops live file mappings: the
 working set faulted back in, and the mapping checks could not prove that a
 private copy was safe to discard. For measurements and trade-offs, see the
-[desktop memory and safety audit](../reference/DESKTOP_SAFETY_2026-11-29.md).
+[desktop memory and safety audit](../reference/desktop-safety-2026-11-29.md).
 
 The launcher keeps login, store and cache on disk under
 `~/.local/share/discord-phoenix`, so the store does not use tmpfs. The loader
@@ -84,7 +84,7 @@ negotiate H.264; this is an opt-in experiment for H.265 keyframes that omit
 VPS/SPS/PPS, and it costs quality and bandwidth. It takes effect on the next
 launch. Set it with
 `discord-phoenix-quiet set excludeH265 on`; see
-[`reference/DESKTOP_CAMERA_2026-11-28.md`](../reference/DESKTOP_CAMERA_2026-11-28.md).
+[`reference/desktop-camera-2026-11-28.md`](../reference/desktop-camera-2026-11-28.md).
 
 `quiet.json` is created with mode `0600`; the launcher also tightens an
 existing file at start. No `quiet.log` is created by default. The

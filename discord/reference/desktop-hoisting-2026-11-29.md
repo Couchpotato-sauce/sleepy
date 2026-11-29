@@ -11,7 +11,7 @@ The launcher wrote
 `{"2025-12_voice_channel_hoisting": 0}` into `libdiscord.experiment_overrides`
 in `device_prefs.json`. That key is **not** the experiment switch: the string
 table places it next to `build_override`, `steps_to_reproduce` and
-`external_url`, i.e. the bug-report payload, and the experiment store keys
+`external_url`, that is, the bug-report payload, and the experiment store keys
 assignments by numeric id (the cached `meta.experiments` blob and
 `libdiscord.apex_tracked_exposures` both use ids such as `1650187189`). A
 name-keyed override is ignored, which is why the row kept moving. The

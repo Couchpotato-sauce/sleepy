@@ -91,4 +91,4 @@ remaining app writes are small settings-state updates, not the message cache.
 
 No loader change. The launcher now merges the hoisting experiment override and
 sets `umask 077`; `device_prefs.json` and its backup are `0600`. See
-[`DESKTOP_HOISTING_2026-11-28.md`](DESKTOP_HOISTING_2026-11-28.md).
+[`desktop-hoisting-2026-11-28.md`](desktop-hoisting-2026-11-28.md).

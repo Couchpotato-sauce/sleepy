@@ -1,6 +1,6 @@
 # Desktop memory — 2026-11-28
 
-Follow-up to `DESKTOP_MEMORY_2026-11-27.md`. Goal: apply and measure real
+Follow-up to `desktop-memory-2026-11-27.md`. Goal: apply and measure real
 reductions in RSS, anonymous memory and VRAM for the running Phoenix 2233
 client. Measurements were taken while no voice or capture stream was active;
 `pactl list source-outputs` and `pactl list sink-inputs` both returned zero
@@ -272,7 +272,7 @@ the next launch; the call is still on package 33.
   minutes; the app's 10 MB `discord-desktop`/`libdiscord` logs rotated twice
   in 12 minutes with about 116,000 decoder lines. Package 35 adds both targets
   at `error` level in the launcher's `RUST_LOG`; see
-  `DESKTOP_CAMERA_2026-11-28.md`.
+  `desktop-camera-2026-11-28.md`.
 
 ## Post-restart call measurement at 14:33 (package 35)
 

@@ -67,9 +67,11 @@ Updated: 2026-11-29 19:30 CET
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
-  [`discord/reference/DESKTOP_PERFORMANCE_2026-11-29.md`](discord/reference/DESKTOP_PERFORMANCE_2026-11-29.md),
-  [`discord/reference/DESKTOP_SAFETY_2026-11-29.md`](discord/reference/DESKTOP_SAFETY_2026-11-29.md),
-  [`discord/reference/PHOENIX_2334_2026-11-29.md`](discord/reference/PHOENIX_2334_2026-11-29.md).
+  [`discord/reference/desktop-performance-2026-11-29.md`](discord/reference/desktop-performance-2026-11-29.md),
+  [`discord/reference/desktop-safety-2026-11-29.md`](discord/reference/desktop-safety-2026-11-29.md),
+  [`discord/reference/desktop-unsafe-2026-11-29.md`](discord/reference/desktop-unsafe-2026-11-29.md),
+  [`discord/reference/desktop-owasp-2026-11-29.md`](discord/reference/desktop-owasp-2026-11-29.md),
+  [`discord/reference/phoenix-2334-2026-11-29.md`](discord/reference/phoenix-2334-2026-11-29.md).
 
 ## Validation
 

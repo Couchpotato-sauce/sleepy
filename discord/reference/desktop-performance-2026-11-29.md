@@ -236,3 +236,7 @@ Zed sources:
   `--exclude-libs` have nothing to remove.
 - Zed/GPUI rebuilds only dirty views and spends its time in text shaping and
   Taffy layout; the element hooks are far below that cost.
+- `target-cpu=native` is 1,289,256 bytes (5.6 KB smaller) but ties the loader
+  to this CPU. Rejected for a portable build.
+- `-z pack-relative-relocs` is 1,255,392 bytes (39.5 KB smaller) but needs
+  glibc 2.36 or newer to load. Rejected for the public build.

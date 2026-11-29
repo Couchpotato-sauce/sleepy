@@ -2,7 +2,7 @@
 
 Package 75 adds the locator seed, the Linux-only cleanup and the remaining
 audit fixes; its measurements are in
-[`DESKTOP_PERFORMANCE_2026-11-29.md`](DESKTOP_PERFORMANCE_2026-11-29.md#package-75--locator-seed-and-linux-only-loader).
+[`desktop-performance-2026-11-29.md`](desktop-performance-2026-11-29.md#package-75--locator-seed-and-linux-only-loader).
 
 ## Scope
 

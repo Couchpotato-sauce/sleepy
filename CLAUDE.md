@@ -15,7 +15,7 @@ for daily work.
 - **Flat settings.** `quiet.json` reloads while Discord runs. Add a key when a
   filter needs it; keep the settings page small.
 - **Docs.** Keep a Changelog headings, one line per change, sentence case,
-  second person. See `discord/reference/GOOGLE_STYLE.md`.
+  second person. See `discord/reference/google-style.md`.
 - **Track requests.** Update `TASKS.md` when a request starts and when it
   ships. Put durable evidence in `discord/reference/`, not in chat.
 - **Linux only.** Do not add Android, Windows or macOS targets.

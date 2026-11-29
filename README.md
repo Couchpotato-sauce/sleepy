@@ -13,7 +13,7 @@ runtime: no QuickJS, no `.js` plugins, no webview and no daemon.
 - Rules: [`AGENTS.md`](AGENTS.md)
 - Tasks: [`TASKS.md`](TASKS.md)
 - Documentation style:
-  [`discord/reference/GOOGLE_STYLE.md`](discord/reference/GOOGLE_STYLE.md)
+  [`discord/reference/google-style.md`](discord/reference/google-style.md)
 
 The launcher keeps login, store and cache on disk under
 `~/.local/share/discord-phoenix`. The loader log is discarded to `/dev/null`

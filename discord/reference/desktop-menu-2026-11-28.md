@@ -74,7 +74,7 @@ would not be a menu fix. The 2233 menu does scroll but shows this jitter.
 
 - No screenshot or menu text was captured; the evidence is mapping sizes,
   warning counts and source strings.
-- The shake may be entirely upstream. Package 41 removes our page-fault churn
+- The shake may be entirely upstream. Package 41 removes the page-fault churn
   from the picture, which is the only safe change this pass.
 - The VM/trims and menu behavior need one restart to verify; the live client
   kept its old loader.

@@ -19,7 +19,7 @@ loader.
   `config.rs`; never a third file.
 - **Docs follow the project style.** Keep a Changelog headings, one line per
   change, sentence case, second person. See
-  [`discord/reference/GOOGLE_STYLE.md`](discord/reference/GOOGLE_STYLE.md).
+  [`discord/reference/google-style.md`](discord/reference/google-style.md).
 - **Linux x86_64 only.** Do not add Android, Windows or macOS targets.
 
 ## Layout
@@ -100,7 +100,9 @@ crash queue and `perf-run.json` opens to `/dev/null`.
 ## References
 
 - [Desktop guide](discord/desktop/README.md)
-- [Desktop memory and safety audit](discord/reference/DESKTOP_SAFETY_2026-11-29.md)
-- [Desktop performance notes](discord/reference/DESKTOP_PERFORMANCE_2026-11-29.md)
-- [Phoenix 2334 notes](discord/reference/PHOENIX_2334_2026-11-29.md)
+- [Desktop memory and safety audit](discord/reference/desktop-safety-2026-11-29.md)
+- [Desktop performance notes](discord/reference/desktop-performance-2026-11-29.md)
+- [Desktop unsafe audit](discord/reference/desktop-unsafe-2026-11-29.md)
+- [Desktop OWASP audit](discord/reference/desktop-owasp-2026-11-29.md)
+- [Phoenix 2334 notes](discord/reference/phoenix-2334-2026-11-29.md)
 - [GPUI offsets and hooks](.claude/skills/desktop-equicord-update/references/desktop-internals.md)

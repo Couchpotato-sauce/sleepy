@@ -49,13 +49,13 @@ the loader makes into the switch layout must be re-verified before a move.
 Keep the shipping loader on 2233 for now. 2334 needs six locators re-derived
 and the switch-layout write re-tested; that is a separate desktop pass, not a
 drop-in AppImage swap. The memory/VRAM work in
-[`DESKTOP_MEMORY_2026-11-28.md`](DESKTOP_MEMORY_2026-11-28.md) is measured
+[`desktop-memory-2026-11-28.md`](desktop-memory-2026-11-28.md) is measured
 against the running 2233 client.
 
 The 2334 media engine embeds the same `H.265 keyframe refused` and `Generic
 frame has no GoP` strings and has no H.265 parameter-set tracker, so it does
 not fix the camera freezes described in
-[`DESKTOP_CAMERA_2026-11-28.md`](DESKTOP_CAMERA_2026-11-28.md).
+[`desktop-camera-2026-11-28.md`](desktop-camera-2026-11-28.md).
 
 ## Re-check at 17:00
 

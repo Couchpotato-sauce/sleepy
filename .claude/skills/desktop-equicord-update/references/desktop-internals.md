@@ -1,9 +1,9 @@
 # Desktop loader internals
 
-## GPUI on 2233
+## GPUI on 2233 and 2334
 
-`sigscan check` prints the live fields; the values below are the verified 2233
-layout and must be treated as build-specific:
+`sigscan check` prints the live fields; the values below are the verified
+2233/2334 layout and must be treated as build-specific:
 
 ```text
 StyleRefinement bytes: 280
@@ -81,7 +81,7 @@ from `SLEEPY_LOG_DIV_IDS=1`, not a guess.
   `MADV_DONTNEED` over the client's live mappings; Linux owns page reclaim and
   swap. The earlier passes could discard a private page whose accounting did
   not prove it clean, and their refaults made the UI stutter. See
-  `discord/reference/DESKTOP_SAFETY_2026-11-29.md`.
+  `discord/reference/desktop-safety-2026-11-29.md`.
 - `SegmentBytes` keeps only an address and length for a live module, so a scan
   creates a short view instead of a slice that outlives a patch. Trampolines
   are mapped read-write, sealed read-execute, and freed when the entry patch
@@ -95,7 +95,7 @@ from `SLEEPY_LOG_DIV_IDS=1`, not a guess.
   interposers act only in the claimed client process, so children that inherit
   `LD_PRELOAD` pass through.
 - Historical in-call memory numbers are in
-  `discord/reference/DESKTOP_MEMORY_2026-11-27.md`.
+  `discord/reference/desktop-memory-2026-11-27.md`.
 
 ## Startup cost
 

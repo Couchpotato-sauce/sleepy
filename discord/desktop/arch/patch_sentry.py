@@ -9,7 +9,7 @@ any string-table offsets; only the host is changed. The bytes are checked
 before writing, so a different build fails loudly instead of shipping a
 half-patched client.
 
-Usage: patch-sentry.py <discord-phoenix binary>
+Usage: patch_sentry.py <discord-phoenix binary>
 """
 
 import sys
@@ -108,7 +108,7 @@ def replace_all(data, needle, replacement, label):
 
 def main():
     if len(sys.argv) != 2:
-        print("usage: patch-sentry.py <discord-phoenix binary>", file=sys.stderr)
+        print("usage: patch_sentry.py <discord-phoenix binary>", file=sys.stderr)
         return 2
     path = sys.argv[1]
     print("=== DESKTOP CRASH ENDPOINTS ===")

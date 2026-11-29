@@ -33,10 +33,6 @@ pub struct Config {
    pub experiments: bool,
    /// Draw text with the desktop's default font instead of gg sans.
    pub system_font: bool,
-   /// Load the native Vulkan paint layer on the next launch. Read by the
-   /// launcher, not by this library. The GPUI row hook does the normal hide;
-   /// the paint layer is an opt-in fallback and is off by default.
-   pub visual_hide: bool,
 }
 
 impl Default for Config {
@@ -52,7 +48,6 @@ impl Default for Config {
          hide_counts: HideCounts::default(),
          experiments: false,
          system_font: true,
-         visual_hide: false,
       }
    }
 }

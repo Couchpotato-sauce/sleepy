@@ -633,12 +633,6 @@ mod gpui {
          description: "Expose the Experiments page; this also draws a Not Staff tag in DMs.",
          value: |config| config.experiments,
       },
-      Row {
-         key: "visualHide",
-         label: "Native paint layer",
-         description: "Optional painted fallback; takes effect on the next launch.",
-         value: |config| config.visual_hide,
-      },
    ];
 
    pub fn render_page(sret: *mut RawAnyElement) -> bool {

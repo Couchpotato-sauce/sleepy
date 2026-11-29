@@ -129,7 +129,7 @@ warm start does not spawn `fc-match`.
 ## Settings
 
 `$XDG_CONFIG_HOME/discord-phoenix/quiet.json` is reloaded live; only
-`visualHide` and `fakenitro.streamQualityBypass` are read at launch. The
+`fakenitro.streamQualityBypass` is read at launch. The
 canonical defaults are in `discord/desktop/native/quietctl.py`; add a key there
 and in `config.rs`, never in a second file.
 
@@ -139,4 +139,4 @@ and in `config.rs`, never in a second file.
 - Desktop memory and safety audit: `discord/reference/DESKTOP_SAFETY_2026-11-29.md`
 - Historical in-call measurements: `discord/reference/DESKTOP_MEMORY_2026-11-27.md`
 - The packaged defaults: `discord/desktop/native/quietctl.py`
-- Historical migration: `discord/reference/NATIVE_REWRITE_2026-11-26.html`
+- Phoenix 2334 notes: `discord/reference/PHOENIX_2334_2026-11-29.md`

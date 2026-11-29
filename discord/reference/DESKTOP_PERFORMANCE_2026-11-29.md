@@ -123,12 +123,11 @@ target binary's size, so a stale seed fails the package check instead of
 shipping.
 
 Windows and macOS host paths were removed from the loader path:
-`hook/image.rs` lost its Apple and Windows loaders and protection code, and
-`hook/x86.rs` lost the Windows observe/debug hooks. The Android
-`hook/shadowhook.rs` stays behind its Android cfg, and `sleepy-quiet` keeps only its Unix branches. The package 75
-loader is 1,586,200 bytes, down from 1,630,832 in package 74. Offline `sigscan` and `patcher`
-file parsers for PE, Mach-O and ARM remain; they are not part of
-`libphoenix.so`.
+`hook/image.rs` lost its Apple and Windows loaders and protection code,
+`hook/x86.rs` lost the Windows observe/debug hooks, and `sleepy-quiet` keeps
+only its Unix branches. The package 75 loader is 1,586,200 bytes, down from
+1,630,832 in package 74. Offline `sigscan` and `patcher` file parsers for PE
+and Mach-O remain behind `file`; they are not part of `libphoenix.so`.
 
 The optional Vulkan layer is unchanged and still off by default. A read-only
 `fdinfo` snapshot during the active call showed 400 MiB VRAM and 22 MiB GTT;
@@ -164,7 +163,7 @@ longer spawns `fc-match` (its stage fell to 46 µs). A first start still runs
 the lookup once. The modified release profile builds dependencies at
 `opt-level = "z"` and `sleepy-quiet` at `opt-level = "s"`. A full `z` build
 is 1,240,416 bytes but raises warm prepare to 17 ms because the locator-cache
-validators slow down. The `s` build is 1,296,152 bytes and keeps prepare at
+validators slow down. The `s` build is 1,294,896 bytes and keeps prepare at
 3.2–3.5 ms, 18% below the previous 1,586,272 bytes. The duplicate
 459,899,112-byte extracted binary at
 `discord/build/desktop-2334/discord-phoenix` was removed; the launcher uses
@@ -174,7 +173,7 @@ validators slow down. The `s` build is 1,296,152 bytes and keeps prepare at
 | --- | --- |
 | Package 76 archive | `8d4f4b29f10978d52b6c94be06cbe4a44d91cbf05dd53ad893d963a0f473b832` |
 | Loader (package 76) | `41d50da969a51f201c1a283545329d53a7a9240fc97d027d222e17846f7bd972` |
-| Loader (installed 2334) | `6f29882dd07be2bc599b2f9c60041d3ea2b49dd42638bb3f58121b9586e652fd` |
+| Loader (installed 2334) | `76e5019aa46694620ad7b13504b19d40e283084b73e0ea96f7cfd9fc30723927` |
 | 2334 seed | `fcebe4ffb6802a8e8717c1fd11db1de2e976d16312286e8ed76c055efa9b9281` |
 
 Package 76 was installed system-wide at 16:59 and removed at 17:09 with the

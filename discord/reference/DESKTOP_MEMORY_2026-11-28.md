@@ -417,8 +417,8 @@ live client at 16:13 held 192,884 kB RSS / 178,909 kB PSS in the `r-xp` text
 mapping alone. Fonts, the message cache and the graphics libraries stay
 skipped. `SLEEPY_NO_CALL_TEXT_TRIM=1` restores the old skip. Package 39
 (`libphoenix.so` `e4900eed…`) is installed for the next launch; the running
-client keeps its old loader. Details and the unsafe/style review:
-[`AUDIT_2026-11-28.md`](AUDIT_2026-11-28.md).
+client keeps its old loader. Details and the unsafe/style review are in the
+desktop audit notes.
 
 Package 40 also returns the `cache.sqlite` mapping during a call: it was
 34,564 kB PSS, 98.6% page-cache resident, with a 0.13 µs/page refault in the

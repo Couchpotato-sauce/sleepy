@@ -15,9 +15,8 @@ and the sidebar styles in `ui/sidebar/waveform_styles.rs`.
 
 There is no user setting for it. The only local lever is the experiment
 override that the client reads from `device_prefs.json` at startup. The
-2026-11-26 test proved the key works for a local override
-([`DESKTOP_EQUICORD_2026-11-26.md`](DESKTOP_EQUICORD_2026-11-26.md)); this
-pass applies it to the hoisting experiment.
+2026-11-26 test proved the key works for a local override; this pass applies
+it to the hoisting experiment.
 
 ## Override
 

@@ -1,20 +1,20 @@
 # Sleepy
 
-Sleepy is a patched Discord client for two targets:
+Sleepy is a patched Discord Phoenix client for Linux x86_64. It runs the
+native Phoenix tree with a small `LD_PRELOAD` loader and no JavaScript
+runtime: no QuickJS, no `.js` plugins, no webview and no daemon.
 
-- **Android**: Discord 357.4 Alpha (357204) with a native, QuickJS-free sink,
-  privacy patches, an AMOLED Sleepy settings screen and a system-font switch.
-  See [`discord/README.md`](discord/README.md).
-- **Desktop**: Discord Phoenix 2233 with a native loader, no JavaScript
-  plugins, promo/upsell hiding and a system-font switch. See
-  [`discord/desktop/README.md`](discord/desktop/README.md).
+- App: Discord Phoenix 0.1.0.2334
+- Loader: `discord/desktop/native/libphoenix.so`
+- Install: `discord/desktop/install-user.sh`
+- Settings: `discord/desktop/native/quietctl.py`
+- Guide: [`discord/desktop/README.md`](discord/desktop/README.md)
+- Daily commands: [`CLAUDE.md`](CLAUDE.md)
+- Rules: [`AGENTS.md`](AGENTS.md)
+- Tasks: [`TASKS.md`](TASKS.md)
+- Documentation style:
+  [`discord/reference/GOOGLE_STYLE.md`](discord/reference/GOOGLE_STYLE.md)
 
-[`TASKS.md`](TASKS.md) tracks the current requests and delivered work.
-[`CLAUDE.md`](CLAUDE.md) holds the daily commands; [`AGENTS.md`](AGENTS.md)
-holds the build, signing and review rules.
-[`discord/reference/GOOGLE_STYLE.md`](discord/reference/GOOGLE_STYLE.md) is the
-documentation style used by the changelog and the reference notes.
-
-The Android build installs over the existing `com.discord` only when Sleepy
-Signer on the phone signs it with the AndroidKeyStore key. Do not uninstall the
-app; that removes the login and the key.
+The launcher keeps login, store and cache on disk under
+`~/.local/share/discord-phoenix`. The loader log is discarded to `/dev/null`
+unless `SLEEPY_LOG_PATH` names a file.

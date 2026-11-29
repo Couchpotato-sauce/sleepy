@@ -93,8 +93,7 @@ video tile has not been shown to unsubscribe or free its decoder buffers.
 
 The old `0xd77007e` redirect belongs to the message hover toolbar, not the
 right-click menu. The packaged binary and loader leave it stock. The current
-Phoenix build fixes the blank first right-click slot; see
-[`QUICK_REACTION_2026-11-28.md`](QUICK_REACTION_2026-11-28.md).
+Phoenix build fixes the blank first right-click slot.
 
 ## Package 74 validation
 
@@ -132,7 +131,7 @@ Package 76 changes logging only. The launcher exports
 `SLEEPY_LOG_PATH=/dev/null`; `open_log` returns `None` without opening or
 chmodding the device, and the logger is set to `Off` unless `QUIET_STDERR` is
 set, so no record is formatted. The installed loader is
-`6f29882dd07be2bc599b2f9c60041d3ea2b49dd42638bb3f58121b9586e652fd`; the
+`76e5019aa46694620ad7b13504b19d40e283084b73e0ea96f7cfd9fc30723927`; the
 45 loader tests and the all-targets Clippy gate pass. The user launcher runs
 Phoenix with its own disk-backed data directory; the 2233 package is removed.
 The 2334 Server Boosts and goal hooks were deleted after testing: their

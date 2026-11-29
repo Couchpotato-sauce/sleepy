@@ -1,8 +1,7 @@
 # Desktop Phoenix
 
 The desktop entry and the `discord-phoenix` command start the current Phoenix
-tree. The 2233 package is no longer installed; `arch/` holds the current
-launcher, desktop entry and icon.
+tree (0.1.0.2334). `arch/` holds the launcher, desktop entry and icon.
 
 | Path | Purpose |
 | --- | --- |
@@ -10,9 +9,6 @@ launcher, desktop entry and icon.
 | `native/libphoenix.so` | release native loader (access gate, gateway, HTTP, GPUI row hide, pending counts) |
 | `native/quiet-locators.json` | locator seed for the current tree |
 | `native/sleepy-quiet-src/` | loader source; a workspace crate from the Sunbird fork |
-| `native/sunbird-quiet.patch` | earlier loader, sigs and hook changes against upstream `10f30b3` |
-| `layer/libsleepy_hide.so` + `layer/VK_LAYER_sleepy_hide.json` | optional native Vulkan paint layer |
-| `layer-src/` | layer source; build inside an Erebus checkout |
 | `install-user.sh` | rootless install under `~/.local` |
 
 The shipping path is the loader's GPUI `Div::id` hooks: they set
@@ -28,8 +24,7 @@ current build builds the Server Boosts header and row in one section builder
 that returns an sret buffer, so the loader does not hook its `Div::id`; it
 forces the builder's own no-header and empty-row branches instead. The
 `Server Boosts` header is never constructed, and the gateway filter normalizes
-live guild premium fields. The Vulkan layer is a painted fallback and is off
-unless `visualHide` is true.
+live guild premium fields.
 
 The loader also injects a native **Sleepy** tab into User Settings page 24.
 Its Mana switches write `quiet.json` directly; the filters reload it. The page
@@ -56,9 +51,9 @@ the first start after an install is much shorter than a full scan (about
 binary; the loader still revalidates
 every hit before using it.
 
-The loader is Linux x86_64 only. Windows and macOS host paths were removed
-from it; the offline `sigscan` and `patcher` parsers retain PE and Mach-O
-behind their own feature gate, and the Android shadowhook stays Android-only.
+The loader is Linux x86_64 only. Windows and macOS host paths are not part of
+this repository; the offline `sigscan` and `patcher` parsers retain PE and
+Mach-O behind their own feature gate.
 Linux manages page reclaim and swap after that. The
 loader no longer forces periodic pageout or drops live file mappings: the
 working set faulted back in, and the mapping checks could not prove that a
@@ -112,10 +107,6 @@ loader-local scan change: delete
 run the launcher once, copy the regenerated cache into
 `native/quiet-locators.json`, and reinstall. The loader revalidates every
 seed hit before use.
-
-A fresh checkout of upstream `10f30b3` also needs the sigs and hook changes
-the loader uses. `native/sunbird-quiet.patch` does not track the current package and lacks the `SegmentBytes`, trampoline, and registry-validation changes; build
-from the `.research/sunbird` worktree until the patch is regenerated.
 
 Run `discord/desktop/install-user.sh` to install the current launcher, loader
 and seed under `~/.local`. It requires `build/desktop-current/root`, which

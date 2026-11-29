@@ -1,31 +1,17 @@
-# Build artefacts and large binaries: everything here is reproducible from
-# patches/ + scripts/ + the toolchain, and the APKs are far over git's limits.
+# Local build output and archives.
 build/
 dist/
 reference/legacy/
 reference/logs/
 
-# The portable toolchain is downloaded, not committed. The scripts that drive
-# it stay in the repository.
-tools/*
-!tools/*.py
-!tools/*.sh
-!tools/*.mjs
-
-# Python
+# Python bytecode.
 __pycache__/
 *.py[cod]
-
-# merge_remap.py keeps the pre-rewrite core.py next to it
-patches/*.bak
-
-# Toolchain state
-tools/framework/
 
 # Legacy Arch package artifacts; the current client installs with install-user.sh.
 desktop/arch/*.pkg.tar.zst
 desktop/arch/pkg/
 desktop/arch/src/
 
-# Webhook credential — never commit
+# Webhook credential — never commit.
 .webhook

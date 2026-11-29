@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Read and change the native quiet filters' settings.
 
-The loader reloads quiet.json while Discord runs; the native Vulkan paint
-layer is read by the launcher, so changing visualHide takes effect on the next
-launch.
+The loader reloads quiet.json while Discord runs. Keys marked as launch-only
+take effect on the next launch.
 
     discord-phoenix-quiet list
     discord-phoenix-quiet get declutter.quests
@@ -66,7 +65,6 @@ DEFAULTS = {
     },
     "experiments": False,
     "systemFont": True,
-    "visualHide": False,
     # Deny H.265 receive so senders negotiate H.264. Read by the launcher;
     # the loader ignores it. Takes effect on the next launch.
     "excludeH265": False,

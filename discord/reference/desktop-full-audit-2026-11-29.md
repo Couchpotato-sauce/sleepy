@@ -39,6 +39,15 @@ to or restarted.
   and `/users/@me` now lose `primary_guild`, `guild_tag` and `clan_tag`.
 - **Tags.** The account object is filtered for tag keys explicitly because
   the response path skips the recursive declutter walk for `/users/@me`.
+  `GUILD_TAGS` and its badge-pack features are removed from guild features,
+  and the Div ids `profile-guild-tag`, `shell-profile-server-tag`,
+  `guild-tag-*`, `guild_tag*`, `clan-tag*` and `clan_tag*` are set to
+  `display: none` so the element leaves layout.
+- **Old cache.** The launcher cleans tag keys and `GUILD_TAGS` feature
+  strings from `store/*/cache.sqlite` once before the app starts. It runs only
+  with no client, respects `serverTags: false`, writes an owner-only marker,
+  and never logs cache content. The evidence is in
+  [`desktop-tags-2026-11-29.md`](desktop-tags-2026-11-29.md).
 - **Launcher.** A relative `XDG_DATA_HOME` is rejected; a missing `pgrep` is
   treated as a running client instead of deleting queued logs.
 - **Caches.** `locs::VERSION` is 6; the seed is regenerated for the current
@@ -63,7 +72,7 @@ to or restarted.
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 52 passed.
+- `cargo test -p sleepy-quiet`: 55 passed.
 - Stable and nightly workspace Clippy pass with `-D warnings`.
 - Release `phoenix-hook` and `phoenix-sigs` tests pass.
 - `sigscan check`: the five documented locator misses remain; every other
@@ -72,7 +81,11 @@ to or restarted.
   `section header skipped`, `label blanked` and `host allocator ready`, reuse
   the seed and exit without a fatal signal. `SLEEPY_NO_BOOST_KIND=1` exercises
   the builder layer alone.
-- Loader `f5c830ac2ec598da6fce9cc9745984a9dbe086d4b4f1032d97b7be1320f5b650`,
-  1,301,792 bytes; seed
+- A copied cache sanitation run removed all tag fields from the profile
+  cache, 4,562 users and 14 guilds, including `GUILD_TAGS` features, and left
+  message text and button ids untouched. A `serverTags: false` run left the
+  cache unchanged and wrote no marker.
+- Loader `848e4e06c73b43e251bc34880fca9c977f6578ae23c963afd417afb4a1b53d65`,
+  1,302,608 bytes; seed
   `0ee96e898b00094db116dcf044ce6795d4c971d728927d3190ced1fd8056569c`,
   22,685 bytes.

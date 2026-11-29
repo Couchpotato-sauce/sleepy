@@ -125,6 +125,30 @@ pub(crate) fn is_staff(id: &[u8]) -> bool {
    starts_with_any(id, STAFF_PREFIXES)
 }
 
+/// Server and clan tag surfaces. The tag itself is a `ClanTag` component on
+/// profiles, member rows and the profile editor; the settings, coachmarks and
+/// adopt flow use the same families. Hiding the element removes its layout
+/// slot, not only its paint.
+const TAG_PREFIXES: &[&[u8]] = &[
+   b"guild-tag",
+   b"guild_tag",
+   b"clan-tag",
+   b"clan_tag",
+   b"server-tag",
+   b"server_tag",
+   b"profile-guild-tag",
+   b"shell-profile-server-tag",
+   b"live-clan-tag",
+   b"no-server-tag",
+   b"wysiwyg-server-tag",
+   b"wys-server-tag",
+   b"tag-picker-create",
+];
+
+pub(crate) fn is_server_tag(id: &[u8]) -> bool {
+   starts_with_any(id, TAG_PREFIXES)
+}
+
 /// Composer controls that exist only to sell gifts or send a voice message.
 /// The prefix is matched on the Div id, so the icon, label and hit target go
 /// together.
@@ -580,9 +604,9 @@ unsafe fn handle(
    // Read the id before calling the original: the argument may be owned
    // storage that the original moves into the returned Div.
    let flags = config::flags();
-   let (is_row, is_composer, is_boost, is_shop, is_staff, is_quick) =
+   let (is_row, is_composer, is_boost, is_shop, is_staff, is_tag, is_quick) =
       if id_ptr.is_null() || id_len == 0 || id_len >= 64 {
-         (false, false, false, false, false, false)
+         (false, false, false, false, false, false, false)
       } else {
          // SAFETY: Div::id's id argument is live for the duration of this call.
          let id = unsafe { std::slice::from_raw_parts(id_ptr, id_len) };
@@ -594,12 +618,15 @@ unsafe fn handle(
          let is_boost = flags.server_boost && is_boost(id);
          let is_shop = flags.server_shop && is_shop(id);
          let is_staff = flags.staff_tag && is_staff(id);
+         let is_tag = flags.server_tags && is_server_tag(id);
          let is_quick = id.starts_with(b"quick-emoji-");
-         (is_row, is_composer, is_boost, is_shop, is_staff, is_quick)
+         (
+            is_row, is_composer, is_boost, is_shop, is_staff, is_tag, is_quick,
+         )
       };
    // SAFETY: forwards Div::id's own arguments.
    let ret = unsafe { original(out, div, id_ptr, id_len) };
-   let hide = is_row || is_composer || is_boost || is_shop || is_staff;
+   let hide = is_row || is_composer || is_boost || is_shop || is_staff || is_tag;
    if (hide || flags.system_font) && !ret.is_null() {
       let style_mut = STYLE_MUT.load(Ordering::Acquire);
       if style_mut != 0 {
@@ -622,7 +649,9 @@ unsafe fn handle(
 
 #[cfg(test)]
 mod tests {
-   use super::{BOOST_LABEL, Image, boost_lea_to, is_boost, is_row, is_shop, is_staff};
+   use super::{
+      BOOST_LABEL, Image, boost_lea_to, is_boost, is_row, is_server_tag, is_shop, is_staff,
+   };
 
    #[test]
    fn classifies_marketing_rows_and_leaves_navigation_alone() {
@@ -694,6 +723,37 @@ mod tests {
          pointer_width: 8,
       };
       assert_eq!(boost_lea_to(&image, 0x1000, BOOST_LABEL), Some(lea));
+   }
+
+   #[test]
+   fn classifies_server_tag_surfaces() {
+      for id in [
+         &b"profile-guild-tag"[..],
+         &b"shell-profile-server-tag"[..],
+         &b"guild-tag-badges"[..],
+         &b"guild_tag_panel"[..],
+         &b"clan-tag"[..],
+         &b"clan_tag"[..],
+         &b"server-tag-upsell"[..],
+         &b"no-server-tag"[..],
+         &b"wysiwyg-server-tag-focus"[..],
+         &b"tag-picker-create"[..],
+      ] {
+         assert!(is_server_tag(id), "{:?} was kept", String::from_utf8_lossy(id));
+      }
+      for id in [
+         &b"channel-1"[..],
+         &b"dm-friends"[..],
+         &b"forum-tag-filter"[..],
+         &b"game-tags"[..],
+         &b"settings-row"[..],
+      ] {
+         assert!(
+            !is_server_tag(id),
+            "{:?} was hidden",
+            String::from_utf8_lossy(id)
+         );
+      }
    }
 
    #[test]

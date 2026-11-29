@@ -1,17 +1,19 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 22:58 CET
+Updated: 2026-11-29 23:10 CET
 
 ## Current requests
 
 - [x] **Verify the Server Boosts removal.** Confirmed gone after the restart;
       the kind branch and builder layers both apply.
-- [ ] **Restart and verify server and clan tags.** Loader `f5c830ac…` is
+- [ ] **Restart and verify server and clan tags.** Loader `848e4e06…` is
       installed, but the running client still maps an earlier loader inode;
-      a restart is required. The start should log
-      `host allocator ready`; fetched messages, profiles and member lists are
-      then stripped of `primary_guild`, `guild_tag` and `clan_tag` alongside
-      the gateway events.
+      a restart is required. The start should log `host allocator ready`.
+      Gateway and HTTP payloads lose the tag fields, `GUILD_TAGS` features are
+      removed, the tag Div elements are set to `display: none`, and the first
+      launch also removes old tag fields and tag features from `cache.sqlite`.
+      A marker at `$XDG_DATA_HOME/discord-phoenix/.server-tags-v1` records the
+      cache cleanup; it is skipped when `serverTags` is false.
 - [ ] **Verify voice channel hoisting.** Joining a custom voice channel should
       leave the ordinary list order unchanged. The gateway sorts guild
       `channels` by position; a server position change still controls order,
@@ -47,7 +49,8 @@ Updated: 2026-11-29 22:58 CET
   the ELF GOT shim to `0x970e711`/`0x97113f9`; a live probe allocated and
   wrote memory, and response bodies are now replaceable. Server and clan tags
   are stripped from fetched messages, profiles and member lists, plus the
-  account's own `/users/@me` object. See
+  account's own `/users/@me` object. `GUILD_TAGS` features, tag Div IDs and
+  the older cache are covered as well. See
   [the full audit](discord/reference/desktop-full-audit-2026-11-29.md).
 
 - **Decoration and server-tag options.** The desktop settings page exposes
@@ -93,17 +96,16 @@ Updated: 2026-11-29 22:58 CET
   `2025-12_voice_channel_hoisting` experiment only styles the row and is not
   patched.
 - **DM recipient updates keep decorations and tags off.** The gateway filter
-  covers `CHANNEL_RECIPIENT_ADD` and `CHANNEL_RECIPIENT_REMOVE` on desktop and
-  Android.
+  covers `CHANNEL_RECIPIENT_ADD` and `CHANNEL_RECIPIENT_REMOVE` on desktop.
 - **Element-hiding review.** Sunbird, Phoenix forks, GPUI inspectors and the
   Valenced/Revenge plugin repositories were checked. The evidence is in
   [`discord/reference/desktop-element-hiding-2026-11-29.md`](discord/reference/desktop-element-hiding-2026-11-29.md).
 - **Font cache.** The detected family is stored in
   `$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp. Warm
-  prepare is about 3.7 ms; a first start still runs `fc-match` once through an
+  prepare is about 3.6 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,301,792 bytes, 18% below 1,586,272. A full `z`
+  `sleepy-quiet` at `s`: 1,302,608 bytes, 18% below 1,586,272. A full `z`
   build is about 1.24 MB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
@@ -122,7 +124,7 @@ Updated: 2026-11-29 22:58 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `f5c830ac...` and seed `0ee96e89...` under
+  `848e4e06...` and seed `0ee96e89...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
@@ -130,17 +132,20 @@ Updated: 2026-11-29 22:58 CET
   [`discord/reference/desktop-safety-2026-11-29.md`](discord/reference/desktop-safety-2026-11-29.md),
   [`discord/reference/desktop-unsafe-2026-11-29.md`](discord/reference/desktop-unsafe-2026-11-29.md),
   [`discord/reference/desktop-owasp-2026-11-29.md`](discord/reference/desktop-owasp-2026-11-29.md),
-  [`discord/reference/phoenix-2334-2026-11-29.md`](discord/reference/phoenix-2334-2026-11-29.md).
+  [`discord/reference/phoenix-2334-2026-11-29.md`](discord/reference/phoenix-2334-2026-11-29.md),
+  [`discord/reference/desktop-tags-2026-11-29.md`](discord/reference/desktop-tags-2026-11-29.md).
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 49 passed.
-- `cargo test -p quiet` on Android: 24 passed.
+- `cargo test -p sleepy-quiet`: 55 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.
 - `cargo test --release -p phoenix-hook -p phoenix-sigs`: passing.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.
 - `sigscan check`: all locators pass except the five known misses; the host
   allocator now reports `alloc 0x970e711, dealloc 0x97113f9`.
-- Isolated starts: seed reused, warm prepare median 3.66 ms (3.51–8.47 ms),
+- Isolated starts: seed reused, warm prepare median 3.64 ms (3.49–8.59 ms),
   no fatal signal, both Server Boosts layers applied and `host allocator
   ready`.
+- Cache migration tested on a copy: tag-bearing users and guild tag features
+  reach zero, the marker is owner-only, and a `serverTags: false` config
+  leaves the cache untouched.

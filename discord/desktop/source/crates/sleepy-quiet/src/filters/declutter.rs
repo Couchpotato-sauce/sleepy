@@ -112,8 +112,15 @@ const BOOST_FEATURES: &[&str] = &[
    "GUILD_BOOSTS",
 ];
 
+/// `GUILD_TAGS` and its badge packs. The client reads these features to
+/// decide whether the tag UI exists, so remove them with the tag data.
+fn is_tag_feature(feature: &str) -> bool {
+   feature.len() >= 10 && feature.as_bytes()[..10].eq_ignore_ascii_case(b"GUILD_TAGS")
+}
+
 fn strip_guild_features(object: &mut Map<String, Value>, config: &Declutter) -> bool {
-   if !config.server_shop && !config.server_boost {
+   let tags = config.server_tags && config.clan_tags;
+   if !config.server_shop && !config.server_boost && !tags {
       return false;
    }
    let Some(Value::Array(features)) = object.get_mut("features") else {
@@ -129,7 +136,8 @@ fn strip_guild_features(object: &mut Map<String, Value>, config: &Declutter) -> 
             || (config.server_boost
                && BOOST_FEATURES
                   .iter()
-                  .any(|name| feature.eq_ignore_ascii_case(name))))
+                  .any(|name| feature.eq_ignore_ascii_case(name)))
+            || (tags && is_tag_feature(feature)))
       })
    });
    features.len() != before
@@ -401,6 +409,24 @@ mod tests {
       assert_eq!(
          value["premium_features"]["features"],
          serde_json::json!(["BANNER"])
+      );
+   }
+
+   #[test]
+   fn strips_guild_tag_features_and_keeps_other_features() {
+      let config = Config::default();
+      let mut value = serde_json::json!({
+         "features": [
+            "GUILD_TAGS",
+            "GUILD_TAGS_BADGE_PACK_FLEX",
+            "STAGE_CHANNEL_VIEWERS_50",
+            "COMMUNITY"
+         ]
+      });
+      assert!(strip(&mut value, &config));
+      assert_eq!(
+         value["features"],
+         serde_json::json!(["STAGE_CHANNEL_VIEWERS_50", "COMMUNITY"])
       );
    }
 

@@ -17,12 +17,12 @@ runtime: no QuickJS, no `.js` plugins, no webview and no daemon.
 
 ## Performance
 
-Measured on November 29, 2026, with loader `f5c830ac…`:
+Measured on November 29, 2026, with loader `848e4e06…`:
 
 | Workload | Result |
 | --- | ---: |
-| Stripped loader size | 1,301,792 bytes (18% below 1,586,272) |
-| Warm start, 10 runs | median 3.66 ms (3.51–8.47 ms) |
+| Stripped loader size | 1,302,608 bytes (18% below 1,586,272) |
+| Warm start, 10 runs | median 3.64 ms (3.49–8.59 ms) |
 | First start with the regenerated seed | 7.7 ms |
 | Cold locator scan, no seed or cache | 1.17 s |
 | Desktop RSS / PSS / VRAM, last logged-in sample | 391 MB / 352 MB / 68 MiB |
@@ -30,8 +30,8 @@ Measured on November 29, 2026, with loader `f5c830ac…`:
 The cold scan runs only after a Discord update or a seed miss. A normal start
 reads the packed seed and does not scan the 460 MB binary. The loader locates
 the host allocator, so HTTP response filters can replace fetched bodies;
-server and clan tags are removed from messages and profiles. The measurements
-and trade-offs are in the
+server and clan tags are removed from messages, profiles, member rows, guild
+features and the older cache. The measurements and trade-offs are in the
 [desktop performance notes](discord/reference/desktop-performance-2026-11-29.md)
 and the [memory and safety audit](discord/reference/desktop-safety-2026-11-29.md).
 

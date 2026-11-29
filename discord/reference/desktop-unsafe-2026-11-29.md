@@ -103,4 +103,4 @@ binary through the locator seed:
 - `cargo clippy -p sleepy-quiet --all-targets --all-features -- -D warnings`:
   clean.
 - `clippy::undocumented_unsafe_blocks` and `unsafe_op_in_unsafe_fn`: clean.
-- Isolated start: no fatal signal; `prepare` about 3.7 ms from the seed.
+- Isolated start: no fatal signal; `prepare` about 3.6 ms from the seed.

@@ -104,4 +104,4 @@ no network listener, no daemon, no webview and no JavaScript runtime.
   clean.
 - `cargo clippy` with `undocumented_unsafe_blocks`: clean.
 - `discord/desktop/native/quietctl.py` compiles with `python3 -m py_compile`.
-- Isolated start: seed reused, `prepare` about 3.7 ms, no fatal signal.
+- Isolated start: seed reused, `prepare` about 3.6 ms, no fatal signal.

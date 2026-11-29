@@ -46,7 +46,9 @@ switches otherwise load. **Server tags** and **Profile decorations** strip
 guild and clan tags, avatar decorations, nameplates, effects and frames from
 the gateway and HTTP payloads. Both are on by default. The HTTP half now works
 because the host allocator locator follows the ELF GOT shim; without that
-allocator, only gateway payloads are filtered.
+allocator, only gateway payloads are filtered. `GUILD_TAGS` features are
+stripped, the tag element ids are set to `display: none`, and the first start
+after this build removes old tag fields from `cache.sqlite`.
 
 The system-font switch rewrites `StyleRefinement.text.font_family` on every
 hooked `Div` and `TextBlock` to the desktop family from
@@ -73,8 +75,11 @@ private copy was safe to discard. For measurements and trade-offs, see the
 [desktop memory and safety audit](../reference/desktop-safety-2026-11-29.md).
 
 The launcher keeps login, store and cache on disk under
-`~/.local/share/discord-phoenix`, so the store does not use tmpfs. The loader
-discards the app's `perf-run.json` writes; its `device_prefs.json` heartbeat
+`~/.local/share/discord-phoenix`, so the store does not use tmpfs. It also runs
+a one-time cache migration that removes old server-tag fields and `GUILD_TAGS`
+features before the app starts; it never prints cache content and is skipped
+when Server tags is off. The loader discards the app's `perf-run.json` writes;
+its `device_prefs.json` heartbeat
 about 56 KiB/min during a call is kept. The launcher enables the six
 Performance settings once and keeps `device_prefs.json` and its backup at
 `0600`; the loader creates `quiet.json` at `0600`.

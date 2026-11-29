@@ -62,6 +62,7 @@ pub struct Flags {
    pub server_boost: bool,
    pub server_shop: bool,
    pub staff_tag: bool,
+   pub server_tags: bool,
    pub system_font: bool,
    pub experiments: bool,
    pub hide_friend_requests: bool,
@@ -77,6 +78,7 @@ const FLAG_SYSTEM_FONT: u16 = 1 << 5;
 const FLAG_EXPERIMENTS: u16 = 1 << 6;
 const FLAG_HIDE_FRIEND_REQUESTS: u16 = 1 << 7;
 const FLAG_HIDE_MESSAGE_REQUESTS: u16 = 1 << 8;
+const FLAG_SERVER_TAGS: u16 = 1 << 9;
 const FLAGS_READY: u16 = 1 << 15;
 
 static FLAGS: AtomicU16 = AtomicU16::new(0);
@@ -97,6 +99,9 @@ fn flag_bits(config: &Config) -> u16 {
    }
    if config.declutter.staff_tag {
       bits |= FLAG_STAFF_TAG;
+   }
+   if config.declutter.server_tags {
+      bits |= FLAG_SERVER_TAGS;
    }
    if config.system_font {
       bits |= FLAG_SYSTEM_FONT;
@@ -120,6 +125,7 @@ fn flags_from_bits(bits: u16) -> Flags {
       server_boost: bits & FLAG_SERVER_BOOST != 0,
       server_shop: bits & FLAG_SERVER_SHOP != 0,
       staff_tag: bits & FLAG_STAFF_TAG != 0,
+      server_tags: bits & FLAG_SERVER_TAGS != 0,
       system_font: bits & FLAG_SYSTEM_FONT != 0,
       experiments: bits & FLAG_EXPERIMENTS != 0,
       hide_friend_requests: bits & FLAG_HIDE_FRIEND_REQUESTS != 0,
@@ -527,6 +533,14 @@ mod tests {
       assert!(config.declutter.quests);
       assert!(config.silent_typing);
       assert!(config.clear_urls);
+   }
+
+   #[test]
+   fn server_tag_flag_follows_the_switch() {
+      let mut config = Config::default();
+      assert!(flags_from_bits(flag_bits(&config)).server_tags);
+      config.declutter.server_tags = false;
+      assert!(!flags_from_bits(flag_bits(&config)).server_tags);
    }
 
    #[test]

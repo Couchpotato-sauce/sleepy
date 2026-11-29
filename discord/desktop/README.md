@@ -110,4 +110,5 @@ seed hit before use.
 
 Run `discord/desktop/install-user.sh` to install the current launcher, loader
 and seed under `~/.local`. It requires `build/desktop-current/root`, which
-points at the extracted tree. There is no package build for the current tree.
+points at the extracted tree. There is no package build for the current tree. Startup, size and memory
+measurements are in the [project README](../../README.md#performance).

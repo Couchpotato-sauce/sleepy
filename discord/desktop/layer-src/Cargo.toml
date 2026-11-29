@@ -14,4 +14,3 @@ phoenix = []
 [dependencies]
 erebus-theme = { workspace = true }
 fxhash = "0.2.1"
-log = "0.4"

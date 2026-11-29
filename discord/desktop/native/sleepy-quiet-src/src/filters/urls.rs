@@ -187,11 +187,12 @@ fn clean_one(url: &str) -> String {
    out
 }
 
-/// Removes tracking parameters from every link in `text`.
-pub fn clean_links(text: &str) -> String {
+/// Removes tracking parameters from every link in `text`, or `None` when
+/// there is no link to inspect, so a plain message allocates nothing.
+pub fn clean_links(text: &str) -> Option<String> {
    let links = find_links(text);
    if links.is_empty() {
-      return text.to_owned();
+      return None;
    }
    let mut out = String::with_capacity(text.len());
    let mut last = 0;
@@ -204,7 +205,7 @@ pub fn clean_links(text: &str) -> String {
       last = link.end;
    }
    out.push_str(&text[last..]);
-   out
+   Some(out)
 }
 
 fn clean_domain(value: &str) -> String {
@@ -270,15 +271,16 @@ fn rewrite_host(host: &str, config: &FixEmbeds, rules: &[(String, String)]) -> O
    None
 }
 
-/// Rewrites X, Instagram, `TikTok` and custom domains to embed-friendly mirrors.
-pub fn fix_embeds(text: &str, config: &FixEmbeds) -> String {
+/// Rewrites X, Instagram, `TikTok` and custom domains to embed-friendly
+/// mirrors, or `None` when there is no link to rewrite.
+pub fn fix_embeds(text: &str, config: &FixEmbeds) -> Option<String> {
    if !config.enabled {
-      return text.to_owned();
+      return None;
    }
    let rules = custom_rules(&config.custom_rules);
    let links = find_links(text);
    if links.is_empty() {
-      return text.to_owned();
+      return None;
    }
    let mut out = String::with_capacity(text.len());
    let mut last = 0;
@@ -318,7 +320,7 @@ pub fn fix_embeds(text: &str, config: &FixEmbeds) -> String {
       last = link.end;
    }
    out.push_str(&text[last..]);
-   out
+   Some(out)
 }
 
 #[cfg(test)]
@@ -328,46 +330,54 @@ mod tests {
    #[test]
    fn strips_common_trackers() {
       assert_eq!(
-         clean_links("see https://example.com/a?utm_source=x&id=2&fbclid=z#frag"),
-         "see https://example.com/a?id=2#frag"
+         clean_links("see https://example.com/a?utm_source=x&id=2&fbclid=z#frag").as_deref(),
+         Some("see https://example.com/a?id=2#frag")
       );
    }
 
    #[test]
    fn non_ascii_percent_sequences_do_not_panic() {
-      assert_eq!(clean_links("https://example.com/?x=%é"), "https://example.com/?x=%é");
+      assert_eq!(
+         clean_links("https://example.com/?x=%é").as_deref(),
+         Some("https://example.com/?x=%é")
+      );
    }
 
    #[test]
    fn keeps_scoped_parameters_on_other_hosts() {
       assert_eq!(
-         clean_links("https://example.com/?si=abc&t=1"),
-         "https://example.com/?si=abc&t=1"
+         clean_links("https://example.com/?si=abc&t=1").as_deref(),
+         Some("https://example.com/?si=abc&t=1")
       );
       assert_eq!(
-         clean_links("https://youtu.be/abc?si=abc&t=1"),
-         "https://youtu.be/abc?t=1"
+         clean_links("https://youtu.be/abc?si=abc&t=1").as_deref(),
+         Some("https://youtu.be/abc?t=1")
       );
    }
 
    #[test]
    fn keeps_trailing_punctuation_outside_the_url() {
       assert_eq!(
-         clean_links("look (https://example.com/a?utm_source=x)."),
-         "look (https://example.com/a)."
+         clean_links("look (https://example.com/a?utm_source=x).").as_deref(),
+         Some("look (https://example.com/a).")
       );
+   }
+
+   #[test]
+   fn plain_text_needs_no_cleanup() {
+      assert!(clean_links("no links here").is_none());
    }
 
    #[test]
    fn rewrites_social_hosts() {
       let config = FixEmbeds::default();
       assert_eq!(
-         fix_embeds("https://x.com/a/b", &config),
-         "https://fixupx.com/a/b"
+         fix_embeds("https://x.com/a/b", &config).as_deref(),
+         Some("https://fixupx.com/a/b")
       );
       assert_eq!(
-         fix_embeds("https://vm.tiktok.com/abc", &config),
-         "https://vm.tnktok.com/abc"
+         fix_embeds("https://vm.tiktok.com/abc", &config).as_deref(),
+         Some("https://vm.tnktok.com/abc")
       );
    }
 }

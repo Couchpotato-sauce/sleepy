@@ -4,25 +4,32 @@ use serde_json::{Map, Value};
 
 use crate::config::{Config, Declutter};
 
-const BOOST_KEYS: &[&str] = &[
-   "premium_subscription_count",
-   "premium_tier",
-   "premium_progress_bar_enabled",
-   "premium_guild_since",
-   "premium_guild_badge",
-   "premium_guild_badge_asset",
-   "premium_guild_badge_sku",
-   "boost_goal",
-];
-const QUEST_KEYS: &[&str] = &[
-   "quests",
-   "quest",
-   "quest_home",
-   "quest_id",
-   "quest_ids",
-   "bounties",
-   "special_events",
-];
+fn is_boost_key(key: &str) -> bool {
+   matches!(
+      key,
+      "premium_guild_badge"
+         | "premium_guild_badge_asset"
+         | "premium_guild_badge_sku"
+         | "boost_goal"
+   )
+}
+/// The guild's boost state, set to what an unboosted server reports. Deleting
+/// these made Phoenix fall back to the cached boosted guild instead of
+/// treating the guild as unboosted.
+fn boost_off(key: &str) -> Option<Value> {
+   match key {
+      "premium_tier" | "premium_subscription_count" => Some(Value::from(0)),
+      "premium_progress_bar_enabled" => Some(Value::from(false)),
+      "premium_guild_since" => Some(Value::Null),
+      _ => None,
+   }
+}
+fn is_quest_key(key: &str) -> bool {
+   matches!(
+      key,
+      "quests" | "quest" | "quest_home" | "quest_id" | "quest_ids" | "bounties" | "special_events"
+   )
+}
 const ORB_KEYS: &[&str] = &[
    "orbs",
    "orb_balance",
@@ -33,23 +40,40 @@ const ORB_KEYS: &[&str] = &[
    "orb_price",
    "premium_orbs",
 ];
-const PROMO_KEYS: &[&str] = &[
-   "premium_upsell",
-   "premium_upsell_type",
-   "premium_marketing",
-   "promotions",
-   "promotion",
-   "outbound_promotion",
-   "outbound_promotions",
-   "billing_promotions",
-   "user_offers",
-   "trial",
-   "trial_offer",
-   "premium_trial",
-   "upsell",
-   "upsell_type",
-   "gift_promo",
-];
+fn is_promo_key(key: &str) -> bool {
+   matches!(
+      key,
+      "premium_upsell"
+         | "premium_upsell_type"
+         | "premium_marketing"
+         | "promotions"
+         | "promotion"
+         | "outbound_promotion"
+         | "outbound_promotions"
+         | "billing_promotions"
+         | "user_offers"
+         | "trial"
+         | "trial_offer"
+         | "premium_trial"
+         | "upsell"
+         | "upsell_type"
+         | "gift_promo"
+   )
+}
+
+fn normalize_boost(key: &str, value: &mut Value, config: &Declutter) -> bool {
+   if !config.server_boost || !key.starts_with("premium_") {
+      return false;
+   }
+   let Some(off) = boost_off(key) else {
+      return false;
+   };
+   if *value == off {
+      return false;
+   }
+   *value = off;
+   true
+}
 
 fn should_delete(key: &str, config: &Declutter) -> bool {
    let cosmetic = config.profile_decorations
@@ -67,22 +91,61 @@ fn should_delete(key: &str, config: &Declutter) -> bool {
             || key == "guild_tag"
             || key == "clan_tag"
             || key == "clan_tag_update"))
-      || (config.boost_info && BOOST_KEYS.contains(&key))
-      || (config.quests && QUEST_KEYS.contains(&key))
+      || (config.boost_info && is_boost_key(key))
+      || (config.quests && is_quest_key(key))
       || (config.orbs && ORB_KEYS.contains(&key))
-      || (config.promotions && PROMO_KEYS.contains(&key))
+      || (config.promotions && is_promo_key(key))
+}
+
+const SHOP_FEATURES: &[&str] = &[
+   "GUILD_PRODUCTS",
+   "GUILD_SHOP",
+   "SERVER_SHOP",
+   "CREATOR_STORE_PAGE",
+   "ROLE_SUBSCRIPTIONS_ENABLED",
+   "ROLE_SUBSCRIPTIONS_AVAILABLE_FOR_PURCHASE",
+];
+const BOOST_FEATURES: &[&str] = &[
+   "TIERLESS_BOOSTING",
+   "TIERLESS_BOOSTING_SYSTEM_MESSAGE",
+   "GUILD_BOOSTING",
+   "GUILD_BOOSTS",
+];
+
+fn strip_guild_features(object: &mut Map<String, Value>, config: &Declutter) -> bool {
+   if !config.server_shop && !config.server_boost {
+      return false;
+   }
+   let Some(Value::Array(features)) = object.get_mut("features") else {
+      return false;
+   };
+   let before = features.len();
+   features.retain(|feature| {
+      feature.as_str().is_none_or(|feature| {
+         !((config.server_shop
+            && SHOP_FEATURES
+               .iter()
+               .any(|name| feature.eq_ignore_ascii_case(name)))
+            || (config.server_boost
+               && BOOST_FEATURES
+                  .iter()
+                  .any(|name| feature.eq_ignore_ascii_case(name))))
+      })
+   });
+   features.len() != before
 }
 
 fn strip_object(object: &mut Map<String, Value>, config: &Declutter, depth: usize) -> bool {
    if depth > 12 {
       return false;
    }
-   let mut changed = false;
+   let mut changed = strip_guild_features(object, config);
    // Keep `global_name`: removing it turned people with a display name back
    // into their lowercase username in every user object. `retain` walks the
    // entries once; cloning every key first doubled the allocation cost on
    // every guild and channel payload.
    object.retain(|key, value| {
+      changed |= normalize_boost(key, value, config);
       if should_delete(key, config) {
          changed = true;
          return false;
@@ -277,9 +340,60 @@ mod tests {
       assert!(value.get("guild_tag").is_none());
       assert!(value.get("clan_tag").is_none());
       assert!(value.get("staff_badge").is_none());
-      assert!(value.get("premium_subscription_count").is_none());
+      assert_eq!(value["premium_subscription_count"], 0);
       assert!(value["nested"][0].get("collectibles").is_none());
       assert_eq!(value["nested"][0]["id"], "1");
+   }
+
+   #[test]
+   fn reports_boost_state_off() {
+      let config = Config::default();
+      let mut value = serde_json::json!({
+         "name": "chillzone",
+         "premium_tier": 3,
+         "premium_subscription_count": 14,
+         "premium_progress_bar_enabled": true,
+         "premium_guild_since": "2024-01-01T00:00:00Z",
+         "premium_guild_badge": {"asset": "x"},
+         "boost_goal": 14
+      });
+      assert!(strip(&mut value, &config));
+      assert_eq!(value["premium_tier"], 0);
+      assert_eq!(value["premium_subscription_count"], 0);
+      assert_eq!(value["premium_progress_bar_enabled"], false);
+      assert!(value["premium_guild_since"].is_null());
+      assert!(value.get("premium_guild_badge").is_none());
+      assert!(value.get("boost_goal").is_none());
+      assert_eq!(value["name"], "chillzone");
+
+      let mut off = Config::default();
+      off.declutter.server_boost = false;
+      let mut untouched = serde_json::json!({
+         "premium_tier": 3,
+         "premium_subscription_count": 14,
+         "premium_progress_bar_enabled": true
+      });
+      assert!(!strip(&mut untouched, &off));
+      assert_eq!(untouched["premium_tier"], 3);
+      assert_eq!(untouched["premium_subscription_count"], 14);
+   }
+
+   #[test]
+   fn strips_shop_features_and_keeps_others() {
+      let config = Config::default();
+      let mut value = serde_json::json!({
+         "features": [
+            "GUILD_PRODUCTS", "COMMUNITY", "CREATOR_STORE_PAGE",
+            "TIERLESS_BOOSTING"
+         ],
+         "premium_features": {"features": ["ROLE_SUBSCRIPTIONS_ENABLED", "BANNER"]}
+      });
+      assert!(strip(&mut value, &config));
+      assert_eq!(value["features"], serde_json::json!(["COMMUNITY"]));
+      assert_eq!(
+         value["premium_features"]["features"],
+         serde_json::json!(["BANNER"])
+      );
    }
 
    #[test]

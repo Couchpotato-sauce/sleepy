@@ -8,18 +8,12 @@ use std::{
    ptr,
    sync::{
       OnceLock,
-      atomic::{
-         AtomicBool,
-         Ordering,
-      },
+      atomic::{AtomicBool, Ordering},
    },
 };
 
 use phoenix_hook::image::Image;
-use phoenix_sigs::{
-   StaffField as Field,
-   desktop,
-};
+use phoenix_sigs::StaffField as Field;
 
 const STAFF: u64 = 1;
 
@@ -28,7 +22,7 @@ static SET: AtomicBool = AtomicBool::new(false);
 
 pub fn prepare(image: &Image<'static>) {
    LOCATED.get_or_init(|| {
-      desktop::staff(image)
+      crate::locs::staff(image)
          .inspect_err(|err| log::warn!("experiments: {err}, leaving the flag alone"))
          .ok()
    });

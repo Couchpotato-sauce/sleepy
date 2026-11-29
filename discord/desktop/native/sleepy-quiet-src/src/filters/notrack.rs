@@ -83,7 +83,9 @@ mod tests {
    use super::*;
 
    fn config() -> Config {
-      Config::default()
+      let mut config = Config::default();
+      config.notrack.allow_badge_tracking = true;
+      config
    }
 
    #[test]
@@ -92,6 +94,18 @@ mod tests {
          request("/analytics/events", b"{}", &config()),
          Some(RequestAction::Drop)
       ));
+   }
+
+   #[test]
+   fn badge_events_are_off_by_default() {
+      let body = br#"{"events":[{"type":"launch_game"}]}"#;
+      let Some(RequestAction::Replace(out)) = request("/science", body, &Config::default()) else {
+         panic!("expected a replacement");
+      };
+      assert_eq!(
+         serde_json::from_slice::<Value>(&out).unwrap()["events"],
+         serde_json::json!([])
+      );
    }
 
    #[test]

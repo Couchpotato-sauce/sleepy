@@ -12,7 +12,6 @@ desktop plugin files and their versions.
 import argparse
 import json
 import os
-import re
 import sys
 
 

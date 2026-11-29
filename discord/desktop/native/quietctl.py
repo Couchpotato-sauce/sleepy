@@ -16,6 +16,7 @@ launch.
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 DEFAULTS = {
@@ -39,7 +40,7 @@ DEFAULTS = {
         "serverBoost": True,
         "serverShop": True,
     },
-    "notrack": {"disableAnalytics": True, "allowBadgeTracking": True},
+    "notrack": {"disableAnalytics": True, "allowBadgeTracking": False},
     "clearUrls": True,
     "silentTyping": True,
     "fixEmbeds": {
@@ -55,11 +56,6 @@ DEFAULTS = {
     "extras": {
         "silencedUsers": "",
         "blockedStickers": "",
-        "toastNotifications": True,
-        "toastDirectMessages": True,
-        "toastGroupMessages": True,
-        "toastFriendServers": True,
-        "toastIgnoreUsers": "",
     },
     "fakenitro": {
         "streamQualityBypass": True,
@@ -71,6 +67,9 @@ DEFAULTS = {
     "experiments": False,
     "systemFont": True,
     "visualHide": False,
+    # Deny H.265 receive so senders negotiate H.264. Read by the launcher;
+    # the loader ignores it. Takes effect on the next launch.
+    "excludeH265": False,
 }
 
 
@@ -93,23 +92,50 @@ def load(path: Path) -> dict:
 
 def save(path: Path, config: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(config, indent=2) + "\n")
-    tmp.replace(path)
+    try:
+        os.chmod(path.parent, 0o700)
+    except OSError:
+        pass
+    text = json.dumps(config, indent=2) + "\n"
+    # mkstemp creates a fresh 0600 file; chmod after writing would leave a
+    # short window and would follow a planted .tmp symlink.
+    fd, name = tempfile.mkstemp(prefix="quiet.", dir=path.parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(name, path)
+    except BaseException:
+        try:
+            os.unlink(name)
+        except FileNotFoundError:
+            pass
+        raise
 
 
-def walk(config: dict, dotted: str, create: bool = False):
+def walk(config: dict, dotted: str):
     node = config
     parts = dotted.split(".")
     for part in parts[:-1]:
         if part not in node:
-            if not create:
-                raise SystemExit(f"no setting named {dotted}")
-            node[part] = {}
+            raise SystemExit(f"no setting named {dotted}")
         node = node[part]
         if not isinstance(node, dict):
             raise SystemExit(f"{dotted}: {part} is not a section")
     return node, parts[-1]
+
+
+def default_at(dotted: str):
+    """The default for a dotted key, so a key added after a config was
+    written can still be set without hand-editing quiet.json."""
+    node = DEFAULTS
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return None
+        node = node[part]
+    return node
 
 
 def coerce(old, raw: str):
@@ -146,7 +172,11 @@ def main(argv: list[str]) -> int:
             raise SystemExit("usage: discord-phoenix-quiet get <key>")
         node, leaf = walk(config, argv[1])
         if leaf not in node:
-            raise SystemExit(f"no setting named {argv[1]}")
+            default = default_at(argv[1])
+            if default is None or isinstance(default, dict):
+                raise SystemExit(f"no setting named {argv[1]}")
+            print(json.dumps(default) if isinstance(default, bool) else default)
+            return 0
         print(json.dumps(node[leaf]) if isinstance(node[leaf], bool) else node[leaf])
         return 0
     if command == "set":
@@ -154,7 +184,10 @@ def main(argv: list[str]) -> int:
             raise SystemExit("usage: discord-phoenix-quiet set <key> <value>")
         node, leaf = walk(config, argv[1])
         if leaf not in node:
-            raise SystemExit(f"no setting named {argv[1]}")
+            default = default_at(argv[1])
+            if default is None or isinstance(default, dict):
+                raise SystemExit(f"no setting named {argv[1]}")
+            node[leaf] = default
         node[leaf] = coerce(node[leaf], argv[2])
         save(path, config)
         value = json.dumps(node[leaf]) if isinstance(node[leaf], bool) else node[leaf]
@@ -164,7 +197,12 @@ def main(argv: list[str]) -> int:
         if len(argv) != 2:
             raise SystemExit("usage: discord-phoenix-quiet toggle <key>")
         node, leaf = walk(config, argv[1])
-        if leaf not in node or not isinstance(node[leaf], bool):
+        if leaf not in node:
+            default = default_at(argv[1])
+            if default is None or not isinstance(default, bool):
+                raise SystemExit(f"{argv[1]} is not a switch")
+            node[leaf] = default
+        if not isinstance(node[leaf], bool):
             raise SystemExit(f"{argv[1]} is not a switch")
         node[leaf] = not node[leaf]
         save(path, config)

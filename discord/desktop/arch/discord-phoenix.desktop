@@ -2,7 +2,7 @@
 Type=Application
 Name=Discord Phoenix
 GenericName=Internet Messenger
-Comment=Discord Phoenix desktop with native hooks and the wasm paint layer
+Comment=Discord Phoenix desktop with native hooks
 Exec=/usr/bin/discord-phoenix %U
 Icon=discord-phoenix
 Terminal=false

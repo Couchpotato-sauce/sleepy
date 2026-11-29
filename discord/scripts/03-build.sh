@@ -37,42 +37,117 @@ mkdir -p "$OUT"
 # `hermes-decomp` run after that recreates it, so guard here too.
 find "$BASE/assets" -maxdepth 1 -name '*.hdcache' -delete 2>/dev/null || true
 
-# apktool uses `$BASE/build/apk` as its staging tree and packs from it, but it
-# does not clean it first. So any file a patch DELETED from `res/` comes back
-# on the next build, from the previous build's copy - the APK keeps shipping
-# it and the patch silently does nothing. Found the hard way: stripping 1683
-# intl catalogs from res/raw changed the APK by 0.48 MB instead of 7.3 MB,
-# because all 1741 were still sitting in build/apk/res/raw. Always start from
-# an empty staging tree.
-if [ -d "$BASE/build" ]; then
-  echo "[build] clearing stale apktool staging tree ($BASE/build)"
-  rm -rf "$BASE/build"
+# Build cache, desktop-style. Hash every input that reaches the APK:
+# - the decoded tree (tools/tree-manifest.py; excludes `build/` and
+#   `libplg.so`, whose content is hashed separately),
+# - the native sink the patcher wrote into the tree,
+# - the settings dex compiled by patches/settings.py,
+# - the output name.
+# Unchanged inputs reuse the built and signed APK outright. A sink-only change
+# replaces `lib/arm64-v8a/libplg.so` inside the existing APK instead of running
+# apktool again; anything else rebuilds.
+MANIFEST_TOOL="$TOOLS/tree-manifest.py"
+TREE_MANIFEST="$(python3 -I "$MANIFEST_TOOL" "$BASE")"
+LIB="$BASE/lib/arm64-v8a/libplg.so"
+LIB_KEY="$( [ -f "$LIB" ] && sha256sum "$LIB" | cut -d' ' -f1 || echo none )"
+DEX_KEY=""
+for DEX in "$VDIR"/out/classes*.dex; do
+  [ -f "$DEX" ] || continue
+  DEX_KEY+="$(basename "$DEX"):$(sha256sum "$DEX" | cut -d' ' -f1);"
+done
+KEY="$(printf '%s|%s|%s|%s' "$TREE_MANIFEST" "$LIB_KEY" "$DEX_KEY" "$NAME" |
+  sha256sum | cut -d' ' -f1)"
+UNSIGNED="$OUT/$NAME-unsigned.apk"
+SIGNED="$OUT/$NAME-aligned-signed.apk"
+
+if [ -f "$OUT/.sleepy-key" ] && [ "$(cat "$OUT/.sleepy-key")" = "$KEY" ] &&
+   [ -f "$UNSIGNED" ] && [ -f "$SIGNED" ]; then
+  echo "[build] inputs unchanged; reusing the built APK"
+  ls -la "$UNSIGNED" "$SIGNED"
+  exit 0
 fi
 
-echo "[build] apktool b $BASE"
-timeout 3600 apktool b -o "$OUT/$NAME-unsigned.apk" "$BASE" 2>&1 | tail -8
-ls -la "$OUT/$NAME-unsigned.apk"
+LIB_ONLY=0
+if [ -f "$UNSIGNED" ] && [ -f "$OUT/.sleepy-tree" ] &&
+   [ "$(cat "$OUT/.sleepy-tree")" = "$TREE_MANIFEST" ] &&
+   [ -f "$OUT/.sleepy-dex" ] && [ "$(cat "$OUT/.sleepy-dex")" = "$DEX_KEY" ] &&
+   [ -f "$OUT/.sleepy-lib" ] && [ "$(cat "$OUT/.sleepy-lib")" != "$LIB_KEY" ] &&
+   [ -f "$LIB" ]; then
+  LIB_ONLY=1
+fi
 
-# The settings activity is compiled outside apktool (patches/settings.py) and
-# stored uncompressed so ART can map it without unpacking.
-SETTINGS_DEX="$VDIR/out/classes4.dex"
-if [ -f "$SETTINGS_DEX" ]; then
-  echo "[build] adding classes4.dex"
-  python3 -I - "$OUT/$NAME-unsigned.apk" "$SETTINGS_DEX" <<'PY'
+if [ "$LIB_ONLY" = 1 ]; then
+  echo "[build] only libplg.so changed; replacing it in the built APK"
+  python3 -I - "$UNSIGNED" "$LIB" <<'PY'
+import os
 import sys
 import zipfile
 
-apk, dex = sys.argv[1], sys.argv[2]
+apk, lib = sys.argv[1], sys.argv[2]
+target = "lib/arm64-v8a/libplg.so"
+tmp = apk + ".tmp"
+with zipfile.ZipFile(apk) as src, zipfile.ZipFile(tmp, "w") as dst:
+    for info in src.infolist():
+        data = src.read(info.filename)
+        if info.filename == target:
+            continue
+        dst.writestr(info, data)
+    info = zipfile.ZipInfo(target)
+    info.compress_type = zipfile.ZIP_STORED
+    info.external_attr = 0o644 << 16
+    with open(lib, "rb") as source:
+        dst.writestr(info, source.read())
+os.replace(tmp, apk)
+PY
+else
+  # apktool uses `$BASE/build/apk` as its staging tree and packs from it, but
+  # it does not clean it first. Any file a patch DELETED from `res/` would come
+  # back from the previous build's copy, so a changed tree must start empty.
+  STAMP="$BASE/build/.sleepy-manifest"
+  if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$TREE_MANIFEST" ]; then
+    echo "[build] decoded tree unchanged; reusing apktool staging"
+  else
+    if [ -d "$BASE/build" ]; then
+      echo "[build] decoded tree changed; clearing apktool staging"
+      rm -rf "$BASE/build"
+    fi
+  fi
+
+  echo "[build] apktool b $BASE"
+  timeout 3600 apktool b -o "$UNSIGNED" "$BASE" 2>&1 | tail -8
+  mkdir -p "$BASE/build"
+  printf '%s\n' "$TREE_MANIFEST" > "$STAMP"
+  ls -la "$UNSIGNED"
+
+  # The settings activity is compiled outside apktool (patches/settings.py) and
+  # stored uncompressed so ART can map it without unpacking. settings.py names
+  # it after the tree's highest dex folder (classes5.dex on 357.6).
+  for SETTINGS_DEX in "$VDIR"/out/classes*.dex; do
+    [ -f "$SETTINGS_DEX" ] || continue
+    DEX_NAME="$(basename "$SETTINGS_DEX")"
+    echo "[build] adding $DEX_NAME"
+    python3 -I - "$UNSIGNED" "$SETTINGS_DEX" "$DEX_NAME" <<'PY'
+import sys
+import zipfile
+
+apk, dex, name = sys.argv[1], sys.argv[2], sys.argv[3]
 with zipfile.ZipFile(apk, "a", compression=zipfile.ZIP_STORED) as archive:
-    if "classes4.dex" in archive.namelist():
-        raise SystemExit("[build] classes4.dex is already in the APK")
-    info = zipfile.ZipInfo("classes4.dex")
+    if name in archive.namelist():
+        print(f"[build] {name} is already in the APK; keeping the built one")
+        raise SystemExit(0)
+    info = zipfile.ZipInfo(name)
     info.compress_type = zipfile.ZIP_STORED
     info.external_attr = 0o644 << 16
     with open(dex, "rb") as source:
         archive.writestr(info, source.read())
 PY
+  done
 fi
+
+printf '%s\n' "$KEY" > "$OUT/.sleepy-key"
+printf '%s\n' "$TREE_MANIFEST" > "$OUT/.sleepy-tree"
+printf '%s\n' "$DEX_KEY" > "$OUT/.sleepy-dex"
+printf '%s\n' "$LIB_KEY" > "$OUT/.sleepy-lib"
 
 if [ ! -f "$KS" ]; then
   echo "[build] generating keystore"
@@ -83,7 +158,7 @@ if [ ! -f "$KS" ]; then
 fi
 
 echo "[build] zipalign + sign"
-uber-apk-signer --apks "$OUT/$NAME-unsigned.apk" \
+uber-apk-signer --apks "$UNSIGNED" \
   --ks "$KS" --ksAlias discord --ksKeyPass discordpatch --ksPass discordpatch \
   --out "$OUT" 2>&1 | tail -12
 

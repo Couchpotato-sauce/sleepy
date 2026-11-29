@@ -20,7 +20,6 @@ they need a human, and silently guessing would patch the wrong function.
 
 import argparse
 import collections
-import difflib
 import json
 import os
 import re

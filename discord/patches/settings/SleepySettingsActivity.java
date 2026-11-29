@@ -52,8 +52,6 @@ public final class SleepySettingsActivity extends Activity {
     private boolean noHaptics;
     private boolean clearUrls;
     private boolean hidePendingCounts;
-    private boolean toastMessages;
-    private boolean toastFriendServers;
     private boolean silentTyping;
     private boolean hideServerTags;
     private boolean hideProfileDecorations;
@@ -66,8 +64,6 @@ public final class SleepySettingsActivity extends Activity {
     private Switch hapticsToggle;
     private Switch clearUrlsToggle;
     private Switch pendingToggle;
-    private Switch toastToggle;
-    private Switch friendToastToggle;
     private Switch silentTypingToggle;
     private Switch serverTagsToggle;
     private Switch decorationsToggle;
@@ -106,23 +102,65 @@ public final class SleepySettingsActivity extends Activity {
         box.addView(note);
 
         LinearLayout privacy = section(box, "Privacy");
-        analyticsToggle = addSwitch(privacy, "Block analytics requests", "Drop analytics, shop, quest and promotion endpoints.", blockAnalytics);
-        hapticsToggle = addSwitch(privacy, "Disable haptics", "Drop Discord's vibration host calls.", noHaptics);
+        analyticsToggle = addSwitch(
+                privacy,
+                "Block analytics requests",
+                "Drop analytics, shop, quest and promotion endpoints.",
+                blockAnalytics);
+        hapticsToggle = addSwitch(
+                privacy,
+                "Disable haptics",
+                "Drop Discord's vibration host calls.",
+                noHaptics);
 
         LinearLayout interfaceCard = section(box, "Interface");
-        declutterToggle = addSwitch(interfaceCard, "Declutter promotional UI", "Hide upsells, promo rows, boosts and shop tabs. Settings and names stay.", declutterUi);
-        serverTagsToggle = addSwitch(interfaceCard, "Hide server tags", "Remove server and clan tags from users and profiles.", hideServerTags);
-        decorationsToggle = addSwitch(interfaceCard, "Hide profile decorations", "Remove avatar decorations, nameplates, effects and frames.", hideProfileDecorations);
-        silentTypingToggle = addSwitch(interfaceCard, "Silent typing", "Do not send typing indicators to other people.", silentTyping);
-        clearUrlsToggle = addSwitch(interfaceCard, "Clear tracking links", "Strip tracking parameters from links in messages.", clearUrls);
-        pendingToggle = addSwitch(interfaceCard, "Hide pending counts", "Hide the friend and message request badges. The requests stay listed.", hidePendingCounts);
-        fontToggle = addSwitch(interfaceCard, "Use Google Sans", "Draw Discord text with Google Sans instead of gg sans.", systemFont);
+        declutterToggle = addSwitch(
+                interfaceCard,
+                "Declutter promotional UI",
+                "Hide upsells, promo rows, boosts and shop tabs. Settings and names stay.",
+                declutterUi);
+        serverTagsToggle = addSwitch(
+                interfaceCard,
+                "Hide server tags",
+                "Remove server and clan tags from users and profiles.",
+                hideServerTags);
+        decorationsToggle = addSwitch(
+                interfaceCard,
+                "Hide profile decorations",
+                "Remove avatar decorations, nameplates, effects and frames.",
+                hideProfileDecorations);
+        silentTypingToggle = addSwitch(
+                interfaceCard,
+                "Silent typing",
+                "Do not send typing indicators to other people.",
+                silentTyping);
+        clearUrlsToggle = addSwitch(
+                interfaceCard,
+                "Clear tracking links",
+                "Strip tracking parameters from links in messages.",
+                clearUrls);
+        pendingToggle = addSwitch(
+                interfaceCard,
+                "Hide pending counts",
+                "Hide the friend and message request badges. The requests stay listed.",
+                hidePendingCounts);
+        fontToggle = addSwitch(
+                interfaceCard,
+                "Use Google Sans",
+                "Draw Discord text with Google Sans instead of gg sans.",
+                systemFont);
 
         LinearLayout messages = section(box, "Messages");
-        silenceField = addList(messages, "Silenced user IDs", "Messages from these users are not shown.", silenceUsers);
-        stickersField = addList(messages, "Blocked sticker IDs", "Messages from these stickers are hidden.", blockStickers);
-        toastToggle = addSwitch(messages, "Message notifications", "Show an Android toast for new direct and group messages.", toastMessages);
-        friendToastToggle = addSwitch(messages, "Friend server notifications", "Show a toast for a friend's message in a server.", toastFriendServers);
+        silenceField = addList(
+                messages,
+                "Silenced user IDs",
+                "Messages from these users are not shown.",
+                silenceUsers);
+        stickersField = addList(
+                messages,
+                "Blocked sticker IDs",
+                "Messages from these stickers are hidden.",
+                blockStickers);
 
         Button save = new Button(this);
         save.setText("Save");
@@ -164,7 +202,8 @@ public final class SleepySettingsActivity extends Activity {
         return card;
     }
 
-    private Switch addSwitch(LinearLayout parent, String label, String description, boolean checked) {
+    private Switch addSwitch(
+            LinearLayout parent, String label, String description, boolean checked) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -240,8 +279,6 @@ public final class SleepySettingsActivity extends Activity {
         noHaptics = json.optBoolean("noHaptics", false);
         clearUrls = json.optBoolean("clearUrls", true);
         hidePendingCounts = json.optBoolean("hidePendingCounts", true);
-        toastMessages = json.optBoolean("toastNotifications", true);
-        toastFriendServers = json.optBoolean("toastFriendServers", true);
         silentTyping = json.optBoolean("silentTyping", true);
         hideServerTags = json.optBoolean("hideServerTags", true);
         hideProfileDecorations = json.optBoolean("hideProfileDecorations", true);
@@ -269,7 +306,8 @@ public final class SleepySettingsActivity extends Activity {
      * <p>The class lives in classes4.dex, which the app class loader reads on
      * every process start. The setting is read once, like the other filters.
      */
-    public static Typeface systemFontTypeface(Context context, String family, int style, boolean italic) {
+    public static Typeface systemFontTypeface(
+            Context context, String family, int style, boolean italic) {
         if (context == null || family == null) {
             return null;
         }
@@ -361,8 +399,6 @@ public final class SleepySettingsActivity extends Activity {
             json.put("noHaptics", hapticsToggle.isChecked());
             json.put("clearUrls", clearUrlsToggle.isChecked());
             json.put("hidePendingCounts", pendingToggle.isChecked());
-            json.put("toastNotifications", toastToggle.isChecked());
-            json.put("toastFriendServers", friendToastToggle.isChecked());
             json.put("silentTyping", silentTypingToggle.isChecked());
             json.put("hideServerTags", serverTagsToggle.isChecked());
             json.put("hideProfileDecorations", decorationsToggle.isChecked());
@@ -388,6 +424,10 @@ public final class SleepySettingsActivity extends Activity {
     }
 
     private int dp(int value) {
-        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+        return Math.round(
+                TypedValue.applyDimension(
+                        TypedValue.COMPLEX_UNIT_DIP,
+                        value,
+                        getResources().getDisplayMetrics()));
     }
 }

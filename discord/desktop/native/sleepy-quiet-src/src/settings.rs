@@ -1,36 +1,25 @@
 //! A native **Sleepy** tab in Desktop Phoenix's User Settings.
 //!
-//! The page is injected the same way the earlier settings-page design is: page 24 (`Phoenix`) is
-//! relabeled, its visibility guard is widened, and `host::section` is hooked
-//! so the page renders a small set of native Mana switches. Each switch writes
-//! its key to `quiet.json`; the filters reload it while Discord runs.
+//! The page relabels page 24 (`Phoenix`), widens its visibility guard and
+//! hooks `host::section`, so the page renders a small set of native Mana
+//! switches. Each switch writes its key to `quiet.json`; the filters reload it
+//! while Discord runs.
 //!
-//! The GPUI bindings are a trimmed copy of the desktop runtime GPUI bindings:
-//! only `Div`, `TextBlock` and `Switch` are resolved, and toggling a switch
-//! calls [`config::set_bool`] instead of a plugin runtime.
+//! The GPUI bindings resolve only `Div`, `TextBlock` and `Switch`; toggling a
+//! switch calls [`config::set_bool`].
 
 use std::{
    ffi::c_void,
    mem::size_of,
    ptr,
    sync::{
-      LazyLock,
-      Mutex,
-      OnceLock,
-      PoisonError,
-      atomic::{
-         AtomicUsize,
-         Ordering,
-      },
+      LazyLock, Mutex, OnceLock, PoisonError,
+      atomic::{AtomicUsize, Ordering},
    },
 };
 
 use phoenix_hook::image::Image;
-use phoenix_sigs::desktop::{
-   self,
-   SettingsLayout,
-   layout,
-};
+use phoenix_sigs::desktop::{self, SettingsLayout, layout};
 
 use self::gpui::RawAnyElement;
 use crate::config;
@@ -63,13 +52,30 @@ pub fn install(image: &Image<'static>) {
 }
 
 fn patch_label(image: &Image<'static>) {
-   let label = match desktop::settings_label_parts(image) {
+   let label = match crate::locs::settings_label_parts(image) {
       Ok(label) => label,
       Err(err) => {
          log::warn!("settings: {err}, leaving the sidebar label");
          return;
       },
    };
+   match image.read(label.name, NEW_LABEL.len()) {
+      Some(head) if head == b"Phoenix" => {},
+      Some(_) => {
+         log::warn!(
+            "settings: the label at {:#x} is not Phoenix; skipping",
+            label.name
+         );
+         return;
+      },
+      None => {
+         log::warn!(
+            "settings: the label at {:#x} is not readable; skipping",
+            label.name
+         );
+         return;
+      },
+   }
    // SAFETY: exact-length `.rodata` string patch before Discord's threads run.
    match unsafe { image.write_code(label.name, NEW_LABEL) } {
       Ok(()) => log::info!("settings: relabeled page 24 to Sleepy"),
@@ -78,7 +84,7 @@ fn patch_label(image: &Image<'static>) {
 }
 
 fn patch_visibility(image: &Image<'static>) {
-   let limit = match desktop::settings_visibility(image) {
+   let limit = match crate::locs::settings_visibility(image) {
       Ok(limit) => limit,
       Err(err) => {
          log::warn!("settings: {err}, leaving the page hidden");
@@ -87,7 +93,10 @@ fn patch_visibility(image: &Image<'static>) {
    };
    // `0x0f` -> `0x0e` excludes page 24 from the gated switch, so
    // `is_page_visible(24)` returns true.
-   crate::mark_patched_range(limit, 1);
+   if image.read(limit, 1) != Some(&[0x0F][..]) {
+      log::warn!("settings: the visibility guard at {limit:#x} moved; skipping");
+      return;
+   }
    // SAFETY: single-byte immediate in `.text`, written from the constructor.
    match unsafe { image.write_code(limit, &[0x0E]) } {
       Ok(()) => log::info!("settings: page 24 visibility unlocked"),
@@ -96,7 +105,7 @@ fn patch_visibility(image: &Image<'static>) {
 }
 
 fn hook_section(image: &Image<'static>) {
-   let section = match desktop::settings_section(image) {
+   let section = match crate::locs::settings_section(image) {
       Ok(section) => section,
       Err(err) => {
          log::warn!("settings: {err}, skipping the section hook");
@@ -105,26 +114,26 @@ fn hook_section(image: &Image<'static>) {
    };
    PAGE_OFFSET.store(section.page_offset, Ordering::Release);
    let pro = desktop::Prologues::of(phoenix_hook::x86::Abi::of(image)).frame;
-   crate::mark_patched_range(section.func, pro.len);
    // SAFETY: runs from the constructor before Discord's threads; the detour
-   // matches `host::section`'s six-argument sret ABI.
-   let trampoline = match unsafe {
-      image.hook_entry(
+   // matches `host::section`'s six-argument sret ABI. The trampoline is
+   // published before the entry is patched.
+   let hooked = unsafe {
+      image.hook_entry_with(
          section.func,
          pro.pattern,
          pro.len,
          section_detour as *const () as usize,
+         |trampoline| {
+            // SAFETY: the trampoline replays the displaced prologue.
+            let original = std::mem::transmute::<usize, SectionFn>(trampoline);
+            let _ = ORIGINAL.set(original);
+         },
       )
-   } {
-      Ok(trampoline) => trampoline,
-      Err(err) => {
-         log::warn!("settings: section hook failed: {err}");
-         return;
-      },
    };
-   // SAFETY: the trampoline replays the displaced prologue.
-   let original = unsafe { std::mem::transmute::<usize, SectionFn>(trampoline) };
-   let _ = ORIGINAL.set(original);
+   if let Err(err) = hooked {
+      log::warn!("settings: section hook failed: {err}");
+      return;
+   }
    log::info!(
       "settings: hooked section render @ {:#x} (page offset {:#x})",
       section.func,
@@ -144,7 +153,11 @@ unsafe extern "C" fn section_detour(
       u8::MAX
    } else {
       // SAFETY: `host_state` is Discord's live HostState for this render.
-      unsafe { *host_state.cast::<u8>().add(PAGE_OFFSET.load(Ordering::Acquire)) }
+      unsafe {
+         *host_state
+            .cast::<u8>()
+            .add(PAGE_OFFSET.load(Ordering::Acquire))
+      }
    };
    let preview = *PREVIEW.get_or_init(|| std::env::var_os("SLEEPY_SETTINGS_PREVIEW").is_some());
    if !sret.is_null() && (page == PAGE || preview) && gpui::render_page(sret) {
@@ -170,29 +183,8 @@ mod gpui {
    }
 
    impl SharedString {
-      fn from_str(value: &str) -> Self {
-         let Some(symbols) = SYMBOLS.get() else {
-            return Self::from_static(intern(value));
-         };
-         // SAFETY: Discord's allocator, with the layout its `Arc<str>` drop
-         // frees: two counts, then the bytes padded to 8.
-         let inner = unsafe { (symbols.alloc_or_oom)(8, 16 + value.len()) };
-         if inner.is_null() {
-            return Self::from_static(intern(value));
-         }
-         // SAFETY: `inner` holds `16 + value.len()` bytes aligned to 8.
-         unsafe {
-            inner.cast::<[usize; 2]>().write([1, 1]);
-            ptr::copy_nonoverlapping(value.as_ptr(), inner.add(16), value.len());
-         }
-         Self {
-            tag: 0x19,
-            _pad: [0; 7],
-            ptr: inner.cast_const(),
-            len: value.len(),
-         }
-      }
-
+      /// Every string this page shows is a literal in the loader, so the
+      /// static variant owns nothing and needs no host allocator.
       const fn from_static(value: &'static str) -> Self {
          Self {
             tag: 0x18,
@@ -201,18 +193,6 @@ mod gpui {
             len: value.len(),
          }
       }
-   }
-
-   fn intern(value: &str) -> &'static str {
-      static INTERNED: LazyLock<Mutex<std::collections::HashSet<&'static str>>> =
-         LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
-      let mut set = INTERNED.lock().unwrap_or_else(PoisonError::into_inner);
-      if let Some(&existing) = set.get(value) {
-         return existing;
-      }
-      let leaked: &'static str = Box::leak(value.to_owned().into_boxed_str());
-      set.insert(leaked);
-      leaked
    }
 
    #[repr(C, align(16))]
@@ -224,10 +204,11 @@ mod gpui {
       }
 
       fn put<T>(&mut self, at: usize, value: T) {
-         if at + size_of::<T>() <= N {
+         if at.checked_add(size_of::<T>()).is_some_and(|end| end <= N) {
             // SAFETY: in bounds of `self.0`, checked above.
             unsafe {
-               self.0
+               self
+                  .0
                   .as_mut_ptr()
                   .add(at)
                   .cast::<T>()
@@ -262,6 +243,8 @@ mod gpui {
    }
 
    // SAFETY: the vtable holds only function pointers and plain integers.
+   // SAFETY: the vtable is immutable after construction and only holds
+   // function pointers.
    unsafe impl Sync for RcFnVtbl {}
 
    /// The payload is a plain `u64` action id, so dropping it needs no work.
@@ -303,15 +286,17 @@ mod gpui {
       layout: SettingsLayout,
    }
 
-   // SAFETY: function pointers and a static `Location` pointer in the target.
+   // SAFETY: every field is a function pointer or a pointer to a static
+   // `Location`; the struct is immutable after construction.
    unsafe impl Send for Symbols {}
+   // SAFETY: all fields are immutable and the functions are reentrant.
    unsafe impl Sync for Symbols {}
 
    static SYMBOLS: OnceLock<Symbols> = OnceLock::new();
 
    pub fn locate(image: &Image<'static>) -> bool {
-      let found = desktop::gpui(image).and_then(|gpui| {
-         let layout = desktop::gpui_settings_layout(image, &gpui)?;
+      let found = crate::locs::gpui(image).and_then(|gpui| {
+         let layout = crate::locs::settings_layout(image, &gpui)?;
          Ok((gpui, layout))
       });
       let (gpui, layout) = match found {
@@ -390,9 +375,9 @@ mod gpui {
          div
       }
 
-      fn text_block(&self, title: &str, subtitle: &str) -> RawDiv {
-         let title = SharedString::from_str(title);
-         let subtitle = SharedString::from_str(subtitle);
+      fn text_block(&self, title: &'static str, subtitle: &'static str) -> RawDiv {
+         let title = SharedString::from_static(title);
+         let subtitle = SharedString::from_static(subtitle);
          let mut out = RawDiv::zeroed();
          // SAFETY: Mana's `TextBlock::new` takes both strings.
          unsafe { (self.sym.text_block)(&raw mut out, &raw const title, &raw const subtitle) };
@@ -408,22 +393,21 @@ mod gpui {
 
       fn switch_row(
          &self,
-         id: &str,
-         label: &str,
-         description: &str,
+         id: &'static str,
+         label: &'static str,
+         description: &'static str,
          checked: bool,
          key: &'static str,
       ) -> RawDiv {
          let at = &self.sym.layout.switch;
-         let id = intern(id);
          let mut switch = RawSwitch::zeroed();
          // SAFETY: creates a native Mana `Switch` in a buffer that fits it.
          unsafe {
             (self.sym.switch_new)(&raw mut switch, id.as_ptr(), id.len(), u8::from(checked));
          }
          // The defaults these overwrite own nothing.
-         switch.put(at.label, SharedString::from_str(label));
-         switch.put(at.description, SharedString::from_str(description));
+         switch.put(at.label, SharedString::from_static(label));
+         switch.put(at.description, SharedString::from_static(description));
          switch.put(at.on_change, self.alloc_action(key));
          switch.put(at.on_change + 8, &raw const SWITCH_FN_VTBL);
          let mut out = RawDiv::zeroed();
@@ -460,25 +444,20 @@ mod gpui {
 
    impl Style {
       fn put<T>(&self, field: usize, value: T) {
-         if field + size_of::<T>() <= self.at.bytes {
+         if field
+            .checked_add(size_of::<T>())
+            .is_some_and(|end| end <= self.at.bytes)
+         {
             // SAFETY: the write stays inside the live `StyleRefinement`.
             unsafe {
-               self
-                  .ptr
-                  .add(field)
-                  .cast::<T>()
-                  .write_unaligned(value);
+               self.ptr.add(field).cast::<T>().write_unaligned(value);
             }
          }
       }
 
-      fn length(&self, field: usize, value: u64) {
-         self.put(field, value);
-      }
-
       fn lengths(&self, fields: &[usize], value: u64) {
          for &field in fields {
-            self.length(field, value);
+            self.put(field, value);
          }
       }
    }
@@ -488,8 +467,7 @@ mod gpui {
       u64::from(px.to_bits()) << 32
    }
 
-   static ACTIONS: LazyLock<Mutex<Vec<&'static str>>> =
-      LazyLock::new(|| Mutex::new(Vec::new()));
+   static ACTIONS: LazyLock<Mutex<Vec<&'static str>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
    fn register_action(key: &'static str) -> u64 {
       let mut actions = ACTIONS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -561,8 +539,8 @@ mod gpui {
       },
       Row {
          key: "declutter.composerButtons",
-         label: "Composer gift and voice buttons",
-         description: "Hide the gift and voice-message buttons in the message box.",
+         label: "Composer gift button",
+         description: "Hide the gift button in the message box; takes effect on the next launch.",
          value: |config| config.declutter.composer_buttons,
       },
       Row {
@@ -624,18 +602,6 @@ mod gpui {
          label: "Clean tracking parameters",
          description: "Strip common and host-scoped tracking parameters from links.",
          value: |config| config.clear_urls,
-      },
-      Row {
-         key: "extras.toastNotifications",
-         label: "Message notifications",
-         description: "Show a desktop notification for new direct messages.",
-         value: |config| config.extras.toast_notifications,
-      },
-      Row {
-         key: "extras.toastFriendServers",
-         label: "Friend server notifications",
-         description: "Show a notification for a friend's message in a server.",
-         value: |config| config.extras.toast_friend_servers,
       },
       Row {
          key: "silentTyping",

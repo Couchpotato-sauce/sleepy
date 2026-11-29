@@ -8,7 +8,6 @@
 //! launch, like the visual hide.
 
 use phoenix_hook::image::Image;
-use phoenix_sigs::desktop;
 
 use crate::config;
 
@@ -16,8 +15,12 @@ pub fn install(image: &Image<'static>) {
    if !config::get().fakenitro.stream_quality_bypass {
       return;
    }
-   let func = match desktop::stream_quality(image) {
-      Ok(func) => func,
+   let func = match crate::locs::stream_quality(image) {
+      Ok(func) if image.is_code(func) => func,
+      Ok(func) => {
+         log::warn!("stream quality: @ {func:#x} is not code; leaving it locked");
+         return;
+      },
       Err(err) => {
          log::info!("stream quality: {err}, Nitro tiers stay locked");
          return;
@@ -41,7 +44,6 @@ pub fn install(image: &Image<'static>) {
          return;
       },
    }
-   crate::mark_patched_range(func, jump.len());
    // SAFETY: runs during the constructor, before Discord's threads can call
    // this leaf, and the detour has the check's SysV argument ABI.
    match unsafe { image.write_code(func, &jump) } {

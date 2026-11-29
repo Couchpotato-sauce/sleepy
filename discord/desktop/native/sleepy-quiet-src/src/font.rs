@@ -6,7 +6,9 @@
 //! desktop font without a second font stack or a bundled typeface.
 
 use std::{
-   process::Command,
+   fs,
+   path::PathBuf,
+   process::{Child, Command, Stdio},
    sync::{
       OnceLock,
       atomic::{AtomicUsize, Ordering},
@@ -14,7 +16,6 @@ use std::{
 };
 
 use phoenix_hook::image::Image;
-use phoenix_sigs::desktop;
 
 /// `StyleRefinement.text.font_family`, and the byte width of the refinement.
 static FONT_OFFSET: AtomicUsize = AtomicUsize::new(0);
@@ -22,32 +23,78 @@ static STYLE_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 /// Detected once at startup; `SLEEPY_SYSTEM_FONT` overrides it.
 static FAMILY: OnceLock<&'static str> = OnceLock::new();
+/// A family reused from the font cache, so `start` can skip `fc-match`.
+static CACHED: OnceLock<String> = OnceLock::new();
+const CACHE_FILE: &str = "font-family";
 
-pub fn install(image: &Image<'static>) {
-   let gpui = match desktop::gpui(image) {
+/// Starts the fontconfig lookup before the slow startup work, so its process
+/// runs alongside the locator scan. `None` when the family is overridden or a
+/// cached family is current.
+pub fn start() -> Option<Child> {
+   if std::env::var("SLEEPY_SYSTEM_FONT")
+      .ok()
+      .is_some_and(|value| !value.trim().is_empty())
+   {
+      return None;
+   }
+   if let Some(family) = read_cache() {
+      let _ = CACHED.set(family);
+      return None;
+   }
+   Command::new("fc-match")
+      .args(["-f", "%{family[0]}", "sans-serif"])
+      .stdout(Stdio::piped())
+      .spawn()
+      .ok()
+}
+
+/// Installs the font hooks, using the lookup started by [`start`] when it is
+/// still running.
+pub fn install(image: &Image<'static>, pending: Option<Child>) {
+   // Reap the lookup before any early return; it ran during the locator scan.
+   let override_family = std::env::var("SLEEPY_SYSTEM_FONT")
+      .ok()
+      .map(|value| value.trim().to_owned())
+      .filter(|value| !value.is_empty());
+   let family = override_family
+      .clone()
+      .or_else(|| CACHED.get().cloned())
+      .or_else(|| pending.and_then(finish))
+      .unwrap_or_else(detect);
+   // Keep a real answer for the next start. The generic fallback is not
+   // cached, so a broken fontconfig is retried instead of stuck.
+   if override_family.is_none() && CACHED.get().is_none() && family != "sans-serif" {
+      write_cache(&family);
+   }
+   let gpui = match crate::locs::gpui(image) {
       Ok(gpui) => gpui,
       Err(err) => {
          log::warn!("system font: {err}");
          return;
-      }
+      },
    };
-   let style = match desktop::gpui_style(image, &gpui) {
+   let style = match crate::locs::gpui_style(image, &gpui) {
       Ok(style) => style,
       Err(err) => {
          log::warn!("system font: {err}");
          return;
-      }
+      },
    };
    FONT_OFFSET.store(style.font_family, Ordering::Release);
    STYLE_BYTES.store(style.bytes, Ordering::Release);
-   let family = std::env::var("SLEEPY_SYSTEM_FONT")
-      .ok()
-      .map(|value| value.trim().to_owned())
-      .filter(|value| !value.is_empty())
-      .unwrap_or_else(detect);
    let family: &'static str = Box::leak(family.into_boxed_str());
    let _ = FAMILY.set(family);
    log::info!("system font: {family}");
+}
+
+/// The family from a lookup already started by [`start`].
+fn finish(child: Child) -> Option<String> {
+   let output = child.wait_with_output().ok()?;
+   output
+      .status
+      .success()
+      .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+      .filter(|family| !family.is_empty())
 }
 
 /// The first family fontconfig answers for `sans-serif`, or a generic name
@@ -64,61 +111,134 @@ fn detect() -> String {
       .unwrap_or_else(|| "sans-serif".to_owned())
 }
 
-/// Writes the system family into a live `StyleRefinement` when `enabled`.
+/// Where the detected family is kept between starts.
+fn cache_path() -> Option<PathBuf> {
+   crate::xdg_dir("XDG_CACHE_HOME", ".cache")
+      .map(|base| base.join("discord-phoenix").join(CACHE_FILE))
+}
+
+/// A stamp over the files that decide what `sans-serif` resolves to. A font
+/// install or a fontconfig change updates one of them, so the next start
+/// repeats the lookup.
+fn config_stamp() -> u64 {
+   let mut paths = vec![
+      PathBuf::from("/etc/fonts/fonts.conf"),
+      PathBuf::from("/etc/fonts/conf.d"),
+      PathBuf::from("/var/cache/fontconfig"),
+   ];
+   if let Some(config) = crate::xdg_dir("XDG_CONFIG_HOME", ".config") {
+      paths.push(config.join("fontconfig").join("fonts.conf"));
+      paths.push(config.join("fontconfig").join("conf.d"));
+   }
+   if let Some(cache) = crate::xdg_dir("XDG_CACHE_HOME", ".cache") {
+      paths.push(cache.join("fontconfig"));
+   }
+   paths.into_iter().fold(0u64, |stamp, path| {
+      let Some(meta) = fs::metadata(path).ok() else {
+         return stamp;
+      };
+      let modified = meta
+         .modified()
+         .ok()
+         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+         .map_or(0, |elapsed| elapsed.as_secs());
+      stamp.wrapping_mul(31).wrapping_add(modified ^ meta.len())
+   })
+}
+
+fn read_cache() -> Option<String> {
+   parse_cache(&fs::read_to_string(cache_path()?).ok()?, config_stamp())
+}
+
+fn parse_cache(text: &str, stamp: u64) -> Option<String> {
+   let mut lines = text.lines();
+   let family = lines.next()?.trim();
+   let saved: u64 = lines.next()?.trim().parse().ok()?;
+   (!family.is_empty() && saved == stamp).then(|| family.to_owned())
+}
+
+fn write_cache(family: &str) {
+   let Some(path) = cache_path() else {
+      return;
+   };
+   if let Some(dir) = path.parent()
+      && fs::create_dir_all(dir).is_err()
+   {
+      return;
+   }
+   let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+   let text = format!("{family}\n{}\n", config_stamp());
+   if fs::write(&tmp, text).is_ok() {
+      let _ = fs::rename(&tmp, &path);
+   }
+}
+
+/// Writes the system family into a live `StyleRefinement`.
 ///
 /// # Safety
 ///
-/// `style` must be the pointer `Div::style_mut` returned for a live style
-/// refinement, and the decoded offsets must belong to the running build. The
-/// caller is inside the GPUI hook, so this holds.
-pub unsafe fn apply(style: *mut u8, enabled: bool) {
-   if style.is_null() || !enabled {
-      return;
-   }
+/// `style` must be the live, exclusively writable style from `Div::style_mut`
+/// on the supported host build.
+pub unsafe fn apply(style: *mut u8) {
    let offset = FONT_OFFSET.load(Ordering::Acquire);
    let bytes = STYLE_BYTES.load(Ordering::Acquire);
-   if offset == 0 || offset + 24 > bytes {
+   if offset == 0 || offset.checked_add(24).is_none_or(|end| end > bytes) {
       return;
    }
-   let Some(family) = FAMILY.get() else {
-      return;
-   };
-   // `SharedString` is `{ tag: u8, pad: [u8; 7], ptr: *const u8, len: usize }`;
-   // tag 0x18 is a static string and never allocates or drops. Tag 0x19 is an
-   // owned `Arc<str>` allocated by Discord; replacing it without the host's
-   // drop ABI would leak it, so leave that style alone.
-   #[repr(C)]
-   #[derive(Clone, Copy)]
-   struct RawSharedString {
-      tag: u8,
-      pad: [u8; 7],
-      ptr: *const u8,
-      len: usize,
+   if let Some(&family) = FAMILY.get() {
+      // SAFETY: the checked field is a live Option<SharedString>.
+      unsafe { replace_family(style.add(offset), family) };
    }
-   // SAFETY: the caller guarantees the style pointer and the field fit.
-   let old = unsafe {
-      style
-         .add(offset)
-         .cast::<RawSharedString>()
-         .read_unaligned()
-   };
-   if old.tag == 0x19 {
+}
+
+/// Reads only the discriminant of a live, exclusively writable 2233 font
+/// field. The inline and absent variants need not initialize a pointer.
+unsafe fn replace_family(field: *mut u8, family: &'static str) {
+   // SAFETY: every valid variant has an initialized tag byte.
+   if !matches!(unsafe { field.read() }, 0..=0x18 | 0xFF) {
+      // Heap strings are owned by the host. Do not overwrite them.
       return;
    }
-   if old.tag == 0x18 && old.ptr == family.as_ptr() && old.len == family.len() {
-      return;
-   }
-   let raw = RawSharedString {
-      tag: 0x18,
-      pad: [0; 7],
-      ptr: family.as_ptr(),
-      len: family.len(),
-   };
-   // SAFETY: the caller guarantees the style pointer and the field fit.
+   // SAFETY: the field holds 24 writable bytes. The new static variant has
+   // no owned data and points at a family that outlives the host styles.
    unsafe {
-      style
-         .add(offset)
-         .cast::<RawSharedString>()
-         .write_unaligned(raw);
+      field
+         .add(8)
+         .cast::<*const u8>()
+         .write_unaligned(family.as_ptr());
+      field.add(16).cast::<usize>().write_unaligned(family.len());
+      field.write(0x18);
+   }
+}
+
+#[cfg(test)]
+mod tests {
+   use std::mem::MaybeUninit;
+
+   use super::{parse_cache, replace_family};
+
+   #[test]
+   fn cache_requires_the_current_stamp() {
+      assert_eq!(
+         parse_cache("Noto Sans\n7\n", 7).as_deref(),
+         Some("Noto Sans")
+      );
+      assert_eq!(parse_cache("Noto Sans\n6\n", 7), None);
+      assert_eq!(parse_cache("\n7\n", 7), None);
+      assert_eq!(parse_cache("Noto Sans\n", 7), None);
+   }
+
+   #[test]
+   fn replaces_absent_family_without_reading_its_payload() {
+      let mut raw = MaybeUninit::<[u8; 24]>::uninit();
+      let field = raw.as_mut_ptr().cast::<u8>();
+      // SAFETY: only the absent tag is initialized. The replacement must
+      // not read the uninitialized payload or padding.
+      unsafe {
+         field.write(0xFF);
+         replace_family(field, "Sans");
+         assert_eq!(field.read(), 0x18);
+         assert_eq!(field.add(16).cast::<usize>().read_unaligned(), 4);
+      }
    }
 }

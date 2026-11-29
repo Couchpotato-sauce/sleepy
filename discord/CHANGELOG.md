@@ -15,6 +15,574 @@ Write entries for the reader, not for the author:
 - Use `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
   Omit a heading when it has no entries.
 
+## [Unreleased]
+
+### Changed
+
+- **Desktop logs go to `/dev/null`.** The loader creates no log file and formats no record, and sends app log files, voice logs, crash reports and `perf-run.json` to the same place. Set `SLEEPY_LOG_PATH` to a file when debugging.
+- **The desktop client runs Phoenix 0.1.0.2334.** The 2233 package and launcher are removed; `discord-phoenix` starts the extracted tree with its own disk-backed login and store. The version literal is kept in one place for the next bump.
+- **The Server Boosts section is removed on the current build.** The loader forces the section builder's own no-header and empty-row branches, so the header and row do not draw; the boost goal and exact labels stay hidden.
+- **The desktop loader is smaller.** Dependencies build for size and the loader crate at `opt-level = "s"`; the stripped loader is 1.30 MB, 18% smaller, and warm startup stays at 3–4 ms.
+- **Desktop startup skips the font lookup after the first start.** The loader caches the system family with a fontconfig stamp and refreshes it when fonts change.
+- **The launcher turns on the Performance settings once.** The six switches keep caches and effects small.
+- You get faster desktop startup and lower peak memory use on repeat launches. See the [startup benchmark](reference/DESKTOP_PERFORMANCE_2026-11-29.md#repeat-launch-benchmark).
+- **The first desktop start after an install is fast.** The launcher ships a validated locator seed, so a clean start took about 7 ms instead of a full scan. See the [startup benchmark](reference/DESKTOP_PERFORMANCE_2026-11-29.md#package-76--devnull-logging-and-2334).
+
+- **The APK is rebased on Discord 357.6 Alpha (357206).** The native sink
+  targets the new host build (`14c6c56e…`) and registry anchor; the telemetry,
+  blocklist and keychain patches are re-derived for the new dex and host
+  library.
+- **The Sleepy settings activity has no launcher icon.** It stays reachable
+  from Discord's Settings row.
+- **The Android build reuses unchanged outputs.** An unchanged tree reuses the
+  built and signed APK; a sink-only change replaces `libplg.so` inside the
+  existing APK instead of running apktool again. A full rebuild is 26 s, an
+  unchanged one 1 s, and a sink-only one 3 s.
+
+### Fixed
+
+- You can hide the desktop composer's gift button on the next launch when you turn on **Composer gift button**.
+- **Android scrolling no longer freezes the interface or aborts the app.**
+  The UI lock is reentrant, so a nested UI batch cannot deadlock the thread
+  against itself, and a native filter failure forwards the frame instead of
+  aborting the process. The hidden-node set is capped at 8192 ids.
+- **Android video no longer crashes the app with a black screen.**
+  `DISCORD_BLANK_VIDEO_VIEWS` (on by default) replaces the video TextureView
+  with a plain view, which avoids the Android 17 DP11 HWUI layer-release abort.
+  Audio calls, chat and the rest of the client are unaffected; video tiles
+  render blank until the ROM or Discord fixes the layer release.
+- **Profile decorations and server tags are hidden on Android member lists and
+  profiles.** The gateway filter strips the cosmetic fields from READY, guild,
+  member-list, presence, voice, relationship and channel events, not only
+  messages.
+- **The joined voice channel stays in place on desktop.** The loader sets the
+  per-guild `channel_hoisting` flag off in READY and the settings update.
+- **Server boosts no longer appear in the Android channel list.** The native
+  sink matches `channel-list-boost-goal`, `boost-goal`, `boost-row`,
+  `boost-banner`, `boost-progress` and `guild-boost`; the Shop and Boost
+  Settings rows stay hidden and a channel named `Shop` or `Boost` still
+  renders. Guild payloads also report boosted servers as unboosted: the
+  premium tier, count and progress bar are zeroed and the boost features are
+  removed, so the boost goal has no data to draw.
+- **Server Subscriptions is hidden on Android.** The native sink matches the
+  `guild.action:role_subscriptions` row (the actual id the client renders),
+  the `guild-role-subscriptions*`, `server-subscriptions*`,
+  `role-subscriptions*` and `premium_guild_subscriptions*` ids, and the
+  `Server Subscriptions` label form, and guild payloads drop the
+  `ROLE_SUBSCRIPTIONS_*`, `GUILD_PRODUCTS`, `GUILD_SHOP`, `SERVER_SHOP`,
+  `CREATOR_STORE_PAGE` and creator-monetization features, so the entries next
+  to Browse Channels are not advertised.
+- **The channel-list Server Shop is hidden.** The native sink also matches
+  `game-shop-row`, `game-shop-` and the channel-list Shop and Store ids.
+- **The Android host filter covers the full tracker list.** The native sink
+  and OkHttp interceptor now also block Google Tag Manager, DoubleClick,
+  Crashlytics, PayPal conversion and the other analytics hosts.
+- **The Android promo matcher follows the Nitro pattern.** `nitro`,
+  `premium`, `upsell` and `upgrade` prefixes cover the same default ids as
+  the Sunbird plugin.
+- **The channel list and other views no longer race UIManager.** Direct
+  applyOps batches take the same lock as the invoke path, collapsed promo
+  rows stay collapsed across partial updates, and hidden nodes no longer get
+  an opacity layer.
+- **Video tiles keep Discord's direct renderer.** Forcing the stock
+  TextureView path (`DISCORD_STOCK_VIDEO_SURFACE`) wedged the renderer during
+  a call: every frame waited out a 4 s `dequeueBuffer` timeout and the app
+  raised an input-dispatch ANR. The option is off by default.
+- **The Android APK is staged unsigned.** Sign
+  `discord-alpha-357.6-patched-unsigned.apk` (`0b60f99e…`) with Sleepy Signer
+  before installing it over `com.discord`.
+
+### Removed
+
+- **Desktop reclaim is left to Linux.** The loader no longer forces swap or discards live file mappings, so you avoid periodic refaults from Sleepy's reclaim passes. See the [desktop memory and safety audit](reference/DESKTOP_SAFETY_2026-11-29.md).
+- **Windows and macOS host paths are gone from the desktop loader.** The loader is Linux x86_64 only; the Android shadowhook and the offline `sigscan` and `patcher` parsers stay.
+- **The unsafe desktop composer id hooks are gone.** The gift switch still works, and ids that arrive through the borrowed `Div::id` hook keep the composer prefixes; only the hook that misread its argument type was removed.
+- You get Phoenix's stock hover reaction preview again; the old redirect did not affect the right-click menu. See the [quick-reaction investigation](reference/QUICK_REACTION_2026-11-28.md).
+- **Sleepy's in-app message toasts are gone.** Android uses Discord's own
+  notifications and notification channel sounds. The Message notifications
+  and Friend server notifications switches are removed from Sleepy settings.
+
+### Security
+
+- **Android host calls that the native filter blocks are no longer sent.**
+  A dropped `GuestHost.invoke` returns the failed-call result instead of
+  reaching the Java module, and the Java interceptor lists the same paths.
+- **A search for `track`, `trial` or a tracker host is not dropped.** The
+  interceptor matches host rules on the authority and path rules on the
+  pathname; the desktop filters do the same.
+- **Oversized gateway payloads and response bodies are forwarded unparsed.**
+  The Android bridge caps a payload at 16 MiB, and the desktop response path
+  checks the cap before it copies anything.
+
+## [Desktop 0.1.0.2233-70] - 2026-11-28
+
+### Fixed
+
+- **A stale locator cache no longer turns off the promo and font hooks.**
+  The benchmark keeps its file-image results in a separate cache, the loader
+  rejects a file-image cache, and a cached value that fails validation is
+  located again instead of disabling that feature for the session.
+
+## [Desktop 0.1.0.2233-69] - 2026-11-28
+
+### Removed
+
+- **Sleepy's custom message toasts are gone.** Notifications use Discord's
+  own notification settings and sounds. The **Message notifications** and
+  **Friend server notifications** rows are removed.
+- **The loader no longer reads relationships or channel types at startup.**
+  Those caches existed only for the removed toasts.
+
+## [Desktop 0.1.0.2233-68] - 2026-11-28
+
+### Fixed
+
+- **The Sleepy settings label and the scrollbar fix survive startup.** The
+  clean-page pass leaves every page the loader patched, so the rodata pass no
+  longer reverts them.
+- **Short and inline element ids are read correctly.** The composer and
+  `TextBlock` hooks decode the inline, static and heap `SharedString` forms.
+- **A settings label is allocated with the layout its drop frees.** Lengths
+  that are not a multiple of 8 no longer break the allocator contract.
+- **An unprovable response layout skips the response hook.** Requests are
+  still filtered; the result buffer is never read with guessed offsets.
+- **A corrupted locator cache cannot write arbitrary bytes.** The va-scaler
+  patch, staff offsets, access gate, HTTP offsets and gateway registry are
+  checked before use.
+- **The user log and config never follow an untrusted symlink or fall back to
+  `/tmp`.** The launcher passes the tmpfs log path directly; the loader opens
+  it with `O_NOFOLLOW`, and missing home variables use the runtime directory.
+
+### Changed
+
+- **Warm starts deserialize cached locators without a deep clone.**
+- **Plain messages allocate less.** Messages without a link or promo marker
+  skip URL cleanup and the recursive declutter walk.
+- **The gateway detour checks UTF-8 only for events a filter reads.** The
+  pending queue is one atomic load when empty.
+- **The filter store is seeded with one `sqlite3` query.**
+- **The channel-type cache holds only direct messages.**
+- **Unused loader code and dead patch helpers are removed.** See
+  [the audit notes](reference/AUDIT_2026-11-28_PASS2.md).
+
+## [Desktop 0.1.0.2233-66] - 2026-11-28
+
+### Changed
+
+- **Server Boosts and the boost goal no longer appear in the channel list.**
+  The gateway reports the guild's boost state as off, the boosts row is
+  collapsed, and the goal row takes the same no-goal branch an unboosted
+  server uses.
+- **The loader reuses locator and scan results across starts.** A warm start
+  skips the full-image locates and scans. `SLEEPY_PROFILE=1` logs each
+  prepare stage and the RSS delta. See
+  [the cache notes](reference/DESKTOP_LOCATOR_CACHE_2026-11-28.md).
+
+### Fixed
+
+- **The Server Boosts row hides on launch.** The row's inline hook now
+  displaces a 14-byte prologue; the earlier 8-byte hook was refused by the
+  absolute jump.
+
+## [Desktop 0.1.0.2233-57] - 2026-11-28
+
+### Changed
+
+- **The Server Shop next to Browse Channels is hidden.** The gateway removes
+  `GUILD_PRODUCTS`, `CREATOR_STORE_PAGE` and the subscription shop features
+  from `GUILD_CREATE`, `GUILD_UPDATE` and `READY` payloads when Server shop
+  is on, so the row has no feature to render.
+- **Server boosts leave the channel list.** The `serverBoost` switch also
+  removes `TIERLESS_BOOSTING`, `TIERLESS_BOOSTING_SYSTEM_MESSAGE`,
+  `GUILD_BOOSTING` and `GUILD_BOOSTS`. A channel named `Shop` or `Boost`
+  still renders.
+- **The desktop upsell matcher follows the full Nitro pattern.** `nitro`,
+  `premium`, `upsell` and `upgrade` prefixes cover the remaining default
+  Nitro/upgrade ids.
+- **The desktop blocklist matches the Android and original Sleepy lists.**
+  The host filter adds the remaining analytics, crash, survey and payment
+  hosts; the API filter adds Spotify tokens, activity statistics, surveys,
+  game shop, wishlist, perks, rewards and the missing checkout paths.
+- **Only the telemetry vendor hosts are blocked.** The broad
+  `vibeyard.tools` rule is narrowed to the errmon and external-reports hosts,
+  so login and update hosts stay reachable.
+- **The external-reports host is removed from the package binary.** The
+  package build points it at an unresolvable host alongside the Sentry and
+  errmon endpoints.
+- **Queued Sentry envelopes are cleared on every start.** The crash queue is
+  telemetry even with the DSN dead, and the crash handler is blocked.
+- **Badge science events are off by default.** `allowBadgeTracking` defaults
+  to off in the loader; turn it on only if you want game badge progress.
+- **The package is `discord-phoenix 0.1.0.2233-57`.** The user copy is
+  installed and the restarted client runs loader `dbe5c1a2…`.
+
+## [357.5.0-2] - 2026-11-28
+
+### Changed
+
+- **The legacy call fixes are off by default.** The media-scope supervisor,
+  EGL-stats and camera-stats edits no longer apply; the stock video path is
+  used. Set `DISCORD_LEGACY_CALL_FIXES=on` to restore them.
+- **The camera frame-rate log patch is off by default.** It only runs with the
+  legacy call fixes.
+- **The APK is rebuilt from the clean unlocked tree.** The normal promo,
+  gateway, host-call and font filters are unchanged; the phone-signed copy is
+  installed.
+
+## [Desktop 0.1.0.2233-50] - 2026-11-28
+
+### Fixed
+
+- **The channel-list Server Shop is hidden.** The row next to Browse Channels
+  is a dynamic `game-shop-row`; the `SharedString` `Div::id` hook now applies
+  the same promo, shop and boost matchers as the borrowed-id hook.
+- **The package is `discord-phoenix 0.1.0.2233-50`.** The user copy is
+  installed and the client restarted on it.
+
+## [Desktop 0.1.0.2233-49] - 2026-11-28
+
+### Fixed
+
+- **Channel-list Shop ids are covered.** `channel-list-shop` and
+  `channel-list-store` are explicit matches.
+- **The package is `discord-phoenix 0.1.0.2233-49`.** The user copy was
+  replaced by package 50.
+
+## [Desktop 0.1.0.2233-48] - 2026-11-28
+
+### Fixed
+
+- **Unknown shop and boost surfaces are caught too.** The filter also matches
+  underscore ids and any non-channel/non-user id containing `shop` or `boost`,
+  so the Chillzone Server Shop no longer needs an exact id. A channel named
+  `Shop` or `Boosters` still renders.
+- **The package is `discord-phoenix 0.1.0.2233-48`.** The user copy is
+  installed and the client restarted on it.
+
+## [Desktop 0.1.0.2233-47] - 2026-11-28
+
+### Changed
+
+- **The Server Shop and channel-list boost rows are hidden.** The filters
+  cover `channel-list-boost-goal`, the `boost-goal`/`boost-row` families, the
+  exact `Shop`/`Store`/`Boost`/`Boosts` Settings rows and the broader
+  `shop-`/`store-` families. A channel named `Shop` or `Boost` still renders.
+- **The package is `discord-phoenix 0.1.0.2233-47`.** The user copy is
+  installed and the client restarted on it.
+
+## [Desktop 0.1.0.2233-46] - 2026-11-28
+
+### Changed
+
+- **The crash-handler child no longer starts.** The loader blocks only the
+  exact `Discord Phoenix Crash Handler` spawn; every media and tool child
+  still starts.
+- **The hoisting experiment uses its control bucket.** The launcher writes
+  `0` instead of `-1`; if the channel still moves, the experiment is not the
+  cause.
+- **The package is `discord-phoenix 0.1.0.2233-46`.** The user copy is
+  installed and the 17:54 restart runs it; the crash-handler child is gone.
+
+## [Desktop 0.1.0.2233-45] - 2026-11-28
+
+### Changed
+
+- **The diagnostic switches are gone.** The launcher no longer sets the
+  ignored `CRASH_REPORTS` value, and the loader no longer has the div-id
+  logging option. The app-native crash-handler process remains.
+- **The package is `discord-phoenix 0.1.0.2233-45`.** The clean launcher is
+  installed; the loader install waits for the call to end.
+
+## [Desktop 0.1.0.2233-44] - 2026-11-28
+
+### Changed
+
+- **Menu scrollbars no longer depend on hover.** The loader drops the
+  stylesheet's hidden visibility declaration instead of changing it to
+  `unset`, so the default scrollbar remains visible; the fallback color stays
+  `auto`.
+- **The package is `discord-phoenix 0.1.0.2233-44`.** The user copy is
+  installed; the running client keeps its old loader until the next start.
+
+## [Desktop 0.1.0.2233-43] - 2026-11-28
+
+### Changed
+
+- **Joining a call leaves the voice channel in place.** The launcher pins the
+  `2025-12_voice_channel_hoisting` experiment to Not Eligible before the app
+  starts and merges the value with any existing experiment overrides. See
+  [`reference/DESKTOP_HOISTING_2026-11-28.md`](reference/DESKTOP_HOISTING_2026-11-28.md).
+- **The package is `discord-phoenix 0.1.0.2233-43`.** The user copy is
+  installed; the running client keeps its old launcher until the next start.
+
+### Security
+
+- **Settings and login files are owner-only.** The launcher sets `umask 077`
+  and fixes `device_prefs.json`, its backup and the login files to `0600`.
+
+## [Desktop 0.1.0.2233-42] - 2026-11-28
+
+### Changed
+
+- **Context-menu scrollbars stay visible.** The loader rewrites the
+  mana-html stylesheet's hover-gated `visibility` and transparent fallback to
+  a visible default, so the scrollbar no longer hides and shows while the menu
+  is open. Set `SLEEPY_NO_SCROLLBAR_PATCH=1` to keep the stock rules.
+- **Writable app data moves to tmpfs.** The SQLite store, loader log, crash
+  queue and `perf-run.json` are migrated once to `/dev/shm/discord-phoenix-$UID`
+  and symlinked, so the message-cache WAL and checkpoints no longer write to
+  the disk. The cache is rebuilt after a reboot; the login and device prefs
+  stay on disk.
+- **The trims stay.** Pageout and the idle clean passes are unchanged; the
+  call-mode text/store passes remain opt-in, and the tmpfs store is the new
+  target for the store pass.
+- **The package is `discord-phoenix 0.1.0.2233-42`.** The user copy is
+  installed; the running client keeps its old loader until the next launch.
+
+## [Desktop 0.1.0.2233-41] - 2026-11-28
+
+### Changed
+
+- **The call-mode clean passes are opt-in again.** A live sample dropped
+  257 MB of binary text but only about 10 MB stayed reclaimed after ten
+  seconds, and the message-cache mapping oscillated by about 8 MB; the churn
+  can stutter menus. Set `SLEEPY_TRIM_TEXT_DURING_CALLS=1` or
+  `SLEEPY_TRIM_STORE_DURING_CALLS=1` to restore a pass, or
+  `SLEEPY_TRIM_DURING_CALLS=1` for all of them.
+- **The package is `discord-phoenix 0.1.0.2233-41`.** The user copy is
+  installed; the running client keeps its old loader until the next launch.
+
+## [Desktop 0.1.0.2233-40] - 2026-11-28
+
+### Changed
+
+- **The loader returns the message-cache pages during a call.** The database
+  mapping is page-cache resident, so the refault costs no disk I/O; set
+  `SLEEPY_NO_CALL_STORE_TRIM=1` to skip it.
+- **Oversized payloads are no longer parsed.** HTTP responses and gateway
+  events over 16 MiB, and message posts over 8 MiB, pass through untouched.
+- **An opt-in H.265 receive switch can stop the camera keyframe stalls.**
+  Set `excludeH265` to true and restart; this makes senders negotiate H.264
+  and costs quality and bandwidth. It is off by default.
+- **The loader no longer carries the unused libcurl fetch module.** This
+  removes a dead `dlopen` path and a little code.
+
+### Security
+
+- **Local analytics writes are blocked.** The launcher deletes the analytics
+  rows and the two tracking hashes on every start and installs SQLite
+  triggers that ignore new ones.
+- **The errmon client credential is scrubbed at package build.** The
+  credential next to the dead endpoint is replaced with same-length filler.
+- **Settings and logs are owner-only.** `quiet.json` and `quiet.log` are
+  `0600`, and the launcher tightens an existing file at start.
+
+### Fixed
+
+- **The package is `discord-phoenix 0.1.0.2233-40`.** The user copy is
+  installed; the running client keeps its old loader until the next launch.
+  The `/opt` tree is only updated by reinstalling the package.
+
+## [Desktop 0.1.0.2233-39] - 2026-11-28
+
+### Changed
+
+- **The loader returns the client binary's clean pages during a call.** The
+  executable and read-only pages of the running binary are dropped every two
+  minutes; the page cache keeps the file pages, so a refault does not touch
+  the disk. Fonts, the message cache and the graphics libraries stay. Set
+  `SLEEPY_NO_CALL_TEXT_TRIM=1` to skip the pass.
+- **The loader no longer writes account and author ids to its log.** The
+  toast and account lines moved to debug and carry no ids.
+
+### Fixed
+
+- **A badge hook tolerates a missing id.** The pending-count detour checks the
+  pointer before reading the id, so a null id is passed through unchanged.
+- **The package is `discord-phoenix 0.1.0.2233-39`.** The user copy is
+  installed; the running client keeps its old loader until the next launch.
+
+## [Desktop 0.1.0.2233-38] - 2026-11-28
+
+### Changed
+
+- **The loader discards the per-app log files.** Opens under
+  `discord-phoenix/logs/` are redirected to `/dev/null`, so the media
+  engine's debug `libdiscord.log` and `discord-desktop.log` cannot fill the
+  disk; the journal keeps errors and the voice-jitter warnings.
+- **The package is `discord-phoenix 0.1.0.2233-38`.** The user copy is
+  installed; the loader is `42683d64…` and the running client keeps its old
+  loader until the next launch.
+
+## [Desktop 0.1.0.2233-37] - 2026-11-28
+
+### Changed
+
+- **The errmon error-telemetry endpoint is disabled.** The binary patch points
+  `phoenix-errmon.vibeyard.tools` at an unresolvable host and NoTrack drops
+  every `vibeyard.tools` URL.
+- **The local analytics queue is purged on every start.** The analytics table
+  and the two tracking hashes are removed when no instance is running.
+- **Badge tracking is off.** `notrack.allowBadgeTracking` is false, so every
+  `/science` event is cleared before the request is replaced; turn it back on
+  for game badge progress.
+- **App logging is errors only, plus voice jitter.** The launcher's
+  `RUST_LOG` default is `error` with `video_jitter=warn`; the decoder, video,
+  DAVE and voice spam stay off.
+- **The package is `discord-phoenix 0.1.0.2233-37`.** The user copy is
+  installed; the loader is `10302ec9…` and the running client keeps its old
+  loader until the next launch.
+
+## [Desktop 0.1.0.2233-36] - 2026-11-28
+
+### Changed
+
+- **The launcher enables the built-in Performance mode on first start.** It
+  sets small image caches, freeze animated images, plain display names, flat
+  effects, calm loops and no prefetch; change them in DevTools or remove
+  `desktop.performance` to opt out.
+- **Old crash envelopes are pruned on every start.** The newest two stay; the
+  queue held 64 MB of pre-patch process-memory dumps.
+- **Voice-jitter warnings stay at warn.** Camera keyframe freezes remain
+  visible in the journal; they are a few lines per call.
+- **The package is `discord-phoenix 0.1.0.2233-36`.** The user copy is
+  installed; the running client keeps package 35 until its next launch.
+
+## [Desktop 0.1.0.2233-35] - 2026-11-28
+
+### Changed
+
+- **The H.265 decoder's per-frame warnings are filtered.** The launcher also
+  silences the `cros_codecs` reference-list warnings and the large
+  `libdiscord_voice` diagnostics; during a call the first wrote about 3 MB to
+  the journal every two minutes. Override `RUST_LOG` to debug with the full
+  output.
+- **The package is `discord-phoenix 0.1.0.2233-35`.** The user copy is
+  installed; the running client keeps its old launcher until the next launch.
+
+## [Desktop 0.1.0.2233-34] - 2026-11-28
+
+### Changed
+
+- **Discord's verbose voice/video diagnostics are filtered.** The launcher sets
+  `RUST_LOG` to keep warnings and errors but silence the per-frame video,
+  frame, Go Live, DAVE and jitter logs that filled the per-app log files and
+  the journal.
+- **The loader log is quieter.** Per-request `/users/@me` paths and per-pass
+  trim counters moved to the debug level; the on-disk log no longer records
+  user or channel ids.
+- **Clean code, font and cache pages are not dropped during calls.** The trim
+  thread skips the file, library, rodata and text passes while a call is
+  active, so the video and UI threads do not fault on dropped pages; the heap
+  pageout continues. `SLEEPY_TRIM_DURING_CALLS=1` restores the old behavior.
+- **The package is `discord-phoenix 0.1.0.2233-34`.** The user copy is
+  installed; the running client keeps package 33 until its next launch.
+
+## [Desktop 0.1.0.2233-33] - 2026-11-28
+
+### Changed
+
+- **The pageout pass adapts while a call is active.** It detects Phoenix's
+  audio and video threads; during a call it uses a four-second soft-dirty
+  window and a 300 s cooldown, so cold heap pages are returned more often
+  while voice and video buffers stay resident.
+- **Idle behavior is unchanged.** Outside a call the pass still waits two
+  seconds and cools a mapping for 900 s;
+  `SLEEPY_PAGEOUT_CALL_COOLDOWN_SECONDS` and
+  `SLEEPY_PAGEOUT_CALL_WINDOW_MS` override the call defaults.
+- **The package is `discord-phoenix 0.1.0.2233-33`.** The user copy is
+  installed atomically; a running client keeps package 32 until its next
+  launch.
+
+## [Desktop 0.1.0.2233-32] - 2026-11-28
+
+### Changed
+
+- **The trim pass pages the main heap one page at a time.** It clears the
+  soft-dirty bits, waits two seconds and skips every page written in that
+  window, so voice and animation buffers stay resident.
+- **A paged mapping cools down for 15 minutes.**
+  `SLEEPY_PAGEOUT_COOLDOWN_SECONDS` changes the delay; `SLEEPY_NO_PAGEOUT`
+  still disables the pass.
+- **The launcher includes the main heap.** `SLEEPY_PAGEOUT_HEAP=1` is set in
+  `discord-phoenix.sh`; remove it to keep the arena-only behavior.
+- **Anonymous memory falls by about 46 MiB on the first pass, then settles
+  about 26 MiB lower.** About 18 MiB refaults over the next six minutes; the
+  zswap pool holds about 11 MiB, so the sustained physical saving is roughly
+  16 MiB and PSS is about 18 MiB lower. A repeat pass at 10:52 swapped
+  another 40.8 MB with 0 failures, so the heap stays lower as pages refault.
+  VRAM is unchanged at 123 MiB for Discord.
+- **The client restarted once at 10:32:48 with no call active.** The running
+  process and the menu entry use the new user copy.
+- **The package is `discord-phoenix 0.1.0.2233-32`.** The system package
+  remains 29; the user copy is what runs.
+
+See [`reference/DESKTOP_MEMORY_2026-11-28.md`](reference/DESKTOP_MEMORY_2026-11-28.md)
+for the measurements.
+
+## [357.5.0-1] - 2026-11-28
+
+### Changed
+
+- **The Android build is Discord 357.5 Alpha (357205).** The APK is rebuilt
+  from the tracker's 357205 splits; the four hashes match Sunbird's build
+  registry.
+- **The Phoenix native filters follow the new host library.** The telemetry
+  flag, the `client_telemetry` branch, the native log stub and the host string
+  patches are re-derived for 357.5; every byte check passes.
+- **The network blocklist follows the renamed OkHttp classes.** Request is
+  `j90/i0`, Protocol is `j90/h0` and Response is `j90/o0`; the synthetic 204
+  uses the new constructor.
+- **Secure storage, the system font and the media scope follow their new
+  classes.** The data key stays raw in `hq.c()`, the Typeface resolver is
+  `m9.f`, and the scope factory is `h80.z`.
+- **The JavaScript edits that no longer match the 357.5 bundle are skipped.**
+  The native sink still hides the promo and monetisation surfaces.
+- **The APK is built but not installed.** ADB was disconnected; run
+  `tools/install-phone.sh` when the phone is connected.
+
+### Fixed
+
+- **The phone installer names the 357.5 build.** It defaults to the 357.5
+  unsigned APK and writes a `357.5` phone-signed copy.
+
+See [`reference/PHOENIX_3575.md`](reference/PHOENIX_3575.md) for the offsets
+and verification.
+
+## [Desktop 0.1.0.2233-31] - 2026-11-27
+
+### Changed
+
+- **The trim pass reads `/proc/self/smaps` once per cycle.** The file,
+  library, rodata and text filters reuse one snapshot instead of walking the
+  page tables up to four times.
+- **Pageout no longer misses guarded arenas.** Every four-character
+  permission field starts a mapping, including the `---p` guard after an
+  arena; previously the guard's zero counters overwrote the arena and the pass
+  selected nothing.
+- **Pageout judges recent activity.** Before each pass, the loader clears the
+  kernel's referenced bits and waits two seconds, so a page touched once at
+  startup no longer keeps an otherwise cold mapping resident.
+- **Pageout reports what it did.** The log records the actual swap delta,
+  requested bytes, candidate count and `madvise` failures; a failed range is
+  retried instead of being remembered as paged.
+- **The package is `discord-phoenix 0.1.0.2233-31`.**
+
+## [Desktop 0.1.0.2233-30] - 2026-11-27
+
+### Added
+
+- **Cold allocator pages move to swap.** The trim thread pages out one cold
+  non-heap arena every five minutes; `SLEEPY_PAGEOUT_HEAP=1` includes the main
+  heap, and `SLEEPY_NO_PAGEOUT=1` disables the pass.
+- **The Friends page Pending tab can clear its count.** The relationship tally
+  is hooked, so **Hide friend requests** also hides the count on the Pending
+  tab while the tab stays visible.
+
+### Changed
+
+- **The package is `discord-phoenix 0.1.0.2233-30`.**
+
 ## [Desktop 0.1.0.2233-29] - 2026-11-27
 
 ### Added

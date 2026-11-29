@@ -3,8 +3,8 @@
   "app": {
     "package": "com.discord",
     "name": "Discord",
-    "version": "357.4 - Alpha",
-    "version_code": 357204
+    "version": "357.6 - Alpha",
+    "version_code": 357206
   },
   "categories": [
     {
@@ -133,11 +133,22 @@
     {
       "id": "call-stability",
       "name": "Keep calls alive and responsive",
-      "summary": "Foreground-service type, call-path overhead, EGL statistics, and camera-log fixes are applied.",
+      "summary": "Foreground-service type and call-path fixes are applied. The legacy media-scope, EGL-stats and camera-stats edits are off by default.",
       "category": "calls",
       "type": "core",
       "default": true,
       "risk": "device-test"
+    },
+    {
+      "id": "legacy-call-fixes",
+      "name": "Legacy call fixes",
+      "summary": "Applies the old media-scope supervisor, EGL stats and camera-stats edits. Off keeps the stock video path.",
+      "category": "calls",
+      "type": "option",
+      "option": "DISCORD_LEGACY_CALL_FIXES",
+      "default": false,
+      "risk": "experimental",
+      "notes": "Off after the 357.6 camera regression. Enable only to test the old call-stability edits; the stock video path is used otherwise."
     },
     {
       "id": "startup-cleanup",
@@ -353,9 +364,9 @@
       "category": "build",
       "type": "option",
       "option": "DISCORD_STRIP_CAMERA_FPS_LOG",
-      "default": true,
+      "default": false,
       "risk": "device-test",
-      "notes": "The tag constant used by freeze detection is kept. Removing it previously crashed the camera on open."
+      "notes": "Only applies when Legacy call fixes is on. The tag constant used by freeze detection is kept; removing it previously crashed the camera on open."
     },
     {
       "id": "media-engine-log-level",

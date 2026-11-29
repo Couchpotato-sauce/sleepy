@@ -3,7 +3,7 @@
 
 Phoenix runs in `liblibdiscord_wasm_host.so`, outside the Java OkHttp clients
 the network blocklist covers. Its telemetry is gated by one byte in the client
-state, `[client + 0x5cc]`:
+state, `[client + 0x61e]` on 357.6:
 
   * `client_telemetry` sends the `/beaker` heartbeat only when bit 0 is set;
   * two more senders run only when the byte equals 1;
@@ -11,8 +11,8 @@ state, `[client + 0x5cc]`:
 
 The byte is set once in the client constructor from a boolean argument. This
 patch stores zero instead, so every one of those senders takes its "off" path.
-The addresses below are for Discord 357.4 Alpha (357204) and are verified byte
-for byte before writing; a version bump must re-derive them.
+The instruction addresses below are for Discord 357.6 Alpha (357206) and are
+verified byte for byte before writing; a version bump must re-derive them.
 
 It also replaces the PLT stub for `__android_log_write` with `return 0`, which
 silences the host library's own logcat output. Java and plugin logs are not
@@ -21,8 +21,9 @@ affected; they use their own paths.
 The host library carries an external-reports endpoint at
 `https://phoenix-external-reports.vibeyard.tools/v1/reports`. Its host is
 rewritten to an unresolvable name so reports cannot leave the device. The
-string is patched in place at a pinned file offset, with the surrounding URL
-checked first.
+string patches below search for the exact URL or route text and require the
+expected occurrence count, so they survive a version bump as long as the text
+is still there.
 
 Usage: phoenix.py <decompiled-base-dir>
 """
@@ -33,25 +34,25 @@ import sys
 
 HOST = "lib/arm64-v8a/liblibdiscord_wasm_host.so"
 
-# 357.4 Alpha (357204). Every entry is (virtual address, expected bytes,
+# 357.6 Alpha (357206). Every entry is (virtual address, expected bytes,
 # replacement bytes, label). A mismatch is a build failure: this is a core
 # privacy patch, not a best-effort edit.
 PATCHES = [
     (
-        0x224A764,
-        bytes.fromhex("6a321739"),  # strb w10, [x19, #0x5cc]
-        bytes.fromhex("7f321739"),  # strb wzr, [x19, #0x5cc]
+        0x22DABDC,
+        bytes.fromhex("6a7a1839"),  # strb w10, [x19, #0x61e]
+        bytes.fromhex("7f7a1839"),  # strb wzr, [x19, #0x61e]
         "client telemetry flag -> off at construction",
     ),
     (
-        0x2247658,
-        bytes.fromhex("09020036"),  # tbz w9, #0, +0x40
-        bytes.fromhex("10000014"),  # b +0x40 (always take the off path)
+        0x22D7938,
+        bytes.fromhex("09020036"),  # tbz w9, #0, +0x40 (after ldrb [x0,#0x61e])
+        bytes.fromhex("10000014"),  # b +0x40 (always take the disabled path)
         "client_telemetry -> always returns the disabled result",
     ),
     (
-        0x6678960,
-        bytes.fromhex("102500d0112247f9"),  # PLT: adrp x16, ...; ldr x17, [x16]
+        0x67846F0,
+        bytes.fromhex("d02500d011e241f9"),  # PLT: adrp x16, ...; ldr x17, [x16]
         bytes.fromhex("00008052c0035fd6"),  # mov w0, #0; ret
         "__android_log_write PLT -> return 0 (native logcat off)",
     ),
@@ -67,46 +68,40 @@ OTA_PATCH = (
     "OTA kill switch -> update check enabled",
 )
 
-# Plain data patches: (file offset, context before, expected, replacement,
-# label). The same 14-byte domain appears four times in the library; the
-# context check selects the external-reports URL and leaves the OTA hosts
-# alone. `invalid.invali` is the same length as `vibeyard.tools`, so no
-# reference or string-table offset moves.
+# Plain data patches searched by content: (needle, replacement, expected
+# occurrence count, label). Every replacement is the same length as its
+# needle, so no reference or string-table offset moves. A count mismatch is a
+# build failure; `invalid.invali` matches the length of `vibeyard.tools`.
 STRING_PATCHES = [
     (
-        0x34A4A8,
-        b"https://phoenix-external-reports.",
-        b"vibeyard.tools",
-        b"invalid.invali",
-        "external reports host -> unreachable (host table)",
+        b"https://phoenix-external-reports.vibeyard.tools",
+        b"https://phoenix-external-reports.invalid.invali",
+        2,
+        "external reports host -> unreachable",
     ),
     (
-        0x55276B,
-        b"https://phoenix-external-reports.",
-        b"vibeyard.tools",
-        b"invalid.invali",
-        "external reports host -> unreachable (guest table)",
+        b"https://app.adjust.com",
+        b"https://invalid.invali",
+        1,
+        "Adjust attribution host -> unreachable",
     ),
     (
-        0x104E20,
-        b"https://",
-        b"app.adjust.com",
-        b"invalid.invali",
-        "Adjust attribution host -> unreachable (native)",
+        b"https://api.spotify.com",
+        b"https://invalid.invalid",
+        1,
+        "Spotify API host -> unreachable",
     ),
     (
-        0x358A47,
-        b"https://",
-        b"api.spotify.com",
-        b"invalid.invalid",
-        "Spotify API host -> unreachable (native)",
+        b"/channels/\xc0\x07/typing",
+        b"/channels/\xc0\x07/typinX",
+        1,
+        "typing broadcast route -> unreachable",
     ),
     (
-        0xE8E0A,
-        b"/channels/\xc0\x07",
-        b"/typing",
-        b"/typinX",
-        "typing broadcast route -> unreachable (silent typing)",
+        b"/beaker",
+        b"/beakeX",
+        1,
+        "client telemetry endpoint -> unreachable",
     ),
 ]
 
@@ -131,7 +126,8 @@ def main():
         print(f"  [SKIP] {HOST} not present (arm64 build?)")
         return 0
 
-    data = bytearray(open(path, "rb").read())
+    with open(path, "rb") as source:
+        data = bytearray(source.read())
     if data[:4] != b"\x7fELF" or data[4] != 2:
         print("  [FAIL] host library is not ELF64")
         return 1
@@ -164,21 +160,30 @@ def main():
         data[off : off + len(replacement)] = replacement
         print(f"  [OK] {label} ({va:#x})")
 
-    for off, context, expected, replacement, label in STRING_PATCHES:
-        current = bytes(data[off : off + len(expected)])
-        if current == replacement:
-            print(f"  [OK] {label} (already patched)")
+    for needle, replacement, count, label in STRING_PATCHES:
+        found = []
+        start = 0
+        while (at := data.find(needle, start)) >= 0:
+            found.append(at)
+            start = at + 1
+        if not found:
+            patched = data.count(replacement)
+            if patched:
+                print(f"  [OK] {label} (already patched)")
+                continue
+            print(f"  [FAIL] {label}: {needle!r} not found")
+            failures += 1
             continue
-        actual_context = bytes(data[off - len(context) : off])
-        if current != expected or actual_context != context:
+        if len(found) != count:
             print(
-                f"  [FAIL] {label}: expected {context!r}+{expected!r} at "
-                f"{off:#x}, found {actual_context!r}+{current!r}"
+                f"  [FAIL] {label}: {needle!r} appears {len(found)} time(s), "
+                f"expected {count}"
             )
             failures += 1
             continue
-        data[off : off + len(replacement)] = replacement
-        print(f"  [OK] {label} ({off:#x})")
+        for at in found:
+            data[at : at + len(replacement)] = replacement
+        print(f"  [OK] {label} ({', '.join(f'{at:#x}' for at in found)})")
 
     if failures:
         return 1

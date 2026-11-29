@@ -27,7 +27,8 @@ def configure(lib: str, host: str, abi: str) -> None:
     The loader refuses to hook a host library whose build ID differs, so a
     Discord update runs without filters instead of patching the wrong bytes.
     """
-    blob = bytearray(open(lib, "rb").read())
+    with open(lib, "rb") as source:
+        blob = bytearray(source.read())
     at = blob.find(MAGIC)
     if at < 0:
         raise SystemExit(f"[native] {lib} has no {MAGIC!r} config block")
@@ -51,7 +52,8 @@ def configure(lib: str, host: str, abi: str) -> None:
     struct.pack_into("<II", blob, at + 16, VERSION, 0)
     blob[at + 24 : at + 44] = build_id
     struct.pack_into("<Q", blob, at + 48, int(found["anchor"]))
-    open(lib, "wb").write(blob)
+    with open(lib, "wb") as target:
+        target.write(blob)
     print(
         f"  [OK] {abi}: gateway anchor {found['anchor']:#x}, "
         f"build {found['buildId'][:12]}"
@@ -81,11 +83,13 @@ def main() -> int:
         if not os.path.exists(host):
             print(f"  [SKIP] no host for {abi}")
             continue
-        blob = bytearray(open(host, "rb").read())
+        with open(host, "rb") as source:
+            blob = bytearray(source.read())
         at = find_needed(blob)
         if at is not None:
             blob[at : at + len("liblog.so")] = b"libplg.so"
-            open(host, "wb").write(blob)
+            with open(host, "wb") as target:
+                target.write(blob)
         target = os.path.join(base, "lib", abi, "libplg.so")
         source = os.path.join(here, "native", library)
         if not os.path.exists(source):

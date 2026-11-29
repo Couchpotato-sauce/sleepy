@@ -1,9 +1,4 @@
-//! Gateway payload filters: declutter, message privacy and message toasts.
-
-use std::{
-   collections::{HashMap, HashSet},
-   sync::{LazyLock, Mutex, PoisonError},
-};
+//! Gateway payload filters: declutter and message privacy.
 
 use serde_json::Value;
 
@@ -17,290 +12,6 @@ pub enum Action {
    Keep,
    Drop,
    Replace(String),
-}
-
-static SELF_ID: Mutex<Option<String>> = Mutex::new(None);
-static FRIENDS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
-static BLOCKED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
-static CHANNEL_TYPES: LazyLock<Mutex<HashMap<String, u8>>> = LazyLock::new(Mutex::default);
-
-fn remember_relationship(entry: &Value) {
-   let other = entry
-      .get("user_id")
-      .and_then(Value::as_str)
-      .or_else(|| entry.get("id").and_then(Value::as_str))
-      .or_else(|| {
-         entry
-            .get("user")
-            .and_then(|user| user.get("id"))
-            .and_then(Value::as_str)
-      });
-   let Some(other) = other else {
-      return;
-   };
-   let kind = entry
-      .get("type")
-      .and_then(Value::as_u64)
-      .unwrap_or_default();
-   let mut friends = FRIENDS.lock().unwrap_or_else(PoisonError::into_inner);
-   let mut blocked = BLOCKED.lock().unwrap_or_else(PoisonError::into_inner);
-   match kind {
-      1 => {
-         friends.insert(other.to_owned());
-         blocked.remove(other);
-      },
-      2 => {
-         blocked.insert(other.to_owned());
-         friends.remove(other);
-      },
-      _ => {
-         friends.remove(other);
-         blocked.remove(other);
-      },
-   }
-}
-
-fn remember_relationships(entries: &[Value]) {
-   for entry in entries {
-      remember_relationship(entry);
-   }
-}
-
-/// Seeds the relationship and self caches from Discord's local store.
-///
-/// The native gateway does not receive READY through the hooked table and
-/// does not request `/users/@me`; the store has both. This is one read-only
-/// `sqlite3` call at startup, never a daemon or a network request.
-pub fn load_store() {
-   let store = crate::data_dir().join("store");
-   let Ok(entries) = std::fs::read_dir(store) else {
-      return;
-   };
-   for entry in entries.flatten() {
-      let db = entry.path().join("cache.sqlite");
-      if !db.is_file() {
-         continue;
-      }
-      if let Some(entries) = sqlite_json(&db, "select v from relationships;")
-         .as_ref()
-         .and_then(Value::as_array)
-      {
-         let mut count = 0;
-         for entry in entries {
-            let Some(raw) = entry.get("v").and_then(Value::as_str) else {
-               continue;
-            };
-            if let Ok(entry) = serde_json::from_str::<Value>(raw) {
-               remember_relationship(&entry);
-               count += 1;
-            }
-         }
-         if count > 0 {
-            log::info!("relationships: {count} store entries");
-         }
-      }
-      if let Some(entry) = sqlite_json(&db, "select v from meta where k='me';")
-         .as_ref()
-         .and_then(Value::as_array)
-         .and_then(|entries| entries.first())
-         .and_then(|entry| entry.get("v"))
-         .and_then(Value::as_str)
-         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-         && let Some(id) = entry.get("id").and_then(Value::as_str)
-      {
-         *SELF_ID.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.to_owned());
-      }
-   }
-}
-
-fn sqlite_json(db: &std::path::Path, query: &str) -> Option<Value> {
-   let output = std::process::Command::new("sqlite3")
-      .args(["-readonly", "-json"])
-      .arg(db)
-      .arg(query)
-      .output()
-      .ok()?;
-   if !output.status.success() {
-      return None;
-   }
-   serde_json::from_slice(&output.stdout).ok()
-}
-
-/// The signed-in user id, once an account response or READY supplied it.
-pub fn self_id() -> Option<String> {
-   SELF_ID
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .clone()
-}
-
-/// Records the signed-in user id seen in an account response.
-pub fn remember_self_id(value: &Value) {
-   if let Some(id) = value.get("id").and_then(Value::as_str) {
-      log::info!("self id: {id}");
-      *SELF_ID.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.to_owned());
-   }
-}
-
-/// Records relationship entries from an account response.
-pub fn remember_relationship_list(value: &Value) {
-   if let Some(entries) = value.as_array() {
-      remember_relationships(entries);
-      log::info!("relationships: {} entries", entries.len());
-   }
-}
-
-/// Records private channel types from an account response.
-pub fn remember_channel_list(value: &Value) {
-   if let Some(channels) = value.as_array() {
-      for channel in channels {
-         remember_channel(channel);
-      }
-   }
-}
-
-fn remember_channel(channel: &Value) {
-   let Some(id) = channel.get("id").and_then(Value::as_str) else {
-      return;
-   };
-   let Some(kind) = channel.get("type").and_then(Value::as_u64) else {
-      return;
-   };
-   CHANNEL_TYPES
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .insert(id.to_owned(), kind as u8);
-}
-
-fn short_text(value: &str, max: usize) -> String {
-   if value.chars().count() <= max {
-      return value.to_owned();
-   }
-   let mut out = value
-      .chars()
-      .take(max.saturating_sub(1))
-      .collect::<String>();
-   out.push('…');
-   out
-}
-
-fn toast(message: &Value, config: &config::Config) {
-   if !config.extras.toast_notifications {
-      return;
-   }
-   let author = message.get("author").unwrap_or(&Value::Null);
-   let author_id = author
-      .get("id")
-      .and_then(Value::as_str)
-      .unwrap_or_default()
-      .to_owned();
-   // Discord echoes a `nonce` on MESSAGE_CREATE for the sender's own
-   // messages. Suppress it when the author is self, or when self is not known
-   // yet; never record the author as self here, because a friend message can
-   // carry a nonce and would poison every later friend toast.
-   if message.get("nonce").is_some_and(|nonce| !nonce.is_null()) {
-      let self_id = SELF_ID
-         .lock()
-         .unwrap_or_else(PoisonError::into_inner)
-         .clone();
-      if self_id.as_deref() == Some(author_id.as_str()) {
-         return;
-      }
-   }
-   if author_id.is_empty()
-      || author.get("bot").and_then(Value::as_bool) == Some(true)
-      || SELF_ID
-         .lock()
-         .unwrap_or_else(PoisonError::into_inner)
-         .as_deref()
-         == Some(author_id.as_str())
-      || config.extras.toast_ignored().contains(&author_id)
-   {
-      return;
-   }
-   let guild = message.get("guild_id").and_then(Value::as_str);
-   if let Some(_guild) = guild {
-      if !config.extras.toast_friend_servers
-         || !FRIENDS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&author_id)
-      {
-         return;
-      }
-   } else {
-      let kind = message
-         .get("channel_type")
-         .and_then(Value::as_u64)
-         .map(|kind| kind as u8)
-         .or_else(|| {
-            message
-               .get("channel_id")
-               .and_then(Value::as_str)
-               .and_then(|id| {
-                  CHANNEL_TYPES
-                     .lock()
-                     .unwrap_or_else(PoisonError::into_inner)
-                     .get(id)
-                     .copied()
-               })
-         });
-      match kind {
-         Some(1) if !config.extras.toast_direct_messages => return,
-         Some(3) if !config.extras.toast_group_messages => return,
-         Some(1 | 3) => {},
-         _ if !config.extras.toast_direct_messages && !config.extras.toast_group_messages => {
-            return;
-         },
-         _ => {},
-      }
-   }
-   let name = author
-      .get("global_name")
-      .and_then(Value::as_str)
-      .or_else(|| author.get("username").and_then(Value::as_str))
-      .unwrap_or("Someone");
-   let content = message
-      .get("content")
-      .and_then(Value::as_str)
-      .unwrap_or_default();
-   let mut body = short_text(content, 140);
-   if body.is_empty() {
-      if message
-         .get("attachments")
-         .and_then(Value::as_array)
-         .is_some_and(|items| !items.is_empty())
-      {
-         body = "[attachment]".to_owned();
-      } else if message
-         .get("sticker_items")
-         .and_then(Value::as_array)
-         .is_some_and(|items| !items.is_empty())
-      {
-         body = "[sticker]".to_owned();
-      } else {
-         body = "[message]".to_owned();
-      }
-   }
-   log::info!(
-      "toast: author {author_id}, self {}",
-      SELF_ID
-         .lock()
-         .unwrap_or_else(PoisonError::into_inner)
-         .as_deref()
-         .unwrap_or("?")
-   );
-   match std::process::Command::new("notify-send")
-      .args(["--app-name=Discord", "--", name, &body])
-      .spawn()
-   {
-      Ok(mut child) => {
-         std::thread::spawn(move || {
-            let _ = child.wait();
-         });
-      },
-      Err(err) => log::debug!("notify: {err}"),
-   }
 }
 
 fn filter_message(
@@ -348,21 +59,21 @@ fn filter_message(
    }
    let mut changed = false;
    if config.clear_urls {
-      if let Some(Value::String(content)) = object.get_mut("content") {
-         let cleaned = urls::clean_links(content);
-         if cleaned != *content {
-            *content = cleaned;
-            changed = true;
-         }
+      if let Some(Value::String(content)) = object.get_mut("content")
+         && let Some(cleaned) = urls::clean_links(content)
+         && cleaned != *content
+      {
+         *content = cleaned;
+         changed = true;
       }
       if let Some(Value::Array(embeds)) = object.get_mut("embeds") {
          for embed in embeds {
-            if let Some(Value::String(url)) = embed.get_mut("url") {
-               let cleaned = urls::clean_links(url);
-               if cleaned != *url {
-                  *url = cleaned;
-                  changed = true;
-               }
+            if let Some(Value::String(url)) = embed.get_mut("url")
+               && let Some(cleaned) = urls::clean_links(url)
+               && cleaned != *url
+            {
+               *url = cleaned;
+               changed = true;
             }
          }
       }
@@ -370,7 +81,7 @@ fn filter_message(
    Some(changed)
 }
 
-fn replace_message(value: &mut Value, config: &config::Config) -> Action {
+fn replace_message(value: &mut Value, config: &config::Config, strip_declutter: bool) -> Action {
    if !value.is_object() {
       return Action::Keep;
    }
@@ -382,7 +93,7 @@ fn replace_message(value: &mut Value, config: &config::Config) -> Action {
    let Some(changed) = filter_message(object, config) else {
       return Action::Drop;
    };
-   let stripped = declutter::strip(value, config);
+   let stripped = strip_declutter && declutter::strip(value, config);
    if !changed && !stripped {
       Action::Keep
    } else {
@@ -404,11 +115,56 @@ fn strip_only(value: &mut Value, config: &config::Config) -> Action {
    }
 }
 
+/// Sets `channel_hoisting` false on every user-guild-settings object. The
+/// client pins the joined voice channel to the top of the channel list unless
+/// this per-guild setting is off; the setting object is the one with
+/// `guild_id` plus `muted` (or `message_notifications`).
+fn force_channel_hoisting(value: &mut Value) -> bool {
+   match value {
+      Value::Object(object) => {
+         let settings = object.contains_key("guild_id")
+            && (object.contains_key("muted") || object.contains_key("message_notifications"));
+         let mut changed = false;
+         if settings && object.get("channel_hoisting") != Some(&Value::Bool(false)) {
+            object.insert("channel_hoisting".to_owned(), Value::Bool(false));
+            changed = true;
+         }
+         for child in object.values_mut() {
+            changed |= force_channel_hoisting(child);
+         }
+         changed
+      },
+      Value::Array(items) => {
+         let mut changed = false;
+         for item in items {
+            changed |= force_channel_hoisting(item);
+         }
+         changed
+      },
+      _ => false,
+   }
+}
+
+/// Declutter plus the hoisting override; used for READY and the per-guild
+/// settings update, the two payloads that carry the settings objects.
+fn strip_and_force(value: &mut Value, config: &config::Config) -> Action {
+   let stripped = declutter::strip(value, config);
+   let forced = force_channel_hoisting(value);
+   if stripped || forced {
+      match serde_json::to_string(value) {
+         Ok(json) => Action::Replace(json),
+         Err(_) => Action::Keep,
+      }
+   } else {
+      Action::Keep
+   }
+}
+
 /// Whether `run` changes anything for `name`. Every other event is forwarded
 /// as received, without parsing it into a `Value`; typing and presence events
 /// are the most frequent gateway traffic, so skipping them keeps both the
 /// allocator and the CPU out of the hot path.
-fn handled(name: &str) -> bool {
+pub(crate) fn handled(name: &str) -> bool {
    matches!(
       name,
       "READY"
@@ -423,6 +179,7 @@ fn handled(name: &str) -> bool {
          | "PRESENCES_REPLACE"
          | "THREAD_MEMBERS_UPDATE"
          | "GUILD_CREATE"
+         | "GUILD_UPDATE"
          | "INITIAL_GUILD"
          | "GUILD_MEMBER_ADD"
          | "GUILD_MEMBER_UPDATE"
@@ -430,6 +187,7 @@ fn handled(name: &str) -> bool {
          | "GUILD_MEMBER_LIST_UPDATE"
          | "MESSAGE_CREATE_DECLUTTER"
          | "VOICE_STATE_UPDATE"
+         | "USER_GUILD_SETTINGS_UPDATE"
    )
 }
 
@@ -485,61 +243,46 @@ fn strip_only_event(name: &str) -> bool {
    )
 }
 
+/// A gateway payload larger than this is forwarded without parsing. A
+/// malformed server payload must not make the filter allocate without bound.
+const MAX_GATEWAY_BODY: usize = 16 << 20;
+
 /// Runs the native gateway filters for `name` and `data`.
 pub fn run(name: &str, data: &str) -> Action {
    log::debug!("gateway {name}");
    if !handled(name) {
       return Action::Keep;
    }
+   if data.len() > MAX_GATEWAY_BODY {
+      log::warn!("quiet: {name} is over {MAX_GATEWAY_BODY} bytes, forwarded unparsed");
+      return Action::Keep;
+   }
    if strip_only_event(name) && !may_have_declutter(data) {
       return Action::Keep;
    }
+   let message = matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE");
+   // Most messages carry no promo key; skip the recursive declutter walk for
+   // them and only run the per-message filters.
+   let strip_declutter = !message || may_have_declutter(data);
    let config = config::get();
    let Ok(mut value) = serde_json::from_str::<Value>(data) else {
       return Action::Keep;
    };
 
    match name {
-      "READY" | "READY_SUPPLEMENTAL" => {
-         if name == "READY"
-            && let Some(id) = value
-               .get("user")
-               .and_then(|user| user.get("id"))
-               .and_then(Value::as_str)
-         {
-            log::info!("self id: {id}");
-            *SELF_ID.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.to_owned());
-         }
-         if let Some(channels) = value.get("private_channels").and_then(Value::as_array) {
-            for channel in channels {
-               remember_channel(channel);
-            }
-         }
-         if let Some(entries) = value.get("relationships").and_then(Value::as_array) {
-            remember_relationships(entries);
-            log::info!("relationships: {} entries", entries.len());
-         }
-         strip_only(&mut value, &config)
+      "READY" | "READY_SUPPLEMENTAL" | "USER_GUILD_SETTINGS_UPDATE" => {
+         strip_and_force(&mut value, &config)
       },
-      "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
-         let action = replace_message(&mut value, &config);
-         if name == "MESSAGE_CREATE" && !matches!(action, Action::Drop) {
-            toast(&value, &config);
-         }
-         action
-      },
-      "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
-         remember_relationship(&value);
-         strip_only(&mut value, &config)
-      },
-      "CHANNEL_CREATE" | "CHANNEL_UPDATE" => {
-         remember_channel(&value);
-         strip_only(&mut value, &config)
-      },
-      "PRESENCE_UPDATE" | "PRESENCES_REPLACE" | "THREAD_MEMBERS_UPDATE" => {
-         strip_only(&mut value, &config)
-      },
-      "GUILD_CREATE"
+      "MESSAGE_CREATE" | "MESSAGE_UPDATE" => replace_message(&mut value, &config, strip_declutter),
+      "RELATIONSHIP_ADD"
+      | "RELATIONSHIP_UPDATE"
+      | "CHANNEL_CREATE"
+      | "CHANNEL_UPDATE"
+      | "PRESENCE_UPDATE"
+      | "PRESENCES_REPLACE"
+      | "THREAD_MEMBERS_UPDATE"
+      | "GUILD_CREATE"
+      | "GUILD_UPDATE"
       | "INITIAL_GUILD"
       | "GUILD_MEMBER_ADD"
       | "GUILD_MEMBER_UPDATE"
@@ -553,7 +296,34 @@ pub fn run(name: &str, data: &str) -> Action {
 
 #[cfg(test)]
 mod prefilter_tests {
-   use super::may_have_declutter;
+   use super::{force_channel_hoisting, handled, may_have_declutter};
+
+   #[test]
+   fn forces_channel_hoisting_off() {
+      let mut value = serde_json::json!({
+         "user_guild_settings": [
+            {"guild_id": "1", "muted": false},
+            {"guild_id": "2", "muted": true, "channel_hoisting": true},
+            {"id": "3", "name": "a channel"}
+         ]
+      });
+      assert!(force_channel_hoisting(&mut value));
+      assert_eq!(value["user_guild_settings"][0]["channel_hoisting"], false);
+      assert_eq!(value["user_guild_settings"][1]["channel_hoisting"], false);
+      // A channel object is not a settings object.
+      assert!(
+         value["user_guild_settings"][2]
+            .get("channel_hoisting")
+            .is_none()
+      );
+   }
+
+   #[test]
+   fn handles_guild_updates() {
+      assert!(handled("GUILD_CREATE"));
+      assert!(handled("GUILD_UPDATE"));
+      assert!(handled("INITIAL_GUILD"));
+   }
 
    #[test]
    fn finds_every_declutter_family() {

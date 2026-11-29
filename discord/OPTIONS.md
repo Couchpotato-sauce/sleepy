@@ -1,6 +1,6 @@
 # Options
 
-This is the option list for Discord 357.4 - Alpha (`com.discord`).
+This is the option list for Discord 357.6 - Alpha (`com.discord`).
 
 Change an option with the patch manager. It writes `options.json`; the next `scripts/02-patch.sh` run applies it:
 
@@ -44,6 +44,7 @@ Voice, video, foreground-service, and main-thread behaviour.
 | --- | --- | --- | --- | --- |
 | Keep empty DM calls open | Off | Off | test on device | `DISCORD_DISABLE_CALL_IDLE` |
 | Create video surfaces off the main thread | On | On | test on device | `DISCORD_EGL_NONBLOCKING` |
+| Blank video tiles (Android 17 layer abort) | On | On | experimental | `DISCORD_BLANK_VIDEO_VIEWS` |
 | Stop incoming calls freezing the interface | On | On | test on device | `DISCORD_INCOMING_CALL_NO_BLOCK` |
 | Cap the video surface teardown wait | Off | Off | test on device | `DISCORD_BOUND_SURFACE_RELEASE` |
 | Lower video capture resolution | Off | Off | experimental | `DISCORD_LOWER_CAPTURE` |
@@ -144,6 +145,12 @@ The idle disconnect still runs on Discord's servers; this only removes the React
 Stops a video tile from freezing the interface while its EGL surface starts.
 
 Pairs the off-thread post with a released-guard, so a tile closed mid-start cannot leak an EGL context. Retired for 356.7: Discord's EglRenderer fork is gone, so the option has no effect until the edit is re-derived.
+
+#### Blank video tiles
+
+`DISCORD_BLANK_VIDEO_VIEWS` · default **on** · currently **on** · experimental
+
+Replaces the video TextureView with a plain view. Android 17 DP11 aborts the RenderThread in `AutoBackendTextureRelease` when HWUI releases Discord's video TextureView layer, so video tiles render blank until the ROM or Discord fixes the release. Audio calls, chat and the rest of the client are unaffected.
 
 #### Stop incoming calls freezing the interface
 

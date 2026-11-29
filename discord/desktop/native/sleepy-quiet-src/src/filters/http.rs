@@ -4,20 +4,28 @@ use serde_json::Value;
 
 use crate::{
    config,
-   filters::{declutter, gateway, notrack, urls},
+   filters::{declutter, notrack, urls},
    net::RequestAction,
 };
 
 fn is_message_post(method: &str, path: &str) -> bool {
    method.eq_ignore_ascii_case("POST")
       && path.starts_with("/channels/")
-      && path
-         .split(['?', '#'])
-         .next()
-         .is_some_and(|path| path.ends_with("/messages"))
+      && clean_path(path).ends_with("/messages")
 }
 
+/// A body larger than this is passed through without parsing. A hostile or
+/// broken server must not be able to make the filter copy and parse an
+/// unbounded response.
+const MAX_FILTER_BODY: usize = 16 << 20;
+/// Message posts are a few kilobytes; this leaves room for attachment
+/// metadata without copying a whole upload.
+const MAX_MESSAGE_BODY: usize = 8 << 20;
+
 fn rewrite_message_body(body: &[u8], config: &config::Config) -> RequestAction {
+   if body.len() > MAX_MESSAGE_BODY {
+      return RequestAction::Pass;
+   }
    let Ok(mut value) = serde_json::from_slice::<Value>(body) else {
       return RequestAction::Pass;
    };
@@ -29,12 +37,17 @@ fn rewrite_message_body(body: &[u8], config: &config::Config) -> RequestAction {
       let mut next = if config.fix_embeds.enabled {
          urls::fix_embeds(content, &config.fix_embeds)
       } else {
-         content.clone()
+         None
       };
       if config.clear_urls {
-         next = urls::clean_links(&next);
+         let target = next.as_deref().unwrap_or(content);
+         if let Some(cleaned) = urls::clean_links(target) {
+            next = Some(cleaned);
+         }
       }
-      if next != *content {
+      if let Some(next) = next
+         && next != *content
+      {
          *content = next;
          changed = true;
       }
@@ -59,13 +72,51 @@ const BLOCKED_HOSTS: &[&str] = &[
    "appsflyersdk.com",
    "onelink.me",
    "firebaselogging",
+   "firebasecrashlytics",
    "app-measurement.com",
    "google-analytics.com",
    "googletagmanager.com",
    "doubleclick.net",
    "googlesyndication.com",
    "datadog.discord.tools",
-   "phoenix-external-reports",
+   // PayPal's conversion beacon and FraudNet logger. Payment pages stay
+   // reachable; only the analytics paths are blocked.
+   "b.stats.paypal.com",
+   "stats.paypal.com",
+   "c.paypal.com",
+   // Crash and product-analytics SDK hosts. The desktop build does not embed
+   // these SDKs, but the list costs nothing and keeps a future shared bundle
+   // or an embedded web surface from reaching them.
+   "crashlytics.com",
+   "bugsnag.com",
+   "rollbar.com",
+   "instabug.com",
+   "embrace.io",
+   "newrelic.com",
+   "mixpanel.com",
+   "hotjar.com",
+   "fullstory.com",
+   "smartlook.com",
+   "heap.io",
+   "braze.com",
+   "iterable.com",
+   "airship.com",
+   "leanplum.com",
+   "clevertap.com",
+   "moengage.com",
+   "singular.net",
+   "kochava.com",
+   "branch.io",
+   "tenjin.io",
+   "conviva.com",
+   "mux.com",
+   "quantserve.com",
+   "scorecardresearch.com",
+   // Phoenix's external-reports and errmon endpoints (staff diagnostics and
+   // error batches). The errmon config embeds a credential, so never let
+   // either host leave the process.
+   "phoenix-external-reports.vibeyard.tools",
+   "phoenix-errmon.vibeyard.tools",
    "litix.io",
    "amplitude.com",
    "segment.io",
@@ -76,47 +127,102 @@ const BLOCKED_HOSTS: &[&str] = &[
 /// request (rather than only emptying the reply) keeps them off the network
 /// and stops retries from re-fetching them.
 const BLOCKED_PATHS: &[&str] = &[
+   // Analytics, science and error reporting. These cover both the direct
+   // routes and the hyphenated spellings used by the mobile bundle.
    "/track",
-   "/quests",
-   "/quest-home",
+   "/scienc0",
+   "/affinit",
+   "/analytics_sessions",
+   "/beaker",
+   "/reporting",
+   "/attribution",
+   "/sentry",
+   "/crash-report",
+   "/external-reports",
+   "/debug/temporal",
+   "/connections/spotify",
+   "/activities/statistics",
+   "/users/@me/activities/statistics",
+   "/users/@me/survey",
+   "/users/@me/embedded-survey",
+   "/ads/",
+   // Promotion, quest, Orb, wishlist and shop surfaces.
+   "/quest",
    "/storefront",
    "/shop",
+   "/game-shop",
    "/collectibles",
+   "/users/@me/claim-premium-collectibles-product",
+   "/users/@me/valid-collectibles-gift-recipients-batch",
    "/orbs",
+   "/wishlist",
+   "/virtual-currency",
+   "/virtual_currency",
+   "/promotion",
+   "/bogo-promotions",
+   "/outbound-promotions",
    "/premium",
+   "/guilds/premium",
+   "/boost",
+   "/applied-boosts",
+   "/powerups",
+   "/guild_boosting",
+   "/guild-role-subscription",
+   "/guild_role_subscriptions",
+   "/role-subscriptions",
+   "/perks",
+   "/partner-perks",
+   "/reward",
+   "/claim-reward",
+   "/program-rewards",
+   "/tenure-reward",
+   "/creator-monetization",
+   // Billing, checkout and entitlements.
    "/billing",
    "/billing/promotions",
-   "/gift-codes",
-   "/subscriptions",
+   "/users/@me/billing",
+   "/gift",
+   "/subscription",
    "/skus",
-   "/payment-sources",
+   "/payment",
+   "/purchase",
+   "/checkout",
+   "/store",
+   "/application-storefront",
+   "/authorize-payment",
+   "/app-store-consent",
+   "/reactivation-offers",
+   "/activate-perk",
+   "/google-play/",
    "/user-offer",
+   "/referral",
    "/nitro",
-   "/promotions",
-   "/outbound-promotions",
-   "/user-offer",
    "/trial",
    "/upsell",
-   "/virtual-currency",
    "/iap",
    "/content-inventory",
    "/partner-sdk/storefront",
    "/users/@me/entitlements",
-   "/entitlements",
-   "/beaker",
-   "/reporting",
-   "/tracking",
-   "/attribution",
-   "/sentry",
-   "/external-reports",
+   "/entitlement",
 ];
+
+/// The authority (`host[:port]`) of an absolute URL.
+fn authority(url: &str) -> &str {
+   let rest = url.split_once("://").map_or(url, |(_, after)| after);
+   let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+   &rest[..end]
+}
 
 /// The host and URL gate before the API-only filters run.
 pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
-   let lower = url.to_ascii_lowercase();
-   if BLOCKED_HOSTS.iter().any(|host| lower.contains(host)) {
-      let clean = url.split(['?', '#']).next().unwrap_or(url);
-      log::debug!("request blocked by host {clean}");
+   let host = authority(url).to_ascii_lowercase();
+   let path = clean_path(url);
+   // Host rules see the authority only, and the one path rule its own host,
+   // so a search query that contains a host name is not dropped.
+   let paypal_logger = (host == "www.paypal.com" || host == "www.paypal.com:443")
+      && path.contains("/xoplatform/logger");
+   if paypal_logger || BLOCKED_HOSTS.iter().any(|blocked| host.contains(blocked)) {
+      log::debug!("request blocked by host {path}");
       return RequestAction::Drop;
    }
    match crate::net::api_path(url) {
@@ -128,16 +234,17 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
 /// The native request filters for `(method, path, body)`.
 pub fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
    let config = config::get();
-   let clean = path.split(['?', '#']).next().unwrap_or(path);
+   let clean = clean_path(path);
    if !clean.starts_with("/channels/")
-      && BLOCKED_PATHS
+      && (BLOCKED_PATHS
          .iter()
          .any(|blocked| clean.starts_with(blocked))
+         || clean.contains("/powerups"))
    {
       log::debug!("request blocked {clean}");
       return RequestAction::Drop;
    }
-   if let Some(action) = notrack::request(path, body, &config) {
+   if let Some(action) = notrack::request(clean, body, &config) {
       match &action {
          RequestAction::Drop => log::debug!("request dropped {clean}"),
          RequestAction::Replace(_) => log::debug!("request filtered {clean}"),
@@ -148,10 +255,7 @@ pub fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
    if config.silent_typing
       && method.eq_ignore_ascii_case("POST")
       && path.starts_with("/channels/")
-      && path
-         .split(['?', '#'])
-         .next()
-         .is_some_and(|path| path.ends_with("/typing"))
+      && clean_path(path).ends_with("/typing")
    {
       return RequestAction::Drop;
    }
@@ -161,81 +265,62 @@ pub fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
    RequestAction::Pass
 }
 
-/// Whether the response to `(method, path)` is worth parsing.
-fn is_message_response(method: &str, path: &str) -> bool {
-   let clean = path.split(['?', '#']).next().unwrap_or(path);
-   let get = method.eq_ignore_ascii_case("GET");
-   let post = method.eq_ignore_ascii_case("POST");
-   let patch = method.eq_ignore_ascii_case("PATCH");
-   (get || post)
-      && clean.starts_with("/channels/")
-      && (clean.ends_with("/messages")
-         || clean.ends_with("/pins")
-         || clean.ends_with("/messages/search"))
-      || get && clean.starts_with("/guilds/") && clean.ends_with("/messages/search")
-      || patch && clean.starts_with("/channels/") && clean.contains("/messages/")
-}
-
 pub fn wants_response(method: &str, path: &str) -> bool {
    if !method.eq_ignore_ascii_case("GET") {
       return false;
    }
-   let clean = path.split(['?', '#']).next().unwrap_or(path);
+   let clean = clean_path(path);
    // Every channel GET can carry the recipients' user objects, including
    // the clan tag the DM header draws next to the name.
-   is_message_response(method, path)
-      || clean.starts_with("/channels/")
+   clean.starts_with("/channels/")
       || clean.ends_with("/users/@me")
-      || path.starts_with("/quests")
-      || path.starts_with("/storefront")
-      || path.starts_with("/billing")
-      || path.starts_with("/shop")
-      || path.starts_with("/collectibles")
-      || path.starts_with("/premium")
-      || path.starts_with("/entitlements")
-      || path.starts_with("/orbs")
-      || path.starts_with("/promotions")
-      || path.starts_with("/content-inventory")
-      || path.contains("storefront")
-      || path.contains("collectibles")
-      || path.contains("entitlements")
-      || path.starts_with("/guilds/")
-      || path.starts_with("/users/")
+      || clean.starts_with("/quests")
+      || clean.starts_with("/storefront")
+      || clean.starts_with("/billing")
+      || clean.starts_with("/shop")
+      || clean.starts_with("/collectibles")
+      || clean.starts_with("/premium")
+      || clean.starts_with("/entitlements")
+      || clean.starts_with("/orbs")
+      || clean.starts_with("/promotions")
+      || clean.starts_with("/content-inventory")
+      || clean.contains("storefront")
+      || clean.contains("collectibles")
+      || clean.contains("entitlements")
+      || clean.starts_with("/guilds/")
+      || clean.starts_with("/users/")
 }
 
 /// A path without its query or fragment, for endpoint matching.
-fn response_path(path: &str) -> &str {
+fn clean_path(path: &str) -> &str {
    path.split(['?', '#']).next().unwrap_or(path)
 }
 
-/// Runs the native response filters. A non-JSON or non-2xx reply is untouched.
-pub fn on_response(_method: &str, path: &str, status: i32, body: Vec<u8>) -> (i32, Vec<u8>) {
-   if path.contains("/users/@me") {
-      log::info!("response: {path}");
+/// Runs the native response filters on a borrowed body. Returns the new body
+/// only when a filter changed it; `None` leaves the host's bytes untouched.
+pub fn on_response(path: &str, status: i32, body: &[u8]) -> (i32, Option<Vec<u8>>) {
+   if body.len() > MAX_FILTER_BODY {
+      return (status, None);
+   }
+   let clean = clean_path(path);
+   if clean.contains("/users/@me") {
+      log::debug!("response: {clean}");
    }
    if !(200..300).contains(&status) || body.is_empty() {
-      return (status, body);
+      return (status, None);
    }
    let config = config::get();
-   let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
-      return (status, body);
+   let Ok(mut value) = serde_json::from_slice::<Value>(body) else {
+      return (status, None);
    };
-   let clean = response_path(path);
-   if clean.contains("/users/@me") && !clean.contains("/users/@me/") {
-      gateway::remember_self_id(&value);
-   } else if clean.ends_with("/users/@me/relationships") {
-      gateway::remember_relationship_list(&value);
-   } else if clean.ends_with("/users/@me/channels") {
-      gateway::remember_channel_list(&value);
-   }
-   let stripped = declutter::response(&mut value, path, &config);
+   let stripped = declutter::response(&mut value, clean, &config);
    if !stripped {
-      return (status, body);
+      return (status, None);
    }
-   log::debug!("response filtered {path}");
+   log::debug!("response filtered {clean}");
    match serde_json::to_vec(&value) {
-      Ok(body) => (status, body),
-      Err(_) => (status, body),
+      Ok(body) => (status, Some(body)),
+      Err(_) => (status, None),
    }
 }
 
@@ -247,6 +332,18 @@ mod tests {
    fn silent_typing_drops_typing_posts() {
       let action = on_request("POST", "/channels/42/typing", b"");
       assert!(matches!(action, RequestAction::Drop));
+   }
+
+   #[test]
+   fn blocks_errmon_reports() {
+      assert!(matches!(
+         on_request_url(
+            "POST",
+            "https://phoenix-errmon.vibeyard.tools/v1/batch",
+            b"{}"
+         ),
+         RequestAction::Drop
+      ));
    }
 
    #[test]
@@ -270,12 +367,35 @@ mod tests {
       for path in [
          "/track",
          "/billing",
-         "/gift-codes",
+         "/gift",
          "/subscriptions",
          "/skus",
-         "/payment-sources",
+         "/payment",
          "/user-offer",
          "/nitro",
+         "/connections/spotify",
+         "/users/@me/activities/statistics",
+         "/users/@me/survey",
+         "/users/@me/embedded-survey",
+         "/game-shop",
+         "/wishlist",
+         "/virtual_currency",
+         "/perks",
+         "/reward",
+         "/purchase",
+         "/store",
+         "/authorize-payment",
+         "/app-store-consent",
+         "/google-play/",
+         "/checkout",
+         "/guild_boosting",
+         "/role-subscriptions",
+         "/orbs-arcade",
+         "/partner-perks",
+         "/applied-boosts",
+         "/users/@me/claim-premium-collectibles-product",
+         "/users/@me/valid-collectibles-gift-recipients-batch",
+         "/guilds/42/powerups",
       ] {
          let url = format!("https://discord.com/api/v9{path}");
          assert!(
@@ -283,23 +403,31 @@ mod tests {
             "{path} is not blocked"
          );
       }
-      assert!(matches!(
-         on_request_url(
-            "GET",
-            "https://client-analytics.braintreegateway.com/x",
-            b""
-         ),
-         RequestAction::Drop
-      ));
+      for host in [
+         "client-analytics.braintreegateway.com",
+         "b.stats.paypal.com",
+         "www.paypal.com/xoplatform/logger",
+         "crashlytics.com",
+         "bugsnag.com",
+         "mixpanel.com",
+         "branch.io",
+         "quantserve.com",
+      ] {
+         let url = format!("https://{host}/x");
+         assert!(
+            matches!(on_request_url("GET", &url, b""), RequestAction::Drop),
+            "{host} is not blocked"
+         );
+      }
    }
 
    #[test]
    fn relationship_paths_ignore_queries() {
       assert_eq!(
-         response_path("/users/@me/relationships?limit=200"),
+         clean_path("/users/@me/relationships?limit=200"),
          "/users/@me/relationships"
       );
-      assert!(response_path("/users/@me/channels?x=1").ends_with("/users/@me/channels"));
+      assert!(clean_path("/users/@me/channels?x=1").ends_with("/users/@me/channels"));
    }
 
    #[test]

@@ -22,7 +22,7 @@ patches/*.bak
 # Toolchain state
 tools/framework/
 
-# Arch package artifacts are built locally from desktop/arch/PKGBUILD.
+# Legacy Arch package artifacts; the current client installs with install-user.sh.
 desktop/arch/*.pkg.tar.zst
 desktop/arch/pkg/
 desktop/arch/src/

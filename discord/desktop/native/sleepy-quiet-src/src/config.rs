@@ -7,11 +7,8 @@ use std::{
    collections::HashSet,
    path::PathBuf,
    sync::{
-      Arc,
-      Mutex,
-      OnceLock,
-      PoisonError,
-      atomic::{AtomicBool, AtomicU8, Ordering},
+      Arc, Mutex, OnceLock, PoisonError,
+      atomic::{AtomicU16, Ordering},
    },
    time::{Duration, Instant, SystemTime},
 };
@@ -72,21 +69,25 @@ pub struct Flags {
    pub staff_tag: bool,
    pub system_font: bool,
    pub experiments: bool,
+   pub hide_friend_requests: bool,
+   pub hide_message_requests: bool,
 }
 
-const FLAG_PROMO_ROWS: u8 = 1 << 0;
-const FLAG_COMPOSER_BUTTONS: u8 = 1 << 1;
-const FLAG_SERVER_BOOST: u8 = 1 << 2;
-const FLAG_SERVER_SHOP: u8 = 1 << 3;
-const FLAG_STAFF_TAG: u8 = 1 << 4;
-const FLAG_SYSTEM_FONT: u8 = 1 << 5;
-const FLAG_EXPERIMENTS: u8 = 1 << 6;
+const FLAG_PROMO_ROWS: u16 = 1 << 0;
+const FLAG_COMPOSER_BUTTONS: u16 = 1 << 1;
+const FLAG_SERVER_BOOST: u16 = 1 << 2;
+const FLAG_SERVER_SHOP: u16 = 1 << 3;
+const FLAG_STAFF_TAG: u16 = 1 << 4;
+const FLAG_SYSTEM_FONT: u16 = 1 << 5;
+const FLAG_EXPERIMENTS: u16 = 1 << 6;
+const FLAG_HIDE_FRIEND_REQUESTS: u16 = 1 << 7;
+const FLAG_HIDE_MESSAGE_REQUESTS: u16 = 1 << 8;
+const FLAGS_READY: u16 = 1 << 15;
 
-static FLAGS: AtomicU8 = AtomicU8::new(0);
-static FLAGS_READY: AtomicBool = AtomicBool::new(false);
+static FLAGS: AtomicU16 = AtomicU16::new(0);
 
-fn publish(config: &Config) {
-   let mut bits = 0;
+fn flag_bits(config: &Config) -> u16 {
+   let mut bits = FLAGS_READY;
    if config.declutter.promo_rows {
       bits |= FLAG_PROMO_ROWS;
    }
@@ -108,11 +109,16 @@ fn publish(config: &Config) {
    if config.experiments {
       bits |= FLAG_EXPERIMENTS;
    }
-   FLAGS.store(bits, Ordering::Release);
-   FLAGS_READY.store(true, Ordering::Release);
+   if config.hide_counts.friend_requests {
+      bits |= FLAG_HIDE_FRIEND_REQUESTS;
+   }
+   if config.hide_counts.message_requests {
+      bits |= FLAG_HIDE_MESSAGE_REQUESTS;
+   }
+   bits
 }
 
-fn flags_from_bits(bits: u8) -> Flags {
+fn flags_from_bits(bits: u16) -> Flags {
    Flags {
       promo_rows: bits & FLAG_PROMO_ROWS != 0,
       composer_buttons: bits & FLAG_COMPOSER_BUTTONS != 0,
@@ -121,15 +127,18 @@ fn flags_from_bits(bits: u8) -> Flags {
       staff_tag: bits & FLAG_STAFF_TAG != 0,
       system_font: bits & FLAG_SYSTEM_FONT != 0,
       experiments: bits & FLAG_EXPERIMENTS != 0,
+      hide_friend_requests: bits & FLAG_HIDE_FRIEND_REQUESTS != 0,
+      hide_message_requests: bits & FLAG_HIDE_MESSAGE_REQUESTS != 0,
    }
 }
 
 /// The hot-path snapshot. The config watcher refreshes it once a second.
 pub fn flags() -> Flags {
-   if !FLAGS_READY.load(Ordering::Acquire) {
-      let _ = get();
+   let bits = FLAGS.load(Ordering::Acquire);
+   if bits & FLAGS_READY == 0 {
+      return flags_from_bits(flag_bits(&get()));
    }
-   flags_from_bits(FLAGS.load(Ordering::Acquire))
+   flags_from_bits(bits)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -217,7 +226,7 @@ impl Default for NoTrack {
    fn default() -> Self {
       Self {
          disable_analytics: true,
-         allow_badge_tracking: true,
+         allow_badge_tracking: false,
       }
    }
 }
@@ -258,18 +267,11 @@ pub struct Extras {
    pub silenced_users: String,
    /// Space- or comma-separated sticker IDs removed from messages.
    pub blocked_stickers: String,
-   pub toast_notifications: bool,
-   pub toast_direct_messages: bool,
-   pub toast_group_messages: bool,
-   pub toast_friend_servers: bool,
-   pub toast_ignore_users: String,
-   /// Parsed once per config load; a message is not worth three new sets.
+   /// Parsed once per config load; a message is not worth two new sets.
    #[serde(skip)]
    silenced_cache: OnceLock<HashSet<String>>,
    #[serde(skip)]
    stickers_cache: OnceLock<HashSet<String>>,
-   #[serde(skip)]
-   toast_ignore_cache: OnceLock<HashSet<String>>,
 }
 
 impl Default for Extras {
@@ -277,14 +279,8 @@ impl Default for Extras {
       Self {
          silenced_users: String::new(),
          blocked_stickers: String::new(),
-         toast_notifications: true,
-         toast_direct_messages: true,
-         toast_group_messages: true,
-         toast_friend_servers: true,
-         toast_ignore_users: String::new(),
          silenced_cache: OnceLock::new(),
          stickers_cache: OnceLock::new(),
-         toast_ignore_cache: OnceLock::new(),
       }
    }
 }
@@ -306,14 +302,14 @@ impl Default for FakeNitro {
 
 impl Extras {
    pub fn silenced(&self) -> &HashSet<String> {
-      self.silenced_cache.get_or_init(|| id_set(&self.silenced_users))
+      self
+         .silenced_cache
+         .get_or_init(|| id_set(&self.silenced_users))
    }
    pub fn blocked_stickers(&self) -> &HashSet<String> {
-      self.stickers_cache.get_or_init(|| id_set(&self.blocked_stickers))
-   }
-   pub fn toast_ignored(&self) -> &HashSet<String> {
-      self.toast_ignore_cache
-         .get_or_init(|| id_set(&self.toast_ignore_users))
+      self
+         .stickers_cache
+         .get_or_init(|| id_set(&self.blocked_stickers))
    }
 }
 
@@ -345,40 +341,66 @@ type CacheEntry = Option<(Option<SystemTime>, Instant, Arc<Config>)>;
 static CACHE: OnceLock<Mutex<CacheEntry>> = OnceLock::new();
 
 pub fn path() -> PathBuf {
-   if let Some(path) = std::env::var_os("QUIET_CONFIG").filter(|v| !v.is_empty()) {
+   if let Some(path) = std::env::var_os("QUIET_CONFIG").filter(|value| !value.is_empty()) {
       return PathBuf::from(path);
    }
-   let base = std::env::var_os("XDG_CONFIG_HOME")
-      .filter(|v| !v.is_empty())
-      .map(PathBuf::from)
-      .or_else(|| {
-         std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(|home| PathBuf::from(home).join(".config"))
-      })
-      .unwrap_or_else(std::env::temp_dir);
-   base.join("discord-phoenix").join("quiet.json")
+   crate::xdg_dir("XDG_CONFIG_HOME", ".config")
+      .unwrap_or_else(crate::fallback_base)
+      .join("discord-phoenix")
+      .join("quiet.json")
+}
+
+/// Keeps a settings or log file readable only by its owner.
+fn private(path: &std::path::Path) {
+   use std::os::unix::fs::PermissionsExt;
+   let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
 }
 
 /// Creates the config with defaults on first run so it is easy to find and edit.
 pub fn init() {
    let path = path();
-   if !path.exists() {
+   if std::fs::symlink_metadata(&path).is_err() {
       if let Some(parent) = path.parent() {
          let _ = std::fs::create_dir_all(parent);
+         use std::os::unix::fs::PermissionsExt;
+         let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
       }
-      if let Ok(text) = serde_json::to_string_pretty(&Config::default())
-         && let Err(err) = std::fs::write(&path, text + "\n")
-      {
-         log::warn!("quiet: could not write {}: {err}", path.display());
+      if let Ok(mut text) = serde_json::to_string_pretty(&Config::default()) {
+         text.push('\n');
+         let write = || -> std::io::Result<()> {
+            use std::{io::Write, os::unix::fs::OpenOptionsExt};
+            let mut file = std::fs::OpenOptions::new()
+               .write(true)
+               .create_new(true)
+               .mode(0o600)
+               .open(&path)?;
+            file.write_all(text.as_bytes())?;
+            Ok(())
+         };
+         if let Err(err) = write() {
+            log::warn!("quiet: could not write {}: {err}", path.display());
+         }
       }
    }
-   // The render hooks read atomics. This is the only thread that stats the
-   // file; `get` also publishes after a settings-page write.
-   std::thread::spawn(|| loop {
-      let _ = get();
-      std::thread::sleep(Duration::from_secs(1));
-   });
+   private(&path);
+   // Publish before installing hooks. The watcher starts after every hook is
+   // in place, so the client is still single-threaded while code is patched.
+   let _ = get();
+}
+
+/// Refreshes the settings snapshot once a second after startup.
+pub fn start_watcher() {
+   let watcher = std::thread::Builder::new()
+      .name("sleepy-config".to_owned())
+      .spawn(|| {
+         loop {
+            let _ = get();
+            std::thread::sleep(Duration::from_secs(1));
+         }
+      });
+   if let Err(err) = watcher {
+      log::warn!("quiet: settings watcher did not start: {err}");
+   }
 }
 
 /// Writes one boolean, preserving every other key in the file. The settings
@@ -415,9 +437,24 @@ pub fn set_bool(key: &str, value: bool) -> bool {
       return false;
    };
    let tmp = path.with_extension("tmp");
-   if std::fs::write(&tmp, text + "\n").is_err() {
+   let write = || -> std::io::Result<()> {
+      use std::{io::Write, os::unix::fs::OpenOptionsExt, os::unix::fs::PermissionsExt};
+      let mut file = std::fs::OpenOptions::new()
+         .write(true)
+         .create(true)
+         .truncate(true)
+         .mode(0o600)
+         .custom_flags(libc::O_NOFOLLOW)
+         .open(&tmp)?;
+      file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+      file.write_all(text.as_bytes())?;
+      file.write_all(b"\n")?;
+      Ok(())
+   };
+   if write().is_err() {
       return false;
    }
+   private(&tmp);
    if std::fs::rename(tmp, path).is_err() {
       return false;
    }
@@ -459,7 +496,7 @@ pub fn get() -> Arc<Config> {
          Arc::new(Config::default())
       },
    };
-   publish(&config);
+   FLAGS.store(flag_bits(&config), Ordering::Release);
    *guard = Some((modified, now, Arc::clone(&config)));
    config
 }
@@ -474,6 +511,18 @@ mod tests {
       assert!(set.contains("12345"));
       assert!(set.contains("6789012345"));
       assert!(!set.contains("999"));
+   }
+
+   #[test]
+   fn request_count_flags_follow_each_switch() {
+      let mut config = Config::default();
+      for (friends, messages) in [(true, true), (false, true), (true, false), (false, false)] {
+         config.hide_counts.friend_requests = friends;
+         config.hide_counts.message_requests = messages;
+         let flags = flags_from_bits(flag_bits(&config));
+         assert_eq!(flags.hide_friend_requests, friends);
+         assert_eq!(flags.hide_message_requests, messages);
+      }
    }
 
    #[test]

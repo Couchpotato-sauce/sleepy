@@ -7,7 +7,7 @@ jar. The Phoenix unlock stage needs `node`, because
 [phoenix-unlock](https://github.com/mantikafasi/phoenix-unlock)'s patcher is
 JavaScript.
 
-Current build: **Discord 357.4 Alpha (357204)**, release 357.4.0-7. It runs Discord's Phoenix
+Current build: **Discord 357.6 Alpha (357206)**, release 357.6.0-2. It runs Discord's Phoenix
 native client, unlocked with phoenix-unlock. See [`CHANGELOG.md`](CHANGELOG.md)
 for what changed and [`OPTIONS.md`](OPTIONS.md) for the build options.
 
@@ -15,8 +15,9 @@ Phoenix is a native Rust client; the React Native client is still bundled. The
 privacy, network and call patches edit the Android host app and its shared
 OkHttp clients, so they apply to both. React Native UI patches apply to the RN
 fallback only; they do not draw Phoenix's screens. See
-[`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md). The 357.0 and 356.7
-notes remain in [`reference/PHOENIX_3570.md`](reference/PHOENIX_3570.md) and
+[`reference/PHOENIX_3575.md`](reference/PHOENIX_3575.md). The 357.4, 357.0 and
+356.7 notes remain in [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md),
+[`reference/PHOENIX_3570.md`](reference/PHOENIX_3570.md) and
 [`reference/PHOENIX_3567.md`](reference/PHOENIX_3567.md).
 
 ## Layout
@@ -26,7 +27,7 @@ discord/
   dist/                  built, signed APKs (archive/ holds older versions)
   build/
     signing.keystore     the key every build is signed with
-    357204/              per-version working tree (apk, decompiled, out)
+    357206/              per-version working tree (apk, decompiled, out)
   patches/               the patch suite — the source of truth
     manifest.json        patch metadata and option defaults
     hasm/                before/after images for Hermes body edits
@@ -87,8 +88,8 @@ tools/verify-stubs.py <built>.apk       # gate: exit code is the failure count
 only after a device pass: the host-library anchors are the part that fails when
 Discord changes.
 
-`remap_hermes.py` wants the **pristine** old bundle, not our patched tree —
-by the time a version bump happens the old bodies are already stubs in our
+`remap_hermes.py` wants the **pristine** old bundle, not the patched tree —
+by the time a version bump happens the old bodies are already stubs in the
 copy, so there is nothing left to compare against.
 
 Hermes function IDs are per-bundle, so every release shifts all of them and
@@ -135,37 +136,38 @@ wishlist, gift promos, boost, billing, trials, storefronts and collectibles —
 to zero layout size, hides the pending request badges, and removes haptic props
 when the switch is on. It also drops analytics, shop, quest and promotion host
 calls, and filters message events on the gateway for ClearURLs, silenced users
-and blocked stickers, and shows a toast for new direct and group messages. The
-Settings overview's `Shop`, `Quests`, `Nitro`, `Premium`, `Orbs`, `Wishlist`,
+and blocked stickers. Message notifications stay with Discord's own
+notification system and sounds. The Settings overview's `Shop`, `Quests`,
+`Nitro`, `Premium`, `Orbs`, `Wishlist`,
 `Boost` and `Boosts` rows are hidden; `My Subscriptions` and `Gift Inventory`
 stay. Server Boosts, the Boost tab and the Guild Shop surfaces are also hidden.
 The native Settings screen's Phoenix row becomes **Sleepy settings**, and the
 launcher entry still opens the same activity. The activity is AMOLED black and
 writes `quiet.json`; the filters read it at process start. The Interface
-section also has server-tag, profile-decoration and silent-typing switches,
-and Messages has friend-server notifications. A **Use Google Sans**
+section also has server-tag, profile-decoration and silent-typing switches.
+A **Use Google Sans**
 switch routes Phoenix's Typeface resolver through Google Sans with
 `patches/system-font.py`. See [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md).
 
 ## Desktop Phoenix (desktop build)
 
 Desktop Phoenix runs the same native filters without any JavaScript runtime. The
-package is built from Discord Phoenix **2233** (`0.1.0-dev.20261123215338.gcc530fb`):
+installed client is Discord Phoenix **0.1.0.2334**; the old 2233 package is
+removed.
 
 | Path | What |
 | --- | --- |
-| `/opt/discord-phoenix/` | Discord Phoenix build 2233 (the 2208 tree is kept at `/opt/discord-phoenix-2208`) |
-| `/usr/bin/discord-phoenix` | launcher with `--secrets file` |
-| `/usr/lib/discord-phoenix/libphoenix.so` | native access gate, gateway and HTTP hooks |
-| `/usr/lib/discord-phoenix/layers/` | `libsleepy_hide.so`, the native Vulkan paint layer |
+| `~/.local/bin/discord-phoenix` | current launcher with `--secrets file` |
+| `~/.local/lib/discord-phoenix/libphoenix.so` | native access gate, gateway and HTTP hooks |
+| `~/.local/share/discord-phoenix/` | login, store and cache on disk |
 | `~/.config/discord-phoenix/quiet.json` | filter and paint settings, live-reloaded |
 
 There are no `.js` plugins. The loader hooks the access gate, all 175 gateway
 handlers and the HTTP send/poll transport; its filters cover Declutter, NoTrack,
 ClearURLs, the embed fixer, SilentTyping, the Equicord extras and FakeNitro's Go
 Live quality bypass. It also hooks GPUI's `Div::id` and removes the Nitro, Shop,
-Quests and Family Center rows from layout, so no blank space remains. The older
-paint layer is packaged as an optional fallback and is off by default.
+Quests and Family Center rows from layout, so no blank space remains. The
+paint-layer source remains optional and is not installed.
 
 A native **Sleepy** tab is injected into User Settings page 24. Its switches
 write `quiet.json`; no webview, local server or JavaScript runtime is added.
@@ -180,9 +182,23 @@ The settings are deliberately small: `declutter.promoRows`, `declutter.quests`,
 launcher-only keys apply on the next start. Never add an option that needs a
 bundled runtime or extra process.
 
-The package source is `desktop/arch/` (`PKGBUILD` and `discord-phoenix.sh`);
-rebuild with `makepkg -f` and install with `pacman -U`. The user-level copy is
-`desktop/install-user.sh`. Once ADB is connected, `tools/install-phone.sh`
+Linux manages desktop page reclaim and swap. The loader returns free allocator
+pages after startup scans but does not force pageout or discard the client's
+live file mappings. See the [desktop memory and safety audit](reference/DESKTOP_SAFETY_2026-11-29.md).
+
+The launcher keeps its login, store and cache on disk under
+`~/.local/share/discord-phoenix`, so the message-cache WAL and checkpoints
+write to disk and do not use tmpfs. The loader discards `perf-run.json`; the
+settings heartbeat writes `device_prefs.json` about 56 KiB/min during a call. The launcher enables the six Performance settings
+once and keeps login and settings files `0600`. The loader forces
+`channel_hoisting=false` in READY and settings updates. The loader log is
+discarded to `/dev/null`; set `SLEEPY_LOG_PATH` to a file when debugging. The loader drops
+the hidden mana-html scrollbar declaration so menu scrollbars keep their
+default visibility. The launcher sets `RUST_LOG` for the journal, and the
+loader discards the per-app media logs.
+
+The user install is `desktop/install-user.sh`; it requires the extracted
+`build/desktop-current/root` tree. Once ADB is connected, `tools/install-phone.sh`
 pushes the unsigned APK to Sleepy Signer, verifies the on-device certificate and
 installs the result. The 2233 migration, the HTTP layout fix and the
 remaining limits are in [`reference/NATIVE_REWRITE_2026-11-26.html`](reference/NATIVE_REWRITE_2026-11-26.html)
@@ -223,7 +239,7 @@ Every script is idempotent and prints `[OK]` / `[SKIP]` / `[FAIL]` per
 target, so a Discord version bump tells you exactly which hook moved.
 
 The APK to install is `build/<ver>/out/*-aligned-signed.apk`; `dist/` holds
-the current 357.4 copy. A build signed with `build/signing.keystore` cannot
+the current 357.6 copy. A build signed with `build/signing.keystore` cannot
 update an existing Discord signed by the phone's AndroidKeyStore key. With ADB
 connected, run `tools/install-phone.sh`: it pushes the unsigned APK to Sleepy
 Signer, waits for the signed output, checks `CN=sleepy`, and installs over
@@ -245,7 +261,7 @@ removing promotion surfaces, quieting media logs, and so on. See
 
 ```bash
 tools/jre17/bin/java -jar tools/apksigner/apksigner.jar \
-    verify --print-certs dist/discord-alpha-357.4-patched-aligned-signed.apk
+    verify --print-certs dist/discord-alpha-357.6-patched-aligned-signed.apk
 ```
 
 The upstream APK is authentic Discord if the signer is
@@ -257,7 +273,7 @@ phone's AndroidKeyStore key instead. `tools/install-phone.sh` pushes the
 unsigned APK to the local Sleepy 3.15.9 build's `SignActivity`, verifies the
 `CN=sleepy, OU=Personal Patch` certificate and installs it; a desktop-signed
 APK cannot install over it. The signed copy is
-`dist/discord-alpha-357.4-patched-phone-signed.apk`.
+`dist/discord-alpha-357.6-patched-phone-signed.apk`.
 
 ## X
 
@@ -273,9 +289,13 @@ X is not patched by this repository. For the current X build
   fallback, but they do not change Phoenix. Ten surgical RN body edits are
   retired because the bundle drifted. See
   [`reference/PHOENIX_3573.md`](reference/PHOENIX_3573.md).
-- The media scope is supervised: a failing media child no longer cancels its
-  siblings. Coroutine exception logging stays off in this build.
-- One optional JavaScript patch is skipped for 357.4: outgoing typing
+- The media scope is the stock one: the supervisor and exception-handler edit
+  is off by default after the 357.6 camera regression. Set
+  `DISCORD_LEGACY_CALL_FIXES=on` to restore the legacy media-scope, EGL-stats
+  and camera-stats edits.
+- The camera frame-rate log patch is off by default; it only applies with the
+  legacy call fixes.
+- One optional JavaScript patch is skipped for 357.6: outgoing typing
   suppression. Its string-only target resolves to thousands of candidate
   functions, so the suite skips it instead of guessing. Phoenix silent typing
   is handled by the native route patch and the plugin switch; the plugin's
@@ -289,23 +309,24 @@ X is not patched by this repository. For the current X build
   applies.
 - The camera unmirror patch fixes left-right inversion. A 180-degree rotation
   is a separate camera-orientation issue.
-- The Phoenix native telemetry and log patches are pinned to 357204, like the
+- The Phoenix native telemetry and log patches are pinned to 357206, like the
   phoenix-unlock access and staff hooks. Re-derive the addresses on a version
   bump; `patches/phoenix.py` fails the build if an anchor moved.
-- The optional OTA kill-switch patch has not been re-derived for 357.4. Do not
+- The optional OTA kill-switch patch has not been re-derived for 357.6. Do not
   set `PHOENIX_ENABLE_OTA=1` for this build; the old anchor is from 356207.
 - The native UI filter is a heuristic. It matches accessibility ids, labels,
   short visible text and icon names, not entitlements or network paths, so a
   promotion node with a new id is left alone.
 - The Equicord port is partial. Link cleaning covers message links only; the
-  silence and sticker filters run on `MESSAGE_CREATE` only; toasts and
-  voice-join messages are one-to-one DM features. Voice rejoin, scheduled
+  silence and sticker filters run on `MESSAGE_CREATE` only; voice-join
+  messages are one-to-one DM features. Notifications and their sounds stay
+  with Discord. Voice rejoin, scheduled
   messages, voice transcription, embed fixes and the desktop-only plugins have
   no Phoenix equivalent. See
   [`reference/EQUICORD_PORT_2026-11-26.md`](reference/EQUICORD_PORT_2026-11-26.md).
 - The new Equicord UI matchers (pending badge, clan tag, username style,
   Library/Family Center rows, adopt-tag prompt) are not device-tested. They use
-  accessibility ids that were not captured from 357.4; a matcher that does not
+  accessibility ids that were not captured from 357.6; a matcher that does not
   fire is inert, not a crash.
 - Phoenix Toolkit was removed with the QuickJS host. Valenced and Revenge
   plugins target their own APIs and have no equivalent in this build. Themes, chat bubbles, native voice effects, file uploaders,
@@ -319,9 +340,13 @@ X is not patched by this repository. For the current X build
   rows in GPUI layout, so no blank space or hit targets remain. The optional
   paint layer is off unless `visualHide` is true. NoTrack covers the science,
   analytics, metrics, track and telemetry paths, and crash reporting is gone:
-  the embedded DSN is rewritten, the crash handler is removed, and local
-  analytics rows are purged once. See
+  the DSN, errmon and external-reports hosts are rewritten, the crash handler
+  is removed, queued Sentry envelopes are cleared, and local analytics rows
+  are purged with insert triggers on every start. See
   [`reference/NATIVE_REWRITE_2026-11-26.html`](reference/NATIVE_REWRITE_2026-11-26.html).
+- The installed client runs Phoenix 0.1.0.2334; six locators that miss on that
+  build are still being re-derived. See
+  [`reference/PHOENIX_2334_2026-11-29.md`](reference/PHOENIX_2334_2026-11-29.md).
 - Experiment pinning is retired for 356.7; the central experiment class was
   removed. The JavaScript metric-aggregator stubs are retired too: the class is
   no longer in the bundle.

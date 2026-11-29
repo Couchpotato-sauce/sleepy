@@ -23,6 +23,7 @@ Usage: blocklist.py <decompiled-base-dir>
 import os
 import re
 import sys
+import tempfile
 
 SMALI_DIRS = ["smali", "smali_classes2", "smali_classes3", "smali_classes4"]
 
@@ -48,6 +49,9 @@ HOST_BLOCKLIST = [
     "app-measurement.com",
     # Google Analytics (covers ssl./www./region1. subdomains)
     "google-analytics.com",
+    "googletagmanager.com",
+    "doubleclick.net",
+    "googlesyndication.com",
     # Bare `sentry.io`, not `ingest.sentry.io`. Sentry moved to regional DSN
     # hosts (`o<org>.ingest.us.sentry.io`, `.de.`, `.eu.`), and the old rule
     # did not match any of them - it only matched the legacy single-region
@@ -221,6 +225,21 @@ API_BLOCKLIST = [
     "/applied-boosts",
     "/powerups",
     "/activities/statistics",
+    # Native-only entries the sink already drops. The Java interceptor is the
+    # layer that actually blocks a request, so these must be listed here too.
+    "/analytics",
+    "/telemetry",
+    "/reporting",
+    "/tracking",
+    "/attribution",
+    "/sentry",
+    "/crash-report",
+    "/external-reports",
+    "/orbs",
+    "/content-inventory",
+    "/trial",
+    "/upsell",
+    "/iap",
 ]
 
 DEFAULT_BASE = os.path.join(
@@ -231,28 +250,28 @@ DEFAULT_BASE = os.path.join(
 # 357.3 ships an R8-obfuscated OkHttp. These are the descriptors this version
 # actually uses; every one is verified below before anything is written.
 OKHTTP = {
-    # 357.4 renamed the classes and split Response/Builder: p0 is Response,
-    # o0 is its Builder. Response's constructor grew the handshake argument;
-    # Headers is still x and Request still j0.
-    "response": "j90/p0",
+    # 357.6 renames the chain proceed method to E0; Request is i0, Protocol
+    # h0, Response o0 and Headers x. The Builder split is gone from the
+    # profile because the interceptor only needs the Response constructor.
+    "response": "j90/o0",
     "response_ctor": (
-        "(Lj90/j0;Lj90/i0;Ljava/lang/String;ILj90/w;Lj90/x;"
-        "Lj90/r0;Lj90/p0;Lj90/p0;Lj90/p0;JJLn90/e;)V"
+        "(Lj90/i0;Lj90/h0;Ljava/lang/String;ILj90/w;Lj90/x;"
+        "Lj90/q0;Lj90/o0;Lj90/o0;Lj90/o0;JJLn90/e;)V"
     ),
-    "protocol": "j90/i0",
+    "protocol": "j90/h0",
     "protocol_field": "i",          # HTTP_1_1
-    "request": "j90/j0",
+    "request": "j90/i0",
     "request_url_field": "a",
     "request_url_field_type": "Lj90/y;",
     "url": "j90/y",
     "headers": "j90/x",
     "chain": "o90/e",
-    "chain_field": "w",             # Lj90/j0; (Request)
-    "chain_proceed": "d",           # d(Request)Response
+    "chain_field": "w",             # Lj90/i0; (Request)
+    "chain_proceed": "E0",          # E0(Request)Response on 357.6
     "interceptor": "ke/e",
     "interceptor_method": "a",
     "interceptor_modifiers": "public final",
-    "interceptor_desc": "(Lj90/z;)Lj90/p0;",
+    "interceptor_desc": "(Lj90/z;)Lj90/o0;",
     # The interceptor method takes the Chain *interface*, so the body must
     # cast the argument before reading the RealInterceptorChain request field.
     "chain_cast": True,
@@ -300,7 +319,8 @@ def discover_okhttp(base):
             print(f"  [SKIP] OkHttp profile does not match: {rel}.smali missing")
             return None
     def read(rel):
-        return open(find_class(base, rel + ".smali"), encoding="utf-8").read()
+        with open(find_class(base, rel + ".smali"), encoding="utf-8") as source:
+            return source.read()
 
     def field_desc(src, name):
         m = re.search(
@@ -384,14 +404,23 @@ def build_interceptor(profile):
         f"    invoke-virtual {{v2}}, L{p['url']};->toString()Ljava/lang/String;",
         "    move-result-object v2",
         "",
+        "    # Host rules see the authority only and path rules the pathname, so",
+        "    # a search term that names a host or a tracker is not dropped.",
+        "    invoke-static {v2}, Lcom/discord/resource_usage/BlockedResponse;"
+        "->withoutQuery(Ljava/lang/String;)Ljava/lang/String;",
+        "    move-result-object v2",
+        "    invoke-static {v2}, Lcom/discord/resource_usage/BlockedResponse;"
+        "->pathOf(Ljava/lang/String;)Ljava/lang/String;",
+        "    move-result-object v0",
+        "",
         "    # v3 = is this a Discord API URL?",
         '    const-string v4, "/api/"',
-        "    invoke-virtual {v2, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
+        "    invoke-virtual {v0, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
         "    move-result v3",
         '# A media-proxy URL embeds the origin after /external/<hmac>/, so it is',
         '# never treated as an API call.',
         '    const-string v4, "/external/"',
-        "    invoke-virtual {v2, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
+        "    invoke-virtual {v0, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
         "    move-result v4",
         "    if-eqz v4, :not_proxied",
         "    const/4 v3, 0x0",
@@ -409,7 +438,7 @@ def build_interceptor(profile):
     for i, entry in enumerate(API_BLOCKLIST):
         lines += [
             f'    const-string v4, "{entry}"',
-            "    invoke-virtual {v2, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
+            "    invoke-virtual {v0, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
             "    move-result v4",
             f"    if-eqz v4, :skip_{i}",
             "    if-nez v3, :block",
@@ -473,14 +502,65 @@ def build_helper(profile):
     invoke-direct/range {{v1 .. v16}}, L{p['response']};-><init>{p['response_ctor']}
     return-object v1
 .end method
+
+.method public static withoutQuery(Ljava/lang/String;)Ljava/lang/String;
+    .locals 2
+
+    # Drop the query string: host rules must not match search text.
+    const/16 v0, 0x3f
+    invoke-virtual {{p0, v0}}, Ljava/lang/String;->indexOf(I)I
+    move-result v0
+    if-gez v0, :done
+    const/4 v1, 0x0
+    invoke-virtual {{p0, v1, v0}}, Ljava/lang/String;->substring(II)Ljava/lang/String;
+    move-result-object p0
+    :done
+    return-object p0
+.end method
+
+.method public static pathOf(Ljava/lang/String;)Ljava/lang/String;
+    .locals 3
+
+    # The pathname starts at the first slash after the scheme.
+    const-string v0, "://"
+    invoke-virtual {{p0, v0}}, Ljava/lang/String;->indexOf(Ljava/lang/String;)I
+    move-result v0
+    if-gez v0, :noscheme
+    add-int/lit8 v0, v0, 0x3
+    goto :search
+    :noscheme
+    const/4 v0, 0x0
+    :search
+    const/16 v1, 0x2f
+    invoke-virtual {{p0, v1, v0}}, Ljava/lang/String;->indexOf(II)I
+    move-result v0
+    if-gez v0, :root
+    invoke-virtual {{p0, v0}}, Ljava/lang/String;->substring(I)Ljava/lang/String;
+    move-result-object v0
+    return-object v0
+    :root
+    const-string v0, "/"
+    return-object v0
+.end method
 """
 
 
 def _write_atomic(path, text):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    # mkstemp creates a fresh file, so a planted `.tmp` symlink cannot
+    # redirect the write.
+    fd, tmp = tempfile.mkstemp(
+        prefix=os.path.basename(path) + ".", dir=os.path.dirname(path)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def _missing(what):

@@ -8,7 +8,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use erebus_theme::primitives::{Bounds, MonochromeSprite, PolychromeSprite, Quad, SubpixelSprite};
+use erebus_theme::primitives::{Bounds, MonochromeSprite, Quad, SubpixelSprite};
 
 use crate::primitives::PrimitiveKind;
 
@@ -147,10 +147,6 @@ pub fn apply(kind: PrimitiveKind, bytes: &mut [u8]) -> bool {
                 }
             }
             changed
-        }
-        PrimitiveKind::PolychromeSprite => {
-            let _ = std::mem::size_of::<PolychromeSprite>();
-            false
         }
         _ => false,
     }

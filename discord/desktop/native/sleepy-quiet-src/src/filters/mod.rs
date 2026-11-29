@@ -1,4 +1,4 @@
-//! The native replacements for the desktop JavaScript plugins.
+//! The native desktop filters.
 
 mod declutter;
 pub mod gateway;

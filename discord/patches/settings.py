@@ -16,15 +16,13 @@ import sys
 import tempfile
 
 NAME = "dev.sleepy.discord.SleepySettingsActivity"
+# No MAIN/LAUNCHER filter: the activity must not get its own app icon. Discord's
+# Sleepy settings row starts it with an explicit same-app intent, which works
+# with exported=false.
 ACTIVITY = (
-    '        <activity android:exported="true" android:label="Sleepy settings" '
+    '        <activity android:exported="false" android:label="Sleepy settings" '
     f'android:name="{NAME}" android:process=":sleepy" '
-    'android:theme="@android:style/Theme.Material.NoActionBar">\n'
-    "            <intent-filter>\n"
-    '                <action android:name="android.intent.action.MAIN"/>\n'
-    '                <category android:name="android.intent.category.LAUNCHER"/>\n'
-    "            </intent-filter>\n"
-    "        </activity>\n"
+    'android:theme="@android:style/Theme.Material.NoActionBar"/>\n'
 )
 
 
@@ -87,8 +85,20 @@ def main() -> int:
         raise SystemExit(f"[settings] missing {source}")
 
     version_dir = os.path.dirname(os.path.dirname(base))
-    out = os.path.join(version_dir, "out", "classes4.dex")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
+    # Pick the dex slot after the decoded tree's highest smali_classesN:
+    # 357.6 ships four dex files, so the activity goes into classes5.dex.
+    highest = 1
+    for name in os.listdir(base):
+        match = re.fullmatch(r"smali_classes(\d+)", name)
+        if match:
+            highest = max(highest, int(match.group(1)))
+    dex_name = f"classes{highest + 1}.dex"
+    out_dir = os.path.join(version_dir, "out")
+    os.makedirs(out_dir, exist_ok=True)
+    for stale in os.listdir(out_dir):
+        if re.fullmatch(r"classes\d+\.dex", stale):
+            os.remove(os.path.join(out_dir, stale))
+    out = os.path.join(out_dir, dex_name)
 
     env = dict(os.environ)
     env["JAVA_HOME"] = os.path.join(
@@ -146,17 +156,28 @@ def main() -> int:
             os.rmdir(path)
 
     manifest = os.path.join(base, "AndroidManifest.xml")
-    text = open(manifest, encoding="utf-8").read()
-    if NAME in text:
-        print("[settings] activity already in the manifest")
+    with open(manifest, encoding="utf-8") as source:
+        text = source.read()
+    # Replace a declaration written by an older patch run instead of leaving it
+    # in place; the launcher icon only disappears when the intent filter goes.
+    pattern = re.compile(
+        r'[ \t]*<activity [^>]*android:name="'
+        + re.escape(NAME)
+        + r'"[^>]*(?:/>|>.*?</activity>)\n',
+        re.DOTALL,
+    )
+    text, replaced = pattern.subn("", text)
+    if "</application>" not in text:
+        raise SystemExit("[settings] no </application> in the manifest")
+    text = text.replace("</application>", ACTIVITY + "    </application>", 1)
+    with open(manifest, "w", encoding="utf-8") as target:
+        target.write(text)
+    if replaced:
+        print("[settings] activity declaration replaced")
     else:
-        if "</application>" not in text:
-            raise SystemExit("[settings] no </application> in the manifest")
-        text = text.replace("</application>", ACTIVITY + "    </application>", 1)
-        open(manifest, "w", encoding="utf-8").write(text)
         print("[settings] activity added to the manifest")
 
-    print(f"[settings] classes4.dex {os.path.getsize(out)} bytes")
+    print(f"[settings] {dex_name} {os.path.getsize(out)} bytes")
     return 0
 
 

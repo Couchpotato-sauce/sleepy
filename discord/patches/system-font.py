@@ -24,8 +24,8 @@ OLD_CALL = (
     "(Landroid/content/Context;IZ)Landroid/graphics/Typeface;"
 )
 DESCRIPTOR = re.compile(
-    r"^\.method public static e\(Landroid/content/Context;Ljava/lang/String;IZ\)"
-    r"Landroid/graphics/Typeface;[^\n]*$",
+    r"^\.method public static [\w$]+\(Landroid/content/Context;"
+    r"Ljava/lang/String;IZ\)Landroid/graphics/Typeface;[^\n]*$",
     re.M,
 )
 LOCALS = re.compile(r"^    \.(?:locals|registers) \d+$", re.M)
@@ -52,7 +52,8 @@ def main() -> int:
                 continue
             path = os.path.join(root, name)
             try:
-                text = open(path, encoding="utf-8").read()
+                with open(path, encoding="utf-8") as source:
+                    text = source.read()
             except (OSError, UnicodeDecodeError):
                 continue
             if DESCRIPTOR.search(text):
@@ -72,7 +73,8 @@ def main() -> int:
         return 0
     if OLD_CALL in text:
         try:
-            open(path, "w", encoding="utf-8").write(text.replace(OLD_CALL, NEW_CALL))
+            with open(path, "w", encoding="utf-8") as target:
+                target.write(text.replace(OLD_CALL, NEW_CALL))
         except OSError as error:
             print(f"[FAIL] font: {error}")
             return 1
@@ -88,7 +90,8 @@ def main() -> int:
     end = locals_match.end()
     patched = text[:end] + "\n" + INJECT + text[end:]
     try:
-        open(path, "w", encoding="utf-8").write(patched)
+        with open(path, "w", encoding="utf-8") as target:
+            target.write(patched)
     except OSError as error:
         print(f"[FAIL] font: {error}")
         return 1

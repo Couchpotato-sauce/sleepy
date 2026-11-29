@@ -8,8 +8,10 @@
 //! `send` gets an inline jump to its detour with a trampoline back, and the
 //! poll slots are swapped with [`Image::swap_words`].
 //!
-//! Captured session headers stay in memory only and `authorization` is never
-//! logged or persisted.
+//! Only a poll result whose layout the locator decoded is read. Every field is
+//! read through its own pointer, after its tag, so an inactive enum payload is
+//! never assumed initialized. Captured session headers stay in memory only and
+//! `authorization` is never logged or persisted.
 
 use std::{
    borrow::Cow,
@@ -18,7 +20,7 @@ use std::{
    ptr, slice, str,
    sync::{
       Arc, OnceLock,
-      atomic::{AtomicPtr, Ordering},
+      atomic::{AtomicBool, AtomicPtr, Ordering},
    },
 };
 
@@ -29,17 +31,28 @@ use crate::{
 use phoenix_hook::image::Image;
 use phoenix_sigs::{
    desktop,
-   http::{DesktopHttpTransport, RequestLayout, ResponseLayout},
+   http::{RequestLayout, ResultLayout},
 };
 
 const STANDARD_METHODS: [&str; 10] = [
    "OPTIONS", "GET", "POST", "PUT", "DELETE", "HEAD", "TRACE", "CONNECT", "PATCH", "QUERY",
 ];
 
+/// The request body enum's `Empty` variant.
+const REQUEST_BODY_EMPTY: u64 = 0;
+/// The request body enum's `Bytes` variant.
+const REQUEST_BODY_BYTES: u64 = 1;
+/// The response body enum's `Full(Bytes)` variant.
+const RESPONSE_FULL: u64 = 0;
+/// The response body enum's `Stream` variant; copied through untouched.
+const RESPONSE_STREAM: u64 = 1;
+/// The response body enum's `Empty` variant.
+const RESPONSE_EMPTY: u64 = 2;
+
 // ---------------------------------------------------------------------------
 // ABI mirror of Desktop Phoenix's `libdiscord/crates/http` transport types
-// (verified against Windows x86_64 `Discord.exe`). These are Rust layouts, so
-// the same rustc and crates lay them out alike on Linux x86_64.
+// (verified against the 2233 build). These are Rust layouts, so the same rustc
+// and crates lay them out alike on Linux x86_64.
 // ---------------------------------------------------------------------------
 
 #[repr(C)]
@@ -67,81 +80,32 @@ struct RawBytes {
 }
 
 #[repr(C)]
-struct RawBody {
-   tag: u64,
-   bytes: RawBytes,
-   _rest: [u64; 2],
-}
-const _: () = assert!(size_of::<RawBody>() == 0x38);
-
-#[repr(C)]
-struct RawMethod {
-   bytes: [u8; 24],
-}
-const _: () = assert!(size_of::<RawMethod>() == 0x18);
-
-#[repr(C)]
-struct RawTransportRequest {
-   /// Opaque `http::HeaderMap`; the loader never reads it.
-   headers: [u8; 0x60],
-   body: RawBody,
-   url: RawVec,
-   _timeout: [u64; 2],
-   method: RawMethod,
-   _extra: [u64; 3],
-}
-const _: () = assert!(size_of::<RawTransportRequest>() == 0xF0);
-
-#[repr(C)]
 #[derive(Clone, Copy)]
 struct RawPinnedFuture {
    data: *mut c_void,
    vtable: *const c_void,
 }
 
-#[repr(C)]
-struct RawPollResult {
-   headers: [u64; 12],
-   body: RawVec,
-   status: u16,
-   _pad: [u8; 6],
-}
-const _: () = assert!(size_of::<RawPollResult>() == 0x80);
-
-/// The response body enum in a located (newer-build) `poll` result.
-#[repr(C)]
-struct RawResponseBody {
-   tag: u64,
-   payload: [usize; 4],
-}
-const RESPONSE_FULL: u64 = 0;
-const RESPONSE_EMPTY: u64 = 2;
-
-impl RawPollResult {
-   const PENDING_TAG: u64 = u64::MAX - 1;
-   const ERR_TAG: u64 = u64::MAX;
-
-}
-
-// `send` returns its pointer pair (`Pin<Box<dyn Future>>`) in RAX:RDX. `poll`
-// returns its result through the caller's sret buffer; the buffer can be larger
-// than `RawPollResult` on newer builds, so the detour forwards the caller's own
-// instead of a local.
+/// `send` returns its pointer pair (`Pin<Box<dyn Future>>`) in RAX:RDX. `poll`
+/// returns its result through the caller's sret buffer; the buffer can be
+/// larger than the located fields, so the detour forwards the caller's own.
 type SendFn = unsafe fn(*const c_void, *mut c_void) -> RawPinnedFuture;
 type PollFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
 type HostAllocFn = unsafe extern "C" fn(usize, usize) -> *mut u8;
-type HostDeallocFn = unsafe extern "C" fn(*mut u8, usize, usize);
 
 struct Installed {
    send: SendFn,
    poll: PollFn,
    request: RequestLayout,
-   responses: ResponseLayout,
+   /// `None` when the locator could not prove the poll result layout; the send
+   /// hook then filters requests only.
+   responses: Option<ResultLayout>,
+   /// Replacement bodies need a host-allocated `Vec` for `Bytes::to_vec`.
    host_alloc: Option<HostAllocFn>,
-   host_dealloc: Option<HostDeallocFn>,
 }
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
+static NO_ALLOCATOR_LOGGED: AtomicBool = AtomicBool::new(false);
 
 // ---------------------------------------------------------------------------
 // Allocator-isolated `bytes::Bytes` vtable for replaced request bodies.
@@ -165,6 +129,14 @@ fn make_owned_bytes(data: Vec<u8>) -> RawBytes {
       ptr,
       len,
       data: AtomicPtr::new(raw),
+   }
+}
+
+fn dangling_vec() -> RawVec {
+   RawVec {
+      cap: 0,
+      ptr: ptr::NonNull::<u8>::dangling().as_ptr(),
+      len: 0,
    }
 }
 
@@ -194,11 +166,7 @@ unsafe extern "C" fn owned_bytes_to_vec(data: *mut (), ptr: *const u8, len: usiz
       // SAFETY: allocate using the host's own `__rust_alloc(len, 1)`.
       let dst = unsafe { alloc(len, 1) };
       if dst.is_null() {
-         RawVec {
-            cap: 0,
-            ptr: ptr::null_mut(),
-            len: 0,
-         }
+         dangling_vec()
       } else {
          // SAFETY: `ptr` is valid for `len` bytes and `dst` is freshly
          // allocated.
@@ -210,26 +178,20 @@ unsafe extern "C" fn owned_bytes_to_vec(data: *mut (), ptr: *const u8, len: usiz
          }
       }
    } else {
-      RawVec {
-         cap: 0,
-         ptr: ptr::null_mut(),
-         len: 0,
-      }
+      dangling_vec()
    };
    // SAFETY: `to_vec` consumes the `Bytes` instance.
    unsafe { owned_bytes_drop(data, ptr, len) };
    out
 }
 
-unsafe extern "C" fn owned_bytes_to_mut(data: *mut (), ptr: *const u8, len: usize) -> RawBytes {
-   // Fallback: keep our owned bytes intact; callers only invoke `to_mut` if
-   // they try to mutate a request body after `send`, which `reqwest` does not.
-   RawBytes {
-      vtable: &raw const OWNED_BYTES_VTABLE,
-      ptr,
-      len,
-      data: AtomicPtr::new(data),
-   }
+unsafe extern "C" fn owned_bytes_to_mut(_data: *mut (), _ptr: *const u8, _len: usize) -> RawBytes {
+   // The real vtable slot returns a `BytesMut`, whose four-field layout is
+   // not the `Bytes` layout; returning the input would hand the caller a
+   // wild value. `is_unique` answers false, so `Bytes::try_into_mut` never
+   // reaches this slot; abort loudly if some other caller does.
+   log::error!("discord desktop: a host caller demanded a mutable Bytes; aborting");
+   std::process::abort();
 }
 
 const unsafe extern "C" fn owned_bytes_is_unique(_data: &AtomicPtr<()>) -> bool {
@@ -250,7 +212,7 @@ unsafe extern "C" fn owned_bytes_drop(data: *mut (), _ptr: *const u8, _len: usiz
 /// Locates Desktop Phoenix's `ReqwestTransport` and `SendFuture` vtable slots
 /// and installs request/response interception.
 pub fn install(image: &Image<'static>) {
-   let found = match DesktopHttpTransport::locate(image) {
+   let found = match crate::locs::http_transport(image) {
       Ok(found) => found,
       Err(err) => {
          log::warn!("discord desktop: HTTP transport: {err}");
@@ -263,48 +225,67 @@ pub fn install(image: &Image<'static>) {
    // SAFETY: runs from `prepare` before Discord's own code, and `send_detour`
    // matches `send`'s Rust ABI.
    let pro = desktop::Prologues::of(phoenix_hook::x86::Abi::of(image)).frame;
-   // The entry patch makes these text pages private-dirty; the clean-text
-   // release must leave them alone.
-   crate::mark_patched_range(found.send_fn, pro.len);
-   let trampoline = match unsafe {
-      image.hook_entry(
+   // An unprovable poll layout is not read: the request fields are
+   // different code, but the result buffer has no verified shape.
+   let responses = found.responses.as_ref().ok().copied();
+   let poll_fn = found.poll_fn;
+   let request = found.request;
+   let host_alloc = found.host_alloc.map(|addr| {
+      // SAFETY: the locator verified the host allocator's signature.
+      unsafe { std::mem::transmute::<usize, HostAllocFn>(addr) }
+   });
+   // SAFETY: the transport locator verified the prologue, and this runs from
+   // the constructor before Discord's threads. `INSTALLED` is published before
+   // the entry jump, so the detour never sees a missing original.
+   let hooked = unsafe {
+      image.hook_entry_with(
          found.send_fn,
          pro.pattern,
          pro.len,
          send_detour as *const () as usize,
+         |trampoline| {
+            let installed = Installed {
+               // SAFETY: the trampoline has `send`'s ABI.
+               send: std::mem::transmute::<usize, SendFn>(trampoline),
+               // SAFETY: the locator verified `poll_fn`.
+               poll: std::mem::transmute::<usize, PollFn>(poll_fn),
+               request,
+               responses,
+               host_alloc,
+            };
+            let _ = INSTALLED.set(installed);
+         },
       )
-   } {
-      Ok(trampoline) => trampoline,
-      Err(err) => {
-         log::warn!("discord desktop: HTTP send not hooked: {err}");
-         return;
-      },
    };
-   // SAFETY: `DesktopHttpTransport::locate` verified every target against
-   // `.pdata`, and the trampoline replays `send`'s prologue.
-   let installed = Installed {
-      send: unsafe { std::mem::transmute::<usize, SendFn>(trampoline) },
-      poll: unsafe { std::mem::transmute::<usize, PollFn>(found.poll_fn) },
-      request: found.request,
-      responses: found.responses.clone().unwrap_or(ResponseLayout::Legacy),
-      host_alloc: found
-         .host_alloc
-         .map(|addr| unsafe { std::mem::transmute::<usize, HostAllocFn>(addr) }),
-      host_dealloc: found
-         .host_dealloc
-         .map(|addr| unsafe { std::mem::transmute::<usize, HostDeallocFn>(addr) }),
-   };
-   if INSTALLED.set(installed).is_err() {
+   if let Err(err) = hooked {
+      log::warn!("discord desktop: HTTP send not hooked: {err}");
+      return;
+   }
+   if INSTALLED.get().is_none() {
+      log::warn!("discord desktop: HTTP send hook lost its original");
+      return;
+   }
+   if responses.is_none() {
+      log::warn!(
+         "discord desktop: the poll result layout is unknown; requests are filtered, responses are not"
+      );
       return;
    }
 
+   if found
+      .poll_slots
+      .iter()
+      .any(|&slot| image.read_usize(slot) != Some(found.poll_fn))
+   {
+      log::warn!(
+         "discord desktop: the poll slots no longer hold poll_fn; responses stay unfiltered"
+      );
+      return;
+   }
    let polls = found
       .poll_slots
       .iter()
-      .map(|&slot| {
-         crate::mark_patched(slot);
-         (slot, poll_detour as *const () as usize)
-      })
+      .map(|&slot| (slot, poll_detour as *const () as usize))
       .collect::<Vec<_>>();
    // SAFETY: every poll slot is an aligned `.rdata` vtable entry pointing to
    // `poll_fn`, and `poll_detour` matches its Rust ABI.
@@ -335,30 +316,40 @@ unsafe fn read_str(raw: &RawVec) -> Option<&str> {
 
 /// # Safety
 ///
-/// Reads a live `RawBytes` owned by the host.
-const unsafe fn read_bytes(raw: &RawBytes) -> &[u8] {
-   if raw.len == 0 || raw.ptr.is_null() {
+/// `ptr` is a live host buffer of `len` bytes for the returned lifetime.
+const unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+   if len == 0 || ptr.is_null() {
       return &[];
    }
-   // SAFETY: host guarantees `raw.ptr` is valid for `raw.len` bytes.
-   unsafe { slice::from_raw_parts(raw.ptr, raw.len) }
+   // SAFETY: host guarantees the buffer is valid for `len` bytes.
+   unsafe { slice::from_raw_parts(ptr, len) }
 }
 
 /// # Safety
 ///
-/// Reads a live `http::Method` owned by the host.
-unsafe fn read_method(raw: &RawMethod) -> Cow<'static, str> {
-   let tag = raw.bytes[0];
+/// `raw` points at a live `http::Method` owned by the host.
+unsafe fn read_method(raw: *const u8) -> Cow<'static, str> {
+   // Only the tag is read before the variant it belongs to.
+   let tag = unsafe { raw.read() };
    if let Some(&name) = STANDARD_METHODS.get(usize::from(tag)) {
       return Cow::Borrowed(name);
    }
    if tag == 10 {
-      let len = usize::from(raw.bytes[16]).min(15);
-      return Cow::Owned(String::from_utf8_lossy(&raw.bytes[1..=len]).into_owned());
+      // SAFETY: the inline variant stores its length at +16 and its bytes at
+      // +1.
+      let len = usize::from(unsafe { raw.add(16).read() }).min(15);
+      if len > 0 {
+         // SAFETY: the inline bytes are inside the value.
+         let text = unsafe { slice::from_raw_parts(raw.add(1), len) };
+         return Cow::Owned(String::from_utf8_lossy(text).into_owned());
+      }
+      return Cow::Borrowed("GET");
    }
    if tag == 11 {
-      let ptr = usize::from_le_bytes(raw.bytes[8..16].try_into().unwrap_or([0; 8])) as *const u8;
-      let len = usize::from_le_bytes(raw.bytes[16..24].try_into().unwrap_or([0; 8]));
+      // SAFETY: the extension variant stores a pointer and length at
+      // +8/+16, both live for the call.
+      let ptr = unsafe { raw.add(8).cast::<*const u8>().read_unaligned() };
+      let len = unsafe { raw.add(16).cast::<usize>().read_unaligned() };
       if !ptr.is_null() && len <= 64 {
          // SAFETY: `ExtensionAllocated` stores a valid UTF-8 `Box<str>`.
          let bytes = unsafe { slice::from_raw_parts(ptr, len) };
@@ -366,6 +357,20 @@ unsafe fn read_method(raw: &RawMethod) -> Cow<'static, str> {
       }
    }
    Cow::Borrowed("GET")
+}
+
+/// Drops the `Bytes` payload at `body + 8` through its own vtable.
+///
+/// # Safety
+///
+/// `body` points at a live body whose tag is the `Bytes` or `Full` variant.
+unsafe fn drop_bytes(body: *mut u8) {
+   // SAFETY: the payload is a live `Bytes`.
+   let old = unsafe { body.add(8).cast::<RawBytes>().read_unaligned() };
+   if !old.vtable.is_null() {
+      // SAFETY: forwards the live `Bytes` fields to its drop slot.
+      unsafe { ((*old.vtable).drop)(old.data.load(Ordering::Relaxed), old.ptr, old.len) };
+   }
 }
 
 unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFuture {
@@ -378,28 +383,31 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
    if !req.is_null()
       && panic::catch_unwind(AssertUnwindSafe(|| {
          let layout = installed.request;
-         // SAFETY: `req` is a live owned `TransportRequest` passed by
-         // `libdiscord_http`, laid out as `layout` says.
          let base = req.cast::<u8>();
-         let body = unsafe { &mut *base.add(layout.body).cast::<RawBody>() };
+         // SAFETY: `req` is a live request; the URL field is a live String.
          let url = unsafe { &mut *base.add(layout.url).cast::<RawVec>() };
-         let method = unsafe { &*base.add(layout.method).cast::<RawMethod>() };
-         // SAFETY: reading live fields of the request.
+         // SAFETY: reading the live Method's tag first, then its variant.
+         let method_text = unsafe { read_method(base.add(layout.method)) };
          let url_text = unsafe { read_str(url) }.unwrap_or_default();
-         let method_text = unsafe { read_method(method) };
          let api = net::api_path(url_text);
          if let Some(path) = api {
             if path.starts_with("/users/@me") {
-               log::info!("http {method_text} {path}");
+               // Paths carry user and channel ids; keep them out of the
+               // on-disk log unless a debug build asks for them.
+               log::debug!("http {method_text} {path}");
             }
             log::debug!(
                "http {method_text} {}",
                path.split('?').next().unwrap_or(path)
             );
          }
-         let body_bytes = if body.tag == 1 {
-            // SAFETY: `tag == 1` is `Body::Bytes(RawBytes)`.
-            unsafe { read_bytes(&body.bytes) }
+         let body = unsafe { base.add(layout.body) };
+         // SAFETY: the body enum's tag is a live u64.
+         let body_tag = unsafe { body.cast::<u64>().read_unaligned() };
+         let body_bytes = if body_tag == REQUEST_BODY_BYTES {
+            // SAFETY: the Bytes follows the tag and is live.
+            let bytes = unsafe { body.add(8).cast::<RawBytes>().read_unaligned() };
+            unsafe { read_bytes(bytes.ptr, bytes.len) }
          } else {
             &[]
          };
@@ -414,22 +422,39 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
                return;
             },
             RequestAction::Replace(new_body) => {
-               if body.tag == 1 && !body.bytes.vtable.is_null() {
-                  let old_vtable = body.bytes.vtable;
-                  let old_ptr = body.bytes.ptr;
-                  let old_len = body.bytes.len;
-                  let old_data = body.bytes.data.load(Ordering::Relaxed);
-                  // SAFETY: drops the old `Bytes` via its own vtable.
-                  unsafe { ((*old_vtable).drop)(old_data, old_ptr, old_len) };
-                  body.bytes = make_owned_bytes(new_body);
-               } else if body.tag == 0 {
-                  body.tag = 1;
-                  body.bytes = make_owned_bytes(new_body);
+               if body_tag != REQUEST_BODY_BYTES && body_tag != REQUEST_BODY_EMPTY {
+                  // Other body variants own payloads this loader does not
+                  // know how to replace; leave the request untouched.
+                  log::debug!(
+                     "discord desktop: request body variant {body_tag:#x} is not replaced"
+                  );
+               } else if installed.host_alloc.is_none() {
+                  if !NO_ALLOCATOR_LOGGED.swap(true, Ordering::Relaxed) {
+                     log::warn!(
+                        "discord desktop: no host allocator; replaced request bodies are skipped"
+                     );
+                  }
+               } else {
+                  if body_tag == REQUEST_BODY_BYTES {
+                     // SAFETY: the old body is a live `Bytes`.
+                     unsafe { drop_bytes(body) };
+                  }
+                  // SAFETY: the Bytes slot is large enough and the tag is
+                  // written last.
+                  unsafe {
+                     body
+                        .add(8)
+                        .cast::<RawBytes>()
+                        .write_unaligned(make_owned_bytes(new_body));
+                     body.cast::<u64>().write_unaligned(REQUEST_BODY_BYTES);
+                  }
                }
             },
          }
 
-         watched = net::watch_response(&method_text, url_text);
+         if installed.responses.is_some() {
+            watched = net::watch_response(&method_text, url_text);
+         }
       }))
       .is_err()
    {
@@ -456,17 +481,24 @@ unsafe extern "C" fn poll_detour(
    let installed = INSTALLED
       .get()
       .expect("poll_detour only runs after INSTALLED is set");
+   if out.is_null() {
+      return out;
+   }
    // SAFETY: forward to the original `SendFuture::poll` with the caller's
    // result buffer, which is as large as this build writes.
    unsafe { (installed.poll)(out, future, cx) };
 
-   let layout = installed.responses;
-   let tag = unsafe { out.cast::<u64>().read() };
-   let (pending, err) = match layout {
-      ResponseLayout::Legacy => (RawPollResult::PENDING_TAG, RawPollResult::ERR_TAG),
-      ResponseLayout::Located(layout) => (layout.pending, layout.err),
+   let Some(layout) = installed.responses else {
+      return out;
    };
-   if tag == pending || tag == err {
+   // SAFETY: the located layout puts the poll tag at word 0.
+   let tag = unsafe { out.cast::<u64>().read_unaligned() };
+   if tag == layout.pending {
+      return out;
+   }
+   if tag == layout.err {
+      // A failed future is finished; do not leave its record behind.
+      net::take_response(future.addr());
       return out;
    }
 
@@ -474,83 +506,64 @@ unsafe extern "C" fn poll_detour(
       return out;
    };
    if panic::catch_unwind(AssertUnwindSafe(|| {
-      let (status, old_body) = match layout {
-         ResponseLayout::Legacy => {
-            // SAFETY: the legacy result is a live `RawPollResult`.
-            let result = unsafe { &mut *out.cast::<RawPollResult>() };
-            let body = if result.body.len == 0 || result.body.ptr.is_null() {
-               Vec::new()
-            } else {
-               // SAFETY: `body` is a live `Vec<u8>`.
-               unsafe { slice::from_raw_parts(result.body.ptr, result.body.len) }.to_vec()
-            };
-            (result.status, body)
+      let body = unsafe { out.cast::<u8>().add(layout.body) };
+      // SAFETY: the body enum's tag is a live u64.
+      let body_tag = unsafe { body.cast::<u64>().read_unaligned() };
+      let body_bytes = match body_tag {
+         RESPONSE_FULL => {
+            // SAFETY: the full variant's payload is a live Bytes.
+            let bytes = unsafe { body.add(8).cast::<RawBytes>().read_unaligned() };
+            unsafe { read_bytes(bytes.ptr, bytes.len) }
          },
-         ResponseLayout::Located(layout) => {
-            // SAFETY: `layout` was read from this build's `poll`.
-            let body = unsafe { &mut *out.cast::<u8>().add(layout.body).cast::<RawResponseBody>() };
-            let bytes = match body.tag {
-               RESPONSE_FULL => {
-                  // SAFETY: a full body's payload is a live `Bytes`.
-                  unsafe { read_bytes(&*body.payload.as_ptr().cast::<RawBytes>()) }.to_vec()
-               },
-               RESPONSE_EMPTY => Vec::new(),
-               _ => {
-                  // Streamed responses are left alone; the runtime forwards
-                  // the stream untouched.
-                  return;
-               },
-            };
-            let status = unsafe { out.cast::<u8>().add(layout.status).cast::<u16>().read() };
-            (status, bytes)
+         RESPONSE_EMPTY => &[][..],
+         RESPONSE_STREAM => {
+            // Streamed responses are forwarded untouched.
+            return;
          },
+         _ => return,
       };
-      let orig_len = old_body.len();
-      let (new_status, new_body) = net::run_response_hooks(in_flight, i32::from(status), old_body);
+      // SAFETY: the located layout says the status is a live u16.
+      let status = unsafe {
+         out.cast::<u8>()
+            .add(layout.status)
+            .cast::<u16>()
+            .read_unaligned()
+      };
+      let (new_status, new_body) =
+         http::on_response(&in_flight.path, i32::from(status), body_bytes);
       let new_status = u16::try_from(new_status).unwrap_or(status);
-      match layout {
-         ResponseLayout::Legacy => {
-            // SAFETY: the legacy result is live.
-            let result = unsafe { &mut *out.cast::<RawPollResult>() };
-            result.status = new_status;
-            // SAFETY: `result.body` is an owned host `Vec<u8>`.
-            unsafe { replace_host_vec(&mut result.body, orig_len, &new_body, installed) };
-         },
-         ResponseLayout::Located(layout) => {
-            // SAFETY: the located result is live.
-            let body = unsafe { &mut *out.cast::<u8>().add(layout.body).cast::<RawResponseBody>() };
-            if body.tag == RESPONSE_FULL {
-               let old = unsafe { &*body.payload.as_ptr().cast::<RawBytes>() };
-               if !old.vtable.is_null() {
-                  let vtable = old.vtable;
-                  let ptr = old.ptr;
-                  let len = old.len;
-                  let data = old.data.load(Ordering::Relaxed);
-                  // SAFETY: drop the old `Bytes` with its own vtable.
-                  unsafe { ((*vtable).drop)(data, ptr, len) };
-               }
-            }
-            if new_body.is_empty() {
-               body.tag = RESPONSE_EMPTY;
-            } else {
-               body.tag = RESPONSE_FULL;
-               // SAFETY: the payload is large enough for a `Bytes`.
-               unsafe {
-                  body
-                     .payload
-                     .as_mut_ptr()
-                     .cast::<RawBytes>()
-                     .write(make_owned_bytes(new_body))
-               };
-            }
-            // SAFETY: the status field is a live `u16`.
-            unsafe {
-               out.cast::<u8>()
-                  .add(layout.status)
-                  .cast::<u16>()
-                  .write(new_status)
-            };
-         },
+      // SAFETY: the status field is a live u16.
+      unsafe {
+         out.cast::<u8>()
+            .add(layout.status)
+            .cast::<u16>()
+            .write_unaligned(new_status);
+      }
+      let Some(new_body) = new_body else {
+         return;
+      };
+      if installed.host_alloc.is_none() {
+         if !NO_ALLOCATOR_LOGGED.swap(true, Ordering::Relaxed) {
+            log::warn!("discord desktop: no host allocator; replaced response bodies are skipped");
+         }
+         return;
+      }
+      if body_tag == RESPONSE_FULL {
+         // SAFETY: a full body's payload is a live `Bytes`.
+         unsafe { drop_bytes(body) };
+      }
+      if new_body.is_empty() {
+         // SAFETY: the tag is written last; the empty variant has no payload.
+         unsafe { body.cast::<u64>().write_unaligned(RESPONSE_EMPTY) };
+      } else {
+         // SAFETY: the payload holds a Bytes and the tag is written last.
+         unsafe {
+            body
+               .add(8)
+               .cast::<RawBytes>()
+               .write_unaligned(make_owned_bytes(new_body));
+            body.cast::<u64>().write_unaligned(RESPONSE_FULL);
+         }
       }
    }))
    .is_err()
@@ -561,61 +574,6 @@ unsafe extern "C" fn poll_detour(
    out
 }
 
-/// Replaces `vec`'s contents with `new_body` while staying 100% compatible
-/// with `Discord.exe`'s custom `#[global_allocator]`.
-///
-/// # Safety
-///
-/// `vec` is an owned host `Vec<u8>`.
-unsafe fn replace_host_vec(
-   vec: &mut RawVec,
-   orig_len: usize,
-   new_body: &[u8],
-   installed: &Installed,
-) {
-   // Fast path: unchanged length and identical bytes.
-   if new_body.len() == orig_len
-      && (orig_len == 0
-         || (!vec.ptr.is_null()
-            // SAFETY: `vec.ptr` is valid for `orig_len` bytes.
-            && unsafe { slice::from_raw_parts(vec.ptr, orig_len) } == new_body))
-   {
-      return;
-   }
-   // Fits inside existing host capacity: overwrite in place with zero
-   // alloc/dealloc.
-   if new_body.len() <= vec.cap && !vec.ptr.is_null() {
-      // SAFETY: `vec.ptr` has capacity >= `new_body.len()`.
-      unsafe { ptr::copy_nonoverlapping(new_body.as_ptr(), vec.ptr, new_body.len()) };
-      vec.len = new_body.len();
-      return;
-   }
-   // Needs growth: use the host's own `__rust_alloc` and `__rust_dealloc`.
-   let (Some(alloc), Some(dealloc)) = (installed.host_alloc, installed.host_dealloc) else {
-      log::warn!("discord onResponse: cannot grow response body without host allocator");
-      return;
-   };
-   let new_len = new_body.len();
-   // SAFETY: calls host's `__rust_alloc(new_len, 1)`.
-   let new_ptr = unsafe { alloc(new_len, 1) };
-   if new_ptr.is_null() {
-      return;
-   }
-   // SAFETY: copies `new_len` bytes into freshly allocated host buffer.
-   unsafe { ptr::copy_nonoverlapping(new_body.as_ptr(), new_ptr, new_len) };
-   if vec.cap > 0 && !vec.ptr.is_null() {
-      // SAFETY: frees old host buffer via host's `__rust_dealloc(ptr, cap, 1)`.
-      unsafe { dealloc(vec.ptr, vec.cap, 1) };
-   }
-   vec.cap = new_len;
-   vec.ptr = new_ptr;
-   vec.len = new_len;
-}
-
-// ---------------------------------------------------------------------------
-// High-level session capture, hook dispatch & `phoenix.discord.*` transport
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
    use super::*;
@@ -624,12 +582,22 @@ mod tests {
    fn owned_bytes_clone_and_drop_roundtrip() {
       let raw = make_owned_bytes(b"hello sleepy".to_vec());
       assert_eq!(raw.len, 12);
-      // SAFETY: testing our own vtable clone + double drop.
+      // SAFETY: testing our own vtable clone and double drop.
       unsafe {
          let cloned = ((*raw.vtable).clone)(&raw.data, raw.ptr, raw.len);
-         assert_eq!(read_bytes(&cloned), b"hello sleepy");
+         assert_eq!(read_bytes(cloned.ptr, cloned.len), b"hello sleepy");
          ((*raw.vtable).drop)(raw.data.load(Ordering::Relaxed), raw.ptr, raw.len);
          ((*cloned.vtable).drop)(cloned.data.load(Ordering::Relaxed), cloned.ptr, cloned.len);
       }
+   }
+
+   #[test]
+   fn empty_to_vec_returns_a_valid_empty_vec() {
+      let raw = make_owned_bytes(Vec::new());
+      // SAFETY: consumes the value through its own vtable.
+      let vec = unsafe { owned_bytes_to_vec(raw.data.load(Ordering::Relaxed), raw.ptr, raw.len) };
+      assert_eq!(vec.len, 0);
+      assert_eq!(vec.cap, 0);
+      assert!(!vec.ptr.is_null());
    }
 }

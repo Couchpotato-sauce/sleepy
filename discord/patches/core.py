@@ -96,6 +96,11 @@ def opt_bool(key, default):
     return default
 
 
+# The 357.5 camera regression made the legacy media-scope, EGL-stats and
+# camera-stats edits off by default; the stock video path is kept.
+LEGACY_CALL_FIXES = opt_bool("DISCORD_LEGACY_CALL_FIXES", False)
+
+
 def opt_int(key, default, lo=None, hi=None):
     """Read an integer option, falling back to the manifest default.
 
@@ -343,163 +348,6 @@ def noop(path, marker, label, ret="V", retval=""):
     {op}
 .end method"""
     method_replace(path, marker, body, label)
-
-
-def patch_okhttp_cache(base):
-    """Share one okhttp3.Cache across RN's clients.
-
-    React Native's OkHttpClientProvider.createClientBuilder(Context,int) builds a
-    fresh `Cache(cacheDir/http-cache, n)` every call, and three clients (XHR,
-    the
-    gateway websocket, the Fresco fetcher) each call it on the same directory,
-    so
-    they thrash each other's journal and re-download the same images. Memoise the
-    Cache in a static field; two OkHttpClients sharing one Cache is the
-    supported
-    configuration and nothing here closes or evicts it.
-    """
-    global ok, fail
-    path = sfile(
-        base, "com/facebook/react/modules/network/OkHttpClientProvider.smali"
-    )
-    if not os.path.exists(path):
-        print("  [FAIL] OkHttpClientProvider missing")
-        fail += 1
-        return
-    s = rd(path)
-    if "->httpCache:L" in s:
-        print("  [SKIP] OkHttp cache already memoized")
-        return
-
-    marker = ".method public static final createClientBuilder(Landroid/content/Context;I)Lokhttp3/OkHttpClient$Builder;"
-    if marker not in s:
-        print("  [FAIL] createClientBuilder(Context,int) not found")
-        fail += 1
-        return
-
-    # `okhttp3.Cache` is obfuscated and its name moves between releases
-    # (Lcs/g; on 346.2, Lps/g; on 347.5). Read it out of the builder's cache
-    # field inside this method instead of hardcoding it, so a version bump
-    # cannot silently break the anchor.
-    _a = s.index(marker)
-    _e = s.index(".end method", _a)
-    _m = re.search(r"Lokhttp3/OkHttpClient\$Builder;->k:(L[^;]+;)", s[_a:_e])
-    if not _m:
-        print("  [FAIL] cannot determine the okhttp3.Cache class from the builder")
-        fail += 1
-        return
-    cache = _m.group(1)
-
-    # Anchor on the first statement of the cache branch rather than on a
-    # `.line N` directive, which is a compiler detail that shifts between
-    # releases.
-    old = """    :cond_0
-    new-instance v1, Ljava/io/File;"""
-    new = f"""    :cond_0
-    # Patch: reuse one disk cache instead of opening three over the same dir.
-    sget-object v1, Lcom/facebook/react/modules/network/OkHttpClientProvider;->httpCache:{cache}
-
-    if-eqz v1, :new_cache
-
-    iput-object v1, v0, Lokhttp3/OkHttpClient$Builder;->k:{cache}
-
-    return-object v0
-
-    :new_cache
-    new-instance v1, Ljava/io/File;"""
-    if old not in s:
-        print("  [FAIL] createClientBuilder anchor not found")
-        fail += 1
-        return
-    s = s.replace(old, new, 1)
-
-    old2 = f"""    iput-object p0, v0, Lokhttp3/OkHttpClient$Builder;->k:{cache}
-
-    return-object v0
-.end method"""
-    new2 = f"""    sput-object p0, Lcom/facebook/react/modules/network/OkHttpClientProvider;->httpCache:{cache}
-
-    iput-object p0, v0, Lokhttp3/OkHttpClient$Builder;->k:{cache}
-
-    return-object v0
-.end method"""
-    if old2 not in s:
-        print("  [FAIL] cache assignment anchor not found")
-        fail += 1
-        return
-    s = s.replace(old2, new2, 1)
-
-    s = s.replace(
-        ".field private static client:Lokhttp3/OkHttpClient;",
-        ".field private static client:Lokhttp3/OkHttpClient;\n\n"
-        f".field private static httpCache:{cache}",
-        1,
-    )
-    wr(path, s)
-    ok += 1
-    print("  [OK] OkHttp disk cache memoized (shared across RN clients)")
-
-
-def gate_disabled(path, marker, label):
-    """Insert `if (isDisabled()) return;` at the top of a CrashReporting method.
-
-    `isDisabled()` is the canonical "crash reporting is off" switch, but only
-    `addBreadcrumb` and `init` actually consult it - `captureException`,
-    `captureMessage` and `persistLastCrashInfo` still ran and logged with the
-    `SentryBreadcrumb` logcat tag, which is the spam users see.
-    """
-    global ok, fail
-    s = rd(path)
-    if marker not in s:
-        print(f"  [FAIL] {label}: marker not found")
-        fail += 1
-        return
-    a = s.index(marker)
-    e = s.index(".end method", a)
-    body = s[a:e]
-    if "->isDisabled()Z" in body:
-        print(f"  [SKIP] {label} (already gated)")
-        return
-    lm = re.search(r"\.locals (\d+)", body)
-    if not lm or int(lm.group(1)) < 1:
-        print(f"  [FAIL] {label}: no free register for the gate")
-        fail += 1
-        return
-    # Insert immediately before the first real instruction. smali requires
-    # `.param` / `.annotation` directives to precede code, so inserting after
-    # `.locals` would break any `.param` block that follows it.
-    lines = body.split("\n")
-    ins_line = None
-    for idx in range(1, len(lines)):
-        line = lines[idx].strip()
-        if not line or line.startswith("."):
-            continue
-        ins_line = idx
-        break
-    if ins_line is None:
-        print(f"  [FAIL] {label}: no instruction found")
-        fail += 1
-        return
-    ins = a + sum(len(l) + 1 for l in lines[:ins_line])
-    # `invoke-direct/range {p0 .. p0}` rather than `{p0}`: the 35c form encodes
-    # each register in 4 bits, so it cannot name p0 when the method's .locals
-    # push the parameter registers past v15 (addBreadcrumbBatchBinary has 21).
-    gate = (
-        "    # Patch: crash reporting is disabled - do not log or build events.\n"
-        "    invoke-direct/range {p0 .. p0}, Lcom/discord/crash_reporting/CrashReporting;->isDisabled()Z\n\n"
-        "    move-result v0\n\n"
-        "    if-eqz v0, :cond_gate_skip\n\n"
-        "    return-void\n\n"
-        "    :cond_gate_skip\n\n"
-    )
-    new = s[:ins] + gate + s[ins:]
-    if len(new) <= len(s):  # sanity: an insertion must make the file longer
-        print(f"  [FAIL] {label}: refusing to write a truncated file")
-        fail += 1
-        return
-    wr(path, new)
-    ok += 1
-    print(f"  [OK] {label} gated")
 
 
 def patch_ota_bundle(base):
@@ -3200,6 +3048,8 @@ def patch_foreground_service_type(base):
 
 
 DISCORD_EGL_NONBLOCKING = opt_bool("DISCORD_EGL_NONBLOCKING", True)
+DISCORD_STOCK_VIDEO_SURFACE = opt_bool("DISCORD_STOCK_VIDEO_SURFACE", False)
+DISCORD_BLANK_VIDEO_VIEWS = opt_bool("DISCORD_BLANK_VIDEO_VIEWS", True)
 
 
 def patch_incoming_call_nonblocking(base):
@@ -3386,6 +3236,183 @@ def patch_video_egl_main_thread_block(base):
         "  [OK] EglRenderer.init no longer blocks the UI thread, and the create "
         "lambda skips when the renderer was already released"
     )
+
+
+def patch_video_surface_direct_renderer(base):
+    """Optionally force the stock (frames) video renderer.
+
+    Off by default. Forcing `useSurfaceDirectRenderer=false` on Android 17
+    DP11 wedged the renderer during a call with a video tile: HWUI logged
+    `dequeueBuffer failed, error = -110; switching to fallback` every 4 s,
+    each frame took one dequeue timeout, and the system raised an input
+    dispatch ANR. The experiment path (WebRTC's EGLRenderer drawing into the
+    TextureView SurfaceTexture) did not stall in the previous capture. The
+    stock path still creates a Surface from a connected SurfaceTexture, so
+    it does not remove the `Surface::createEvilTwin` warnings either. Set
+    `DISCORD_STOCK_VIDEO_SURFACE=True` only to compare renderer paths.
+
+    A previously patched tree is restored when the option is off, so the
+    build does not keep the forced value after the option is turned back.
+    """
+    global ok, fail
+    rel = "com/discord/media/engine/video/VideoStreamViewManager.smali"
+    path = sfile(base, rel)
+    old = "    invoke-virtual {p1, p2}, Ldg/i;->setUseSurfaceDirectRenderer(Z)V"
+    new = (
+        "    # Patch: stock TextureView path. The direct-surface experiment\n"
+        "    # reconnects a SurfaceTexture while the old consumer is still\n"
+        "    # connected (Surface::createEvilTwin), which is the deferred-layer\n"
+        "    # abort path. Stock TextureView rendering is enough for call video.\n"
+        "    const/4 p2, 0x0\n\n"
+        + old
+    )
+    if not DISCORD_STOCK_VIDEO_SURFACE:
+        if os.path.exists(path):
+            s = rd(path)
+            if new in s:
+                wr(path, s.replace(new, old, 1))
+                print("  [OK] video surface experiment restored")
+                return
+        print("  [OK] video surface direct renderer experiment kept")
+        return
+    if not os.path.exists(path):
+        print(f"  [SKIP] {rel} missing; video surface experiment left alone")
+        return
+    s = rd(path)
+    marker = ".method public setUseSurfaceDirectRenderer(Ldg/i;Z)V"
+    a = s.find(marker)
+    if a < 0:
+        print("  [SKIP] VideoStreamViewManager.setUseSurfaceDirectRenderer moved")
+        return
+    e = s.index(".end method", a)
+    body = s[a:e]
+    if "# Patch: stock TextureView path" in body:
+        print("  [OK] video surface direct renderer already forced off")
+        return
+    if old not in body:
+        print("  [SKIP] the setter body changed; video renderer left alone")
+        return
+    wr(path, s[:a] + body.replace(old, new, 1) + s[e:])
+    ok += 1
+    print("  [OK] video tiles use the stock TextureView path")
+
+
+def patch_blank_video_views(base):
+    """Replace the TextureView video surface with a plain View.
+
+    Android 17 DP11 (blazer:17/DP11.261030.003) aborts the RenderThread when
+    HWUI releases Discord's video TextureView layer:
+
+        Fatal signal 6 in RenderThread
+        Abort message: AutoBackendTextureRelease.cpp Invalid GrBackendTexture
+        #05 DeferredLayerUpdater::apply
+
+    The other renderer path (forcing `useSurfaceDirectRenderer=false`) wedges
+    the window buffer queue instead (`dequeueBuffer failed, error = -110`
+    every 4 s, then an input-dispatch ANR), so both Discord renderers end in a
+    black screen on this ROM. Every video and stream tile goes through
+    `VideoStreamViewManager` and `dg.i`, a TextureView. This patch creates a
+    plain `android.view.View` in the view manager's bridge and makes the
+    manager's view hooks no-ops for it, so no TextureView, SurfaceTexture or
+    HWUI video layer is ever created. Audio, chat and the rest of the client
+    are unaffected; video tiles render blank until the ROM or Discord fixes
+    the layer release. Set `DISCORD_BLANK_VIDEO_VIEWS=False` and re-decode to
+    test a newer client.
+    """
+    global ok, fail
+    rel = "com/discord/media/engine/video/VideoStreamViewManager.smali"
+    path = sfile(base, rel)
+    print("=== BLANK VIDEO VIEWS (Android 17 TextureView abort workaround) ===")
+    if not os.path.exists(path):
+        print(f"  [SKIP] {rel} missing; video views left alone")
+        return
+    s = rd(path)
+    marker = "# Patch: blank video views"
+    if not DISCORD_BLANK_VIDEO_VIEWS:
+        if marker in s:
+            print(
+                "  [WARN] the tree still has blank video views; re-decode the "
+                "base to restore the TextureView"
+            )
+        else:
+            print("  [OK] video views left as the TextureView")
+        return
+    if marker in s:
+        print("  [OK] video views already blank")
+        return
+
+    def replace_method(decl, body):
+        nonlocal s
+        a = s.find(decl)
+        if a < 0:
+            return False
+        e = s.find(".end method", a)
+        if e < 0:
+            return False
+        e += len(".end method")
+        s = s[:a] + decl + body + ".end method" + s[e:]
+        return True
+
+    patched = True
+    create = (
+        ".method public bridge synthetic createViewInstance("
+        "Lcom/facebook/react/uimanager/i0;)Landroid/view/View;"
+    )
+    patched &= replace_method(
+        create,
+        "\n    .locals 1\n\n"
+        f"    {marker}\n"
+        "    new-instance v0, Landroid/view/View;\n\n"
+        "    invoke-direct {v0, p1}, Landroid/view/View;-><init>("
+        "Landroid/content/Context;)V\n\n"
+        "    return-object v0\n",
+    )
+
+    def guarded(decl, invoke):
+        body = (
+            "\n    .locals 1\n\n"
+            f"    {marker}\n"
+            "    instance-of v0, p1, Ldg/i;\n\n"
+            "    if-nez v0, :video_view\n\n"
+            "    return-void\n\n"
+            "    :video_view\n"
+            "    check-cast p1, Ldg/i;\n\n"
+            f"    {invoke}\n\n"
+            "    return-void\n"
+        )
+        return replace_method(decl, body)
+
+    patched &= guarded(
+        ".method public bridge synthetic onAfterUpdateTransaction("
+        "Landroid/view/View;)V",
+        "invoke-virtual {p0, p1}, Lcom/discord/media/engine/video/"
+        "VideoStreamViewManager;->onAfterUpdateTransaction(Ldg/i;)V",
+    )
+    patched &= guarded(
+        ".method public bridge synthetic onDropViewInstance("
+        "Landroid/view/View;)V",
+        "invoke-virtual {p0, p1}, Lcom/discord/media/engine/video/"
+        "VideoStreamViewManager;->onDropViewInstance(Ldg/i;)V",
+    )
+    patched &= guarded(
+        ".method public bridge synthetic setStreamId("
+        "Landroid/view/View;Ljava/lang/String;)V",
+        "invoke-virtual {p0, p1, p2}, Lcom/discord/media/engine/video/"
+        "VideoStreamViewManager;->setStreamId(Ldg/i;Ljava/lang/String;)V",
+    )
+    patched &= guarded(
+        ".method public bridge synthetic setUseSurfaceDirectRenderer("
+        "Landroid/view/View;Z)V",
+        "invoke-virtual {p0, p1, p2}, Lcom/discord/media/engine/video/"
+        "VideoStreamViewManager;->setUseSurfaceDirectRenderer(Ldg/i;Z)V",
+    )
+    if not patched:
+        fail += 1
+        print("  [FAIL] a video manager method changed; views left alone")
+        return
+    wr(path, s)
+    ok += 1
+    print("  [OK] video tiles create a plain View; no TextureView layer")
 
 
 def patch_jank_measurement(base):
@@ -3748,78 +3775,6 @@ def patch_crash_reporting_clinit(base):
     print(
         "  [OK] CrashReporting <clinit> no longer loads 7 exception classes "
         "for a disabled feature"
-    )
-
-
-def patch_jank_recorder_unloaded(base):
-    """Stop `MainApplication` loading `JankSessionRecorder` at startup at all.
-
-    `JankSessionRecorder.init(Context)` is already a no-op (see the
-    `jank_stats` initialisers), so the class does nothing. It was still being
-    *loaded* on the startup path, and Discord's own TTI instrumentation times
-    that window - it prints as `JankSessionRecorder.init()`, 21 ms on the
-    reported run. None of that was the call; it is class load + verification of
-    a large class, spent to invoke a stub.
-
-    Two touch points in `MainApplication.performInitialization()`, and they
-    share one register:
-
-        892  sget-object v0, ...JankSessionRecorder;->INSTANCE:...   <- loads the class
-        896  invoke-virtual {v0, p0}, ...->init(Landroid/content/Context;)V
-        ...
-        1427 invoke-virtual {v0, v6}, ...->setPerScreenExperiment(Z)V
-
-    `v0` is not written between 896 and 1427 - checked, not assumed - so the
-    register still holds the INSTANCE at 1427. All three lines go together:
-    drop 892 and 1427 reads a register that was never set, drop 1427 alone and
-    the class still loads. With all three gone the class is not referenced from
-    `MainApplication` at all.
-
-    The other references to it (`am/c`, `bb/a`, `bc/a`, `crash_reporting/c`,
-    `appsflyer/a`, `JankScreenContext`, `FrameMetricsAggregator`) are all calls
-    into it from code that only runs once tracking starts - and tracking cannot
-    start, because `init` is a stub. So nothing loads it.
-
-    What this does NOT do: the `setPerScreenExperiment` flag and the
-    `perScreenEnabled` static are simply never set. `isPerScreenEnabled()` is
-    only read by the recorder's own paths, which are dead.
-    """
-    global ok, fail
-    rel = "com/discord/MainApplication.smali"
-    p = sfile(base, rel)
-    if not os.path.exists(p):
-        print(f"  [FAIL] {rel} missing")
-        fail += 1
-        return
-    s = rd(p)
-    if "Patch: JankSessionRecorder unloaded" in s:
-        print("  [OK] JankSessionRecorder already unloaded at startup")
-        return
-    targets = [
-        "    sget-object v0, Lcom/discord/jank_stats/JankSessionRecorder;"
-        "->INSTANCE:Lcom/discord/jank_stats/JankSessionRecorder;",
-        "    invoke-virtual {v0, p0}, Lcom/discord/jank_stats/JankSessionRecorder;"
-        "->init(Landroid/content/Context;)V",
-        "    invoke-virtual {v0, v6}, Lcom/discord/jank_stats/JankSessionRecorder;"
-        "->setPerScreenExperiment(Z)V",
-    ]
-    for t in targets:
-        n = s.count(t + "\n")
-        if n != 1:
-            print(f"  [FAIL] expected exactly 1 occurrence of {t.strip()!r}, found {n}")
-            fail += 1
-            return
-    for t in targets:
-        s = s.replace(t + "\n", "    # Patch: JankSessionRecorder unloaded\n", 1)
-    if "jank_stats/JankSessionRecorder" in s:
-        print("  [FAIL] a JankSessionRecorder reference survived")
-        fail += 1
-        return
-    wr(p, s)
-    ok += 1
-    print(
-        "  [OK] MainApplication no longer loads JankSessionRecorder at startup "
-        "(3 references removed)"
     )
 
 
@@ -4419,51 +4374,6 @@ MEDIA_SCOPE_INJECTION_V3 = (
 )
 
 
-def patch_coroutine_exception_logging(base):
-    """Log the exceptions the media scope's handler consumes."""
-    global fail
-    handler = sfile(base, "j40/b.smali")
-    if not os.path.exists(handler):
-        print(
-            "  [SKIP] coroutine exception handler moved in 356.7 "
-            "(j40/b is now an unrelated class)"
-        )
-        return
-    h = rd(handler)
-    hmarker = ".method public final l0(Ljava/lang/Throwable;Lz00/h;)V"
-    if "Patch: log unhandled coroutine exceptions" in h:
-        return
-    start = h.find(hmarker)
-    if start < 0:
-        # 356.7 renamed the coroutine packages; j40/b is now an unrelated
-        # InputStream reader. The media-scope supervisor is retired for this
-        # build (see reference/PHOENIX_3567.md), so this is a reported skip.
-        print("  [SKIP] coroutine exception handler shape changed in 356.7")
-        return
-    # The method already declares its register count. Insert after that
-    # directive so the method header stays in canonical smali order.
-    directive = re.search(
-        r"(?m)^[ \t]*\.(?:locals|registers)[ \t]+\d+[ \t]*\n",
-        h[start + len(hmarker):],
-    )
-    if not directive:
-        print("  [FAIL] coroutine handler has no register directive")
-        fail += 1
-        return
-    cut = start + len(hmarker) + directive.end()
-    block = (
-        "\n    # Patch: log unhandled coroutine exceptions.\n"
-        '    const-string v0, "DiscordCoroutines"\n\n'
-        '    const-string v1, "unhandled coroutine exception"\n\n'
-        "    invoke-static {v0, v1, p1}, Landroid/util/Log;->e("
-        "Ljava/lang/String;Ljava/lang/String;"
-        "Ljava/lang/Throwable;)I\n"
-    )
-    h = h[:cut] + block + h[cut:]
-    wr(handler, h)
-    print("  [OK] unhandled coroutine exceptions log as DiscordCoroutines")
-
-
 def patch_camera_mirror(base):
     """Force the local video tile's mirror flag off.
 
@@ -4585,9 +4495,14 @@ def patch_media_scope_supervisor(base):
     child, so this adds both elements. 357.3 renamed the coroutine packages but
     kept the shape: `h80/r1` is SupervisorJobImpl (extends `h80/d1` JobImpl),
     `i80/b` is the AndroidExceptionPreHandler, and `y40/g` is CoroutineContext.
-    The scope is still built by `h80/y.b(context)`.
+    357.5 moved the scope factory from `h80/y` to `h80/z`; the anchor below
+    follows it. This edit is off by default now; the stock scope is the safe
+    path after the 357.5 camera regression.
     """
     print("=== MEDIA SCOPE (supervisor + handler) ===")
+    if not LEGACY_CALL_FIXES:
+        print("  [SKIP] legacy call fixes off - stock media scope is kept")
+        return
     global ok, fail
     path = sfile(base, "com/discord/media/engine/MediaEngineModule.smali")
     if not os.path.exists(path):
@@ -4600,7 +4515,7 @@ def patch_media_scope_supervisor(base):
             "h80/r1.smali",
             "h80/d1.smali",
             "i80/b.smali",
-            "h80/y.smali",
+            "h80/z.smali",
             "m80/d.smali",
             "y40/g.smali",
         )
@@ -4627,7 +4542,7 @@ def patch_media_scope_supervisor(base):
     a = s.index(marker)
     e = s.index(".end method", a) + len(".end method")
     body = s[a:e]
-    anchor = "    invoke-static {v1}, Lh80/y;->b(Ly40/g;)Lm80/d;"
+    anchor = "    invoke-static {v1}, Lh80/z;->b(Ly40/g;)Lm80/d;"
     if anchor not in body:
         print("  [FAIL] media scope factory anchor not found")
         fail += 1
@@ -4703,6 +4618,9 @@ def patch_webrtc_camera_log_spam(base):
     leaving it keeps this edit to the smallest possible span.
     """
     print("=== WEBRTC CAMERA STATS LOG ===")
+    if not LEGACY_CALL_FIXES:
+        print("  [SKIP] legacy call fixes off - stock camera stats log is kept")
+        return
     global ok, fail
     if not DISCORD_STRIP_CAMERA_FPS_LOG:
         print("  [SKIP] DISCORD_STRIP_CAMERA_FPS_LOG=False")
@@ -5093,6 +5011,9 @@ def patch_call_path_overhead(base):
             "",
         ),
     ]:
+        if label.startswith("EglRenderer.logStatistics") and not LEGACY_CALL_FIXES:
+            print("  [SKIP] EglRenderer.logStatistics - legacy call fixes off")
+            continue
         target = sfile(base, rel)
         if not os.path.exists(target):
             print(f"  [SKIP] {label}: target removed in 354.1")
@@ -6118,8 +6039,8 @@ def main():
     for label, enabled, flag, fn, why in [
         (
             "Remove the camera frame-rate log",
-            DISCORD_STRIP_CAMERA_FPS_LOG,
-            "DISCORD_STRIP_CAMERA_FPS_LOG",
+            DISCORD_STRIP_CAMERA_FPS_LOG and LEGACY_CALL_FIXES,
+            "DISCORD_LEGACY_CALL_FIXES",
             patch_webrtc_camera_log_spam,
             "the fps string was built every 2 s per camera and written to a sink "
             "nobody reads. The tag constant the freeze-detection branch reuses "
@@ -6145,6 +6066,26 @@ def main():
             "`post`-only version leaked a context per early-detached tile until "
             "eglCreateContext failed with EGL_BAD_ALLOC. See "
             "reference/ANR_AUDIT_3485.md.",
+        ),
+        (
+            "Blank the video views (Android 17 TextureView abort)",
+            DISCORD_BLANK_VIDEO_VIEWS,
+            "DISCORD_BLANK_VIDEO_VIEWS",
+            patch_blank_video_views,
+            "the Android 17 DP11 HWUI release of Discord's video TextureView "
+            "layer aborts in AutoBackendTextureRelease with an invalid "
+            "GrBackendTexture, and the stock frames path wedges the window "
+            "buffer queue; a plain View creates no layer at all",
+        ),
+        (
+            "Use the stock video TextureView path",
+            DISCORD_STOCK_VIDEO_SURFACE,
+            "DISCORD_STOCK_VIDEO_SURFACE",
+            patch_video_surface_direct_renderer,
+            "the 2026-03-surface-direct-renderer experiment reconnects a "
+            "TextureView Surface while its old consumer is connected "
+            "(Surface::createEvilTwin); forcing the prop false keeps the stock "
+            "path that older builds used for call video",
         ),
         (
             "Remove unused translations",
@@ -6200,6 +6141,9 @@ def main():
         else:
             print(f"=== {label} ===")
             print(f"  [SKIP] {flag}=False - {why}")
+    # The video renderer patch must also run when the option is off, so a tree
+    # that was built with the forced stock path gets restored.
+    patch_video_surface_direct_renderer(base)
     patch_sentry_breadcrumb_facade(base)
     patch_sentry_native_libs(base)
     patch_foreground_service_type(base)

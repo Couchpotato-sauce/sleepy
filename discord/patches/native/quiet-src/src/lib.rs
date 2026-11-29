@@ -13,7 +13,7 @@ mod gateway;
 use std::{
     collections::HashSet,
     sync::{
-        OnceLock,
+        LazyLock, Mutex, OnceLock, PoisonError,
         atomic::{AtomicI32, Ordering},
     },
 };
@@ -26,7 +26,6 @@ const ACCESSIBILITY_ID: u16 = 9;
 const ACCESSIBILITY_LABEL: u16 = 11;
 const ACTIVE_HIDDEN: u16 = 39;
 const ACTIVE_HEIGHT: u16 = 38;
-const ACTIVE_OPACITY: u16 = 49;
 const ACTIVE_WIDTH: u16 = 60;
 const FLEX: u16 = 198;
 const FLEX_BASIS: u16 = 199;
@@ -38,7 +37,6 @@ const MAX_WIDTH: u16 = 296;
 const MIN_HEIGHT: u16 = 299;
 const MIN_WIDTH: u16 = 301;
 const ON: u16 = 320;
-const OPACITY: u16 = 322;
 const PADDING: u16 = 332;
 const ROLE: u16 = 414;
 const TEXT: u16 = 499;
@@ -63,11 +61,10 @@ struct Config {
     block_analytics: bool,
     no_haptics: bool,
     hide_pending_counts: bool,
-    toast_messages: bool,
-    toast_friend_servers: bool,
     silent_typing: bool,
     hide_server_tags: bool,
     hide_profile_decorations: bool,
+    server_boost: bool,
     clear_urls: bool,
     silenced: HashSet<String>,
     blocked_stickers: HashSet<String>,
@@ -80,11 +77,10 @@ impl Default for Config {
             block_analytics: true,
             no_haptics: false,
             hide_pending_counts: true,
-            toast_messages: true,
-            toast_friend_servers: true,
             silent_typing: true,
             hide_server_tags: true,
             hide_profile_decorations: true,
+            server_boost: true,
             clear_urls: true,
             silenced: HashSet::new(),
             blocked_stickers: HashSet::new(),
@@ -107,16 +103,14 @@ struct FileConfig {
     no_haptics: Option<bool>,
     #[serde(rename = "hidePendingCounts")]
     hide_pending_counts: Option<bool>,
-    #[serde(rename = "toastNotifications")]
-    toast_messages: Option<bool>,
-    #[serde(rename = "toastFriendServers")]
-    toast_friend_servers: Option<bool>,
     #[serde(rename = "silentTyping")]
     silent_typing: Option<bool>,
     #[serde(rename = "hideServerTags")]
     hide_server_tags: Option<bool>,
     #[serde(rename = "hideProfileDecorations")]
     hide_profile_decorations: Option<bool>,
+    #[serde(rename = "serverBoost")]
+    server_boost: Option<bool>,
     #[serde(rename = "clearUrls")]
     clear_urls: Option<bool>,
     #[serde(rename = "silenceUsers")]
@@ -151,10 +145,6 @@ fn load_config() -> Config {
             hide_pending_counts: file
                 .hide_pending_counts
                 .unwrap_or(defaults.hide_pending_counts),
-            toast_messages: file.toast_messages.unwrap_or(defaults.toast_messages),
-            toast_friend_servers: file
-                .toast_friend_servers
-                .unwrap_or(defaults.toast_friend_servers),
             silent_typing: file.silent_typing.unwrap_or(defaults.silent_typing),
             hide_server_tags: file
                 .hide_server_tags
@@ -162,6 +152,7 @@ fn load_config() -> Config {
             hide_profile_decorations: file
                 .hide_profile_decorations
                 .unwrap_or(defaults.hide_profile_decorations),
+            server_boost: file.server_boost.unwrap_or(defaults.server_boost),
             clear_urls: file.clear_urls.unwrap_or(defaults.clear_urls),
             silenced: ids(&file.silence_users),
             blocked_stickers: ids(&file.block_stickers),
@@ -185,11 +176,21 @@ extern "C" fn init() {
 }
 
 fn sink(kind: usize, a: &[u8], _b: Option<&[u8]>) -> Action {
-    match kind {
+    // This runs on ART's UI or host-call threads. A panic must not unwind
+    // across the JNI boundary (that aborts the process), so a filter failure
+    // forwards the frame unchanged instead.
+    let run = || match kind {
         hook::jni::OPS => filter_ops(a),
         hook::jni::INVOKE => filter_invoke(a),
         hook::jni::DISPATCH => filter_dispatch(a),
         _ => Action::Pass,
+    };
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(action) => action,
+        Err(_) => {
+            warn!("quiet: a filter panicked; frame forwarded unfiltered");
+            Action::Pass
+        }
     }
 }
 
@@ -204,6 +205,15 @@ fn has(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
+fn has_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
 fn filter_invoke(frame: &[u8]) -> Action {
     // The 16-byte invoke header carries the args length at offset 12. Scan
     // only the header and args, never a message/upload body that happens to
@@ -216,7 +226,12 @@ fn filter_invoke(frame: &[u8]) -> Action {
     } else {
         frame
     };
+    // Path rules only apply to a frame that looks like a Discord API call;
+    // otherwise a message body or attachment name containing "/premium"
+    // would match. Host rules below are independent.
+    let api = has(frame, b"discord.com") || has(frame, b"/api/");
     if CONFIG.get().is_some_and(|config| config.silent_typing)
+        && api
         && has(frame, b"/typing")
     {
         info!("quiet: blocked /typing");
@@ -225,72 +240,161 @@ fn filter_invoke(frame: &[u8]) -> Action {
     if !CONFIG.get().is_none_or(|config| config.block_analytics) {
         return Action::Pass;
     }
-    // Keep `/track` from matching a Spotify or media request by requiring the
-    // frame to look like a Discord API call.
-    let api = has(frame, b"discord.com") || has(frame, b"/api/");
     // Every path that exists to sell, upsell or promote something. The
     // settings, profile and message endpoints are deliberately absent.
-    const ALWAYS: [&[u8]; 28] = [
+    const ALWAYS: &[&[u8]] = &[
         b"/science",
+        b"/scienc0",
         b"/analytics",
+        b"/analytics_sessions",
+        b"/affinit",
         b"/metrics",
         b"/telemetry",
         b"/beaker",
+        b"/reporting",
+        b"/tracking",
+        b"/attribution",
+        b"/sentry",
+        b"/crash-report",
+        b"/external-reports",
+        b"/debug/temporal",
+        b"/connections/spotify",
+        b"/activities/statistics",
+        b"/users/@me/activities/statistics",
+        b"/users/@me/survey",
+        b"/users/@me/embedded-survey",
+        b"/ads/",
         b"/quests",
         b"/quest-home",
         b"/storefront",
         b"/collectibles",
+        b"/claim-premium-collectibles",
+        b"/valid-collectibles",
         b"/orbs",
+        b"/orbs-arcade",
+        b"/wishlist",
         b"/premium",
+        b"/guilds/premium",
         b"/billing",
+        b"/users/@me/billing",
+        b"/perks",
+        b"/reward",
         b"/promotions",
+        b"/promotion",
+        b"/bogo-promotions",
         b"/outbound-promotions",
+        b"/partner-perks",
+        b"/program-rewards",
+        b"/tenure-reward",
+        b"/claim-reward",
+        b"/creator-monetization",
         b"/entitlements",
+        b"/entitlement",
         b"/content-inventory",
         b"/partner-sdk/storefront",
-        b"/subscriptions",
+        b"/guild-role-subscription",
+        b"/guild_role_subscriptions",
+        b"/role-subscriptions",
         b"/skus",
-        b"/payment-sources",
+        b"/authorize-payment",
+        b"/app-store-consent",
+        b"/reactivation-offers",
+        b"/activate-perk",
+        b"/google-play/",
         b"/user-offer",
+        b"/referral",
+        b"/nitro",
         b"/trial",
         b"/upsell",
         b"/virtual-currency",
+        b"/virtual_currency",
         b"/iap",
-        b"/sentry",
-        b"/crash-report",
-        b"/external-reports",
+        b"/boost",
+        b"/applied-boosts",
+        b"/powerups",
+        b"/guild_boosting",
     ];
     for needle in ALWAYS {
-        if has(frame, needle) {
+        if api && has(frame, needle) {
             info!("quiet: blocked {}", String::from_utf8_lossy(needle));
             return Action::Drop;
         }
     }
-    const HOSTS: [&[u8]; 14] = [
+    // These are short enough to appear in a message body. Only an API URL
+    // may match them.
+    const API_PATHS: &[&[u8]] = &[
+        b"/track",
+        b"/shop",
+        b"/game-shop",
+        b"/gift",
+        b"/store",
+        b"/store-listing",
+        b"/subscription",
+        b"/purchase",
+        b"/checkout",
+        b"/payment",
+    ];
+    if api && API_PATHS.iter().any(|needle| has(frame, needle)) {
+        info!("quiet: blocked API path");
+        return Action::Drop;
+    }
+    const HOSTS: &[&[u8]] = &[
         b"app.adjust.com",
         b"api.spotify.com",
+        b"braintreegateway.com",
         b"dealer.spotify.com",
         b"appsflyer",
         b"onelink.me",
         b"firebaselogging",
+        b"firebasecrashlytics",
+        b"crashlytics.com",
         b"app-measurement.com",
         b"google-analytics.com",
         b"googletagmanager.com",
+        b"doubleclick.net",
+        b"googlesyndication.com",
         b"sentry.io",
+        b"sentry-cdn.com",
         b"litix.io",
         b"amplitude",
         b"segment.io",
+        b"qualtrics.com",
+        b"datadog.discord.tools",
+        b"b.stats.paypal.com",
+        b"stats.paypal.com",
+        b"c.paypal.com",
+        b"paypal.com/xoplatform/logger",
+        b"bugsnag.com",
+        b"rollbar.com",
+        b"instabug.com",
+        b"embrace.io",
+        b"newrelic.com",
+        b"mixpanel.com",
+        b"hotjar.com",
+        b"fullstory.com",
+        b"smartlook.com",
+        b"heap.io",
+        b"braze.com",
+        b"iterable.com",
+        b"airship.com",
+        b"leanplum.com",
+        b"clevertap.com",
+        b"moengage.com",
+        b"singular.net",
+        b"kochava.com",
+        b"branch.io",
+        b"tenjin.io",
+        b"conviva.com",
+        b"mux.com",
+        b"quantserve.com",
+        b"scorecardresearch.com",
         b"phoenix-external-reports",
     ];
     for host in HOSTS {
-        if has(frame, host) {
+        if has_ignore_ascii_case(frame, host) {
             info!("quiet: blocked host {}", String::from_utf8_lossy(host));
             return Action::Drop;
         }
-    }
-    if api && (has(frame, b"/track") || has(frame, b"/shop") || has(frame, b"/gift")) {
-        info!("quiet: blocked API path");
-        return Action::Drop;
     }
     Action::Pass
 }
@@ -798,6 +902,11 @@ fn encode_ops(ops: &[Op]) -> Vec<u8> {
 /// because the dispatch sink reads it while a UI batch is being filtered.
 static SLEEPY_ROW: AtomicI32 = AtomicI32::new(-1);
 
+/// Nodes that were already collapsed. A promo node is usually created in one
+/// batch and updated in later ones with only a few props, so the matcher must
+/// remember the decision or the node becomes visible again.
+static HIDDEN_NODES: LazyLock<Mutex<HashSet<i32>>> = LazyLock::new(Mutex::default);
+
 fn prop_str(props: &[(u16, Value)], key: u16) -> Option<&str> {
     props
         .iter()
@@ -860,7 +969,7 @@ fn in_message(aid: &str, label: &str) -> bool {
 }
 
 fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
-    let (aid, label, text, uri) = promo_strings(props);
+    let (aid, label, text, _uri) = promo_strings(props);
     if in_message(aid, label) {
         return false;
     }
@@ -933,14 +1042,48 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
         "social-layer-storefront",
         "quest-home",
         "guild.action:server_boosts",
+        "guild.action:role_subscriptions",
+        "guild.action:server_subscriptions",
+        "guild.action:subscriptions",
+        "guild.action:creator_monetization",
+        "guild.action:premium_progress_bar",
+        "guild.action:premium_progress",
+        "guild.action:boost_goal",
         "tab-boost",
         "tab-shop",
         "applied-boosts",
         "boost-goal-menu",
+        "channel-list-boost-goal",
+        "channel-list-shop",
+        "channel-list-store",
+        "boost-goal",
+        "boost-row",
+        "boost-banner",
+        "boost-progress",
+        "guild-boost",
         "gb-applied-card",
         "gb-applied-row",
         "guild-shop",
         "server-shop",
+        "game-shop-row",
+        "server_shop",
+        "guild_shop",
+        "game_server_shop",
+        "guild-subscriptions",
+        "role-subscriptions",
+        "subscriptions",
+        "server subscriptions",
+        "server subscription",
+        "manage_subscriptions",
+        "premium_guild_subscriptions_sidebar_item",
+        "premium_guild_subscriptions_category",
+        "premium_guild_subscriptions_settings",
+        "premium_guild_subscriptions_panel",
+        "server-subscriptions",
+        "server_store",
+        "guild_store",
+        "server shop",
+        "server store",
         "dm-header-staff-tag",
         "member-group-staff-tag",
         "staff-tag",
@@ -954,12 +1097,51 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
         "guild-shop",
         "server-shop",
         "game-server-shop",
+        "game-shop-",
+        "game_shop-",
         "guild-powerups",
         "guild-boosting",
         "guild.action:server_boosts",
+        "guild.action:role_subscriptions",
+        "guild.action:server_subscriptions",
+        "guild.action:creator_monetization",
+        "guild.action:premium_progress",
+        "guild.action:boost_goal",
+        "channel-list-boost",
+        "channel_list_boost",
+        "channel-list-header-boost",
+        "guild-header-boost",
+        "guild-header-boost-goal",
+        "boost-goal-",
+        "boost-goal",
+        "boost_goal",
+        "boost-row",
+        "boost_row",
+        "boost-banner",
+        "boost_banner",
+        "boost-progress",
+        "boost_progress",
+        "guild-boost",
+        "guild_boost",
+        "server_shop",
+        "guild_shop",
+        "game_server_shop",
+        "guild-role-subscriptions",
+        "server-subscriptions",
+        "server subscriptions",
+        "server subscription",
+        "role-subscriptions",
+        "guild-subscriptions",
+        "premium_guild_subscriptions",
+        "server_store",
+        "guild_store",
+        "nitro",
+        "premium",
+        "promo-",
+        "upsell",
+        "upgrade",
         "premium-",
         "premium_",
-        "promo-",
         "upsell-",
         "trial-",
         "bundle-",
@@ -984,28 +1166,42 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
     {
         return true;
     }
-    if [
-        "ic_mana_shop",
-        "ic_mana_nitro",
-        "ic_mana_quest",
-        "ic_mana_orb",
-        "ic_mana_gift",
-        "ic_mana_boost",
-        "ic_mana_premium",
-        "ic_mana_store",
-        "ic_mana_wishlist",
-        "ic_mana_collectible",
-    ]
-    .iter()
-    .any(|icon| contains_ignore_ascii_case(uri, icon))
+    // Catch a shop or boost surface whose id has a longer family name. A
+    // channel, DM or member row keeps its own id so a channel named Shop or
+    // Boosters still renders.
+    const ROW_PREFIXES: &[&str] = &["channel-", "dm-", "member-", "user-", "guild-member-"];
+    let row = ROW_PREFIXES
+        .iter()
+        .any(|prefix| starts_with_ignore_ascii_case(aid, prefix))
+        || starts_with_ignore_ascii_case(aid, "voice")
+        || starts_with_ignore_ascii_case(aid, "stage")
+        || starts_with_ignore_ascii_case(aid, "thread")
+        || starts_with_ignore_ascii_case(aid, "guild.action:")
+        || starts_with_ignore_ascii_case(aid, "guild-");
+    if !row && (contains_ignore_ascii_case(aid, "shop") || contains_ignore_ascii_case(aid, "boost"))
     {
         return true;
     }
     // Exact short row labels, matched on the label or text, never a substring.
-    // Settings, profiles and avatars are never promotion surfaces by label.
-    if ["settings", "profile", "member", "user", "avatar"]
-        .iter()
-        .any(|part| contains_ignore_ascii_case(aid, part))
+    // Settings, profiles, avatars, channels, DMs and servers are never
+    // promotion surfaces by label: a channel, person or server can be named
+    // Shop, Quests or Nitro.
+    if [
+        "settings",
+        "profile",
+        "member",
+        "user",
+        "avatar",
+        "channel",
+        "dm-row",
+        "guild",
+        "voice",
+        "stage",
+        "thread",
+        "call",
+    ]
+    .iter()
+    .any(|part| contains_ignore_ascii_case(aid, part))
     {
         return false;
     }
@@ -1197,8 +1393,6 @@ fn hide_props() -> Vec<(u16, Value)> {
         (MAX_HEIGHT, Value::F64(0.0)),
         (MARGIN, Value::Rect([0.0; 4])),
         (PADDING, Value::Rect([0.0; 4])),
-        (OPACITY, Value::F64(0.0)),
-        (ACTIVE_OPACITY, Value::F64(0.0)),
         (ON, Value::Arr(Vec::new())),
     ]
 }
@@ -1240,28 +1434,25 @@ fn filter_ops(batch: &[u8]) -> Action {
         }
     };
     let mut changed = false;
-    let mut hide: HashSet<i32> = HashSet::new();
-    let mut seen: HashSet<i32> = HashSet::new();
+    let mut collapsed = 0usize;
+    let mut hidden = HIDDEN_NODES.lock().unwrap_or_else(PoisonError::into_inner);
 
     for op in &mut ops {
         match op {
             Op::Create { id, props, .. } | Op::Update { id, props } => {
-                seen.insert(*id);
                 let is_pressable = pressable(props);
-                if declutter && matches_promo(props, is_pressable) {
-                    hide.insert(*id);
-                    changed = true;
+                let matched = (declutter && matches_promo(props, is_pressable))
+                    || (pending && matches_pending_count(props))
+                    || (decorations && matches_decoration(props))
+                    || (server_tags && matches_server_tag(props));
+                if matched {
+                    hidden.insert(*id);
                 }
-                if pending && matches_pending_count(props) {
-                    hide.insert(*id);
-                    changed = true;
-                }
-                if decorations && matches_decoration(props) {
-                    hide.insert(*id);
-                    changed = true;
-                }
-                if server_tags && matches_server_tag(props) {
-                    hide.insert(*id);
+                // A later batch may update only a subset of the props; keep a
+                // previously collapsed node collapsed.
+                if hidden.contains(id) {
+                    apply_hide(props);
+                    collapsed += 1;
                     changed = true;
                 }
                 if haptics {
@@ -1289,8 +1480,12 @@ fn filter_ops(batch: &[u8]) -> Action {
                     {
                         hook::jni::listen(hook::jni::DISPATCH, -1);
                     }
-                    hide.remove(id);
+                    hidden.remove(id);
                 }
+            }
+            Op::Root { .. } => {
+                // A new tree can reuse ids; stale collapse decisions must go.
+                hidden.clear();
             }
             _ => {}
         }
@@ -1303,28 +1498,17 @@ fn filter_ops(batch: &[u8]) -> Action {
             }
         }
     }
-    for op in &mut ops {
-        if let Op::Create { id, props, .. } | Op::Update { id, props } = op {
-            if hide.contains(id) {
-                apply_hide(props);
-                changed = true;
-            }
-        }
-    }
-    for id in &hide {
-        if !seen.contains(id) {
-            ops.push(Op::Update {
-                id: *id,
-                props: hide_props(),
-            });
-            changed = true;
-        }
+
+    // A missed Delete must not let the set grow without bound; a new root
+    // clears it anyway.
+    if hidden.len() > 8192 {
+        hidden.clear();
     }
 
     if !changed {
         Action::Pass
     } else {
-        info!("quiet: collapsed {} promotion node(s)", hide.len());
+        info!("quiet: collapsed {collapsed} promotion node(s)");
         Action::Replace(encode_ops(&ops))
     }
 }
@@ -1417,8 +1601,37 @@ fn prop_bool(props: &[(u16, Value)], key: u16) -> Option<bool> {
 }
 
 #[cfg(test)]
+fn prop_f64(props: &[(u16, Value)], key: u16) -> Option<f64> {
+    props.iter().find_map(|&(candidate, ref value)| {
+        if candidate == key {
+            if let Value::F64(number) = value {
+                return Some(*number);
+            }
+        }
+        None
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The collapse set is process-wide production state. Tests that clear it
+    /// take this lock, so a parallel test cannot wipe a decision between the
+    /// two calls of the persistence test.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Each test starts with an empty collapse set; the persistent set is a
+    /// production feature, not shared test state.
+    fn filter_ops(batch: &[u8]) -> Action {
+        let _g = serial();
+        HIDDEN_NODES.lock().unwrap().clear();
+        super::filter_ops(batch)
+    }
 
     #[cfg(test)]
     #[unsafe(no_mangle)]
@@ -1489,6 +1702,44 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_collapsed_node_hidden_across_partial_updates() {
+        let _g = serial();
+        HIDDEN_NODES.lock().unwrap().clear();
+        let quest = Op::Create {
+            id: 2,
+            kind: "view".to_owned(),
+            props: vec![
+                (
+                    ACCESSIBILITY_ID,
+                    Value::Str("dm-quests".to_owned()),
+                ),
+                (ACCESSIBILITY_LABEL, Value::Str("Quests".to_owned())),
+            ],
+        };
+        assert!(matches!(
+            super::filter_ops(&batch(&[quest])),
+            Action::Replace(_)
+        ));
+        let update = Op::Update {
+            id: 2,
+            props: vec![(HEIGHT, Value::F64(40.0))],
+        };
+        let Action::Replace(out) = super::filter_ops(&batch(&[update])) else {
+            panic!("the update was not hidden again");
+        };
+        let ops = decode_ops(&out).unwrap();
+        let props = ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Update { id: 2, props } => Some(props),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(prop_bool(props, HIDDEN), Some(true));
+        assert_eq!(prop_f64(props, HEIGHT), Some(0.0));
+    }
+
+    #[test]
     fn leaves_a_non_promo_batch_alone() {
         let data = batch(&[create(1, "Friends")]);
         assert!(matches!(filter_ops(&data), Action::Pass));
@@ -1529,6 +1780,24 @@ mod tests {
             Action::Drop
         ));
         assert!(matches!(
+            filter_invoke(b"https://CRASHLYTICS.COM/x"),
+            Action::Drop
+        ));
+        for host in [
+            "crashlytics.com",
+            "bugsnag.com",
+            "mixpanel.com",
+            "branch.io",
+            "quantserve.com",
+            "b.stats.paypal.com",
+        ] {
+            let frame = format!("https://{host}/x");
+            assert!(
+                matches!(filter_invoke(frame.as_bytes()), Action::Drop),
+                "{host} was kept"
+            );
+        }
+        assert!(matches!(
             filter_invoke(b"https://discord.com/api/v9/users/@me"),
             Action::Pass
         ));
@@ -1543,6 +1812,12 @@ mod tests {
             "/trial",
             "/upsell",
             "/virtual-currency",
+            "/connections/spotify",
+            "/users/@me/activities/statistics",
+            "/users/@me/survey",
+            "/game-shop",
+            "/wishlist",
+            "/users/@me/claim-premium-collectibles-product",
         ] {
             let frame = format!("https://discord.com/api/v9/users/@me{path}");
             assert!(
@@ -1644,6 +1919,9 @@ mod tests {
         let with_id = |id: &str| vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
         for id in [
             "guild.action:server_boosts",
+            "guild.action:role_subscriptions",
+            "guild.action:server_subscriptions",
+            "guild.action:premium_progress_bar",
             "tab-boost",
             "tab-shop",
             "guild-shop",
@@ -1654,17 +1932,32 @@ mod tests {
             "game-server-shop-card-x",
             "boost-goal-menu",
             "applied-boosts",
+            "channel-list-boost-goal",
+            "boost-goal",
+            "boost-row",
+            "boost-banner",
+            "boost-progress",
+            "guild-boost",
             "profile-upsell",
             "guild-profile-cta",
             "nitro-upsell",
             "premium-plan-select",
+            "upgrade-banner",
+            "premiumtier-card",
+            "upsell-card",
             "gift-promo-button-box",
             "you-expiring-trial-claim",
             "collectibles-shop",
             "storefront-gift-modal",
             "dm-header-staff-tag",
+            "guild-shop-settings-xyz",
+            "game-shop-row",
+            "server-boost-page-xyz",
         ] {
             assert!(matches_promo(&with_id(id), false), "{id} was kept");
+        }
+        for id in ["channel-shop-123", "channel-boosters"] {
+            assert!(!matches_promo(&with_id(id), false), "{id} was hidden");
         }
         for id in ["Shop", "Quests", "Nitro", "Boosts", "My Subscriptions"] {
             let settings_row = vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
@@ -1703,6 +1996,25 @@ mod tests {
                 (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
             ];
             assert!(matches_promo(&nav, true), "{name} nav button was kept");
+        }
+        // A channel, DM or server named after a promo row keeps rendering:
+        // its row id says what it is, so the label never hides it.
+        for (aid, kind) in [
+            ("navigation.channel:1", "channel"),
+            ("dm-row:123", "DM"),
+            ("guild.123", "server"),
+        ] {
+            for name in ["Shop", "Quests, new", "Nitro", "Wishlist"] {
+                let row = vec![
+                    (ACCESSIBILITY_ID, Value::Str(aid.to_owned())),
+                    (ACCESSIBILITY_LABEL, Value::Str(name.to_owned())),
+                    (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+                ];
+                assert!(
+                    !matches_promo(&row, true),
+                    "{name} {kind} was hidden"
+                );
+            }
         }
     }
 

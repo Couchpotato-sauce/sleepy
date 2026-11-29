@@ -11,11 +11,7 @@ use hook::{
     registry::{self, Action, Sink},
     warn,
 };
-use std::{
-    borrow::Cow,
-    collections::HashSet,
-    sync::{LazyLock, Mutex, PoisonError},
-};
+use std::borrow::Cow;
 
 use serde_json::Value;
 
@@ -55,96 +51,77 @@ pub fn install() {
     };
     let create = slots("MESSAGE_CREATE");
     let update = slots("MESSAGE_UPDATE");
-    let mut ready = slots("READY");
-    ready.extend(slots("READY_SUPPLEMENTAL"));
-    let relationship = slots("RELATIONSHIP_ADD");
     let filtered = create.len() + update.len();
+    // Cosmetics and guild tags also arrive outside messages: member lists,
+    // guild, presence and voice events. Only events this build's registry
+    // has are hooked; a missing name is normal across versions.
+    let mut cosmetic = Vec::new();
+    for name in COSMETIC_EVENTS {
+        if let Some(slot) = names.iter().position(|event| event == name) {
+            if !create.contains(&slot) && !update.contains(&slot) {
+                cosmetic.push(slot);
+            }
+            if !registry::listen(name, 0, 1) {
+                warn!("quiet: {name} is not in this build's registry");
+            }
+        }
+    }
+    info!(
+        "quiet: {n} gateway events hooked; {filtered} message slots, \
+         {} cosmetic slots filtered",
+        cosmetic.len()
+    );
     registry::set_sink(Box::new(Filters {
         create,
         update,
-        ready,
-        relationship,
+        cosmetic,
     }));
-    for name in [
-        "MESSAGE_CREATE",
-        "MESSAGE_UPDATE",
-        "READY",
-        "READY_SUPPLEMENTAL",
-        "RELATIONSHIP_ADD",
-    ] {
-        if !registry::listen(name, 0, 1) {
-            warn!("quiet: {name} is not in this build's registry");
-        }
-    }
-    info!("quiet: {n} gateway events hooked; {filtered} message slots filtered");
 }
+
+/// Events that can carry decoration or guild-tag fields outside messages.
+const COSMETIC_EVENTS: &[&str] = &[
+    "READY",
+    "READY_SUPPLEMENTAL",
+    "GUILD_CREATE",
+    "GUILD_UPDATE",
+    "INITIAL_GUILD",
+    "GUILD_MEMBER_ADD",
+    "GUILD_MEMBER_UPDATE",
+    "GUILD_MEMBERS_CHUNK",
+    "GUILD_MEMBER_LIST_UPDATE",
+    "PRESENCE_UPDATE",
+    "PRESENCES_REPLACE",
+    "THREAD_MEMBERS_UPDATE",
+    "VOICE_STATE_UPDATE",
+    "RELATIONSHIP_ADD",
+    "RELATIONSHIP_UPDATE",
+    "CHANNEL_CREATE",
+    "CHANNEL_UPDATE",
+    "USER_UPDATE",
+];
 
 struct Filters {
     create: Vec<usize>,
     update: Vec<usize>,
-    ready: Vec<usize>,
-    relationship: Vec<usize>,
+    cosmetic: Vec<usize>,
 }
 
-static FRIENDS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
-
-fn remember_relationship(value: &Value) {
-    let Some(other) = value
-        .get("user_id")
-        .and_then(Value::as_str)
-        .or_else(|| value.get("id").and_then(Value::as_str))
-        .or_else(|| {
-            value
-                .get("user")
-                .and_then(|user| user.get("id"))
-                .and_then(Value::as_str)
-        })
-    else {
-        return;
-    };
-    let kind = value.get("type").and_then(Value::as_u64).unwrap_or_default();
-    let mut friends = FRIENDS.lock().unwrap_or_else(PoisonError::into_inner);
-    if kind == 1 {
-        friends.insert(other.to_owned());
-    } else {
-        friends.remove(other);
-    }
-}
-
-fn remember_ready(value: &Value) {
-    if let Some(entries) = value.get("relationships").and_then(Value::as_array) {
-        for entry in entries {
-            remember_relationship(entry);
-        }
-    }
-}
-
-fn is_friend(id: &str) -> bool {
-    FRIENDS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .contains(id)
-}
+/// A gateway payload larger than this is forwarded without parsing; a
+/// malformed server payload must not make the bridge allocate without bound.
+const MAX_GATEWAY_BODY: usize = 16 << 20;
 
 impl Sink for Filters {
     fn sync(&self, slot: usize, data: &[u8]) -> Action {
         let Some(config) = CONFIG.get() else {
             return Action::Pass;
         };
-        if self.create.contains(&slot) {
-            filter_message(data, config, true)
-        } else if self.update.contains(&slot) {
-            filter_message(data, config, false)
-        } else if self.ready.contains(&slot) {
-            if let Ok(value) = serde_json::from_slice::<Value>(data) {
-                remember_ready(&value);
-            }
-            Action::Pass
-        } else if self.relationship.contains(&slot) {
-            if let Ok(value) = serde_json::from_slice::<Value>(data) {
-                remember_relationship(&value);
-            }
-            Action::Pass
+        if data.len() > MAX_GATEWAY_BODY {
+            return Action::Pass;
+        }
+        if self.create.contains(&slot) || self.update.contains(&slot) {
+            filter_message(data, config)
+        } else if self.cosmetic.contains(&slot) {
+            filter_event(data, config)
         } else {
             Action::Pass
         }
@@ -153,7 +130,7 @@ impl Sink for Filters {
     fn observe(&self, _slot: usize, _data: &[u8]) {}
 }
 
-fn filter_message(data: &[u8], config: &Config, is_create: bool) -> Action {
+fn filter_message(data: &[u8], config: &Config) -> Action {
     let Ok(mut value) = serde_json::from_slice::<Value>(data) else {
         return Action::Pass;
     };
@@ -170,31 +147,10 @@ fn filter_message(data: &[u8], config: &Config, is_create: bool) -> Action {
         }
         let mut changed = false;
         if config.hide_profile_decorations {
-            changed |= strip_fields(
-                object,
-                &[
-                    "avatar_decoration_data",
-                    "collectibles",
-                    "nameplate",
-                    "profile_effect",
-                    "theme_colors",
-                    "profile_frame",
-                    "display_name_styles",
-                ],
-                0,
-            );
+            changed |= strip_fields(object, DECORATION_KEYS, 0);
         }
         if config.hide_server_tags {
-            changed |= strip_fields(
-                object,
-                &[
-                    "primary_guild",
-                    "guild_tag",
-                    "clan_tag",
-                    "clan_tag_update",
-                ],
-                0,
-            );
+            changed |= strip_fields(object, SERVER_TAG_KEYS, 0);
         }
         if config.clear_urls {
             if let Some(Value::String(content)) = object.get_mut("content") {
@@ -240,8 +196,60 @@ fn filter_message(data: &[u8], config: &Config, is_create: bool) -> Action {
         }
         changed
     };
-    if is_create {
-        maybe_toast(&value, config);
+    if !changed {
+        return Action::Pass;
+    }
+    serde_json::to_vec(&value).map_or(Action::Pass, Action::Replace)
+}
+
+const DECORATION_KEYS: &[&str] = &[
+    "avatar_decoration_data",
+    "collectibles",
+    "nameplate",
+    "profile_effect",
+    "theme_colors",
+    "profile_frame",
+    "display_name_styles",
+];
+const SERVER_TAG_KEYS: &[&str] = &[
+    "primary_guild",
+    "guild_tag",
+    "clan_tag",
+    "clan_tag_update",
+];
+
+/// Strips cosmetics and guild tags from a non-message event. The raw bytes
+/// are checked for a marker first: member-list, presence and voice events
+/// arrive constantly, and most of them carry none of these fields, so the
+/// JSON parse only runs when there is something to remove.
+fn filter_event(data: &[u8], config: &Config) -> Action {
+    if !config.hide_profile_decorations && !config.hide_server_tags {
+        return Action::Pass;
+    }
+    if !may_have_cosmetics(data) {
+        return Action::Pass;
+    }
+    let Ok(mut value) = serde_json::from_slice::<Value>(data) else {
+        return Action::Pass;
+    };
+    if value.as_object().is_none() {
+        return Action::Pass;
+    }
+    let mut changed = false;
+    {
+        let object = value.as_object_mut().expect("checked above");
+        if config.hide_profile_decorations {
+            changed |= strip_fields(object, DECORATION_KEYS, 0);
+        }
+        if config.hide_server_tags {
+            changed |= strip_fields(object, SERVER_TAG_KEYS, 0);
+        }
+    }
+    if config.server_boost {
+        changed |= neutralize_boost(&mut value, 0);
+    }
+    if config.declutter_ui {
+        changed |= strip_shop_features(&mut value, 0);
     }
     if !changed {
         return Action::Pass;
@@ -249,11 +257,142 @@ fn filter_message(data: &[u8], config: &Config, is_create: bool) -> Action {
     serde_json::to_vec(&value).map_or(Action::Pass, Action::Replace)
 }
 
-/// Shows an Android toast for a new direct or group message.
-///
-/// Friend-server messages need the relationship store, which the minimal sink
-/// does not read, so they stay silent. Own messages carry a `nonce` and bot
-/// messages are skipped, like the desktop port.
+fn may_have_cosmetics(data: &[u8]) -> bool {
+    const MARKERS: &[&[u8]] = &[
+        b"decoration",
+        b"collectibles",
+        b"nameplate",
+        b"display_name_styles",
+        b"profile_effect",
+        b"theme_colors",
+        b"profile_frame",
+        b"primary_guild",
+        b"guild_tag",
+        b"clan_tag",
+        b"premium_",
+        b"GUILD_BOOST",
+        b"TIERLESS_BOOST",
+        b"boost_goal",
+        b"ROLE_SUBSCRIPTION",
+        b"GUILD_PRODUCTS",
+        b"CREATOR_STORE",
+        b"CREATOR_MONETIZATION",
+    ];
+    MARKERS.iter().any(|needle| {
+        data.windows(needle.len()).any(|window| window == *needle)
+    })
+}
+
+/// The guild's boost state, set to what an unboosted server reports, and the
+/// boost-only fields removed. The client renders the boost goal banner and the
+/// boost rows from this data, so the surface is gone even when an id matcher
+/// misses a new row.
+fn neutralize_boost(value: &mut Value, depth: u8) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let mut changed = false;
+    match value {
+        Value::Object(object) => {
+            for (key, zero) in [
+                ("premium_tier", Value::from(0)),
+                ("premium_subscription_count", Value::from(0)),
+                ("premium_progress_bar_enabled", Value::from(false)),
+                ("premium_guild_since", Value::Null),
+            ] {
+                if let Some(slot) = object.get_mut(key) {
+                    if *slot != zero {
+                        *slot = zero;
+                        changed = true;
+                    }
+                }
+            }
+            for key in [
+                "premium_guild_badge",
+                "premium_guild_badge_asset",
+                "premium_guild_badge_sku",
+                "boost_goal",
+            ] {
+                changed |= object.remove(key).is_some();
+            }
+            if let Some(Value::Array(features)) = object.get_mut("features") {
+                let before = features.len();
+                features.retain(|feature| {
+                    feature.as_str().is_none_or(|name| {
+                        !BOOST_FEATURES
+                            .iter()
+                            .any(|boost| name.eq_ignore_ascii_case(boost))
+                    })
+                });
+                changed |= features.len() != before;
+            }
+            for child in object.values_mut() {
+                changed |= neutralize_boost(child, depth + 1);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                changed |= neutralize_boost(item, depth + 1);
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+/// Removes the features that make the client advertise the shop, Server
+/// Subscriptions and creator monetization entries (the rows next to Browse
+/// Channels). Same list as the desktop loader's `SHOP_FEATURES`.
+fn strip_shop_features(value: &mut Value, depth: u8) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let mut changed = false;
+    match value {
+        Value::Object(object) => {
+            if let Some(Value::Array(features)) = object.get_mut("features") {
+                let before = features.len();
+                features.retain(|feature| {
+                    feature.as_str().is_none_or(|name| {
+                        !SHOP_FEATURES
+                            .iter()
+                            .any(|shop| name.eq_ignore_ascii_case(shop))
+                    })
+                });
+                changed |= features.len() != before;
+            }
+            for child in object.values_mut() {
+                changed |= strip_shop_features(child, depth + 1);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                changed |= strip_shop_features(item, depth + 1);
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+const SHOP_FEATURES: &[&str] = &[
+    "GUILD_PRODUCTS",
+    "GUILD_SHOP",
+    "SERVER_SHOP",
+    "CREATOR_STORE_PAGE",
+    "ROLE_SUBSCRIPTIONS_ENABLED",
+    "ROLE_SUBSCRIPTIONS_AVAILABLE_FOR_PURCHASE",
+    "CREATOR_MONETIZATION",
+    "CREATOR_MONETIZATION_ENABLED",
+];
+
+const BOOST_FEATURES: &[&str] = &[
+    "TIERLESS_BOOSTING",
+    "TIERLESS_BOOSTING_SYSTEM_MESSAGE",
+    "GUILD_BOOSTING",
+    "GUILD_BOOSTS",
+];
+
 fn strip_fields(object: &mut serde_json::Map<String, Value>, keys: &[&str], depth: u8) -> bool {
     if depth > 6 {
         return false;
@@ -276,77 +415,6 @@ fn strip_fields(object: &mut serde_json::Map<String, Value>, keys: &[&str], dept
         }
     }
     changed
-}
-
-fn maybe_toast(value: &Value, config: &Config) {
-    if !config.toast_messages || !hook::jni::ui_ready() {
-        return;
-    }
-    let Some(object) = value.as_object() else {
-        return;
-    };
-    if object
-        .get("nonce")
-        .is_some_and(|nonce| !nonce.is_null())
-    {
-        return;
-    }
-    let Some(author) = object.get("author") else {
-        return;
-    };
-    if author.get("bot").and_then(Value::as_bool) == Some(true) {
-        return;
-    }
-    let author_id = author
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if object
-        .get("guild_id")
-        .is_some_and(|guild| !guild.is_null())
-        && (!config.toast_friend_servers || !is_friend(author_id))
-    {
-        return;
-    }
-    let name = author
-        .get("global_name")
-        .and_then(Value::as_str)
-        .or_else(|| author.get("username").and_then(Value::as_str))
-        .unwrap_or("Someone");
-    let content = object
-        .get("content")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let body = if content.is_empty() {
-        if object
-            .get("attachments")
-            .and_then(Value::as_array)
-            .is_some_and(|items| !items.is_empty())
-        {
-            "[attachment]"
-        } else if object
-            .get("sticker_items")
-            .and_then(Value::as_array)
-            .is_some_and(|items| !items.is_empty())
-        {
-            "[sticker]"
-        } else {
-            "[message]"
-        }
-    } else {
-        content
-    };
-    let body = if body.chars().count() > 120 {
-        let mut clipped = body.chars().take(119).collect::<String>();
-        clipped.push('…');
-        clipped
-    } else {
-        body.to_owned()
-    };
-    let text = format!("{name}: {body}");
-    if let Err(err) = hook::jni::toast(&text, false) {
-        info!("quiet: toast failed: {err}");
-    }
 }
 
 /// Cleans every `url`-shaped string in an embed object, including the nested
@@ -579,11 +647,74 @@ mod tests {
     }
 
     #[test]
+    fn strips_cosmetics_from_a_member_list_event() {
+        let data = br#"{"ops":[{"items":[{"member":{"user":{"id":"1","avatar_decoration_data":{"asset":"x"},"primary_guild":{"tag":"x"}}}}]}]}"#;
+        match filter_event(data, &config()) {
+            Action::Replace(bytes) => {
+                let text = String::from_utf8(bytes).unwrap();
+                assert!(!text.contains("avatar_decoration_data"));
+                assert!(!text.contains("primary_guild"));
+            }
+            _ => panic!("expected a replacement"),
+        }
+    }
+
+    #[test]
+    fn neutralizes_guild_boost_data() {
+        let data = br#"{"premium_tier":2,"premium_subscription_count":7,"premium_progress_bar_enabled":true,"premium_guild_since":"x","premium_guild_badge":{},"boost_goal":{"a":1},"features":["GUILD_BOOSTING","COMMUNITY"]}"#;
+        match filter_event(data, &config()) {
+            Action::Replace(bytes) => {
+                let value: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(value["premium_tier"], 0);
+                assert_eq!(value["premium_subscription_count"], 0);
+                assert_eq!(value["premium_progress_bar_enabled"], false);
+                assert!(value["premium_guild_since"].is_null());
+                assert!(value.get("premium_guild_badge").is_none());
+                assert!(value.get("boost_goal").is_none());
+                let features: Vec<_> = value["features"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|feature| feature.as_str().unwrap())
+                    .collect();
+                assert_eq!(features, ["COMMUNITY"]);
+            }
+            _ => panic!("expected a replacement"),
+        }
+    }
+
+    #[test]
+    fn strips_shop_and_subscription_features() {
+        let data = br#"{"features":["ROLE_SUBSCRIPTIONS_ENABLED","GUILD_PRODUCTS","COMMUNITY"],"premium_tier":0}"#;
+        match filter_event(data, &config()) {
+            Action::Replace(bytes) => {
+                let value: Value = serde_json::from_slice(&bytes).unwrap();
+                let features: Vec<_> = value["features"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|feature| feature.as_str().unwrap())
+                    .collect();
+                assert_eq!(features, ["COMMUNITY"]);
+            }
+            _ => panic!("expected a replacement"),
+        }
+    }
+
+    #[test]
+    fn leaves_an_event_without_cosmetics_untouched() {
+        assert!(matches!(
+            filter_event(br#"{"status":"online"}"#, &config()),
+            Action::Pass
+        ));
+    }
+
+    #[test]
     fn drops_a_silenced_author() {
         let mut config = config();
         config.silenced.insert("123456789012345678".to_owned());
         let message = br#"{"author":{"id":"123456789012345678"},"content":"hi"}"#;
-        assert!(matches!(filter_message(message, &config, false), Action::Drop));
+        assert!(matches!(filter_message(message, &config), Action::Drop));
     }
 
     #[test]
@@ -591,7 +722,7 @@ mod tests {
         let mut config = config();
         config.blocked_stickers.insert("999".to_owned());
         let message = br#"{"author":{"id":"1"},"content":"text","sticker_items":[{"id":"999"},{"id":"5"}]}"#;
-        match filter_message(message, &config, false) {
+        match filter_message(message, &config) {
             Action::Replace(bytes) => {
                 let value: Value = serde_json::from_slice(&bytes).unwrap();
                 let stickers = value["sticker_items"].as_array().unwrap();
@@ -607,13 +738,13 @@ mod tests {
         let mut config = config();
         config.blocked_stickers.insert("999".to_owned());
         let message = br#"{"author":{"id":"1"},"content":"","sticker_items":[{"id":"999"}]}"#;
-        assert!(matches!(filter_message(message, &config, false), Action::Drop));
+        assert!(matches!(filter_message(message, &config), Action::Drop));
     }
 
     #[test]
     fn ignores_malformed_json() {
         assert!(matches!(
-            filter_message(b"not json", &config(), false),
+            filter_message(b"not json", &config()),
             Action::Pass
         ));
     }

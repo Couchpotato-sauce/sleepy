@@ -18,21 +18,45 @@ pub enum RequestAction {
 
 /// A request whose response the native filters want to see.
 pub struct InFlight {
-   method: String,
-   path: String,
+   pub(crate) path: String,
 }
 
 static IN_FLIGHT: LazyLock<Mutex<HashMap<usize, (InFlight, Instant)>>> =
    LazyLock::new(Mutex::default);
 static IN_FLIGHT_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-/// `https://host/api/v9` out of an API URL.
+/// Discord API hosts whose responses and requests the filters may touch.
+const API_HOSTS: [&str; 6] = [
+   "discord.com",
+   "ptb.discord.com",
+   "canary.discord.com",
+   "discordapp.com",
+   "ptb.discordapp.com",
+   "canary.discordapp.com",
+];
+
+/// `https://host/api/v9` out of a Discord API URL. The authority must be an
+/// exact Discord host, so a third-party URL that contains `/api/v` is left
+/// alone.
 pub fn api_base(url: &str) -> Option<&str> {
-   let after = url.find("/api/v")? + "/api/v".len();
-   let digits = url[after..]
+   let rest = url.strip_prefix("https://")?;
+   let slash = rest.find('/')?;
+   let authority = rest[..slash].to_ascii_lowercase();
+   if authority.contains('@') {
+      return None;
+   }
+   let host = authority.strip_suffix(":443").unwrap_or(&authority);
+   if !API_HOSTS.contains(&host) {
+      return None;
+   }
+   let version = rest[slash..].strip_prefix("/api/v")?;
+   let digits = version
       .find(|char: char| !char.is_ascii_digit())
-      .unwrap_or(url.len() - after);
-   (url.starts_with("https://") && digits > 0).then(|| &url[..after + digits])
+      .unwrap_or(version.len());
+   if digits == 0 || !version[digits..].starts_with('/') {
+      return None;
+   }
+   Some(&url[.."https://".len() + slash + "/api/v".len() + digits])
 }
 
 /// Relative path under the API base (`https://discord.com/api/v9/foo` -> `/foo`).
@@ -51,7 +75,6 @@ pub fn responses_pending() -> bool {
 pub fn watch_response(method: &str, url: &str) -> Option<InFlight> {
    let path = api_path(url)?;
    crate::filters::http::wants_response(method, path).then(|| InFlight {
-      method: method.to_owned(),
       path: path.to_owned(),
    })
 }
@@ -77,7 +100,25 @@ pub fn take_response(id: usize) -> Option<InFlight> {
    in_flight
 }
 
-/// Runs the native response filters and returns the status and body to deliver.
-pub fn run_response_hooks(in_flight: InFlight, status: i32, body: Vec<u8>) -> (i32, Vec<u8>) {
-   crate::filters::http::on_response(&in_flight.method, &in_flight.path, status, body)
+#[cfg(test)]
+mod tests {
+   use super::api_base;
+
+   #[test]
+   fn api_base_requires_an_exact_discord_host() {
+      assert_eq!(
+         api_base("https://discord.com/api/v9/users/@me"),
+         Some("https://discord.com/api/v9")
+      );
+      assert_eq!(
+         api_base("https://canary.discord.com:443/api/v10/x"),
+         Some("https://canary.discord.com:443/api/v10")
+      );
+      assert!(api_base("https://evil.example/api/v9/x").is_none());
+      assert!(api_base("https://discord.com.evil/api/v9").is_none());
+      assert!(api_base("https://user@discord.com/api/v9").is_none());
+      assert!(api_base("http://discord.com/api/v9").is_none());
+      assert!(api_base("https://discord.com/api/v9evil").is_none());
+      assert!(api_base("https://discord.com/api/v/9").is_none());
+   }
 }

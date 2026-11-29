@@ -7,54 +7,51 @@
 //! also decides whether the Message Requests row shows, so only its DM badge
 //! draws 0. The switches live under `hideCounts` in `quiet.json`.
 
-use std::{
-   sync::{
-      OnceLock,
-      atomic::{
-         AtomicBool,
-         AtomicUsize,
-         Ordering,
-      },
-   },
-   time::Duration,
+use std::sync::{
+   OnceLock,
+   atomic::{AtomicUsize, Ordering},
 };
 
 use phoenix_hook::image::Image;
 use phoenix_sigs::{
    Found,
-   desktop::{
-      self,
-      FRIENDS_BADGE,
-      HookPoint,
-      MESSAGE_REQUESTS_BADGE,
-   },
+   desktop::{FRIENDS_BADGE, HookPoint, MESSAGE_REQUESTS_BADGE},
 };
+
+use crate::{config, locs};
 
 /// The DM list's row badge, `fn(out, id: &str, count: u32, _, _) -> out`.
 type BadgeFn = unsafe extern "C" fn(*mut u8, *const u8, usize, u32, usize, usize) -> *mut u8;
 /// `u32 f(&RelationshipStore)`.
 type CountFn = unsafe extern "C" fn(*const u8) -> u32;
 
+/// `fn(out: &mut [u64; 8], &RelationshipStore) -> out`.
+type TallyFn = unsafe extern "C" fn(*mut u64, *const u8) -> *mut u64;
+/// The tally's incoming friend requests, which badge the Pending tab.
+const TALLY_INCOMING: usize = 1;
+/// The tally's count after them, which its readers only add to the others.
+const TALLY_SUMMED: usize = 2;
+
 /// The Home badge's state when it shows a count.
 const STATE_COUNT: u32 = 2;
 /// The Home badge's state when it shows nothing.
 const STATE_NONE: u32 = 0;
 
-static HIDE_FRIEND_REQUESTS: AtomicBool = AtomicBool::new(false);
-static HIDE_MESSAGE_REQUESTS: AtomicBool = AtomicBool::new(false);
 /// Linux builds draw each DM badge through its own copy of the badge.
 const BADGES: usize = 2;
+const BADGE_SLOTS: [&str; BADGES] = ["count_slots:dm_friends", "count_slots:dm_requests"];
 static BADGE: [OnceLock<BadgeFn>; BADGES] = [const { OnceLock::new() }; BADGES];
 const BADGE_DETOURS: [BadgeFn; BADGES] = [badge::<0>, badge::<1>];
 static FRIEND_REQUESTS: OnceLock<CountFn> = OnceLock::new();
 static HOME_COUNT: OnceLock<CountFn> = OnceLock::new();
+static TALLY: OnceLock<TallyFn> = OnceLock::new();
 /// The Home badge's trampoline, which [`home_badge_shim`] calls.
 static HOME_BADGE: AtomicUsize = AtomicUsize::new(0);
 
 /// Hooks what draws and computes the counts from [`crate::prepare`], before
 /// Discord's threads run.
 pub fn install(image: &Image<'static>) {
-   let found = match desktop::pending_counts(image) {
+   let found = match crate::locs::pending_counts(image) {
       Ok(found) => found,
       Err(err) => {
          log::warn!("pending counts: {err}, the counts stay");
@@ -63,97 +60,121 @@ pub fn install(image: &Image<'static>) {
    };
    // They read the friend requests count's code, so they look before it is
    // hooked.
-   let home = desktop::home_count(image, found.friend_requests);
-   let home_state = desktop::home_badge(image, found.friend_requests);
-   let mut installed = false;
+   let home = locs::home_count(image, found.friend_requests);
+   let home_state = locs::home_badge(image, found.friend_requests);
 
    for (index, &func) in found.badges.iter().take(BADGES).enumerate() {
       // SAFETY: runs before Discord's threads, and the detour has the badge's
-      // ABI.
-      if let Some(original) = unsafe { hook(image, Ok(func), BADGE_DETOURS[index] as usize) } {
-         // SAFETY: the trampoline replays the displaced instructions and
-         // continues in the badge.
-         let _ = BADGE[index].set(unsafe { std::mem::transmute::<usize, BadgeFn>(original) });
-         installed = true;
+      // ABI. The trampoline is published before the entry is patched.
+      unsafe {
+         hook(
+            image,
+            Ok(func),
+            BADGE_SLOTS[index],
+            BADGE_DETOURS[index] as usize,
+            |original| {
+               // SAFETY: the trampoline replays the displaced instructions and
+               // continues in the badge.
+               let _ = BADGE[index].set(std::mem::transmute::<usize, BadgeFn>(original));
+            },
+         );
       }
    }
    // SAFETY: as above, for the count's ABI.
-   if let Some(original) = unsafe {
+   unsafe {
       hook(
          image,
          Ok(found.friend_requests),
+         "count_slots:friend_requests",
          friend_requests as *const () as usize,
-      )
-   } {
-      // SAFETY: as above, continuing in the count.
-      let _ = FRIEND_REQUESTS.set(unsafe { std::mem::transmute::<usize, CountFn>(original) });
-      installed = true;
+         |original| {
+            // SAFETY: continuing in the count.
+            let _ = FRIEND_REQUESTS.set(std::mem::transmute::<usize, CountFn>(original));
+         },
+      );
    }
    // SAFETY: as above, for the count's ABI.
-   if let Some(original) = unsafe { hook(image, home, home_count as *const () as usize) } {
-      // SAFETY: as above, continuing in the Home button's count.
-      let _ = HOME_COUNT.set(unsafe { std::mem::transmute::<usize, CountFn>(original) });
-      installed = true;
+   unsafe {
+      hook(
+         image,
+         home,
+         "count_slots:home",
+         home_count as *const () as usize,
+         |original| {
+            // SAFETY: continuing in the Home button's count.
+            let _ = HOME_COUNT.set(std::mem::transmute::<usize, CountFn>(original));
+         },
+      );
    }
    // SAFETY: as above, the shim keeps the Home badge's registers.
-   if let Some(original) = unsafe { hook(image, home_state, home_badge_shim as *const () as usize) }
-   {
-      HOME_BADGE.store(original, Ordering::Release);
-      installed = true;
+   unsafe {
+      hook(
+         image,
+         home_state,
+         "count_slots:home_badge",
+         home_badge_shim as *const () as usize,
+         |original| HOME_BADGE.store(original, Ordering::Release),
+      );
    }
-   if installed {
-      watch_config();
+   // SAFETY: as above, for the tally's ABI.
+   unsafe {
+      hook(
+         image,
+         locs::relationship_counts(image),
+         "count_slots:relationships",
+         tally as *const () as usize,
+         |original| {
+            // SAFETY: continuing in the tally.
+            let _ = TALLY.set(std::mem::transmute::<usize, TallyFn>(original));
+         },
+      );
    }
 }
 
-/// Copies the settings into atomics once a second. The badge and count
-/// detours run on every DM list draw, so they must not take the config lock.
-fn watch_config() {
-   std::thread::spawn(|| loop {
-      let config = crate::config::get();
-      HIDE_FRIEND_REQUESTS.store(config.hide_counts.friend_requests, Ordering::Release);
-      HIDE_MESSAGE_REQUESTS.store(config.hide_counts.message_requests, Ordering::Release);
-      std::thread::sleep(Duration::from_secs(1));
-   });
-}
-
-/// Sends `func` to `detour` and returns what runs the original.
+/// Sends `func` to `detour` and publishes what runs the original before the
+/// detour can run.
 ///
 /// # Safety
 ///
-/// As for [`Image::hook_entry`] and [`Image::swap_words`].
-unsafe fn hook(image: &Image<'static>, func: Found<usize>, detour: usize) -> Option<usize> {
+/// As for [`Image::hook_entry_with`] and [`Image::swap_words`].
+unsafe fn hook<F: FnOnce(usize)>(
+   image: &Image<'static>,
+   func: Found<usize>,
+   slot_key: &'static str,
+   detour: usize,
+   publish: F,
+) -> bool {
    let hooked = func.and_then(|func| {
-      let original = match desktop::hook_point(image, func)? {
+      let hooked = match locs::count_hook_point(image, slot_key, func)? {
          // SAFETY: forwarded from the caller.
          HookPoint::Entry(prologue) => {
-            crate::mark_patched_range(func, prologue.len);
-            unsafe { image.hook_entry(func, prologue.pattern, prologue.len, detour) }
+            // SAFETY: forwarded from the caller; the prologue was located in
+            // this image, and `publish` runs before the entry is patched.
+            unsafe { image.hook_entry_with(func, prologue.pattern, prologue.len, detour, publish) }
          },
          HookPoint::Slots(slots) => {
-            for &slot in &slots {
-               crate::mark_patched_range(slot, std::mem::size_of::<usize>());
+            let mut writes = Vec::with_capacity(slots.len());
+            for slot in slots {
+               writes.push((slot.address, detour));
             }
-            let writes = slots
-               .iter()
-               .map(|&slot| (slot, detour))
-               .collect::<Vec<(usize, usize)>>();
-            // SAFETY: forwarded from the caller.
+            publish(func);
+            // SAFETY: count_hook_point validated every aligned pointer and its
+            // referencing displacement. The caller provides the detour's ABI.
             unsafe { image.swap_words(&writes) }.map(|_| func)
          },
       };
-      original
+      hooked
          .map(|original| (func, original))
          .map_err(|err| format!("{func:#x}: {err}"))
    });
    match hooked {
-      Ok((func, trampoline)) => {
+      Ok((func, _)) => {
          log::info!("pending counts: hooked @ {func:#x}");
-         Some(trampoline)
+         true
       },
       Err(err) => {
          log::warn!("pending counts: {err}");
-         None
+         false
       },
    }
 }
@@ -168,17 +189,22 @@ extern "C" fn badge<const N: usize>(
 ) -> *mut u8 {
    // The jump is written just before `BADGE` is set, all before Discord runs.
    let original = *BADGE[N].wait();
-   // SAFETY: Phoenix passes the id as a live `&str`.
-   let id_bytes = unsafe { std::slice::from_raw_parts(id, id_len) };
-   let hidden = id_bytes == FRIENDS_BADGE && HIDE_FRIEND_REQUESTS.load(Ordering::Acquire)
-      || id_bytes == MESSAGE_REQUESTS_BADGE && HIDE_MESSAGE_REQUESTS.load(Ordering::Acquire);
+   let hidden = if id.is_null() {
+      false
+   } else {
+      // SAFETY: Phoenix passes the id as a live `&str`.
+      let id_bytes = unsafe { std::slice::from_raw_parts(id, id_len) };
+      let flags = config::flags();
+      id_bytes == FRIENDS_BADGE && flags.hide_friend_requests
+         || id_bytes == MESSAGE_REQUESTS_BADGE && flags.hide_message_requests
+   };
    let count = if hidden { 0 } else { count };
    // SAFETY: the trampoline runs the original with Phoenix's arguments.
    unsafe { original(out, id, id_len, count, cx, window) }
 }
 
 extern "C" fn friend_requests(store: *const u8) -> u32 {
-   if HIDE_FRIEND_REQUESTS.load(Ordering::Acquire) {
+   if config::flags().hide_friend_requests {
       return 0;
    }
    let original = *FRIEND_REQUESTS.wait();
@@ -192,10 +218,23 @@ extern "C" fn home_count(store: *const u8) -> u32 {
    without_friend_requests(store, count)
 }
 
+extern "C" fn tally(out: *mut u64, store: *const u8) -> *mut u64 {
+   // SAFETY: the trampoline runs the original with Phoenix's arguments.
+   let returned = unsafe { (*TALLY.wait())(out, store) };
+   if config::flags().hide_friend_requests {
+      // SAFETY: the original filled the counts `out` points to.
+      unsafe {
+         *out.add(TALLY_SUMMED) += *out.add(TALLY_INCOMING);
+         *out.add(TALLY_INCOMING) = 0;
+      }
+   }
+   returned
+}
+
 /// `count` less the friend requests while they are hidden.
 fn without_friend_requests(store: *const u8, count: u32) -> u32 {
    match FRIEND_REQUESTS.get() {
-      Some(requests) if HIDE_FRIEND_REQUESTS.load(Ordering::Acquire) => {
+      Some(requests) if config::flags().hide_friend_requests => {
          // SAFETY: Phoenix passed the store the count came from.
          count.saturating_sub(unsafe { requests(store) })
       },
@@ -217,35 +256,14 @@ extern "C" fn home_badge(store: *const u8, state: u32, count: u32) -> u64 {
    u64::from(state) | u64::from(count) << 32
 }
 
-/// Runs the Home badge and hands the `(state, count)` it returns in `eax` and
-/// `edx`, which no stable Rust ABI returns, through [`home_badge`].
-#[cfg(windows)]
-#[unsafe(naked)]
-extern "C" fn home_badge_shim() {
-   core::arch::naked_asm!(
-      "push rbx",
-      "sub rsp, 32",
-      "mov rbx, rcx",
-      "call qword ptr [rip + {original}]",
-      "mov rcx, rbx",
-      "mov r8d, edx",
-      "mov edx, eax",
-      "call {adjust}",
-      "mov rdx, rax",
-      "shr rdx, 32",
-      "add rsp, 32",
-      "pop rbx",
-      "ret",
-      original = sym HOME_BADGE,
-      adjust = sym home_badge,
-   );
-}
-
 /// [`home_badge_shim`] for the System V ABI, which passes the count in `edx`
 /// already.
-#[cfg(not(windows))]
+///
+/// # Safety
+///
+/// This replaces the same host function.
 #[unsafe(naked)]
-extern "C" fn home_badge_shim() {
+unsafe extern "C" fn home_badge_shim() {
    core::arch::naked_asm!(
       "push rbx",
       "mov rbx, rdi",

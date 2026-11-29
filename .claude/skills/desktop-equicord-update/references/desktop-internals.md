@@ -71,19 +71,41 @@ bytes and is checked before hooking.
 These are id prefixes, not display labels. A new family needs an observed id
 from `SLEEPY_LOG_DIV_IDS=1`, not a guess.
 
-## Frequency and memory
+## Startup and memory
 
 - Gateway: known event names are dispatched without JSON parsing when the
   payload cannot contain a declutter field; message create/update are filtered
   in place without cloning three times.
-- Trim thread starts after 20 s. Heap and file passes run every
-  `SLEEPY_HEAP_TRIM_SECONDS` (default 60); text passes every
-  `SLEEPY_TEXT_TRIM_SECONDS` (default 120). `SLEEPY_NO_HEAP_TRIM`,
-  `SLEEPY_NO_FILE_TRIM`, `SLEEPY_NO_TEXT_TRIM` and `SLEEPY_NO_LIB_TRIM` disable
-  their own pass. `SLEEPY_NO_LIB_TRIM` keeps only graphics-library pages.
-- `release_clean_files` drops clean message-cache and font mappings;
-  `release_clean_libraries` drops large graphics libraries; the text pass
-  scans the executable mappings and skips pages the loader patched.
+- The loader returns the locator index and free allocator pages once after the
+  startup scans. There is no trim thread, no `MADV_PAGEOUT`, and no
+  `MADV_DONTNEED` over the client's live mappings; Linux owns page reclaim and
+  swap. The earlier passes could discard a private page whose accounting did
+  not prove it clean, and their refaults made the UI stutter. See
+  `discord/reference/DESKTOP_SAFETY_2026-11-29.md`.
+- `SegmentBytes` keeps only an address and length for a live module, so a scan
+  creates a short view instead of a slice that outlives a patch. Trampolines
+  are mapped read-write, sealed read-execute, and freed when the entry patch
+  fails.
+- The launcher sets `RUST_LOG` to error for the video, frame, Go Live, DAVE,
+  H.265 decoder (`cros_codecs`) and `libdiscord_voice` targets, and keeps
+  jitter at warn so camera keyframe freezes stay visible. That filter governs
+  the journal; the media engine's per-app file sink ignores it, so the loader
+  redirects every open under `discord-phoenix/logs/` to `/dev/null`.
+- `Image::loaded` stores live segment views as addresses; the exported
+  interposers act only in the claimed client process, so children that inherit
+  `LD_PRELOAD` pass through.
+- Historical in-call memory numbers are in
+  `discord/reference/DESKTOP_MEMORY_2026-11-27.md`.
+
+## Startup cost
+
+The loader scans the 443 MiB client binary once in `prepare`, then installs the
+locator-backed hooks before Discord's threads start; `sigscan check` covers
+25 of them. On this host the check takes about 2.6 s. `release_call_index`
+drops the signature index after install; the native loader has no plugin
+lookups that need it. Do not add a second scanner, a plugin catalog or a
+JavaScript runtime to the startup path. `sigscan check` is the ground truth
+for every locator; a miss leaves that feature off.
 
 ## Config
 
@@ -103,5 +125,6 @@ Top-level keys: `clearUrls`, `silentTyping`, `experiments`, `systemFont`,
 | `gpui settings layout style` miss | the Settings page locators are wrong; leave the tab out |
 | system font not applied | `font::install` logged the family; `sigscan` shows `font_family: 3c`; `systemFont` is true |
 | pending count visible | `pending counts` locator wrong; check the switches |
-| memory not lower | a fresh process is needed; check `SLEEPY_NO_*` and the log's trim lines |
+| memory stays high | Linux reclaims file cache and swap under pressure; check a fresh process's PSS rather than expecting a forced trim |
+| a child process misses log suppression | interposers act only in the process named `discord-phoenix`; children pass through by design |
 | Discord crashes on start | remove the loader and bisect the last hook; never ship a guessed offset |

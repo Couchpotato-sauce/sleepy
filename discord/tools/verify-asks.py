@@ -125,31 +125,6 @@ def rg(pattern, path):
     ).stdout.strip()
 
 
-def _is_js_stub(fid, dec_patched, dec_pristine):
-    """True if `fid` was stubbed: trivial now, non-trivial before.
-
-    Shape-matching alone is not enough. The no-op stub decompiles to `debugger;`
-    for a function that had statements, but to a completely EMPTY body for one
-    whose original body was a single expression - and the false/zero stubs have
-    no `debugger;` at all. Requiring a marker produced three false FAILs on
-    functions that were correctly stubbed. So compare against the PRISTINE
-    bundle: a function that is trivial now and was not trivial then was stubbed,
-    whatever shape the stub took.
-    """
-    def trivial(text):
-        if "{" not in text:
-            return False
-        inner = text.split("{", 1)[-1].rsplit("}", 1)[0]
-        allowed = {
-            "", "debugger;", "return undefined;", "return 0;", "return false;",
-            "return null;",
-            "return { enabled: false };", "const resolved = Promise.resolve();",
-            "return resolved;", "return Promise.resolve();",
-        }
-        return all(l.strip() in allowed for l in inner.split("\n"))
-
-    return trivial(dec_patched) and not trivial(dec_pristine)
-
 def main():
     apk = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_APK
     base = os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else DEFAULT_BASE)

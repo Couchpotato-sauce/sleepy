@@ -239,8 +239,8 @@ fn open_access_gate(image: &Image<'static>) {
       log::warn!("access gate: @ {access:#x} is not a function entry; leaving it");
       return;
    }
-   // SAFETY: Discord's own code, written from the constructor before it runs.
-   // SAFETY: `access` is a checked code address in this image.
+   // SAFETY: `access` is a checked code address in this image, written from
+   // the constructor before Discord runs it.
    match unsafe { image.write_code(access, &ALLOWED) } {
       Ok(()) => log::info!("access gate: open"),
       Err(err) => log::error!("access gate: {err}"),

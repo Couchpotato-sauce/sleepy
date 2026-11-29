@@ -330,6 +330,7 @@ const unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
 /// `raw` points at a live `http::Method` owned by the host.
 unsafe fn read_method(raw: *const u8) -> Cow<'static, str> {
    // Only the tag is read before the variant it belongs to.
+   // SAFETY: the caller guarantees a live `http::Method`.
    let tag = unsafe { raw.read() };
    if let Some(&name) = STANDARD_METHODS.get(usize::from(tag)) {
       return Cow::Borrowed(name);
@@ -349,6 +350,7 @@ unsafe fn read_method(raw: *const u8) -> Cow<'static, str> {
       // SAFETY: the extension variant stores a pointer and length at
       // +8/+16, both live for the call.
       let ptr = unsafe { raw.add(8).cast::<*const u8>().read_unaligned() };
+      // SAFETY: the extension variant stores a live length at +16.
       let len = unsafe { raw.add(16).cast::<usize>().read_unaligned() };
       if !ptr.is_null() && len <= 64 {
          // SAFETY: `ExtensionAllocated` stores a valid UTF-8 `Box<str>`.
@@ -388,6 +390,7 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
          let url = unsafe { &mut *base.add(layout.url).cast::<RawVec>() };
          // SAFETY: reading the live Method's tag first, then its variant.
          let method_text = unsafe { read_method(base.add(layout.method)) };
+         // SAFETY: `url` points at the live String checked above.
          let url_text = unsafe { read_str(url) }.unwrap_or_default();
          let api = net::api_path(url_text);
          if let Some(path) = api {
@@ -401,12 +404,14 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
                path.split('?').next().unwrap_or(path)
             );
          }
+         // SAFETY: `req` is a live request; the body field is inside it.
          let body = unsafe { base.add(layout.body) };
          // SAFETY: the body enum's tag is a live u64.
          let body_tag = unsafe { body.cast::<u64>().read_unaligned() };
          let body_bytes = if body_tag == REQUEST_BODY_BYTES {
             // SAFETY: the Bytes follows the tag and is live.
             let bytes = unsafe { body.add(8).cast::<RawBytes>().read_unaligned() };
+            // SAFETY: the Bytes fields point at its live payload.
             unsafe { read_bytes(bytes.ptr, bytes.len) }
          } else {
             &[]
@@ -506,6 +511,7 @@ unsafe extern "C" fn poll_detour(
       return out;
    };
    if panic::catch_unwind(AssertUnwindSafe(|| {
+      // SAFETY: `out` is the live response; the body field is inside it.
       let body = unsafe { out.cast::<u8>().add(layout.body) };
       // SAFETY: the body enum's tag is a live u64.
       let body_tag = unsafe { body.cast::<u64>().read_unaligned() };
@@ -513,6 +519,7 @@ unsafe extern "C" fn poll_detour(
          RESPONSE_FULL => {
             // SAFETY: the full variant's payload is a live Bytes.
             let bytes = unsafe { body.add(8).cast::<RawBytes>().read_unaligned() };
+            // SAFETY: the Bytes fields point at its live payload.
             unsafe { read_bytes(bytes.ptr, bytes.len) }
          },
          RESPONSE_EMPTY => &[][..],

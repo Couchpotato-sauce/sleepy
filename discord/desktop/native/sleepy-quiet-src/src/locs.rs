@@ -283,7 +283,9 @@ pub fn save() {
       let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
    }
    // Written aside and moved, so a crash mid-write never leaves half a file.
-   let tmp = cache.path.with_extension("json.tmp");
+   let tmp = cache
+      .path
+      .with_extension(format!("json.tmp.{}", std::process::id()));
    let write = || -> std::io::Result<()> {
       use std::{
          io::Write,
@@ -311,7 +313,7 @@ fn cache_path() -> Option<PathBuf> {
    // a separate file when the bench feature is on.
    #[cfg(feature = "file-bench")]
    {
-      return Some(std::env::temp_dir().join("quiet-locators-bench.json"));
+      Some(std::env::temp_dir().join("quiet-locators-bench.json"))
    }
    #[cfg(not(feature = "file-bench"))]
    {

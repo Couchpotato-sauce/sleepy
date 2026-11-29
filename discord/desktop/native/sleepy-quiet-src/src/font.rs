@@ -168,7 +168,19 @@ fn write_cache(family: &str) {
    }
    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
    let text = format!("{family}\n{}\n", config_stamp());
-   if fs::write(&tmp, text).is_ok() {
+   let write = || -> std::io::Result<()> {
+      use std::io::Write as _;
+      use std::os::unix::fs::OpenOptionsExt;
+      let mut file = fs::OpenOptions::new()
+         .write(true)
+         .create(true)
+         .truncate(true)
+         .mode(0o600)
+         .custom_flags(libc::O_NOFOLLOW)
+         .open(&tmp)?;
+      file.write_all(text.as_bytes())
+   };
+   if write().is_ok() {
       let _ = fs::rename(&tmp, &path);
    }
 }

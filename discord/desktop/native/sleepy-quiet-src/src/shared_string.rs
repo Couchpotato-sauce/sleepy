@@ -24,6 +24,7 @@ pub unsafe fn bytes<'a>(value: *const u8) -> Option<&'a [u8]> {
       0x18 => {
          // SAFETY: static strings hold `[ptr, len]` at `+8`/`+16`.
          let data = unsafe { *value.add(8).cast::<*const u8>() };
+         // SAFETY: the static variant stores a live length at `+16`.
          let len = unsafe { *value.add(16).cast::<usize>() };
          (data, len)
       },
@@ -31,10 +32,12 @@ pub unsafe fn bytes<'a>(value: *const u8) -> Option<&'a [u8]> {
          // SAFETY: heap strings hold the `ArcInner<str>` base at `+8` and the
          // length at `+16`; the UTF-8 payload starts after the two counters.
          let base = unsafe { *value.add(8).cast::<*const u8>() };
+         // SAFETY: the heap variant stores a live length at `+16`.
          let len = unsafe { *value.add(16).cast::<usize>() };
          if base.is_null() {
             return None;
          }
+         // SAFETY: the checked heap base points at the `ArcInner<str>`.
          (unsafe { base.add(16) }, len)
       },
       _ => return None,

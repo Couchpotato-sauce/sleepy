@@ -431,7 +431,7 @@ pub fn set_bool(key: &str, value: bool) -> bool {
    let Ok(text) = serde_json::to_string_pretty(&root) else {
       return false;
    };
-   let tmp = path.with_extension("tmp");
+   let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
    let write = || -> std::io::Result<()> {
       use std::{io::Write, os::unix::fs::OpenOptionsExt, os::unix::fs::PermissionsExt};
       let mut file = std::fs::OpenOptions::new()

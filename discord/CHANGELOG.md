@@ -25,7 +25,7 @@ Write entries for the reader, not for the author:
   launcher are removed; `discord-phoenix` starts the extracted tree with its
   own disk-backed login and store.
 - **The desktop loader is smaller.** Dependencies build at `opt-level = "z"`
-  and the loader crate at `s`; the stripped loader is 1,294,896 bytes, 18%
+  and the loader crate at `s`; the stripped loader is 1,294,272 bytes, 18%
   below the previous build, and warm prepare stays at 3.2–3.5 ms.
 - **The Server Boosts section is removed.** The loader forces the section
   builder's own no-header and empty-row branches, so the header and row do

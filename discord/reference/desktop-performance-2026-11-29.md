@@ -163,7 +163,7 @@ longer spawns `fc-match` (its stage fell to 46 µs). A first start still runs
 the lookup once. The modified release profile builds dependencies at
 `opt-level = "z"` and `sleepy-quiet` at `opt-level = "s"`. A full `z` build
 is 1,240,416 bytes but raises warm prepare to 17 ms because the locator-cache
-validators slow down. The `s` build is 1,294,896 bytes and keeps prepare at
+validators slow down. The `s` build is 1,294,272 bytes and keeps prepare at
 3.2–3.5 ms, 18% below the previous 1,586,272 bytes. The duplicate
 459,899,112-byte extracted binary at
 `discord/build/desktop-2334/discord-phoenix` was removed; the launcher uses
@@ -173,7 +173,7 @@ validators slow down. The `s` build is 1,294,896 bytes and keeps prepare at
 | --- | --- |
 | Package 76 archive | `8d4f4b29f10978d52b6c94be06cbe4a44d91cbf05dd53ad893d963a0f473b832` |
 | Loader (package 76) | `41d50da969a51f201c1a283545329d53a7a9240fc97d027d222e17846f7bd972` |
-| Loader (installed 2334) | `76e5019aa46694620ad7b13504b19d40e283084b73e0ea96f7cfd9fc30723927` |
+| Loader (installed 2334) | `cc1f42573886d0c5bd08eedf17306bcdb31b383488bf48b1e923962f97dfed26` |
 | 2334 seed | `fcebe4ffb6802a8e8717c1fd11db1de2e976d16312286e8ed76c055efa9b9281` |
 
 Package 76 was installed system-wide at 16:59 and removed at 17:09 with the

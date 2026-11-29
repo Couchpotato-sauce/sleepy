@@ -93,12 +93,17 @@ pub fn swap(image: &Image<'static>, registry: &'static GatewayRegistry) -> Resul
    Ok(())
 }
 
+/// A gateway name or payload larger than this is forwarded unparsed. The
+/// filter cap is the same size; checking here skips the UTF-8 scan of a huge
+/// host buffer as well.
+const MAX_TEXT: usize = 16 << 20;
+
 /// # Safety
 ///
 /// `raw` describes live UTF-8 bytes owned by the host for the duration of the
 /// gateway call.
 unsafe fn text<'a>(raw: RawStr) -> Option<&'a str> {
-   if raw.ptr.is_null() {
+   if raw.ptr.is_null() || raw.len > MAX_TEXT {
       return None;
    }
    // SAFETY: forwarded from the caller.

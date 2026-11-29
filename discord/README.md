@@ -15,10 +15,10 @@ Phoenix is a native Rust client; the React Native client is still bundled. The
 privacy, network and call patches edit the Android host app and its shared
 OkHttp clients, so they apply to both. React Native UI patches apply to the RN
 fallback only; they do not draw Phoenix's screens. See
-[`reference/PHOENIX_3575.md`](reference/PHOENIX_3575.md). The 357.4, 357.0 and
-356.7 notes remain in [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md),
-[`reference/PHOENIX_3570.md`](reference/PHOENIX_3570.md) and
-[`reference/PHOENIX_3567.md`](reference/PHOENIX_3567.md).
+[`reference/phoenix-3575.md`](reference/phoenix-3575.md). The 357.4, 357.0 and
+356.7 notes remain in [`reference/phoenix-3574.md`](reference/phoenix-3574.md),
+[`reference/phoenix-3570.md`](reference/phoenix-3570.md) and
+[`reference/phoenix-3567.md`](reference/phoenix-3567.md).
 
 ## Layout
 
@@ -32,7 +32,6 @@ discord/
     manifest.json        patch metadata and option defaults
     hasm/                before/after images for Hermes body edits
     native/              prebuilt native UI/host-call sink (libplg.so)
-  desktop/               Phoenix 2233 native loader, optional layer and package
   tools/phoenix-unlock/plugin/quiet/  native sink source
   options.json           your saved option selection (optional)
   scripts/               the pipeline (unlock → decode → patch → build)
@@ -147,62 +146,8 @@ writes `quiet.json`; the filters read it at process start. The Interface
 section also has server-tag, profile-decoration and silent-typing switches.
 A **Use Google Sans**
 switch routes Phoenix's Typeface resolver through Google Sans with
-`patches/system-font.py`. See [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md).
+`patches/system-font.py`. See [`reference/phoenix-3574.md`](reference/phoenix-3574.md).
 
-## Desktop Phoenix (desktop build)
-
-Desktop Phoenix runs the same native filters without any JavaScript runtime. The
-installed client is Discord Phoenix **0.1.0.2334**; the old 2233 package is
-removed.
-
-| Path | What |
-| --- | --- |
-| `~/.local/bin/discord-phoenix` | current launcher with `--secrets file` |
-| `~/.local/lib/discord-phoenix/libphoenix.so` | native access gate, gateway and HTTP hooks |
-| `~/.local/share/discord-phoenix/` | login, store and cache on disk |
-| `~/.config/discord-phoenix/quiet.json` | filter and paint settings, live-reloaded |
-
-There are no `.js` plugins. The loader hooks the access gate, all 175 gateway
-handlers and the HTTP send/poll transport; its filters cover Declutter, NoTrack,
-ClearURLs, the embed fixer, SilentTyping, the Equicord extras and FakeNitro's Go
-Live quality bypass. It also hooks GPUI's `Div::id` and removes the Nitro, Shop,
-Quests and Family Center rows from layout, so no blank space remains. The
-paint-layer source remains optional and is not installed.
-
-A native **Sleepy** tab is injected into User Settings page 24. Its switches
-write `quiet.json`; no webview, local server or JavaScript runtime is added.
-
-The settings are deliberately small: `declutter.promoRows`, `declutter.quests`,
-`declutter.orbs`, `declutter.promotions`, `declutter.shop`,
-`declutter.boostInfo`, `declutter.serverBoost`, `declutter.serverShop`,
-`declutter.serverTags`, `declutter.profileDecorations`, `declutter.staffTag`,
-`notrack.disableAnalytics`, `systemFont`, `clearUrls`, `silentTyping`,
-`extras.*`, `fakenitro.streamQualityBypass`, and `visualHide`. Use
-`discord-phoenix-quiet list` / `set` / `toggle`; the filters reload live and the
-launcher-only keys apply on the next start. Never add an option that needs a
-bundled runtime or extra process.
-
-Linux manages desktop page reclaim and swap. The loader returns free allocator
-pages after startup scans but does not force pageout or discard the client's
-live file mappings. See the [desktop memory and safety audit](reference/DESKTOP_SAFETY_2026-11-29.md).
-
-The launcher keeps its login, store and cache on disk under
-`~/.local/share/discord-phoenix`, so the message-cache WAL and checkpoints
-write to disk and do not use tmpfs. The loader discards `perf-run.json`; the
-settings heartbeat writes `device_prefs.json` about 56 KiB/min during a call. The launcher enables the six Performance settings
-once and keeps login and settings files `0600`. The loader forces
-`channel_hoisting=false` in READY and settings updates. The loader log is
-discarded to `/dev/null`; set `SLEEPY_LOG_PATH` to a file when debugging. The loader drops
-the hidden mana-html scrollbar declaration so menu scrollbars keep their
-default visibility. The launcher sets `RUST_LOG` for the journal, and the
-loader discards the per-app media logs.
-
-The user install is `desktop/install-user.sh`; it requires the extracted
-`build/desktop-current/root` tree. Once ADB is connected, `tools/install-phone.sh`
-pushes the unsigned APK to Sleepy Signer, verifies the on-device certificate and
-installs the result. The 2233 migration, the HTTP layout fix and the
-remaining limits are in [`reference/NATIVE_REWRITE_2026-11-26.html`](reference/NATIVE_REWRITE_2026-11-26.html)
-and [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md).
 
 ## Building a version
 
@@ -227,13 +172,13 @@ inspecting a build before the unlock stage.
 `00-unlock.sh` runs with `PHOENIX_PLUGINS=` in this build, so no QuickJS plugin
 host or plugin bundle is added. The native `libplg.so` from
 `tools/phoenix-unlock/plugin/quiet` is built for `aarch64-linux-android` and
-packaged instead; see [`reference/PHOENIX_3574.md`](reference/PHOENIX_3574.md).
+packaged instead; see [`reference/phoenix-3574.md`](reference/phoenix-3574.md).
 
 Phoenix's update check is off behind a local kill switch. Build with
 `PHOENIX_ENABLE_OTA=1` in the patch stage to bypass it. The manifest host is
 behind Cloudflare Access, so the check still needs a Vibeyard staff token; the
 local patch cannot grant server-side access. See
-[`reference/PHOENIX_3573.md`](reference/PHOENIX_3573.md).
+[`reference/phoenix-3573.md`](reference/phoenix-3573.md).
 
 Every script is idempotent and prints `[OK]` / `[SKIP]` / `[FAIL]` per
 target, so a Discord version bump tells you exactly which hook moved.
@@ -275,12 +220,6 @@ unsigned APK to the local Sleepy 3.15.9 build's `SignActivity`, verifies the
 APK cannot install over it. The signed copy is
 `dist/discord-alpha-357.6-patched-phone-signed.apk`.
 
-## X
-
-X is not patched by this repository. For the current X build
-(12.39.0-prod.01), use the maintained Morphe-compatible **Piko NewX** bundle:
-<https://github.com/crimera/piko-newx/releases>. The legacy X bundle is at
-<https://github.com/crimera/piko/releases>.
 
 ## Known limits
 
@@ -288,7 +227,7 @@ X is not patched by this repository. For the current X build
   dividers, stickers, typing, link warnings) are still applied to the bundled
   fallback, but they do not change Phoenix. Ten surgical RN body edits are
   retired because the bundle drifted. See
-  [`reference/PHOENIX_3573.md`](reference/PHOENIX_3573.md).
+  [`reference/phoenix-3573.md`](reference/phoenix-3573.md).
 - The media scope is the stock one: the supervisor and exception-handler edit
   is off by default after the 357.6 camera regression. Set
   `DISCORD_LEGACY_CALL_FIXES=on` to restore the legacy media-scope, EGL-stats
@@ -321,9 +260,7 @@ X is not patched by this repository. For the current X build
   silence and sticker filters run on `MESSAGE_CREATE` only; voice-join
   messages are one-to-one DM features. Notifications and their sounds stay
   with Discord. Voice rejoin, scheduled
-  messages, voice transcription, embed fixes and the desktop-only plugins have
-  no Phoenix equivalent. See
-  [`reference/EQUICORD_PORT_2026-11-26.md`](reference/EQUICORD_PORT_2026-11-26.md).
+  messages, voice transcription and embed fixes have no Phoenix equivalent.
 - The new Equicord UI matchers (pending badge, clan tag, username style,
   Library/Family Center rows, adopt-tag prompt) are not device-tested. They use
   accessibility ids that were not captured from 357.6; a matcher that does not
@@ -331,22 +268,12 @@ X is not patched by this repository. For the current X build
 - Phoenix Toolkit was removed with the QuickJS host. Valenced and Revenge
   plugins target their own APIs and have no equivalent in this build. Themes, chat bubbles, native voice effects, file uploaders,
   multi-account switching, image editors and the other native plugins have no
-  equivalent. See
-  [`reference/PLUGIN_UNION_2026-11-26.md`](reference/PLUGIN_UNION_2026-11-26.md).
+  equivalent.
 - Toolkit limits: spoiler mode covers text but not attachments, the embed
   fixer rewrites X, Instagram and TikTok links you send, and dashless names
   apply to text channels only.
-- Desktop Phoenix 2233 removes the DM Nitro, Shop, Quests and Family Center
-  rows in GPUI layout, so no blank space or hit targets remain. The optional
-  paint layer is off unless `visualHide` is true. NoTrack covers the science,
-  analytics, metrics, track and telemetry paths, and crash reporting is gone:
-  the DSN, errmon and external-reports hosts are rewritten, the crash handler
-  is removed, queued Sentry envelopes are cleared, and local analytics rows
-  are purged with insert triggers on every start. See
-  [`reference/NATIVE_REWRITE_2026-11-26.html`](reference/NATIVE_REWRITE_2026-11-26.html).
-- The installed client runs Phoenix 0.1.0.2334; six locators that miss on that
-  build are still being re-derived. See
-  [`reference/PHOENIX_2334_2026-11-29.md`](reference/PHOENIX_2334_2026-11-29.md).
+
+
 - Experiment pinning is retired for 356.7; the central experiment class was
   removed. The JavaScript metric-aggregator stubs are retired too: the class is
   no longer in the bundle.
@@ -366,7 +293,7 @@ X is not patched by this repository. For the current X build
   that emits it.
 - A Hermes body edit that changes the body's length invalidates every jump
   target after the change. Read
-  [`reference/HBC_BODY_EDIT_HAZARD.md`](reference/HBC_BODY_EDIT_HAZARD.md)
+  [`reference/hbc-body-edit-hazard.md`](reference/hbc-body-edit-hazard.md)
   before writing one.
 - The network blocklist covers the shared Java OkHttp interceptor. Phoenix's
   native Rust HTTP path is not covered by it; the known reporting, Adjust and
@@ -387,11 +314,9 @@ Write for the reader, not for the author.
   [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One line per change,
   grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and
   `Security`. State what changed, not how it was found.
-- [`CHANGES.md`](CHANGES.md) is the reader-facing summary of what this build
-  does differently.
 - [`OPTIONS.md`](OPTIONS.md) describes each build option as a setting: what it
   does, whether it is on by default, and what to watch for.
-- Everything in this file, `CHANGES.md` and `OPTIONS.md` follows the
+- Everything in this file and `OPTIONS.md` follows the
   [Google developer documentation style guide](https://developers.google.com/style):
   second person, present tense, active voice, sentence case.
 - Analysis, measurements and dead ends belong in `reference/`, not in the

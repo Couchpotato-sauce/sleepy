@@ -5,7 +5,7 @@
 (``scripts/00-unlock.sh``) forces Phoenix on before this suite runs, so the
 Java and native patches here apply to the app that hosts both clients. The
 React Native JavaScript patches still apply to the bundled RN fallback, but
-Phoenix draws its own screens; see ``reference/PHOENIX_3567.md`` for what is
+Phoenix draws its own screens; see ``reference/phoenix-3567.md`` for what is
 visible on each client.
 
 Discord still ships an R8-obfuscated dex: class and method *names* that the
@@ -4877,7 +4877,7 @@ def patch_media_log_level(base):
         default.
       * **Cost** — continuous logcat writes from the audio/video threads
         during a call, on a device already shown to be resource-starved in
-        calls (`reference/VOICECALL_FREEZE.md`).
+        calls (`reference/voicecall-freeze.md`).
 
     The change sets the argument to 0. **0 is not a named constant** — Discord
     only defines 1 and 2 — so the semantics of "below DEBUG" are inferred, not
@@ -4892,7 +4892,7 @@ def patch_media_log_level(base):
             "  [SKIP] native log level left at LOGLEVEL_DEFAULT (2). Passing 0 "
             "is an UNDOCUMENTED value straight into nativeCreateInstance and is "
             "the prime suspect for the instant camera crash - see "
-            "reference/CAMERA_CRASH.md"
+            "reference/camera-crash.md"
         )
         return
     # 354.1 builds the engine in `cd/o`; the class name is R8 output, but the
@@ -6045,7 +6045,7 @@ def main():
             "the fps string was built every 2 s per camera and written to a sink "
             "nobody reads. The tag constant the freeze-detection branch reuses "
             "is KEPT - removing it is what failed ART verification at class "
-            "load and crashed the camera on open (reference/CAMERA_CRASH.md)",
+            "load and crashed the camera on open (reference/camera-crash.md)",
         ),
         (
             "Lower video call resolution",
@@ -6065,7 +6065,7 @@ def main():
             "no EGL context can be built after teardown. The earlier "
             "`post`-only version leaked a context per early-detached tile until "
             "eglCreateContext failed with EGL_BAD_ALLOC. See "
-            "reference/ANR_AUDIT_3485.md.",
+            "reference/anr-audit-3485.md.",
         ),
         (
             "Blank the video views (Android 17 TextureView abort)",

@@ -112,4 +112,4 @@ channels. The Settings rows use single-word **ids** such as `Shop` and
 
 - UI-op wire format, prop ids and press dispatch: [references/ui-ops.md](references/ui-ops.md)
 - Signing, logs and device failure modes: [references/on-device.md](references/on-device.md)
-- Changelog and docs style: `discord/reference/GOOGLE_STYLE.md`
+- Changelog and docs style: `discord/reference/google-style.md`

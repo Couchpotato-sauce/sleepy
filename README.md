@@ -1,20 +1,20 @@
-# Sleepy
+# Sleepy Android
 
-Sleepy is a patched Discord client for two targets:
+Sleepy is a patched Discord Android client based on Discord 357.6 Alpha
+(357206). The app uses a native Rust sink, `libplg.so`, with no QuickJS host
+and no JavaScript plugin bundle. Updates install over the existing
+`com.discord` package and keep the login.
 
-- **Android**: Discord 357.4 Alpha (357204) with a native, QuickJS-free sink,
-  privacy patches, an AMOLED Sleepy settings screen and a system-font switch.
-  See [`discord/README.md`](discord/README.md).
-- **Desktop**: Discord Phoenix 2233 with a native loader, no JavaScript
-  plugins, promo/upsell hiding and a system-font switch. See
-  [`discord/desktop/README.md`](discord/desktop/README.md).
+- Build: `discord/scripts/02-patch.sh` and `discord/scripts/03-build.sh`
+- Native sink: `discord/patches/native/quiet-src/`
+- Settings: `dev.sleepy.discord.SleepySettingsActivity`
+- Phone signing: Sleepy Signer, `CN=sleepy`
+- Guide: [`discord/README.md`](discord/README.md)
+- Rules: [`AGENTS.md`](AGENTS.md)
+- Daily commands: [`CLAUDE.md`](CLAUDE.md)
+- Tasks: [`TASKS.md`](TASKS.md)
 
-[`TASKS.md`](TASKS.md) tracks the current requests and delivered work.
-[`CLAUDE.md`](CLAUDE.md) holds the daily commands; [`AGENTS.md`](AGENTS.md)
-holds the build, signing and review rules.
-[`discord/reference/GOOGLE_STYLE.md`](discord/reference/GOOGLE_STYLE.md) is the
-documentation style used by the changelog and the reference notes.
+Never uninstall the app. The AndroidKeyStore signing key and the login live on
+the phone and do not survive an uninstall.
 
-The Android build installs over the existing `com.discord` only when Sleepy
-Signer on the phone signs it with the AndroidKeyStore key. Do not uninstall the
-app; that removes the login and the key.
+The desktop client is a separate branch and is not part of this tree.

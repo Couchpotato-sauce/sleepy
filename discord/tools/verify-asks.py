@@ -32,7 +32,7 @@ def _newest_build():
     These defaults used to be spelled out, and they rotted: the file still
     pointed at `build/alpha3482/` two releases later, so the whole script sat
     unused while a real regression (the media scope, see
-    reference/MEDIA_SCOPE_REGRESSION.md) went unnoticed. Deriving them means a
+    reference/media-scope-regression.md) went unnoticed. Deriving them means a
     version bump cannot leave this checking a tree nobody builds any more.
     """
     builds = os.path.join(ROOT, "build")
@@ -302,7 +302,7 @@ def main():
     # unconditional. Both shapes are correct, and the one that ships is the
     # second: `JmpFalse L855, r10`, testing a register loaded with `null` two
     # bytes earlier. That form is byte-neutral, and byte-neutrality is the only
-    # way to be certain no label moved (reference/HBC_BODY_EDIT_HAZARD.md) -
+    # way to be certain no label moved (reference/hbc-body-edit-hazard.md) -
     # the unconditional-jump form is what crashed the app. Asserting
     # `startswith("Jmp ")` here made a correct edit look broken.
     _nav = dis("66956")
@@ -464,7 +464,7 @@ def main():
     #
     # The check previously asserted only the second half (the patch absent),
     # which was the right answer while the patch had no safe form. See
-    # reference/CAMERA_CRASH.md.
+    # reference/camera-crash.md.
     _dex = [z.read(n) for n in names if n.endswith(".dex")]
     check(W, "CameraStatistics: log removed, tag kept (the tag's removal fails ART)",
           any(b"CameraStatistics" in d for d in _dex)

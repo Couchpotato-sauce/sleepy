@@ -22,10 +22,5 @@ patches/*.bak
 # Toolchain state
 tools/framework/
 
-# Legacy Arch package artifacts; the current client installs with install-user.sh.
-desktop/arch/*.pkg.tar.zst
-desktop/arch/pkg/
-desktop/arch/src/
-
 # Webhook credential — never commit
 .webhook

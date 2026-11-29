@@ -9,7 +9,7 @@ inserting two instructions immediately before the call:
     DefineOwnById  r<obj>, r<scratch>, <slot>, "usePredicate"
 
 They belong to the family of edits that CANNOT be made byte-neutral - two
-instructions is two instructions - which is why HBC_BODY_EDIT_HAZARD.md says to
+instructions is two instructions - which is why hbc-body-edit-hazard.md says to
 re-derive rather than copy. What makes these particular ones safe is that every
 one of the affected factories is straight-line: no `Jmp`, no labels, nothing
 for a shifted offset to land in the middle of. `--check` asserts that.
@@ -55,7 +55,7 @@ LABEL_RE = re.compile(r"^L([0-9a-f]+):")
 def shiftable(lines, anchor_off):
     """True when inserting at `anchor_off` cannot invalidate a jump.
 
-    HBC_BODY_EDIT_HAZARD.md: a `L<n>` operand is a byte offset, so inserting
+    hbc-body-edit-hazard.md: a `L<n>` operand is a byte offset, so inserting
     bytes at position P makes every `L<n>` with n >= P name a position that
     moved. A body is therefore only unsafe if some jump targets an offset at or
     after the insertion point - jumps *before* it keep their offsets, because
@@ -70,7 +70,7 @@ def shiftable(lines, anchor_off):
     for l in lines:
         m = INSN_RE.match(l)
         body = m.group(2) if m else l.strip()
-        # `L<n>` is DECIMAL (see HBC_BODY_EDIT_HAZARD.md); the leading offset
+        # `L<n>` is DECIMAL (see hbc-body-edit-hazard.md); the leading offset
         # column is hex. Reading these as hex makes every label look like it
         # is far past the anchor and refuses safe edits - which is exactly
         # what happened first time round.

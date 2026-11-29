@@ -27,6 +27,17 @@ static FAMILY: OnceLock<&'static str> = OnceLock::new();
 static CACHED: OnceLock<String> = OnceLock::new();
 const CACHE_FILE: &str = "font-family";
 
+/// Uses an absolute fontconfig binary when one exists, so a writable `PATH`
+/// entry cannot supply `fc-match`.
+fn fc_match() -> Command {
+   for path in ["/usr/bin/fc-match", "/bin/fc-match"] {
+      if std::path::Path::new(path).is_file() {
+         return Command::new(path);
+      }
+   }
+   Command::new("fc-match")
+}
+
 /// Starts the fontconfig lookup before the slow startup work, so its process
 /// runs alongside the locator scan. `None` when the family is overridden or a
 /// cached family is current.
@@ -41,7 +52,7 @@ pub fn start() -> Option<Child> {
       let _ = CACHED.set(family);
       return None;
    }
-   Command::new("fc-match")
+   fc_match()
       .args(["-f", "%{family[0]}", "sans-serif"])
       .stdout(Stdio::piped())
       .spawn()
@@ -100,7 +111,7 @@ fn finish(child: Child) -> Option<String> {
 /// The first family fontconfig answers for `sans-serif`, or a generic name
 /// when fontconfig is unavailable.
 fn detect() -> String {
-   let output = Command::new("fc-match")
+   let output = fc_match()
       .args(["-f", "%{family[0]}", "sans-serif"])
       .output();
    output
@@ -147,7 +158,8 @@ fn config_stamp() -> u64 {
 }
 
 fn read_cache() -> Option<String> {
-   parse_cache(&fs::read_to_string(cache_path()?).ok()?, config_stamp())
+   let bytes = crate::read_private_file(&cache_path()?, 4096, false)?;
+   parse_cache(&String::from_utf8(bytes).ok()?, config_stamp())
 }
 
 fn parse_cache(text: &str, stamp: u64) -> Option<String> {
@@ -173,8 +185,7 @@ fn write_cache(family: &str) {
       use std::os::unix::fs::OpenOptionsExt;
       let mut file = fs::OpenOptions::new()
          .write(true)
-         .create(true)
-         .truncate(true)
+         .create_new(true)
          .mode(0o600)
          .custom_flags(libc::O_NOFOLLOW)
          .open(&tmp)?;

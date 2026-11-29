@@ -3,9 +3,10 @@
 ## Scope
 
 The audit covers every `unsafe` function and block in
-`discord/desktop/native/sleepy-quiet-src/src`. The source has 146 unsafe
-blocks and 60 unsafe function declarations across 24 files. Each block now
-has a `SAFETY:` comment; the workspace enables
+`discord/desktop/native/sleepy-quiet-src/src`. The target has 186 unsafe
+constructs: 31 `unsafe fn` declarations, 146 `unsafe {}` blocks (including
+tests), 3 `unsafe impl` blocks and 6 unsafe attribute uses. Each block now has
+a `SAFETY:` comment; the workspace enables
 `clippy::undocumented_unsafe_blocks` and `unsafe_op_in_unsafe_fn`.
 
 The loader deliberately uses unsafe code at the host boundary. The audit
@@ -33,12 +34,51 @@ unconditional.
 | `crash.rs` | Crash-handler spawn match | Only the exact child command is blocked; every other spawn passes. |
 | `logfile.rs` | `open64`/`openat64` path match | Only paths under the app log directory are redirected; `O_CREAT` and `O_EXCL` are stripped. |
 
+## Host layout checks
+
+The audit cross-checked the loader's mirrors against the installed Phoenix
+binary through the locator seed:
+
+- `RawBytes` is `{vtable, ptr, len, data}`, and `RawVec` is `{cap, ptr, len}`.
+- `SharedString` is 24 bytes; static data sits at `+8`/`+16`, and a heap
+  `ArcInner<str>` payload starts at `+16`.
+- `TextBlock::new` takes two `SharedString` pointers.
+- `alloc_or_oom` takes `(align, size)` and calls `__rust_alloc(size, align)`.
+- The `Switch` layout and the fabricated `RcBox<u64>` match the host store.
+- `Div` is 0x88 bytes, so the settings `Scratch<0x100>` is sufficient.
+- The pending-count badge ABI and the packed return from `home_badge_shim`
+  match the host builder.
+- `hook_entry_with` builds the trampoline RW, seals it RX, publishes it, and
+  then patches the entry.
+
+## Findings not changed
+
+- **Host panics inside C-ABI detours.** A panic in a host `poll`, gateway
+  handler, GPUI builder or `Div::id` would cross an `extern "C"` frame and
+  abort. The filter bodies catch their own panics; host panics are trusted
+  programming errors. Changing the detour ABI to Rust would allow the host's
+  catch to run, but it needs a live test on this build before shipping.
+- **`owned_bytes_to_mut` aborts.** The vtable slot cannot return a valid
+  `BytesMut`, so it aborts if a host calls it. Body replacement is disabled
+  on this build because `host_alloc` is null; the slot is only reachable when
+  the allocator locator succeeds.
+- **Staff flag write race.** `staff::apply` does a read-modify-write of the
+  host `StoreState` from the gateway dispatch thread. The host's
+  synchronization is not proven; the experiments switch is off by default.
+- **Tag-directed ABI assumptions.** `SharedString` tags, the `Method` inline
+  variant and the badge/tally signatures are machine-checked for 2334 only.
+  A new build must pass the locator seed and `sigscan check` before the hooks
+  are trusted.
+
 ## Fixed in this pass
 
 - Added the 16 MiB gateway name/payload cap before UTF-8 validation.
 - Added a process-unique temporary name and `O_NOFOLLOW` to the locator
   cache, settings writer and font cache.
 - Added the missing `SAFETY:` comments and enabled the lint.
+- Rejected new in-flight responses after the 64-entry ceiling instead of
+  growing the table.
+- Bound the embed rewrite domains to valid hostnames.
 - Removed the duplicate safety comment on the access-gate write.
 
 ## Residual risks
@@ -58,7 +98,7 @@ unconditional.
 
 ## Verification
 
-- `cargo test -p sleepy-quiet`: 45 passed.
+- `cargo test -p sleepy-quiet`: 47 passed.
 - `cargo clippy -p sleepy-quiet --all-targets --all-features -- -D warnings`:
   clean.
 - `clippy::undocumented_unsafe_blocks` and `unsafe_op_in_unsafe_fn`: clean.

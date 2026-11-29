@@ -22,7 +22,8 @@ umask 077
 mkdir -p "$base" "$base/cache"
 
 running=0
-pgrep -f "^$root/usr/bin/discord-phoenix" >/dev/null 2>&1 && running=1
+escaped_root=$(printf '%s' "$root" | sed 's/[.]/\\./g')
+pgrep -f -- "^$escaped_root/usr/bin/discord-phoenix" >/dev/null 2>&1 && running=1
 if [ "$running" = 0 ]; then
   # Clear old crash envelopes, voice logs and the benchmark record. New opens
   # for these paths are redirected to /dev/null by the loader.
@@ -86,7 +87,7 @@ export RUST_LOG="${RUST_LOG:-error,discord_desktop_voice::voice::video=error,dis
 export LD_PRELOAD="$libdir/libphoenix.so${LD_PRELOAD:+:$LD_PRELOAD}"
 
 quiet=${QUIET_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/discord-phoenix/quiet.json}
-if [ -f "$quiet" ] && grep -Eq '"excludeH265"[[:space:]]*:[[:space:]]*true' "$quiet"; then
+if [ -f "$quiet" ] && grep -Eq -- '"excludeH265"[[:space:]]*:[[:space:]]*true' "$quiet"; then
   export LIBDISCORD_VIDEO_DENY_CODECS="H265"
 fi
 

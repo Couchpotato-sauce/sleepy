@@ -120,10 +120,7 @@ pub fn load(image: &Image<'_>) {
 
 /// One cache file that matches this image and loader version.
 fn read_saved(path: &Path, key: &str) -> Option<Saved> {
-   fs::symlink_metadata(path)
-      .ok()
-      .filter(|meta| meta.file_type().is_file() && meta.len() <= 1 << 20)
-      .and_then(|_| fs::read(path).ok())
+   crate::read_private_file(path, 1 << 20, false)
       .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
       .filter(|saved| {
          saved.key == key
@@ -278,9 +275,7 @@ pub fn save() {
       return;
    };
    if let Some(parent) = cache.path.parent() {
-      let _ = fs::create_dir_all(parent);
-      use std::os::unix::fs::PermissionsExt;
-      let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+      crate::private_dir(parent);
    }
    // Written aside and moved, so a crash mid-write never leaves half a file.
    let tmp = cache
@@ -293,8 +288,7 @@ pub fn save() {
       };
       let mut file = fs::OpenOptions::new()
          .write(true)
-         .create(true)
-         .truncate(true)
+         .create_new(true)
          .mode(0o600)
          .custom_flags(libc::O_NOFOLLOW)
          .open(&tmp)?;

@@ -12,7 +12,9 @@ half-patched client.
 Usage: patch_sentry.py <discord-phoenix binary>
 """
 
+import os
 import sys
+import tempfile
 
 SENTRY_HOST = b"o64374.ingest.us.sentry.io"
 SENTRY_UNRESOLVED = b"unresolved.invalid.invalid"
@@ -135,8 +137,21 @@ def main():
     if not ok:
         return 1
     restore_hover_emoji(data)
-    with open(path, "wb") as handle:
-        handle.write(data)
+    mode = os.stat(path).st_mode & 0o777
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
     return 0
 
 

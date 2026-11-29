@@ -14,6 +14,7 @@ take effect on the next launch.
 
 import json
 import os
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -73,27 +74,36 @@ DEFAULTS = {
 
 def config_path() -> Path:
     override = os.environ.get("QUIET_CONFIG")
-    if override:
+    if override and os.path.isabs(override):
         return Path(override)
-    base = os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")
-    return Path(base) / "discord-phoenix" / "quiet.json"
+    base = os.environ.get("XDG_CONFIG_HOME")
+    if base and os.path.isabs(base):
+        return Path(base) / "discord-phoenix" / "quiet.json"
+    home = Path.home()
+    return home / ".config" / "discord-phoenix" / "quiet.json"
 
 
 def load(path: Path) -> dict:
-    if path.exists():
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return json.loads(json.dumps(DEFAULTS))
+    except OSError as error:
+        raise SystemExit(f"{path}: {error}") from error
+    with os.fdopen(fd, "r", encoding="utf-8") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 1 << 20:
+            raise SystemExit(f"{path}: not a small regular file")
         try:
-            return json.loads(path.read_text())
+            return json.load(file)
         except json.JSONDecodeError as error:
-            raise SystemExit(f"{path}: {error}")
-    return json.loads(json.dumps(DEFAULTS))
+            raise SystemExit(f"{path}: {error}") from error
 
 
 def save(path: Path, config: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
+    parent = path.parent
+    if not parent.exists():
+        parent.mkdir(parents=True, mode=0o700)
     text = json.dumps(config, indent=2) + "\n"
     # mkstemp creates a fresh 0600 file; chmod after writing would leave a
     # short window and would follow a planted .tmp symlink.

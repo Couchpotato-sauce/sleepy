@@ -336,8 +336,8 @@ type CacheEntry = Option<(Option<SystemTime>, Instant, Arc<Config>)>;
 static CACHE: OnceLock<Mutex<CacheEntry>> = OnceLock::new();
 
 pub fn path() -> PathBuf {
-   if let Some(path) = std::env::var_os("QUIET_CONFIG").filter(|value| !value.is_empty()) {
-      return PathBuf::from(path);
+   if let Some(path) = std::env::var_os("QUIET_CONFIG").and_then(|value| crate::absolute(&value)) {
+      return path;
    }
    crate::xdg_dir("XDG_CONFIG_HOME", ".config")
       .unwrap_or_else(crate::fallback_base)
@@ -345,10 +345,13 @@ pub fn path() -> PathBuf {
       .join("quiet.json")
 }
 
-/// Keeps a settings or log file readable only by its owner.
+/// Keeps a regular settings or log file readable only by its owner. A symlink
+/// is left alone; the read path never follows one.
 fn private(path: &std::path::Path) {
    use std::os::unix::fs::PermissionsExt;
-   let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+   if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file()) {
+      let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+   }
 }
 
 /// Creates the config with defaults on first run so it is easy to find and edit.
@@ -356,9 +359,7 @@ pub fn init() {
    let path = path();
    if std::fs::symlink_metadata(&path).is_err() {
       if let Some(parent) = path.parent() {
-         let _ = std::fs::create_dir_all(parent);
-         use std::os::unix::fs::PermissionsExt;
-         let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+         crate::private_dir(parent);
       }
       if let Ok(mut text) = serde_json::to_string_pretty(&Config::default()) {
          text.push('\n');
@@ -402,8 +403,7 @@ pub fn start_watcher() {
 /// page uses this so a toggle never rewrites or loses hand-edited values.
 pub fn set_bool(key: &str, value: bool) -> bool {
    let path = path();
-   let mut root = std::fs::read(&path)
-      .ok()
+   let mut root = crate::read_private_file(&path, 1 << 20, false)
       .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
       .unwrap_or_else(|| {
          serde_json::to_value(Config::default()).unwrap_or(serde_json::Value::Null)
@@ -436,8 +436,7 @@ pub fn set_bool(key: &str, value: bool) -> bool {
       use std::{io::Write, os::unix::fs::OpenOptionsExt, os::unix::fs::PermissionsExt};
       let mut file = std::fs::OpenOptions::new()
          .write(true)
-         .create(true)
-         .truncate(true)
+         .create_new(true)
          .mode(0o600)
          .custom_flags(libc::O_NOFOLLOW)
          .open(&tmp)?;
@@ -471,18 +470,19 @@ pub fn get() -> Arc<Config> {
       return Arc::clone(config);
    }
    let path = path();
-   let modified = std::fs::metadata(&path)
-      .and_then(|meta| meta.modified())
-      .ok();
+   let modified = std::fs::symlink_metadata(&path)
+      .ok()
+      .filter(|meta| meta.file_type().is_file())
+      .and_then(|meta| meta.modified().ok());
    let unchanged = matches!(guard.as_ref(), Some((known, _, _)) if *known == modified);
    if unchanged {
       let config = Arc::clone(&guard.as_ref().expect("checked above").2);
       *guard = Some((modified, now, Arc::clone(&config)));
       return config;
    }
-   let config = match std::fs::read(&path) {
-      Ok(bytes) => serde_json::from_slice::<Config>(&bytes).map_err(|err| err.to_string()),
-      Err(err) => Err(err.to_string()),
+   let config = match crate::read_private_file(&path, 1 << 20, false) {
+      Some(bytes) => serde_json::from_slice::<Config>(&bytes).map_err(|err| err.to_string()),
+      None => Err("not a readable regular file".to_owned()),
    };
    let config = match config {
       Ok(config) => Arc::new(config),

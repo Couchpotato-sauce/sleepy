@@ -216,12 +216,25 @@ fn authority(url: &str) -> &str {
 /// The host and URL gate before the API-only filters run.
 pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
    let host = authority(url).to_ascii_lowercase();
+   let hostname = host.split(':').next().unwrap_or(&host);
    let path = clean_path(url);
    // Host rules see the authority only, and the one path rule its own host,
-   // so a search query that contains a host name is not dropped.
+   // so a search query that contains a host name is not dropped. Dotted
+   // entries match the exact host or a dot suffix; a bare token stays a
+   // substring so the SDK family names still match.
    let paypal_logger = (host == "www.paypal.com" || host == "www.paypal.com:443")
       && path.contains("/xoplatform/logger");
-   if paypal_logger || BLOCKED_HOSTS.iter().any(|blocked| host.contains(blocked)) {
+   let blocked = BLOCKED_HOSTS.iter().any(|blocked| {
+      if blocked.contains('.') {
+         hostname == *blocked
+            || hostname
+               .strip_suffix(blocked)
+               .is_some_and(|prefix| prefix.ends_with('.'))
+      } else {
+         hostname.contains(blocked)
+      }
+   });
+   if paypal_logger || blocked {
       log::debug!("request blocked by host {path}");
       return RequestAction::Drop;
    }

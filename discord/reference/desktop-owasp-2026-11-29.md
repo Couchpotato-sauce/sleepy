@@ -17,26 +17,44 @@ no network listener, no daemon, no webview and no JavaScript runtime.
 
 | OWASP category | Verdict | Evidence |
 | --- | --- | --- |
-| A01 Broken access control | Pass | The loader acts only when `/proc/self/exe` is `discord-phoenix`; child processes pass through the interposers. |
-| A02 Cryptographic failures | Pass | The loader has no cryptography or key storage. Discord owns the token and the `0600` secrets file. |
-| A03 Injection | Pass with controls | URLs are matched by exact Discord authority and `/api/vN/` path; gateway and HTTP bodies are parsed with size caps. |
-| A04 Insecure design | Pass with controls | No JavaScript runtime, no second host, no plugin catalog; unsafe seams have checked tags and lengths. |
-| A05 Security misconfiguration | Pass | Install files are `0600`/`0700`; logs go to `/dev/null` by default; no debug listener. |
+| A01 Broken access control | Low | The loader acts only when `/proc/self/exe` is `discord-phoenix`; child processes pass through the interposers. The local cache and seed are user-owned and checked. |
+| A02 Cryptographic failures | Low | The loader has no cryptography or key storage. Discord owns the token and the `0600` secrets file. |
+| A03 Injection | Low | URLs are matched by exact Discord authority and `/api/vN/` path; embed rewrite domains are validated; gateway and HTTP bodies are capped. |
+| A04 Insecure design | Low | No JavaScript runtime, no second host, no plugin catalog; unsafe seams have checked tags and lengths; absolute environment paths only. |
+| A05 Security misconfiguration | Low | The installer sets `umask 077` and explicit directory modes; config and cache files are `0600`; logs go to `/dev/null` by default. |
 | A06 Vulnerable components | Not fully checked | The workspace pins crates in `Cargo.lock`; `cargo audit` is not installed in this environment. |
 | A07 Authentication failures | Not applicable | The loader does not authenticate users; Discord owns the session. |
-| A08 Software and data integrity | Pass with controls | Locator seeds are keyed to the image and revalidated; cache writes are atomic and reject symlinks. |
-| A09 Logging and monitoring | Pass | The default log is off; debug paths strip query strings; tokens and headers are never logged. |
-| A10 SSRF | Pass | HTTP filtering only recognizes exact Discord hosts; unrelated URLs pass through untouched. |
+| A08 Software and data integrity | Low | Locator seeds are keyed to the image, revalidated and opened without symlinks; cache writes are atomic and private. |
+| A09 Logging and monitoring | Low | The default log is off; debug paths strip query strings; tokens and headers are never logged; log redirection covers the `open64`/`openat64` calls the app uses. |
+| A10 SSRF | Low | HTTP filtering only recognizes exact Discord hosts; unrelated URLs pass through untouched. |
 
 ## Fixed in this pass
 
-- Gateway names and payloads larger than 16 MiB are rejected before the
-  UTF-8 scan, so the filter cap cannot be bypassed by a giant host buffer.
-- The locator cache, settings file and font cache use a process-unique
-  temporary name and `O_NOFOLLOW`. A second instance cannot interleave a
-  half-written cache into the atomic rename.
-- Safety comments now cover every `unsafe` block; the workspace enables
-  `clippy::undocumented_unsafe_blocks`.
+- Environment paths (`HOME`, `XDG_*`, `LIBDISCORD_DATA_DIR`, `SLEEPY_LOG_PATH`,
+  `QUIET_CONFIG`) must be absolute. A relative value falls back to the
+  per-user default instead of trusting the working directory.
+- Parent directories are chmodded only when the loader or the CLI created
+  them. An existing `$HOME` or shared directory keeps its mode.
+- Config, locator cache and font cache reads open with `O_NOFOLLOW`, check the
+  file descriptor with `fstat`, require a regular file owned by this user, and
+  enforce a size cap. FIFOs, devices and symlinks are rejected.
+- The locator cache, settings writer and font cache use process-unique
+  temporary names and `O_EXCL`; a concurrent instance cannot interleave a
+  partial file into the rename.
+- The installer sets `umask 077`, creates the library directory `0700`, checks
+  that the target directories belong to the user, installs the locator seed
+  `0600`, and writes the desktop entry through a temporary file.
+- `fc-match` resolves through `/usr/bin/fc-match` or `/bin/fc-match` when
+  present, not an arbitrary `PATH` entry.
+- The gateway name and payload cap (16 MiB) now applies before the UTF-8 scan.
+- The in-flight response table drops new entries after its 64-entry ceiling
+  instead of growing without bound.
+- Embed rewrite domains must be valid hostnames: no userinfo, port, path or
+  empty label.
+- The Sentry patch writes a temporary file, fsyncs and renames, preserving the
+  binary mode.
+- The launcher escapes the app root before using it in `pgrep` and passes `--`
+  to `grep`.
 
 ## Confirmed controls
 
@@ -49,8 +67,9 @@ no network listener, no daemon, no webview and no JavaScript runtime.
   substring match.
 - Gateway and response bodies larger than their caps are forwarded unparsed.
   Malformed UTF-8 and unknown enum tags fail closed.
-- Locator cache reads reject symlinks, files over 1 MiB, and addresses below
-  `0x10000`; saved values are revalidated before any code write.
+- Locator cache reads reject symlinks, non-regular files, other owners, files
+  over 1 MiB, and addresses below `0x10000`; saved values are revalidated
+  before any code write.
 - The settings page builds only static `SharedString`s and writes `quiet.json`
   with `0600` permissions.
 - The installer sanitizes `HOME` and the app root, writes through a temporary
@@ -64,16 +83,25 @@ no network listener, no daemon, no webview and no JavaScript runtime.
 - The settings `Switch` description is written directly; a host setter would
   be safer if its ABI is located.
 - `TextBlock::new` is assumed to take two `SharedString` arguments. The
-  tag-first guards fail closed for the tested wrong shapes but do not prove
-  the ABI.
+  tag-first guards fail closed for the tested shapes, not for every wrong
+  shape.
+- HTTP path matching uses the raw path. A percent-encoded or dot-segment path
+  can weaken the promo and analytics filters; normalize before matching in a
+  future pass.
+- The poll detour treats any word that is not pending or error as a completed
+  response. The located layout has no separate Ok tag; an unknown host variant
+  could make the status/body reads wrong.
+- `fc-match` still falls back to `PATH` when neither absolute path exists.
 - `cargo audit` was not available. Run it in CI or when the tool is installed.
-- The optional Vulkan paint layer is removed, so the painted fallback is no
-  longer part of the threat surface.
+- The prebuilt loader is not reproducible from the tracked mirror alone; the
+  workspace and toolchain live in `.research/sunbird`. Record the build recipe
+  and hash when publishing a binary.
 
 ## Verification
 
-- `cargo test -p sleepy-quiet`: 45 passed.
+- `cargo test -p sleepy-quiet`: 47 passed.
 - `cargo clippy -p sleepy-quiet --all-targets --all-features -- -D warnings`:
   clean.
 - `cargo clippy` with `undocumented_unsafe_blocks`: clean.
 - `discord/desktop/native/quietctl.py` compiles with `python3 -m py_compile`.
+- Isolated start: seed reused, `prepare` 3.2–3.5 ms, no fatal signal.

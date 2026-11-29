@@ -64,12 +64,14 @@ The launcher keeps login, store and cache on disk under
 `~/.local/share/discord-phoenix`, so the store does not use tmpfs. The loader
 discards the app's `perf-run.json` writes; its `device_prefs.json` heartbeat
 about 56 KiB/min during a call is kept. The launcher enables the six
-Performance settings once and keeps the settings and login files `0600`.
+Performance settings once and keeps `device_prefs.json` and its backup at
+`0600`; the loader creates `quiet.json` at `0600`.
 
 The loader log is discarded by default: the launcher exports
 `SLEEPY_LOG_PATH=/dev/null`, `open_log` returns `None` for that path, and the
 logger is set to `Off`, so no record is formatted. The launcher also sends the
-app's stdout and stderr to `/dev/null`; the loader redirects app log files,
+app's stdout and stderr to `/dev/null`; the loader redirects app log files through its `open64`/`openat64`
+interposers,
 `voice-logs/`, the crash queue and `perf-run.json` opens to `/dev/null`. Set
 `SLEEPY_LOG_PATH` to a file, or set `QUIET_STDERR=1`, when debugging. The
 SQLite store, `device_prefs.json`, the login files and the app locks still
@@ -86,8 +88,8 @@ launch. Set it with
 `discord-phoenix-quiet set excludeH265 on`; see
 [`reference/desktop-camera-2026-11-28.md`](../reference/desktop-camera-2026-11-28.md).
 
-`quiet.json` is created with mode `0600`; the launcher also tightens an
-existing file at start. No `quiet.log` is created by default. The
+`quiet.json` is created with mode `0600`; the loader refuses symlinks and
+files owned by another user. No `quiet.log` is created by default. The
 loader blocks the Sentry, errmon and external-reports hosts at the transport.
 The launcher clears queued crash files on every start.
 

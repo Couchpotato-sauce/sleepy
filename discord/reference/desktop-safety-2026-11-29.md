@@ -131,8 +131,8 @@ Package 76 changes logging only. The launcher exports
 `SLEEPY_LOG_PATH=/dev/null`; `open_log` returns `None` without opening or
 chmodding the device, and the logger is set to `Off` unless `QUIET_STDERR` is
 set, so no record is formatted. The installed loader is
-`cc1f42573886d0c5bd08eedf17306bcdb31b383488bf48b1e923962f97dfed26`; the
-45 loader tests and the all-targets Clippy gate pass. The user launcher runs
+`1ab1be9f1bc20a47c323c7bae435fac33ef70e52058d7401a98217e6d2fdd2c8`; the
+47 loader tests and the all-targets Clippy gate pass. The user launcher runs
 Phoenix with its own disk-backed data directory; the 2233 package is removed.
 The 2334 Server Boosts and goal hooks were deleted after testing: their
 builders return row/context buffers, not GPUI Divs, so the style write

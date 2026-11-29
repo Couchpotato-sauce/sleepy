@@ -114,23 +114,28 @@ pub(crate) fn fallback_base() -> std::path::PathBuf {
    std::path::PathBuf::from(format!("/run/user/{}", unsafe { libc::geteuid() }))
 }
 
-/// A per-user XDG directory, or its `$HOME` fallback. Empty variables are
-/// ignored, so the result is never a relative path.
+/// An environment path only when it is absolute. A relative value would let
+/// a planted working directory supply config, cache or logs.
+pub(crate) fn absolute(value: &OsStr) -> Option<std::path::PathBuf> {
+   let path = std::path::PathBuf::from(value);
+   path.is_absolute().then_some(path)
+}
+
+/// A per-user XDG directory, or its `$HOME` fallback. Empty and relative
+/// variables are ignored.
 pub(crate) fn xdg_dir(variable: &str, home_suffix: &str) -> Option<std::path::PathBuf> {
    std::env::var_os(variable)
-      .filter(|dir| !dir.is_empty())
-      .map(std::path::PathBuf::from)
+      .and_then(|dir| absolute(&dir))
       .or_else(|| {
          std::env::var_os("HOME")
-            .filter(|dir| !dir.is_empty())
-            .map(|base| std::path::PathBuf::from(base).join(home_suffix))
+            .and_then(|dir| absolute(&dir))
+            .map(|base| base.join(home_suffix))
       })
 }
 
 pub(crate) fn data_dir() -> std::path::PathBuf {
    std::env::var_os("LIBDISCORD_DATA_DIR")
-      .filter(|dir| !dir.is_empty())
-      .map(std::path::PathBuf::from)
+      .and_then(|dir| absolute(&dir))
       .or_else(|| xdg_dir("XDG_DATA_HOME", ".local/share"))
       .unwrap_or_else(fallback_base)
       .join("discord-phoenix")
@@ -140,9 +145,52 @@ fn log_path() -> std::path::PathBuf {
    // The launcher points this at the per-user tmpfs copy; opening the file
    // directly means the loader never follows a `quiet.log` symlink.
    std::env::var_os("SLEEPY_LOG_PATH")
-      .filter(|path| !path.is_empty())
-      .map(std::path::PathBuf::from)
+      .and_then(|path| absolute(&path))
       .unwrap_or_else(|| data_dir().join("quiet.log"))
+}
+
+/// Creates a private directory only when it is new; chmodding an existing
+/// directory named by an environment variable could change `$HOME` or a
+/// shared path.
+pub(crate) fn private_dir(dir: &std::path::Path) {
+   let existed = dir.exists();
+   if std::fs::create_dir_all(dir).is_err() || existed {
+      return;
+   }
+   use std::os::unix::fs::PermissionsExt;
+   let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+}
+
+/// Reads a regular file owned by this user without following a symlink and
+/// with a hard size cap. `require_private` also rejects group/other access.
+pub(crate) fn read_private_file(
+   path: &std::path::Path,
+   max: u64,
+   require_private: bool,
+) -> Option<Vec<u8>> {
+   use std::{
+      io::Read as _,
+      os::unix::fs::{MetadataExt, OpenOptionsExt},
+   };
+   let mut file = std::fs::OpenOptions::new()
+      .read(true)
+      .custom_flags(libc::O_NOFOLLOW)
+      .open(path)
+      .ok()?;
+   let meta = file.metadata().ok()?;
+   // SAFETY: `geteuid` has no preconditions.
+   if !meta.is_file() || meta.len() > max || meta.uid() != unsafe { libc::geteuid() } {
+      return None;
+   }
+   if require_private && (meta.mode() & 0o077) != 0 {
+      return None;
+   }
+   let mut bytes = Vec::new();
+   std::io::Read::by_ref(&mut file)
+      .take(max + 1)
+      .read_to_end(&mut bytes)
+      .ok()?;
+   (bytes.len() as u64 <= max).then_some(bytes)
 }
 
 fn open_log() -> Option<std::fs::File> {
@@ -153,9 +201,7 @@ fn open_log() -> Option<std::fs::File> {
       return None;
    }
    if let Some(parent) = path.parent() {
-      let _ = std::fs::create_dir_all(parent);
-      use std::os::unix::fs::PermissionsExt;
-      let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+      private_dir(parent);
    }
    use std::os::unix::fs::OpenOptionsExt;
    let file = std::fs::OpenOptions::new()
@@ -374,5 +420,22 @@ mod tests {
    #[test]
    fn access_gate_stub_is_a_return() {
       assert_eq!(ALLOWED, [0xB0, 0x02, 0xC3]);
+   }
+
+   #[test]
+   fn private_file_reads_regular_files_only() {
+      let dir = std::env::temp_dir().join(format!("sleepy-read-{}", std::process::id()));
+      let file = dir.join("quiet.json");
+      std::fs::create_dir_all(&dir).unwrap();
+      std::fs::write(&file, b"{}").unwrap();
+      assert_eq!(
+         read_private_file(&file, 10, false).as_deref(),
+         Some(&b"{}"[..])
+      );
+      let link = dir.join("link");
+      std::os::unix::fs::symlink(&file, &link).unwrap();
+      assert!(read_private_file(&link, 10, false).is_none());
+      assert!(read_private_file(&file, 1, false).is_none());
+      std::fs::remove_dir_all(&dir).unwrap();
    }
 }

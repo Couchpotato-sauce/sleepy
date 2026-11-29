@@ -84,6 +84,9 @@ pub fn track_response(id: usize, in_flight: InFlight) {
    let mut tracked = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
    if tracked.len() >= 64 {
       tracked.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(60));
+      if tracked.len() >= 64 {
+         return;
+      }
    }
    tracked.insert(id, (in_flight, Instant::now()));
    IN_FLIGHT_COUNT.store(tracked.len(), Ordering::Relaxed);

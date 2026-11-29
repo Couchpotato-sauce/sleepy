@@ -209,14 +209,34 @@ pub fn clean_links(text: &str) -> Option<String> {
 }
 
 fn clean_domain(value: &str) -> String {
-   value
+   let domain = value
       .trim()
       .trim_start_matches("https://")
       .trim_start_matches("http://")
       .split('/')
       .next()
-      .unwrap_or_default()
-      .to_owned()
+      .unwrap_or_default();
+   if valid_domain(domain) {
+      domain.to_owned()
+   } else {
+      String::new()
+   }
+}
+
+/// A hostname with at least one label and no userinfo, port or path. The
+/// rewrite inserts this value into a URL, so a stray `@` or `:` must not pass.
+fn valid_domain(domain: &str) -> bool {
+   domain.len() <= 253
+      && domain.contains('.')
+      && domain.split('.').all(|label| {
+         !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+               .bytes()
+               .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+      })
 }
 
 fn custom_rules(raw: &str) -> Vec<(String, String)> {
@@ -366,6 +386,15 @@ mod tests {
    #[test]
    fn plain_text_needs_no_cleanup() {
       assert!(clean_links("no links here").is_none());
+   }
+
+   #[test]
+   fn rejects_domains_that_can_inject_userinfo_or_ports() {
+      assert_eq!(clean_domain("fixupx.com"), "fixupx.com");
+      assert!(clean_domain("user@evil.com").is_empty());
+      assert!(clean_domain("evil.com:443").is_empty());
+      assert!(clean_domain("localhost").is_empty());
+      assert!(clean_domain("-evil.com").is_empty());
    }
 
    #[test]

@@ -113,9 +113,9 @@ for every locator; a miss leaves that feature off.
 `set_bool` preserves every other key and rejects a non-boolean field. The
 settings page calls it; the CLI (`quietctl.py`) writes the same file.
 
-Top-level keys: `clearUrls`, `silentTyping`, `experiments`, `systemFont`,
-`visualHide`. Sections: `declutter`, `notrack`, `fixEmbeds`, `extras`,
-`fakenitro`, `hideCounts`.
+Top-level keys: `clearUrls`, `silentTyping`, `experiments`, `systemFont`.
+Sections: `declutter`, `notrack`, `fixEmbeds`, `extras`, `fakenitro`,
+`hideCounts`.
 
 ## Failure modes
 

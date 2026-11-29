@@ -582,7 +582,7 @@ mod gpui {
       Row {
          key: "declutter.serverBoost",
          label: "Server boosts",
-         description: "Hide the boost tab, rows and marketing surfaces.",
+         description: "Hide the boost tab, rows and marketing surfaces. Takes effect on the next launch.",
          value: |config| config.declutter.server_boost,
       },
       Row {
@@ -624,7 +624,7 @@ mod gpui {
       Row {
          key: "fakenitro.streamQualityBypass",
          label: "Unlock stream quality",
-         description: "Treat every Go Live resolution and frame rate as available.",
+         description: "Treat every Go Live resolution and frame rate as available. Takes effect on the next launch.",
          value: |config| config.fakenitro.stream_quality_bypass,
       },
       Row {

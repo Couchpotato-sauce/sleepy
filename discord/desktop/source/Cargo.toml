@@ -23,7 +23,7 @@ object = { default-features = false, features = ["elf", "macho", "pe", "read_cor
 phoenix-hook = { path = "crates/hook" }
 phoenix-sigs = { path = "crates/sigs" }
 serde = { features = ["derive"], version = "1" }
-serde_json = { features = ["raw_value"], version = "1" }
+serde_json = { version = "1" }
 sunhook-sys = { git = "https://github.com/sunbird-tools/sunhook" }
 
 [workspace.lints.rust]

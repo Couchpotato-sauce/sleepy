@@ -57,8 +57,14 @@ pub unsafe fn apply(state: *mut c_void) {
       if wanted == current {
          return;
       }
-      ptr::write(value, wanted);
-      ptr::write(tag, u32::from(wanted != 0));
+      if wanted == 0 {
+         // Clear the tag first so a concurrent reader never sees Some(0).
+         ptr::write(tag, 0);
+         ptr::write(value, 0);
+      } else {
+         ptr::write(value, wanted);
+         ptr::write(tag, 1);
+      }
    }
    if on {
       if !SET.swap(true, Ordering::AcqRel) {

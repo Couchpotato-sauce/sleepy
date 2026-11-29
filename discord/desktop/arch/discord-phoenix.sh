@@ -5,6 +5,11 @@
 # cache stay in the app's data directory; the loader log is discarded unless
 # SLEEPY_LOG_PATH names a file.
 
+case "${XDG_DATA_HOME:-}" in
+  ""|/*) ;;
+  *) echo "discord-phoenix: XDG_DATA_HOME must be absolute" >&2; exit 1 ;;
+esac
+
 root="${SLEEPY_PHOENIX_ROOT:-__ROOT__}"
 base="${XDG_DATA_HOME:-$HOME/.local/share}/discord-phoenix"
 libdir="${SLEEPY_PHOENIX_LIB:-$HOME/.local/lib/discord-phoenix}"
@@ -23,7 +28,11 @@ mkdir -p "$base" "$base/cache"
 
 running=0
 escaped_root=$(printf '%s' "$root" | sed 's/[.]/\\./g')
-pgrep -f -- "^$escaped_root/usr/bin/discord-phoenix" >/dev/null 2>&1 && running=1
+if ! command -v pgrep >/dev/null 2>&1; then
+  running=1
+elif pgrep -f -- "^$escaped_root/usr/bin/discord-phoenix" >/dev/null 2>&1; then
+  running=1
+fi
 if [ "$running" = 0 ]; then
   # Clear old crash envelopes, voice logs and the benchmark record. New opens
   # for these paths are redirected to /dev/null by the loader.

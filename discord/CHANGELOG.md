@@ -26,16 +26,13 @@ Write entries for the reader, not for the author:
   own disk-backed login and store.
 - **The loader source is published.** `discord/desktop/source/` builds the shipped loader and `sigscan` with the pinned workspace.
 - **The desktop loader is smaller.** Dependencies build at `opt-level = "z"`
-  and the loader crate at `s`; the stripped loader is 1,305,408 bytes, 18%
+  and the loader crate at `s`; the stripped loader is 1,299,080 bytes, 18%
   below the 1,586,272-byte build before the size pass, and warm prepare is
   about 3.6 ms.
-- **The Server Boosts section clears its badge fields.** The loader clears the
-  two badge spans after the section builder returns, so the section has no
-  glyph or empty slot of its own. The row and header branch patches stay.
-- **The Server Boosts section is removed.** The loader forces the section
-  builder's own no-header and empty-row branches and blanks the shared
-  `Server Boosts` label, so the header and row do not draw. The boost goal
-  and exact labels stay hidden.
+- **The Server Boosts section is skipped before layout.** The loader makes the
+  sidebar's kind-0x0a branch unconditional, so the section's layout row, icon
+  and empty slot are never created. The registry stays stock; the builder
+  patches remain as a fallback when the kind locator misses.
 - **Desktop startup skips the font lookup after the first start.** The loader
   caches the system family with a fontconfig stamp and refreshes it when
   fonts change.
@@ -46,7 +43,7 @@ Write entries for the reader, not for the author:
 - **The launcher turns on the Performance settings once.** The six switches
   keep caches and effects small.
 - **The first desktop start after an install is fast.** The launcher ships a
-  validated locator seed, so a clean start does not scan the 459 MiB binary.
+  validated locator seed, so a clean start does not scan the 460 MB binary.
 
 ### Removed
 
@@ -58,12 +55,12 @@ Write entries for the reader, not for the author:
 
 - **The blank first right-click reaction no longer appears.** Phoenix
   0.1.0.2334 fixes the issue; the 2233 fallback is removed.
-- **Joining a voice channel no longer reorders the channel list.** The loader
-  disables the `2025-12_voice_channel_hoisting` experiment, and the gateway
-  and HTTP filters remove its assignment as a second layer.
+- **Joining a voice channel no longer reorders the channel list.** Guild
+  snapshots are sorted by channel position with the channel id as a stable
+  tiebreak, so a reordered array does not move the joined channel.
 - **Server Boosts stays hidden after a Discord rebuild.** The loader finds the
-  section label and both stock exits from their own bytes instead of fixed
-  offsets.
+  kind branch, section label and stock exits from their own bytes instead of
+  fixed offsets.
 - **DM recipient changes cannot reintroduce profile decorations or server
   tags.** The gateway filter also covers `CHANNEL_RECIPIENT_ADD` and
   `CHANNEL_RECIPIENT_REMOVE`.

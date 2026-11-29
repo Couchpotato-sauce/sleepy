@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{
    config,
-   filters::{declutter, gateway, notrack, urls},
+   filters::{declutter, notrack, urls},
    net::RequestAction,
 };
 
@@ -215,7 +215,13 @@ fn authority(url: &str) -> &str {
 
 /// The host and URL gate before the API-only filters run.
 pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
-   let host = authority(url).to_ascii_lowercase();
+   let authority = authority(url);
+   // Userinfo is not part of the host; a URL such as
+   // `https://user@sentry.io/x` must still match the blocked host.
+   let host = authority
+      .rsplit_once('@')
+      .map_or(authority, |(_, host)| host)
+      .to_ascii_lowercase();
    let hostname = host.split(':').next().unwrap_or(&host);
    let path = clean_path(url);
    // Host rules see the authority only, and the one path rule its own host,
@@ -256,6 +262,9 @@ pub fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
    {
       log::debug!("request blocked {clean}");
       return RequestAction::Drop;
+   }
+   if body.len() > MAX_FILTER_BODY {
+      return RequestAction::Pass;
    }
    if let Some(action) = notrack::request(clean, body, &config) {
       match &action {
@@ -302,7 +311,6 @@ pub fn wants_response(method: &str, path: &str) -> bool {
       || clean.contains("entitlements")
       || clean.starts_with("/guilds/")
       || clean.starts_with("/users/")
-      || clean == "/experiments"
 }
 
 /// A path without its query or fragment, for endpoint matching.
@@ -328,8 +336,7 @@ pub fn on_response(path: &str, status: i32, body: &[u8]) -> (i32, Option<Vec<u8>
       return (status, None);
    };
    let stripped = declutter::response(&mut value, clean, &config);
-   let hoisting = clean == "/experiments" && gateway::strip_voice_hoisting(&mut value);
-   if !(stripped || hoisting) {
+   if !stripped {
       return (status, None);
    }
    log::debug!("response filtered {clean}");
@@ -422,6 +429,8 @@ mod tests {
          "client-analytics.braintreegateway.com",
          "b.stats.paypal.com",
          "www.paypal.com/xoplatform/logger",
+         "user@sentry.io/x",
+         "user@www.paypal.com/xoplatform/logger",
          "crashlytics.com",
          "bugsnag.com",
          "mixpanel.com",
@@ -450,10 +459,6 @@ mod tests {
       assert!(wants_response("GET", "/quests/@me"));
       assert!(wants_response("GET", "/users/@me"));
       assert!(wants_response("GET", "/channels/42/messages"));
-      assert!(wants_response(
-         "GET",
-         "/experiments?with_guild_experiments=true"
-      ));
       assert!(!wants_response("POST", "/users/@me"));
    }
 }

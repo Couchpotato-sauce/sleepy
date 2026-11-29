@@ -1,20 +1,19 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 21:29 CET
+Updated: 2026-11-29 22:05 CET
 
 ## Current requests
 
-- [ ] **Restart and verify the Server Boosts removal.** Loader `3e3731ec…`
-      is installed, but the running client still maps the earlier loader inode;
-      a restart is required. On the next normal start the section builder should
-      log `boosting: section header skipped`, `boosting: section row skipped`,
-      `boosting: label blanked` and `boosting: section badge cleared`, and no
-      `Server Boosts` text, gem or empty slot should draw. Set
-      `SLEEPY_NO_BOOST_HEADER=1` to leave the header branch stock.
+- [ ] **Restart and verify the Server Boosts removal.** Loader `120d5ea6…`
+      is installed, but the running client still maps an earlier loader inode;
+      a restart is required. On the next normal start the loader should log
+      `boosting: section kind skipped`, and no `Server Boosts` text, gem or
+      empty slot should draw. Set `SLEEPY_NO_BOOST_KIND=1` to exercise the
+      builder fallback.
 - [ ] **Verify voice channel hoisting.** Joining a custom voice channel should
-      leave the channel list order unchanged. The next start logs
-      `hoisting: voice channel experiment disabled`; the gateway and HTTP
-      filters also remove the experiment assignment.
+      leave the ordinary list order unchanged. The gateway sorts guild
+      `channels` by position; a server position change still controls order,
+      so record whether the channel's position changes on join.
 - [ ] **Publish the desktop tree.** The local `public-desktop` branch mirrors
       `desktop` and is ready to push, but the available GitHub credential does
       not have write access to the mirror. A token with write access is needed.
@@ -33,6 +32,11 @@ Updated: 2026-11-29 21:29 CET
       separate locator helper.
 
 ## Delivered
+
+- **Phoenix 2334 sidebar audit.** Verified the boost row omission before layout
+  and the missing-position default on channel updates. Voice ordering still
+  needs a verified fix. See the
+  [sidebar audit](discord/reference/desktop-sidebar-audit-2026-11-29.md).
 
 - **Self-contained loader source.** `discord/desktop/source/` contains the
   hook, sigs, loader and `sigscan` crates and reproduces the shipped loader
@@ -73,13 +77,13 @@ Updated: 2026-11-29 21:29 CET
 - **Anchor-based Server Boosts locator.** The label `lea`, no-header exit and
   empty-row exit are found from their own bytes, so the section hide no longer
   depends on fixed function offsets.
-- **Server Boosts badge fields.** A return hook clears the two badge spans at
-  `ret+0x18` and `ret+0x28` after the section builder runs; the header and row
-  branch patches stay.
-- **Voice channel hoisting.** The loader finds the
-  `2025-12_voice_channel_hoisting` evaluator from its experiment id and makes
-  it return no treatment. The gateway and HTTP filters also remove the
-  assignment, and the per-guild `channel_hoisting` setting stays forced off.
+- **Server Boosts kind skip.** The sidebar kind-0x0a branch is unconditional,
+  so the section is never added to the layout vector; the builder header, row
+  and label patches stay.
+- **Voice channel order.** The gateway sorts each guild snapshot's `channels`
+  array by `position` with the channel id as a tiebreak. The
+  `2025-12_voice_channel_hoisting` experiment only styles the row and is not
+  patched.
 - **DM recipient updates keep decorations and tags off.** The gateway filter
   covers `CHANNEL_RECIPIENT_ADD` and `CHANNEL_RECIPIENT_REMOVE` on desktop and
   Android.
@@ -91,7 +95,7 @@ Updated: 2026-11-29 21:29 CET
   prepare is about 3.6 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,305,408 bytes, 18% below 1,586,272. A full `z`
+  `sleepy-quiet` at `s`: 1,299,080 bytes, 18% below 1,586,272. A full `z`
   build is about 1.24 MB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
@@ -110,7 +114,7 @@ Updated: 2026-11-29 21:29 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `3e3731ec...` and seed `675476c6...` under
+  `120d5ea6...` and seed `3e35e9e1...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
@@ -122,11 +126,11 @@ Updated: 2026-11-29 21:29 CET
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 51 passed.
+- `cargo test -p sleepy-quiet`: 49 passed.
 - `cargo test -p quiet` on Android: 24 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.
 - `cargo test --release -p phoenix-hook -p phoenix-sigs`: passing.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.
 - `sigscan check`: all locators pass except the six known misses.
-- Isolated starts: seed reused, `prepare` median 3.61 ms (3.53–3.74 ms), no
-  fatal signal, and the voice hoisting patch logged.
+- Isolated starts: seed reused, warm prepare about 3.6 ms, no fatal signal,
+  and the Server Boosts kind branch skipped.

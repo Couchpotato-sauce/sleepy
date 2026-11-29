@@ -20,18 +20,18 @@ The shipping path is the loader's GPUI `Div::id` hooks: they set
 `serverShop` switch also removes the shop guild features (`GUILD_PRODUCTS`,
 `CREATOR_STORE_PAGE`, subscription features) from guild and READY payloads,
 which removes the Server Shop row next to Browse Channels at its source. The
-current build builds the Server Boosts header and row in one section builder
-that returns an sret buffer, so the loader does not rely on its `Div::id`; it
-forces the builder's own no-header and empty-row branches, blanks the shared
-label and clears the section's badge fields on return. The gateway filter
+current build adds the Server Boosts kind to the sidebar's layout vector. The
+loader makes that kind-0x0a branch unconditional, so the section, icon and
+empty slot never enter layout. The
+builder's own no-header and empty-row branches, the label `lea` and the shared
+label blank stay for any other surface that builds it. The gateway filter
 normalizes live guild premium fields.
 
-The loader also disables Discord's voice channel hoisting experiment, so
-joining a custom voice channel no longer moves it to the top of the channel
-list. It patches the experiment's generated evaluator to report no treatment;
-the gateway and HTTP filters also remove the experiment assignment as a second
-layer. This is separate from the per-guild `channel_hoisting` setting, which
-is forced off as well.
+The gateway also keeps voice channel order stable. Each guild snapshot's
+`channels` array is sorted by `position`, with the channel id as a stable
+tiebreak, so a server array reorder with unchanged positions does not move
+the joined channel. The `2025-12_voice_channel_hoisting` experiment only
+supplies waveform and highlight flags; the loader does not patch it.
 
 The loader also injects a native **Sleepy** tab into User Settings page 24.
 Its Mana switches write `quiet.json` directly; the filters reload it. The page
@@ -51,12 +51,13 @@ hooked `Div` and `TextBlock` to the desktop family from
 `fc-match -f %{family[0]} sans-serif`. Set `SLEEPY_SYSTEM_FONT` to override it.
 The family is cached in `$XDG_CACHE_HOME/discord-phoenix/font-family` with a
 fontconfig stamp, so later starts skip the lookup until a font changes.
-The family is read once at launch; toggle the switch and restart Discord.
+The family is resolved at launch; the switch applies to styles written after
+it changes. Restart after changing `SLEEPY_SYSTEM_FONT` or the system font.
 
 The loader releases its temporary locator index and returns free allocator
 pages once at startup. The install ships a locator seed next to the loader, so
 the first start after an install is much shorter than a full scan (about
-4–30 ms, depending on the font lookup) instead of scanning the 459 MiB
+4–30 ms, depending on the font lookup) instead of scanning the 460 MB
 binary; the loader still revalidates
 every hit before using it.
 
@@ -100,7 +101,7 @@ launch. Set it with
 `quiet.json` is created with mode `0600`; the loader refuses symlinks and
 files owned by another user. No `quiet.log` is created by default. The
 loader blocks the Sentry, errmon and external-reports hosts at the transport.
-The launcher clears queued crash files on every start.
+The launcher clears queued crash files when no client is running.
 
 Build the loader from the published source workspace:
 

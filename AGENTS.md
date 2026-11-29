@@ -65,23 +65,25 @@ an optional upstream checkout for research only.
 | `Div::id` | `display: none` for promo rows and boost/shop families; writes `font_family` on every id'd Div |
 | `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block |
 | pending-count builders | Hides friend and message request badges |
-| gateway | Declutter, ClearURLs, SilenceUsers, StickerBlocker, experiment assignment filter |
-| voice hoisting | Disables the `2025-12_voice_channel_hoisting` evaluator in code |
+| gateway | Declutter, ClearURLs, SilenceUsers, StickerBlocker, channel-array position sort |
+| voice order | Sorts guild `channels` by position with id tiebreak; does not patch the visual experiment |
 | HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing |
 | va scaler | Skips the `vapostproc` lookup that freezes clips |
 | startup cleanup | Returns the locator index and free allocator pages once |
 | log files | Opens under `discord-phoenix/logs/` go to `/dev/null`; the journal keeps errors and voice-jitter warnings |
 
-The Server Boosts section is removed by forcing the section builder's own
-no-header and empty-row branches; it returns an sret buffer, so `Div::id`
-never sees it. The label `lea` and both exits are found from their own bytes,
-the shared label is blanked, and the two badge spans are cleared after the
-builder returns. `SLEEPY_NO_BOOST_HEADER=1` leaves the header branch stock.
+The Server Boosts section is skipped before layout runs. The sidebar collects
+section kinds into a vector; the loader makes its kind-0x0a branch
+unconditional, so the section, icon and slot are never added. The registry
+and every other kind stay stock. The builder's no-header and empty-row
+branches, the label `lea` and the shared label blank stay for any other
+surface. `SLEEPY_NO_BOOST_HEADER=1` leaves the header branch stock.
 
-The voice channel hoisting guild experiment is disabled in code: the loader
-finds its generated evaluator from the experiment id and makes it return no
-treatment. The gateway and HTTP filters also remove the experiment assignment.
-This is separate from the per-guild `channel_hoisting` setting.
+The gateway keeps voice channel order stable by sorting each guild snapshot's
+`channels` array by `position`, with the channel id as a stable tiebreak. A
+server array reorder with unchanged positions therefore does not move the
+joined channel. The `2025-12_voice_channel_hoisting` experiment only supplies
+waveform and highlight flags, so the loader does not patch it.
 
 The system font comes from `fc-match -f %{family[0]} sans-serif`, overridable
 with `SLEEPY_SYSTEM_FONT`. The family is cached in

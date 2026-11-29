@@ -28,16 +28,11 @@ was built with rustc 1.100 from this tree.
 ## Locator seed
 
 The loaders read `../native/quiet-locators.json`. Regenerate it when a
-`phoenix-sigs` locator or a loader-local scan changes:
-
-```sh
-target/release/sigscan --help
-```
-
-Use the existing cache workflow in
-[`../README.md`](../README.md#locator-cache). The seed is keyed to the Discord
-file's size and build id, `locs::VERSION` and `phoenix_sigs::SOURCE`, and every
-hit is revalidated before use.
+`phoenix-sigs` locator or a loader-local scan changes: delete
+`$XDG_CACHE_HOME/discord-phoenix/quiet-locators.json`, run the launcher once,
+copy the new cache into `../native/quiet-locators.json`, and reinstall. The
+seed is keyed to the Discord file's size and build id, `locs::VERSION` and
+`phoenix_sigs::SOURCE`, and every hit is revalidated before use.
 
 ## Dependencies
 

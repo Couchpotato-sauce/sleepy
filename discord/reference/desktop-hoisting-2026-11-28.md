@@ -3,8 +3,8 @@
 > Superseded by
 > [`desktop-voice-hoisting-2026-11-29.md`](desktop-voice-hoisting-2026-11-29.md).
 > The name-keyed `libdiscord.experiment_overrides` value described here did not
-> take effect; the current loader patches the experiment evaluator and removes
-> the assignment instead.
+> take effect. The experiment only styles the row; the final loader sorts
+> guild channel snapshots by position instead.
 
 How the desktop client's voice-channel hoisting is turned off locally, and
 what to check after the next start.

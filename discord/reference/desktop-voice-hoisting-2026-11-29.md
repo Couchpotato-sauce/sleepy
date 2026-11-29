@@ -1,66 +1,53 @@
 # Voice channel hoisting — 2026-11-29
 
-Phoenix 0.1.0.2334 can move the voice channel you joined to the top of the
-channel list and leave it there until you join another. The move is the guild
-experiment `2025-12_voice_channel_hoisting`; it is not controlled by the
-per-guild `channel_hoisting` setting that the gateway filter already forces
-off.
+## Symptom
 
-## Evaluator
+Joining a custom voice channel can show that channel at the top of the guild's
+channel list. The client draws the list in the order it receives.
 
-The experiment id appears once in the executable string table at file
-`0x5352974`. One RIP-relative reference loads it from a generated evaluator at
-file `0x17f7e3a1`:
+## Experiment
 
-```text
-push rbx
-sub rsp, 0x90
-mov r8, rsi
-mov rsi, rdi
-lea rdx, [rip + disp]   ; 2025-12_voice_channel_hoisting
-```
+The public `VoiceChannelHoistingExperiment.tsx` source and the 2334 binary
+agree that `2025-12_voice_channel_hoisting` only supplies
+`enableWaveformIcon` and `enableHighlight`. The generated evaluator at file
+`0x17f7e3a1` returns those two flags, and the row view reads them for styling.
+The experiment does not order the list, so the loader does not patch it.
 
-The evaluator looks the assignment up, reads its treatment at `+0x3c`, and
-returns a pair of booleans: both flags for treatment 1, one flag for treatment
-2, and `(false, false)` for no assignment or any other treatment. The
-analytics path at `0x179836cf` is the only other reference to the id.
+The only other reference to the id is the exposure logger at `0x179836cf`.
+The earlier `libdiscord.experiment_overrides` value did not take effect; it is
+gone from `device_prefs.json` and its backup.
 
-The loader finds the evaluator from the 17-byte prefix and checks that its
-`lea` target holds the id. It writes `31 C0 31 D2 C3` (`xor eax, eax;
-xor edx, edx; ret`) over the started prologue. The function returns a register
-pair, so no hidden result pointer is involved, and the prologue never runs.
-The patch is written once during prepare, before Discord's threads.
+## Channel order
 
-## Assignment filter
+A separate `GuildOptInSections` path builds the **Voice Channels** section and
+can add an Active Now section. The sidebar's builder at `0xcf17b28` receives a
+pre-ordered `Vec` of `0xd8`-byte channel snapshots; no local comparison of the
+active channel against the list was found. `CHANNEL_CREATE` and
+`CHANNEL_UPDATE` decode a full channel, and an omitted `position` becomes `0`,
+so removing the field does not preserve an earlier position.
 
-The gateway filter also removes any `2025-12_voice_channel_hoisting` entry
-from `guild_experiments` or `experiments` in READY, READY_SUPPLEMENTAL and
-per-guild settings updates, and the HTTP filter does the same for the
-`/experiments` response. An absent assignment is the untreated path the
-evaluator already has. The filter is a second layer; the evaluator patch does
-not depend on where the assignment arrived.
-
-An earlier launcher build wrote a `2025-12_voice_channel_hoisting` key into
-the local `libdiscord.experiment_overrides` preference. That override did not
-take effect and is believed to have disturbed the reaction experiment store.
-The key is gone from `device_prefs.json` and its backup, and the cleanup block
-is removed from the launcher.
+The current filter keeps the server's positions and sorts each guild
+snapshot's `channels` array by `position`, with the channel id as a stable
+tiebreak, in READY, READY_SUPPLEMENTAL, `GUILD_CREATE`, `GUILD_UPDATE` and
+`INITIAL_GUILD`. This neutralizes an array reorder that leaves positions
+unchanged. It cannot undo a server-side position change; that remains a
+server order and needs a logged-in observation to distinguish the two cases.
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 51 passed.
+- `cargo test -p sleepy-quiet`: 49 passed.
 - `cargo clippy -p sleepy-quiet --all-targets --all-features -- -D warnings`
   and the nightly workspace Clippy gate pass.
-- `sigscan check`: the six known misses remain; every other locator passes.
-- An isolated start logs `hoisting: voice channel experiment disabled` and
-  exits without a fatal signal.
-- Ten warm starts prepared in 3.61 ms median (3.53–3.74 ms). A cold scan took
-  1.25 s. The new evaluator locator is in the shipped seed.
+- An isolated start logs `boosting: section kind skipped` and exits without a
+  fatal signal; the fallback builder path was exercised with
+  `SLEEPY_NO_BOOST_KIND=1`.
+- `sigscan check` still reports the six known misses; every other locator
+  passes.
 - The loader is
-  `3e3731ec8c0bd5f6032090f665ec11938cdf170d9fb417f19967cd7fa28cd29b`,
-  1,305,408 bytes. The seed is
-  `675476c62db3efecfd0d3e57ef31f61c0c5d7cde521dbd3a4fb7791e2c8a7e8e`,
-  23,038 bytes.
+  `120d5ea63374d8bd8c8a43a498f4d8350467e00d50ee6f364f46750770819307`,
+  1,299,080 bytes. The seed key is version 5 and the seed is
+  `3e35e9e1c513b719ef40fb0f7ca859e51be54348eb8042efa1952e608f67b55b`,
+  22,628 bytes.
 
 The running client keeps its earlier loader inode until the next start. A
 logged-in visual check of the channel list is still pending.

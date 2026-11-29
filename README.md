@@ -17,18 +17,18 @@ runtime: no QuickJS, no `.js` plugins, no webview and no daemon.
 
 ## Performance
 
-Measured on November 29, 2026, with loader `3e3731ec…`:
+Measured on November 29, 2026, with loader `120d5ea6…`:
 
 | Workload | Result |
 | --- | ---: |
-| Stripped loader size | 1,305,408 bytes (18% below 1,586,272) |
+| Stripped loader size | 1,299,080 bytes (18% below 1,586,272) |
 | Warm start, 10 runs | median 3.61 ms (3.53–3.74 ms) |
 | First start with the regenerated seed | 8.5 ms |
 | Cold locator scan, no seed or cache | 1.25 s |
 | Desktop RSS / PSS / VRAM, last logged-in sample | 391 MB / 352 MB / 68 MiB |
 
 The cold scan runs only after a Discord update or a seed miss. A normal start
-reads the packed seed and does not scan the 459 MiB binary. The measurements
+reads the packed seed and does not scan the 460 MB binary. The measurements
 and trade-offs are in the
 [desktop performance notes](discord/reference/desktop-performance-2026-11-29.md)
 and the [memory and safety audit](discord/reference/desktop-safety-2026-11-29.md).

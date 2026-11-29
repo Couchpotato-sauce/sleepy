@@ -17,7 +17,6 @@ mod divhide;
 mod filters;
 mod font;
 mod gateway_hook;
-mod hoisting;
 mod http;
 mod locs;
 mod logfile;
@@ -212,8 +211,15 @@ fn open_log() -> Option<std::fs::File> {
       .custom_flags(libc::O_NOFOLLOW)
       .open(path)
       .ok()?;
-   // The log can name paths and settings; keep it to the owner.
-   use std::os::unix::fs::PermissionsExt;
+   // The log can name paths and settings; accept only a regular file owned
+   // by this user, never a FIFO, device or another user's file.
+   use std::os::unix::fs::{MetadataExt, PermissionsExt};
+   let metadata = file.metadata().ok()?;
+   // SAFETY: geteuid has no preconditions and returns the process's uid.
+   let uid = unsafe { libc::geteuid() };
+   if !metadata.is_file() || metadata.uid() != uid {
+      return None;
+   }
    let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
    Some(file)
 }
@@ -370,7 +376,6 @@ fn prepare() -> Result<(), String> {
    timed!("counts", counts::install(&image));
    timed!("font", font::install(&image, pending_font));
    timed!("div rows", divhide::install(&image));
-   timed!("hoisting", hoisting::install(&image));
    timed!("composer gift", composer::install(&image));
    timed!("text block", textblock::install(&image));
    timed!("ui css", ui::install(&image));

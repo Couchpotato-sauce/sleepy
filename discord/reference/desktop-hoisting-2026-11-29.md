@@ -2,9 +2,9 @@
 
 > Superseded by
 > [`desktop-voice-hoisting-2026-11-29.md`](desktop-voice-hoisting-2026-11-29.md).
-> The experiment is the hoisting gate; the loader now disables its generated
-> evaluator and removes its assignment. The per-guild `channel_hoisting`
-> setting alone did not stop the move.
+> The experiment only styles the row; it does not order the list. The final
+> loader sorts guild channel snapshots by position and leaves the experiment
+> and its assignment stock.
 
 ## Symptom
 

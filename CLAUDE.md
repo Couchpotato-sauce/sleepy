@@ -79,25 +79,26 @@ discord/desktop/install-user.sh
 - Boost, shop and promo hiding is gated by `declutter.promoRows`,
   `declutter.serverBoost`, `declutter.serverShop` and the upsell prefixes in
   `divhide.rs`. The gateway filter normalizes live guild premium fields. The
-  Server Boosts section is removed by forcing the builder's own no-header and
-  empty-row branches; the label `lea` and both exits are found from their own
-  bytes, and the shared label is blanked. Set `SLEEPY_NO_BOOST_HEADER=1` to
-  leave the header branch stock.
-- The loader disables the `2025-12_voice_channel_hoisting` guild experiment
-  by patching its generated evaluator to report no treatment. The gateway and
-  HTTP filters also strip the assignment, so joining a custom voice channel
-  does not move it to the top. The per-guild `channel_hoisting` setting is
-  still forced off.
+  Server Boosts section is skipped before layout: the loader makes the
+  sidebar's kind-0x0a branch unconditional, so the section, icon and slot
+  never enter the kind vector. The builder's no-header and empty-row
+  branches, the label `lea` and the shared label blank stay for any other
+  surface that builds it. Set `SLEEPY_NO_BOOST_HEADER=1` to leave the header
+  branch stock.
+- The gateway sorts each guild snapshot's `channels` array by `position`
+  with the channel id as a stable tiebreak. A joined voice channel keeps its
+  place when the server sends the same positions in a different array order.
+  The experiment `2025-12_voice_channel_hoisting` only styles the row, so the
+  loader does not patch it.
 - The launcher enables the six Performance settings once and keeps the
   `device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
-  at `0600`. The loader forces `channel_hoisting=false`
-  in READY and settings updates.
+  at `0600`.
 - The loader is Linux x86_64 only. Windows and macOS host paths are gone;
   offline `sigscan` and `patcher` file parsers still handle other formats.
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saves another 56 KB but raises warm
   prepare to 17 ms; `s` keeps it around 3.6 ms. The stripped loader is
-  1,305,408 bytes.
+  1,299,080 bytes.
 - A running Discord keeps the old loader mapping; restart to apply. Never
   restart or replace the mapped loader while Sleepy is in a voice call.
 

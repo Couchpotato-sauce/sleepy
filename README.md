@@ -10,6 +10,7 @@ and no JavaScript plugin bundle. Updates install over the existing
 - Settings: `dev.sleepy.discord.SleepySettingsActivity`
 - Phone signing: Sleepy Signer, `CN=sleepy`
 - Guide: [`discord/README.md`](discord/README.md)
+- Source and reproducibility: [`discord/SOURCE.md`](discord/SOURCE.md)
 - Rules: [`AGENTS.md`](AGENTS.md)
 - Daily commands: [`CLAUDE.md`](CLAUDE.md)
 - Tasks: [`TASKS.md`](TASKS.md)

@@ -1621,6 +1621,23 @@ mod tests {
     /// two calls of the persistence test.
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
+    #[test]
+    fn decoration_and_server_tag_matchers_cover_profile_ids() {
+        let decoration = vec![(
+            ACCESSIBILITY_ID,
+            Value::Str("profile-avatar-decoration".to_owned()),
+        )];
+        assert!(matches_decoration(&decoration));
+        let tag = vec![(
+            ACCESSIBILITY_ID,
+            Value::Str("guild-profile-server-tag".to_owned()),
+        )];
+        assert!(matches_server_tag(&tag));
+        let unrelated = vec![(ACCESSIBILITY_ID, Value::Str("channel-row".to_owned()))];
+        assert!(!matches_decoration(&unrelated));
+        assert!(!matches_server_tag(&unrelated));
+    }
+
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
     }

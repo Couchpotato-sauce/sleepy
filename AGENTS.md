@@ -34,6 +34,7 @@ plugin catalog. Read this file before changing anything.
 | `discord/scripts/` | Pipeline: unlock, decode, patch, build. |
 | `discord/tools/` | Portable toolchain and build helpers. |
 | `discord/reference/` | Evidence, measurements and style rules. |
+| `discord/SOURCE.md` | Source layout, external material and build steps. |
 | `TASKS.md` | Current requests and delivered work. |
 
 ## Build
@@ -85,7 +86,8 @@ copy lands in `discord/dist/`.
   the switch.
 - Logs: `adb logcat -s PhoenixJS`.
 - Validation: `cargo test -p quiet`, `cargo clippy -p quiet --no-deps -- -D
-  warnings`, and `discord/tools/smali-check.sh` for one smali file.
+  warnings`, `discord/tools/smali-check.sh` for one smali file, and
+  `discord/tools/check-no-js.sh <apk>` for the built APK.
   `verify-stubs.py` reports 27/392 on the 357.6 tree; that is a pre-existing
   Hermes remap gap, not a passing gate.
 

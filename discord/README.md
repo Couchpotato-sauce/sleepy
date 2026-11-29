@@ -143,7 +143,8 @@ stay. Server Boosts, the Boost tab and the Guild Shop surfaces are also hidden.
 The native Settings screen's Phoenix row becomes **Sleepy settings**, and the
 launcher entry still opens the same activity. The activity is AMOLED black and
 writes `quiet.json`; the filters read it at process start. The Interface
-section also has server-tag, profile-decoration and silent-typing switches.
+section has **Hide server tags**, **Hide profile decorations** and
+**Silent typing** switches; the first two are on by default.
 A **Use Google Sans**
 switch routes Phoenix's Typeface resolver through Google Sans with
 `patches/system-font.py`. See [`reference/phoenix-3574.md`](reference/phoenix-3574.md).
@@ -306,10 +307,17 @@ APK cannot install over it. The signed copy is
 - Builds are signed with `build/signing.keystore`, not phoenix-unlock's public
   key. Uninstall a phoenix-unlock web build before installing this one.
 
+## No JavaScript runtime
+
+The sink is Rust in `libplg.so`; the APK contains no `libplg.js.so`, QuickJS
+host or Sleepy `.js` plugin. Discord's own React Native fallback remains in
+the stock APK. Verify a build with `tools/check-no-js.sh <apk>`.
+
 ## Documentation
 
 Write for the reader, not for the author.
 
+- [`SOURCE.md`](SOURCE.md) lists the source, external material and build steps.
 - [`CHANGELOG.md`](CHANGELOG.md) follows
   [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One line per change,
   grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and

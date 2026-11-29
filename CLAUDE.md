@@ -54,6 +54,7 @@ PATH=$HOME/.local/opt/platform-tools:$PATH \
 | `discord/scripts/` | Unlock, decode, patch and build pipeline. |
 | `discord/tools/` | Portable toolchain and build helpers. |
 | `discord/reference/` | Evidence, measurements and style rules. |
+| `discord/SOURCE.md` | Source layout, external material and build steps. |
 | `TASKS.md` | Current requests and delivered work. |
 
 ## Android specifics
@@ -88,6 +89,7 @@ PATH=$HOME/.local/opt/platform-tools:$PATH \
 cargo test -p quiet
 cargo clippy -p quiet --no-deps -- -D warnings
 discord/tools/smali-check.sh <file.smali>
+discord/tools/check-no-js.sh <apk>
 ```
 
 On device: check `versionCode=357206`, `adb logcat -s PhoenixJS`, the

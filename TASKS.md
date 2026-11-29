@@ -1,6 +1,6 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 23:10 CET
+Updated: 2026-11-29 23:23 CET
 
 ## Current requests
 
@@ -14,6 +14,11 @@ Updated: 2026-11-29 23:10 CET
       launch also removes old tag fields and tag features from `cache.sqlite`.
       A marker at `$XDG_DATA_HOME/discord-phoenix/.server-tags-v1` records the
       cache cleanup; it is skipped when `serverTags` is false.
+- [x] **Sunbird and memory review.** Upstream tip `ebfc8b1` was checked. The
+      parallel `find_in` change saves about 100 ms on a cold prepare but adds
+      25,720 bytes and a constructor thread; it was measured and left out.
+      No safe steady-state memory cut was found. See
+      [`discord/reference/sunbird-2026-11-29.md`](discord/reference/sunbird-2026-11-29.md).
 - [ ] **Verify voice channel hoisting.** Joining a custom voice channel should
       leave the ordinary list order unchanged. The gateway sorts guild
       `channels` by position; a server position change still controls order,
@@ -133,7 +138,8 @@ Updated: 2026-11-29 23:10 CET
   [`discord/reference/desktop-unsafe-2026-11-29.md`](discord/reference/desktop-unsafe-2026-11-29.md),
   [`discord/reference/desktop-owasp-2026-11-29.md`](discord/reference/desktop-owasp-2026-11-29.md),
   [`discord/reference/phoenix-2334-2026-11-29.md`](discord/reference/phoenix-2334-2026-11-29.md),
-  [`discord/reference/desktop-tags-2026-11-29.md`](discord/reference/desktop-tags-2026-11-29.md).
+  [`discord/reference/desktop-tags-2026-11-29.md`](discord/reference/desktop-tags-2026-11-29.md),
+  [`discord/reference/sunbird-2026-11-29.md`](discord/reference/sunbird-2026-11-29.md).
 
 ## Validation
 

@@ -371,9 +371,6 @@ pub fn on_response(path: &str, status: i32, body: &[u8]) -> (i32, Option<Vec<u8>
       return (status, None);
    }
    let clean = clean_path(path);
-   if clean.contains("/users/@me") {
-      log::debug!("response: {clean}");
-   }
    if !(200..300).contains(&status) || body.is_empty() {
       return (status, None);
    }
@@ -385,7 +382,7 @@ pub fn on_response(path: &str, status: i32, body: &[u8]) -> (i32, Option<Vec<u8>
    if !stripped {
       return (status, None);
    }
-   log::debug!("response filtered {clean}");
+   log::debug!("response filtered");
    match serde_json::to_vec(&value) {
       Ok(body) => (status, Some(body)),
       Err(_) => (status, None),

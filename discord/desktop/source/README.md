@@ -13,7 +13,7 @@ checkout.
 
 The release profile builds dependencies at `opt-level = "z"` and
 `sleepy-quiet` at `s`. The stripped loader is about 1.30 MB and warm prepare
-is about 3.6 ms.
+is about 4.0 ms.
 
 ## Build
 
@@ -28,8 +28,8 @@ was built with rustc 1.100 from this tree.
 ## Locator seed
 
 The loaders read `../native/quiet-locators.json`. Regenerate it when a
-`phoenix-sigs` locator or a loader-local scan changes: delete
-`$XDG_CACHE_HOME/discord-phoenix/quiet-locators.json`, run the launcher once,
+`phoenix-sigs` locator or a loader-local scan changes: bump `locs::VERSION`,
+delete the user cache and move the packaged seed aside, run the launcher once,
 copy the new cache into `../native/quiet-locators.json`, and reinstall. The
 seed is keyed to the Discord file's size and build id, `locs::VERSION` and
 `phoenix_sigs::SOURCE`, and every hit is revalidated before use.

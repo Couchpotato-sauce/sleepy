@@ -38,16 +38,17 @@ server order and needs a logged-in observation to distinguish the two cases.
 - `cargo test -p sleepy-quiet`: 49 passed.
 - `cargo clippy -p sleepy-quiet --all-targets --all-features -- -D warnings`
   and the nightly workspace Clippy gate pass.
-- An isolated start logs `boosting: section kind skipped` and exits without a
-  fatal signal; the fallback builder path was exercised with
-  `SLEEPY_NO_BOOST_KIND=1`.
+- An isolated start logs `boosting: section kind skipped`, the builder patches
+  (`section rows skipped`, `section header skipped`, `label blanked`) and exits
+  without a fatal signal; `SLEEPY_NO_BOOST_KIND=1` exercises the builder layer
+  alone.
 - `sigscan check` still reports the six known misses; every other locator
   passes.
 - The loader is
-  `e6412b1787ed07068f77f262111c651e0489441826ac9643da9d93fa330d5052`,
-  1,301,648 bytes. The seed key is version 5 and the seed is
-  `5c68454c3b091a885a84cab3a0c4a831af24cb07856eac465e4c1bbabb37b700`,
-  22,627 bytes.
+  `43b3465b857c83d463cf1aa17aa5fcc9376e4b02b38edd995bf5ab1c03f86176`,
+  1,301,256 bytes. The seed key is version 6 and the seed is
+  `040984397114d604f0f8525101ab7f9e38ce14965fb1ec5b1821c3220b676446`,
+  22,665 bytes.
 
 The running client keeps its earlier loader inode until the next start. A
 logged-in visual check of the channel list is still pending.

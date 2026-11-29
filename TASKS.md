@@ -4,12 +4,13 @@ Updated: 2026-11-29 22:38 CET
 
 ## Current requests
 
-- [ ] **Restart and verify the Server Boosts removal.** Loader `e6412b17…`
+- [ ] **Restart and verify the Server Boosts removal.** Loader `43b3465b…`
       is installed, but the running client still maps an earlier loader inode;
       a restart is required. On the next normal start the loader should log
-      `boosting: section kind skipped`, and no `Server Boosts` text, gem or
-      empty slot should draw. Set `SLEEPY_NO_BOOST_KIND=1` to exercise the
-      builder fallback.
+      `boosting: section kind skipped` and the builder fallback (`section rows
+      skipped`, `section header skipped`, `label blanked`), and no `Server
+      Boosts` text, gem or empty slot should draw. Set `SLEEPY_NO_BOOST_KIND=1`
+      to check the builder layer by itself.
 - [ ] **Verify voice channel hoisting.** Joining a custom voice channel should
       leave the ordinary list order unchanged. The gateway sorts guild
       `channels` by position; a server position change still controls order,
@@ -92,10 +93,10 @@ Updated: 2026-11-29 22:38 CET
   [`discord/reference/desktop-element-hiding-2026-11-29.md`](discord/reference/desktop-element-hiding-2026-11-29.md).
 - **Font cache.** The detected family is stored in
   `$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp. Warm
-  prepare is about 3.6 ms; a first start still runs `fc-match` once through an
+  prepare is about 4.0 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,301,648 bytes, 18% below 1,586,272. A full `z`
+  `sleepy-quiet` at `s`: 1,301,256 bytes, 18% below 1,586,272. A full `z`
   build is about 1.24 MB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
@@ -114,7 +115,7 @@ Updated: 2026-11-29 22:38 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `e6412b17...` and seed `5c68454c...` under
+  `43b3465b...` and seed `04098439...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
@@ -132,5 +133,5 @@ Updated: 2026-11-29 22:38 CET
 - `cargo test --release -p phoenix-hook -p phoenix-sigs`: passing.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.
 - `sigscan check`: all locators pass except the six known misses.
-- Isolated starts: seed reused, warm prepare about 3.6 ms, no fatal signal,
-  and the Server Boosts kind branch skipped.
+- Isolated starts: seed reused, warm prepare median 3.99 ms (3.52–7.47 ms),
+  no fatal signal, and both Server Boosts layers applied.

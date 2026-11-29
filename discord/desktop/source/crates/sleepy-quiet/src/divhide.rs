@@ -258,8 +258,10 @@ fn install_boost_section(image: &Image<'static>) {
    if !config::flags().server_boost {
       return;
    }
-   if std::env::var_os("SLEEPY_NO_BOOST_KIND").is_none() && skip_boost_kind(image) {
-      return;
+   if std::env::var_os("SLEEPY_NO_BOOST_KIND").is_none() {
+      // The kind patch is primary; the builder patches below stay active as
+      // a second, independent layer for any surface that still builds it.
+      skip_boost_kind(image);
    }
    let hits = crate::locs::find_bytes(image, "scan:boost-section", &BOOST_SECTION_PREFIX);
    let [func] = hits.as_slice() else {
@@ -282,21 +284,21 @@ const BOOST_KIND_BRANCH: [u8; 17] = [
    0xF1,
 ];
 
-fn skip_boost_kind(image: &Image<'static>) -> bool {
+fn skip_boost_kind(image: &Image<'static>) {
    let hits = crate::locs::find_bytes(image, "scan:boost-kind-branch", &BOOST_KIND_BRANCH);
    let [site] = hits.as_slice() else {
       log::warn!("boosting: section kind branch not found");
-      return false;
+      return;
    };
    let site = *site;
    if !image.is_code(site) {
       log::warn!("boosting: section kind branch is not code");
-      return false;
+      return;
    }
    let branch = site + 2;
    if image.read(branch, 2) != Some(&[0x74, 0x0D][..]) {
       log::warn!("boosting: section kind branch moved");
-      return false;
+      return;
    }
    // The short jump's target is the instruction after the kind-0x0a append,
    // seventeen bytes past the anchor (`site + 0x11`); the anchor fixes both
@@ -305,14 +307,8 @@ fn skip_boost_kind(image: &Image<'static>) -> bool {
    // the constructor before Discord's threads. The replacement is a short
    // jump of the same length and target.
    match unsafe { image.write_code(branch, &[0xEB, 0x0D]) } {
-      Ok(()) => {
-         log::info!("boosting: section kind skipped @ {branch:#x}");
-         true
-      },
-      Err(err) => {
-         log::warn!("boosting: section kind: {err}");
-         false
-      },
+      Ok(()) => log::info!("boosting: section kind skipped @ {branch:#x}"),
+      Err(err) => log::warn!("boosting: section kind: {err}"),
    }
 }
 

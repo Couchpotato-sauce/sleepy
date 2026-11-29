@@ -26,13 +26,14 @@ Write entries for the reader, not for the author:
   own disk-backed login and store.
 - **The loader source is published.** `discord/desktop/source/` builds the shipped loader and `sigscan` with the pinned workspace.
 - **The desktop loader is smaller.** Dependencies build at `opt-level = "z"`
-  and the loader crate at `s`; the stripped loader is 1,301,648 bytes, 18%
+  and the loader crate at `s`; the stripped loader is 1,301,256 bytes, 18%
   below the 1,586,272-byte build before the size pass, and warm prepare is
-  about 3.6 ms.
+  about 4.0 ms.
 - **The Server Boosts section is skipped before layout.** The loader makes the
   sidebar's kind-0x0a branch unconditional, so the section's layout row, icon
-  and empty slot are never created. The registry stays stock; the builder
-  patches remain as a fallback when the kind locator misses.
+  and empty slot are never created. The registry stays stock; the builder row,
+  header and label patches run as an independent second layer for any surface
+  that builds the section directly.
 - **Desktop startup skips the font lookup after the first start.** The loader
   caches the system family with a fontconfig stamp and refreshes it when
   fonts change.

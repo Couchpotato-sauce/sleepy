@@ -5,7 +5,8 @@ Updated: 2026-11-29 20:10 CET
 ## Current requests
 
 - [ ] **Restart and verify the Server Boosts removal.** Loader `62da348a…`
-      is installed. On the next normal start the section builder should log
+      is installed, but the running client still maps the 18:37 loader inode;
+      a restart is required. On the next normal start the section builder should log
       `boosting: section header skipped` and `boosting: section row skipped`,
       and the `Server Boosts` header and row should not draw. Set
       `SLEEPY_NO_BOOST_HEADER=1` for a fallback start if the header returns.
@@ -25,6 +26,13 @@ Updated: 2026-11-29 20:10 CET
 
 ## Delivered
 
+- **Self-contained loader source.** `discord/desktop/source/` contains the
+  hook, sigs, loader and `sigscan` crates and reproduces the shipped loader
+  hash with rustc 1.100. Build it with `discord/desktop/source/build.sh`.
+- **Decoration and server-tag options.** The desktop settings page and the
+  Android Interface section both expose them; the defaults strip avatar
+  decorations, nameplates, effects, frames, and guild or clan tags. Tests
+  cover the default and off paths.
 - **Two separate branches.** `desktop` is this tree; `android` is the
   Android-only tree at `../sleepy-android`. `android-history` and the
   `android-357.6` tag keep the pre-split tree. The public mirror carries
@@ -89,6 +97,7 @@ Updated: 2026-11-29 20:10 CET
 ## Validation
 
 - `cargo test -p sleepy-quiet`: 48 passed.
+- `cargo test -p quiet` on Android: 24 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.
 - `cargo test --release -p phoenix-hook -p phoenix-sigs`: passing.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.

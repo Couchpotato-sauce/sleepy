@@ -24,6 +24,7 @@ Write entries for the reader, not for the author:
 - **The desktop client runs Phoenix 0.1.0.2334.** The 2233 package and
   launcher are removed; `discord-phoenix` starts the extracted tree with its
   own disk-backed login and store.
+- **The loader source is published.** `discord/desktop/source/` builds the shipped loader and `sigscan` with the pinned workspace.
 - **The desktop loader is smaller.** Dependencies build at `opt-level = "z"`
   and the loader crate at `s`; the stripped loader is 1,296,888 bytes, 18%
   below the previous build, and warm prepare stays at 3.2–3.5 ms.

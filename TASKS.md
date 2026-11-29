@@ -1,6 +1,6 @@
 # Android — task board
 
-Updated: 2026-11-29 20:00 CET
+Updated: 2026-11-29 20:45 CET
 
 ## Current requests
 
@@ -23,6 +23,12 @@ Updated: 2026-11-29 20:00 CET
   filters gateway, host-call and UI surfaces.
 - **AMOLED settings.** `SleepySettingsActivity` runs in `:sleepy` and writes
   `quiet.json` atomically.
+- **Profile decorations and server tags stay hidden on DM recipient changes.**
+  `CHANNEL_RECIPIENT_ADD` and `CHANNEL_RECIPIENT_REMOVE` now pass through the
+  gateway field filter.
+- **The sink manifest has no ignored build profile.** The quiet crate keeps
+  the workspace's release profile and no longer emits Cargo's ignored-profile
+  warning.
 - **Google Sans switch.** The patched Typeface resolver loads Google Sans from
   `/product/fonts` with a Flex fallback.
 - **Build cache.** `03-build.sh` reuses the decoded tree and the built APK

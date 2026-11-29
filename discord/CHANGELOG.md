@@ -28,6 +28,7 @@ Write entries for the reader, not for the author:
 - **The Android build reuses unchanged outputs.** An unchanged tree reuses the
   built and signed APK; a sink-only change replaces `libplg.so` inside the
   existing APK instead of running apktool again.
+
 ### Fixed
 
 - **Android scrolling no longer freezes the interface or aborts the app.**
@@ -43,6 +44,9 @@ Write entries for the reader, not for the author:
   profiles.** The gateway filter strips the cosmetic fields from READY, guild,
   member-list, presence, voice, relationship and channel events, not only
   messages.
+- **DM recipient changes clear profile decorations and server tags.** The
+  gateway filter also covers `CHANNEL_RECIPIENT_ADD` and
+  `CHANNEL_RECIPIENT_REMOVE`.
 - **Server boosts no longer appear in the Android channel list.** The native
   sink matches the boost goal, row, banner and progress ids. Guild payloads
   also report boosted servers as unboosted, so the goal has no data to draw.

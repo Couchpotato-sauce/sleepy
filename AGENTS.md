@@ -73,7 +73,9 @@ an optional upstream checkout for research only.
 
 The Server Boosts section is removed by forcing the section builder's own
 no-header and empty-row branches; it returns an sret buffer, so `Div::id`
-never sees it. `SLEEPY_NO_BOOST_HEADER=1` leaves the header branch stock.
+never sees it. The label `lea` and both exits are found from their own bytes,
+and the shared label is blanked. `SLEEPY_NO_BOOST_HEADER=1` leaves the header
+branch stock.
 
 The system font comes from `fc-match -f %{family[0]} sans-serif`, overridable
 with `SLEEPY_SYSTEM_FONT`. The family is cached in

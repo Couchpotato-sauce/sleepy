@@ -309,6 +309,54 @@ fn install_boost_section(image: &Image<'static>) {
    blank_boost_label(image, *func);
 }
 
+/// The section builder's shared label and its two stock exits. Finding these
+/// from their own bytes avoids a fixed offset table when Discord is rebuilt.
+const BOOST_LABEL: &[u8; 13] = b"Server Boosts";
+const BOOST_HEADER_EXIT: [u8; 9] = [
+   0x48, 0x83, 0xA4, 0x24, 0xE0, 0x00, 0x00, 0x00, 0x00,
+];
+const BOOST_ROW_EXIT: [u8; 8] = [0x45, 0x31, 0xED, 0xE9, 0xFC, 0xFB, 0xFF, 0xFF];
+const BOOST_ROW_STOCK: [u8; 5] = [0x41, 0x80, 0x3F, 0x00, 0x75];
+
+fn section_range(image: &Image<'_>, func: usize) -> (usize, usize) {
+   match image.function_bounds(func) {
+      Some((start, end)) if end > start => (start, end),
+      _ => (func, func.saturating_add(0x900)),
+   }
+}
+
+fn unique_bytes(image: &Image<'_>, start: usize, end: usize, needle: &[u8]) -> Option<usize> {
+   let code = image.read(start, end.checked_sub(start)?)?;
+   let mut hits = code
+      .windows(needle.len())
+      .enumerate()
+      .filter(|(_, window)| *window == needle)
+      .map(|(at, _)| start + at);
+   let first = hits.next()?;
+   hits.next().is_none().then_some(first)
+}
+
+/// The one `lea rax, [rip + disp]` in the builder that loads the shared label.
+fn boost_label_lea(image: &Image<'_>, func: usize) -> Option<usize> {
+   let (start, end) = section_range(image, func);
+   let code = image.read(start, end.checked_sub(start)?)?;
+   let mut hits = Vec::new();
+   for at in 0..code.len().saturating_sub(7) {
+      if code[at] != 0x48 || code[at + 1] != 0x8D || code[at + 2] != 0x05 {
+         continue;
+      }
+      let Ok(disp) = <[u8; 4]>::try_from(&code[at + 3..at + 7]) else {
+         continue;
+      };
+      let literal = (start + at + 7)
+         .wrapping_add_signed(i32::from_le_bytes(disp) as isize);
+      if image.read(literal, BOOST_LABEL.len()) == Some(&BOOST_LABEL[..]) {
+         hits.push(start + at);
+      }
+   }
+   (hits.len() == 1).then(|| hits[0])
+}
+
 /// Replaces the standalone `Server Boosts` label with spaces. The section
 /// builder loads this literal directly, and four analytics paths concatenate
 /// it with experiment ids; blanking it covers any header path that reuses it.
@@ -316,16 +364,15 @@ fn blank_boost_label(image: &Image<'static>, func: usize) {
    if std::env::var_os("SLEEPY_NO_BOOST_LABEL").is_some() {
       return;
    }
-   let lea = func + 0x260;
-   if image.read(lea, 3) != Some(&[0x48, 0x8D, 0x05][..]) {
+   let Some(lea) = boost_label_lea(image, func) else {
       return;
-   }
+   };
    let Some(disp) = image.read(lea + 3, 4) else {
       return;
    };
    let literal = (lea + 7)
       .wrapping_add_signed(i32::from_le_bytes(disp.try_into().unwrap_or_default()) as isize);
-   if image.read(literal, 13) != Some(&b"Server Boosts"[..]) {
+   if image.read(literal, BOOST_LABEL.len()) != Some(&BOOST_LABEL[..]) {
       return;
    }
    // SAFETY: the literal is a mapped read-only string; `write_code` restores
@@ -337,57 +384,90 @@ fn blank_boost_label(image: &Image<'static>, func: usize) {
 }
 
 /// Takes the builder's normal null-content exit before it fills the row. The
-/// branch target is the builder's own epilogue path, so this changes no ABI.
+/// row branch and its epilogue are found from their own bytes, so this changes
+/// no ABI and needs no fixed offset.
 fn skip_boost_row(image: &Image<'static>, func: usize) {
-   let site = func + 0x37D;
-   let Some(bytes) = image.read(site, 5) else {
+   let (start, end) = section_range(image, func);
+   let Some(exit) = unique_bytes(image, start, end, &BOOST_ROW_EXIT) else {
       return;
    };
-   if bytes == [0xE9, 0x7E, 0x04, 0x00, 0x00] {
+   let Some(code) = image.read(start, end.saturating_sub(start)) else {
+      return;
+   };
+   let mut sites = code
+      .windows(BOOST_ROW_STOCK.len())
+      .enumerate()
+      .filter(|(_, window)| *window == &BOOST_ROW_STOCK[..])
+      .map(|(at, _)| start + at);
+   let Some(site) = sites.next() else {
+      return;
+   };
+   if sites.next().is_some() {
+      log::warn!("boosting: more than one section row branch");
       return;
    }
-   if bytes != [0x41, 0x80, 0x3F, 0x00, 0x75] {
+   let Some(distance) = exit.checked_sub(site + 5) else {
       return;
-   }
-   let target = func + 0x800;
-   if image.read(target, 8) != Some(&[0x45, 0x31, 0xED, 0xE9, 0xFC, 0xFB, 0xFF, 0xFF]) {
-      log::warn!("boosting: section exit moved");
+   };
+   let Ok(rel) = i32::try_from(distance) else {
       return;
-   }
+   };
+   let mut patch = [0u8; 5];
+   patch[0] = 0xE9;
+   patch[1..].copy_from_slice(&rel.to_le_bytes());
    // SAFETY: the branch is inside the located builder and the replacement is
-   // a relative jump of the same length, checked above. Constructor time.
-   match unsafe { image.write_code(site, &[0xE9, 0x7E, 0x04, 0x00, 0x00]) } {
+   // a relative jump of the same length. Constructor time.
+   match unsafe { image.write_code(site, &patch) } {
       Ok(()) => log::info!("boosting: section row skipped @ {site:#x}"),
       Err(err) => log::warn!("boosting: section row: {err}"),
    }
 }
 
-/// Reaches the builder's own no-header path. The replacement is exactly six
-/// bytes, like the `je` it replaces, so the jump lands on `func + 0x374`. A
-/// five-byte jump plus `nop` would target one byte short and execute the middle
-/// of the following `and`.
+/// Reaches the builder's own no-header path. The branch and exit are found
+/// from their own bytes. The replacement is exactly six bytes, like the `je`
+/// it replaces; a five-byte jump plus `nop` would land one byte short.
 fn skip_boost_header(image: &Image<'static>, func: usize) {
-   let site = func + 0x25A;
-   const STOCK: [u8; 6] = [0x0F, 0x84, 0x14, 0x01, 0x00, 0x00];
-   const PATCHED: [u8; 6] = [0xE9, 0x15, 0x01, 0x00, 0x00, 0x90];
-   let Some(bytes) = image.read(site, STOCK.len()) else {
+   let (start, end) = section_range(image, func);
+   let Some(exit) = unique_bytes(image, start, end, &BOOST_HEADER_EXIT) else {
       return;
    };
-   if bytes == PATCHED {
+   let Some(code) = image.read(start, end.saturating_sub(start)) else {
       return;
+   };
+   let mut sites = Vec::new();
+   for at in 0..code.len().saturating_sub(6) {
+      if code[at] != 0x0F || code[at + 1] != 0x84 {
+         continue;
+      }
+      let Ok(disp) = <[u8; 4]>::try_from(&code[at + 2..at + 6]) else {
+         continue;
+      };
+      let target = (start + at + 6)
+         .wrapping_add_signed(i32::from_le_bytes(disp) as isize);
+      if target == exit {
+         sites.push(start + at);
+      }
    }
-   if bytes != STOCK {
-      log::warn!("boosting: section header branch moved");
+   let [site] = sites.as_slice() else {
+      if sites.len() > 1 {
+         log::warn!("boosting: more than one section header branch");
+      }
       return;
-   }
-   let target = func + 0x374;
-   if image.read(target, 9) != Some(&[0x48, 0x83, 0xA4, 0x24, 0xE0, 0x00, 0x00, 0x00, 0x00]) {
-      log::warn!("boosting: section header exit moved");
+   };
+   let site = *site;
+   let Some(distance) = exit.checked_sub(site + 5) else {
       return;
-   }
+   };
+   let Ok(rel) = i32::try_from(distance) else {
+      return;
+   };
+   let mut patch = [0u8; 6];
+   patch[0] = 0xE9;
+   patch[1..5].copy_from_slice(&rel.to_le_bytes());
+   patch[5] = 0x90;
    // SAFETY: the branch is inside the located builder and the replacement is
-   // a relative jump of the same length, checked above. Constructor time.
-   match unsafe { image.write_code(site, &PATCHED) } {
+   // a relative jump of the same length. Constructor time.
+   match unsafe { image.write_code(site, &patch) } {
       Ok(()) => log::info!("boosting: section header skipped @ {site:#x}"),
       Err(err) => log::warn!("boosting: section header: {err}"),
    }
@@ -550,7 +630,7 @@ unsafe fn handle(
 
 #[cfg(test)]
 mod tests {
-   use super::{is_boost, is_row, is_shop, is_staff};
+   use super::{BOOST_LABEL, Image, boost_label_lea, is_boost, is_row, is_shop, is_staff};
 
    #[test]
    fn classifies_marketing_rows_and_leaves_navigation_alone() {
@@ -599,6 +679,39 @@ mod tests {
       ];
       assert!(code.len() >= 14);
       assert!(phoenix_hook::x86::relocatable(&code, 0x1000));
+   }
+
+   #[test]
+   fn finds_the_boost_label_lea_from_its_target() {
+      let mut code = vec![0u8; 0x900];
+      let lea = 0x1100;
+      let literal = 0x3000;
+      code[0x100..0x103].copy_from_slice(&[0x48, 0x8D, 0x05]);
+      let disp = i32::try_from(literal - (lea + 7)).expect("test displacement");
+      code[0x103..0x107].copy_from_slice(&disp.to_le_bytes());
+      let image = Image {
+         path:          String::new(),
+         build_id:      None,
+         segments:      vec![
+            phoenix_hook::image::Segment {
+               addr:       0x1000,
+               bytes:      code.into(),
+               executable: true,
+               writable:   false,
+            },
+            phoenix_hook::image::Segment {
+               addr:       0x3000,
+               bytes:      BOOST_LABEL.as_slice().into(),
+               executable: false,
+               writable:   false,
+            },
+         ],
+         eh_frame_hdr:  None,
+         arm_exidx:     None,
+         pdata:         None,
+         pointer_width: 8,
+      };
+      assert_eq!(boost_label_lea(&image, 0x1000), Some(lea));
    }
 
    #[test]

@@ -150,15 +150,16 @@ slots.
 
 Package 76 left the label path open. The section builder loads the
 `Server Boosts` literal directly, and four analytics paths concatenate it
-with experiment ids. The loader now follows the section builder's `lea` at
-`func + 0x260`, requires the target to be the 13-byte literal and replaces it
-with 13 spaces through `write_code`. The write happens once during prepare
-against a mapped read-only page; no new `unsafe` hook is added. The resulting
-loader is
-`532bce5d1b5e32de3094214ce178eade2cedd7b9fbac5cd0838e243b51c5d674`,
-1,297,864 bytes. Ten isolated warm starts prepared in 3.68 ms median
-(3.33–4.77 ms), and each logged the row skip, header skip and label blank.
-The running client keeps its previous mapping until the next start.
+with experiment ids. The loader now finds the label `lea` from its target,
+finds the header and row exits and branches from their bytes, and blanks the
+13-byte literal with spaces through `write_code`. No fixed `func` offset is
+needed. The write happens once during prepare against a mapped read-only
+page; no new `unsafe` hook is added. The resulting loader is
+`49962c83e2cb2d01c46c6a06feafa0054ffa3331db7e6d1c78373df7c4742950`,
+1,299,896 bytes. The 50 loader tests and the all-targets Clippy gate pass.
+Ten isolated warm starts prepared in 3.71 ms median (3.42–3.94 ms), and each
+logged the row skip, header skip and label blank. The running client keeps its
+previous mapping until the next start.
 
 ## Remaining risks
 

@@ -94,12 +94,12 @@ no network listener, no daemon, no webview and no JavaScript runtime.
 - `fc-match` still falls back to `PATH` when neither absolute path exists.
 - `cargo audit` was not available. Run it in CI or when the tool is installed.
 - The prebuilt loader is reproducible from `discord/desktop/source`; the
-  published workspace builds the same `532bce5d...` hash with rustc 1.100.
+  published workspace builds the same `49962c83...` hash with rustc 1.100.
   Record the toolchain and hash when publishing a binary.
 
 ## Verification
 
-- `cargo test -p sleepy-quiet`: 48 passed.
+- `cargo test -p sleepy-quiet`: 50 passed.
 - `cargo clippy -p sleepy-quiet --all-targets --all-features -- -D warnings`:
   clean.
 - `cargo clippy` with `undocumented_unsafe_blocks`: clean.

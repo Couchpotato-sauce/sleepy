@@ -1199,40 +1199,6 @@ pub fn hook_slots(image: &Image<'_>, func: usize) -> Found<Vec<HookSlot>> {
    Ok(slots)
 }
 
-#[cfg(test)]
-mod hook_slot_tests {
-   use super::*;
-   use phoenix_hook::image::Segment;
-
-   #[test]
-   fn cached_slot_requires_the_original_pointer_and_reference() {
-      const FUNC: usize = 0x1000;
-      const SLOT: usize = 0x2000;
-      // call [rip + 0xffa] from FUNC, to the pointer at SLOT.
-      let code = [0xFF, 0x15, 0xFA, 0x0F, 0, 0];
-      let pointer = (FUNC as u64).to_le_bytes();
-      let mut image = Image {
-         path:          String::new(),
-         build_id:      None,
-         segments:      vec![
-            Segment { addr: FUNC, bytes: code.as_slice().into(), executable: true, writable: false },
-            Segment { addr: SLOT, bytes: pointer.as_slice().into(), executable: false, writable: true },
-         ],
-         eh_frame_hdr:  None,
-         arm_exidx:     None,
-         pdata:         None,
-         pointer_width: 8,
-      };
-      let slots = hook_slots(&image, FUNC).expect("indirect hook slot");
-      assert_eq!(slots.len(), 1);
-      assert_eq!(slots[0].address, SLOT);
-      assert!(slots[0].matches(&image, FUNC));
-      assert!(!slots[0].matches(&image, FUNC + 1));
-      image.segments[0].bytes.owned_mut().expect("owned test image")[2] ^= 1;
-      assert!(!slots[0].matches(&image, FUNC));
-   }
-}
-
 /// The branch that skips looking up `vapostproc` for a clip pipeline, and the
 /// bytes that make it unconditional.
 #[derive(Clone, Copy, Debug)]
@@ -3841,4 +3807,38 @@ fn rip_leas(code: &[u8], addr: usize) -> impl Iterator<Item = (usize, usize)> + 
          (addr + pos + 6).checked_add_signed(disp as isize)?,
       ))
    })
+}
+
+#[cfg(test)]
+mod hook_slot_tests {
+   use super::*;
+   use phoenix_hook::image::Segment;
+
+   #[test]
+   fn cached_slot_requires_the_original_pointer_and_reference() {
+      const FUNC: usize = 0x1000;
+      const SLOT: usize = 0x2000;
+      // call [rip + 0xffa] from FUNC, to the pointer at SLOT.
+      let code = [0xFF, 0x15, 0xFA, 0x0F, 0, 0];
+      let pointer = (FUNC as u64).to_le_bytes();
+      let mut image = Image {
+         path:          String::new(),
+         build_id:      None,
+         segments:      vec![
+            Segment { addr: FUNC, bytes: code.as_slice().into(), executable: true, writable: false },
+            Segment { addr: SLOT, bytes: pointer.as_slice().into(), executable: false, writable: true },
+         ],
+         eh_frame_hdr:  None,
+         arm_exidx:     None,
+         pdata:         None,
+         pointer_width: 8,
+      };
+      let slots = hook_slots(&image, FUNC).expect("indirect hook slot");
+      assert_eq!(slots.len(), 1);
+      assert_eq!(slots[0].address, SLOT);
+      assert!(slots[0].matches(&image, FUNC));
+      assert!(!slots[0].matches(&image, FUNC + 1));
+      image.segments[0].bytes.owned_mut().expect("owned test image")[2] ^= 1;
+      assert!(!slots[0].matches(&image, FUNC));
+   }
 }

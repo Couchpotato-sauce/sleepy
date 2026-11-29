@@ -33,7 +33,6 @@ discord/desktop/install-user.sh
 | Path | What |
 | --- | --- |
 | `discord/desktop/source/` | Buildable loader workspace and all three crates. |
-| `discord/desktop/source/` | Buildable loader workspace and all three crates. |
 | `discord/desktop/native/libphoenix.so` | The shipped stripped loader. |
 | `discord/desktop/native/quiet-locators.json` | Locator seed for the current tree. |
 | `discord/desktop/native/quietctl.py` | Settings defaults and CLI. |
@@ -81,8 +80,9 @@ discord/desktop/install-user.sh
   `declutter.serverBoost`, `declutter.serverShop` and the upsell prefixes in
   `divhide.rs`. The gateway filter normalizes live guild premium fields. The
   Server Boosts section is removed by forcing the builder's own no-header and
-  empty-row branches. Set `SLEEPY_NO_BOOST_HEADER=1` to leave the header
-  branch stock.
+  empty-row branches; the label `lea` and both exits are found from their own
+  bytes, and the shared label is blanked. Set `SLEEPY_NO_BOOST_HEADER=1` to
+  leave the header branch stock.
 - The launcher enables the six Performance settings once and keeps the
   `device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
   at `0600`. The loader forces `channel_hoisting=false`
@@ -92,7 +92,7 @@ discord/desktop/install-user.sh
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saves another 56 KB but raises warm
   prepare to 17 ms; `s` keeps it around 3.7 ms. The stripped loader is
-  1,297,864 bytes.
+  1,299,896 bytes.
 - A running Discord keeps the old loader mapping; restart to apply. Never
   restart or replace the mapped loader while Sleepy is in a voice call.
 

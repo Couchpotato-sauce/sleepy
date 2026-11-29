@@ -17,14 +17,14 @@ runtime: no QuickJS, no `.js` plugins, no webview and no daemon.
 
 ## Performance
 
-Measured on November 29, 2026, with loader `532bce5d…`:
+Measured on November 29, 2026, with loader `49962c83…`:
 
 | Workload | Result |
 | --- | ---: |
-| Stripped loader size | 1,297,864 bytes (18% below 1,586,272) |
-| Warm start, 10 runs | median 3.68 ms (3.33–4.77 ms) |
-| First start with the seed and an empty font cache | 18.1 ms (cold file cache) |
-| Cold locator scan, no seed or cache | 1.80 s |
+| Stripped loader size | 1,299,896 bytes (18% below 1,586,272) |
+| Warm start, 10 runs | median 3.71 ms (3.42–3.94 ms) |
+| First start with the regenerated seed | 7.5 ms |
+| Cold locator scan, no seed or cache | 1.22 s |
 | Desktop RSS / PSS / VRAM, last logged-in sample | 391 MB / 352 MB / 68 MiB |
 
 The cold scan runs only after a Discord update or a seed miss. A normal start
@@ -35,7 +35,7 @@ and the [memory and safety audit](discord/reference/desktop-safety-2026-11-29.md
 
 Android on the `android` branch: the full APK build is 26 s, an unchanged
 build is 1 s, and a sink-only rebuild is 3 s. The staged 357.6 APK is 255 MiB
-and the native sink is 437,440 bytes.
+and the native sink is 437,536 bytes.
 
 The launcher keeps login, store and cache on disk under
 `~/.local/share/discord-phoenix`. The loader log is discarded to `/dev/null`

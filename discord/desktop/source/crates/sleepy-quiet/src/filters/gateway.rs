@@ -175,6 +175,8 @@ pub(crate) fn handled(name: &str) -> bool {
          | "RELATIONSHIP_UPDATE"
          | "CHANNEL_CREATE"
          | "CHANNEL_UPDATE"
+         | "CHANNEL_RECIPIENT_ADD"
+         | "CHANNEL_RECIPIENT_REMOVE"
          | "PRESENCE_UPDATE"
          | "PRESENCES_REPLACE"
          | "THREAD_MEMBERS_UPDATE"
@@ -233,6 +235,8 @@ fn strip_only_event(name: &str) -> bool {
       name,
       "PRESENCE_UPDATE"
          | "PRESENCES_REPLACE"
+         | "CHANNEL_RECIPIENT_ADD"
+         | "CHANNEL_RECIPIENT_REMOVE"
          | "THREAD_MEMBERS_UPDATE"
          | "GUILD_MEMBER_ADD"
          | "GUILD_MEMBER_UPDATE"
@@ -278,6 +282,8 @@ pub fn run(name: &str, data: &str) -> Action {
       | "RELATIONSHIP_UPDATE"
       | "CHANNEL_CREATE"
       | "CHANNEL_UPDATE"
+      | "CHANNEL_RECIPIENT_ADD"
+      | "CHANNEL_RECIPIENT_REMOVE"
       | "PRESENCE_UPDATE"
       | "PRESENCES_REPLACE"
       | "THREAD_MEMBERS_UPDATE"
@@ -323,6 +329,12 @@ mod prefilter_tests {
       assert!(handled("GUILD_CREATE"));
       assert!(handled("GUILD_UPDATE"));
       assert!(handled("INITIAL_GUILD"));
+   }
+
+   #[test]
+   fn handles_dm_recipient_updates() {
+      assert!(handled("CHANNEL_RECIPIENT_ADD"));
+      assert!(handled("CHANNEL_RECIPIENT_REMOVE"));
    }
 
    #[test]

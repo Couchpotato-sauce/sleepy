@@ -98,7 +98,7 @@ binary through the locator seed:
 
 ## Verification
 
-- `cargo test -p sleepy-quiet`: 48 passed.
+- `cargo test -p sleepy-quiet`: 50 passed.
 - `cargo clippy -p sleepy-quiet --all-targets --all-features -- -D warnings`:
   clean.
 - `clippy::undocumented_unsafe_blocks` and `unsafe_op_in_unsafe_fn`: clean.

@@ -26,7 +26,7 @@ Write entries for the reader, not for the author:
   own disk-backed login and store.
 - **The loader source is published.** `discord/desktop/source/` builds the shipped loader and `sigscan` with the pinned workspace.
 - **The desktop loader is smaller.** Dependencies build at `opt-level = "z"`
-  and the loader crate at `s`; the stripped loader is 1,297,864 bytes, 18%
+  and the loader crate at `s`; the stripped loader is 1,299,896 bytes, 18%
   below the previous build, and warm prepare is about 3.7 ms.
 - **The Server Boosts section is removed.** The loader forces the section
   builder's own no-header and empty-row branches and blanks the shared
@@ -54,6 +54,12 @@ Write entries for the reader, not for the author:
 
 - **The blank first right-click reaction no longer appears.** Phoenix
   0.1.0.2334 fixes the issue; the 2233 fallback is removed.
+- **Server Boosts stays hidden after a Discord rebuild.** The loader finds the
+  section label and both stock exits from their own bytes instead of fixed
+  offsets.
+- **DM recipient changes cannot reintroduce profile decorations or server
+  tags.** The gateway filter also covers `CHANNEL_RECIPIENT_ADD` and
+  `CHANNEL_RECIPIENT_REMOVE`.
 
 ### Security
 

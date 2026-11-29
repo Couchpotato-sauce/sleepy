@@ -1,10 +1,10 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 20:15 CET
+Updated: 2026-11-29 20:45 CET
 
 ## Current requests
 
-- [ ] **Restart and verify the Server Boosts removal.** Loader `532bce5d…`
+- [ ] **Restart and verify the Server Boosts removal.** Loader `49962c83…`
       is installed, but the running client still maps the earlier loader inode;
       a restart is required. On the next normal start the section builder should
       log `boosting: section header skipped`, `boosting: section row skipped`
@@ -62,12 +62,21 @@ Updated: 2026-11-29 20:15 CET
   also takes its no-header and empty-row branches and the shared
   `Server Boosts` literal is blanked. The gateway filter normalizes live
   premium fields.
+- **Anchor-based Server Boosts locator.** The label `lea`, no-header exit and
+  empty-row exit are found from their own bytes, so the section hide no longer
+  depends on fixed function offsets.
+- **DM recipient updates keep decorations and tags off.** The gateway filter
+  covers `CHANNEL_RECIPIENT_ADD` and `CHANNEL_RECIPIENT_REMOVE` on desktop and
+  Android.
+- **Element-hiding review.** Sunbird, Phoenix forks, GPUI inspectors and the
+  Valenced/Revenge plugin repositories were checked. The evidence is in
+  [`discord/reference/desktop-element-hiding-2026-11-29.md`](discord/reference/desktop-element-hiding-2026-11-29.md).
 - **Font cache.** The detected family is stored in
   `$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp. Warm
   prepare is about 3.7 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,297,864 bytes, 18% below 1,586,272. A full `z`
+  `sleepy-quiet` at `s`: 1,299,896 bytes, 18% below 1,586,272. A full `z`
   build is about 1.24 MB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
@@ -86,7 +95,7 @@ Updated: 2026-11-29 20:15 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `532bce5d...` and seed `fcebe4ff...` under
+  `49962c83...` and seed `81dfbec7...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
@@ -98,7 +107,7 @@ Updated: 2026-11-29 20:15 CET
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 48 passed.
+- `cargo test -p sleepy-quiet`: 50 passed.
 - `cargo test -p quiet` on Android: 24 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.
 - `cargo test --release -p phoenix-hook -p phoenix-sigs`: passing.

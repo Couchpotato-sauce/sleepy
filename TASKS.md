@@ -1,6 +1,6 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 19:30 CET
+Updated: 2026-11-29 20:10 CET
 
 ## Current requests
 
@@ -25,11 +25,23 @@ Updated: 2026-11-29 19:30 CET
 
 ## Delivered
 
+- **Two separate branches.** `desktop` is this tree; `android` is the
+  Android-only tree at `../sleepy-android`. `android-history` and the
+  `android-357.6` tag keep the pre-split tree. The public mirror carries
+  `desktop` and `android` branches.
 - **Desktop-only repository.** The Android APK patch suite, native sink,
   build scripts, phone tools, Android reference notes and the Android skill
-  are no longer part of the desktop tree. The old target is kept on the
-  local `android` branch and `android-357.6` tag, checked out separately at
-  `../sleepy-android`; do not push those to the public desktop mirror.
+  are not part of the desktop tree.
+- **Normalized names and style.** Reference documents use lowercase
+  kebab-case, Python helpers use snake_case, and the desktop docs follow the
+  project Google style rules.
+- **Unsafe and OWASP audits.** Every unsafe block has a safety comment and
+  the lint is enabled. The audits record host-layout checks, the gateway cap,
+  private-file reads and the residual host-ABI risks.
+- **Local-file hardening.** Environment paths must be absolute; config and
+  cache reads reject symlinks, non-regular files, other owners and oversized
+  files; temp files are process-unique with `O_EXCL`; the installer uses
+  `umask 077` and owner-only seed and settings files.
 - **Dead paint layer removed.** The optional Vulkan layer and the
   `visualHide` setting were not wired into the launcher. The GPUI row hook
   does the hiding; the layer source, binary and switch are gone.
@@ -42,7 +54,8 @@ Updated: 2026-11-29 19:30 CET
   normalizes live premium fields.
 - **Font cache.** The detected family is stored in
   `$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp. Warm
-  prepare is 3.2–3.5 ms; a first start still runs `fc-match` once.
+  prepare is 3.2–3.5 ms; a first start still runs `fc-match` once through an
+  absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
   `sleepy-quiet` at `s`: 1,297,080 bytes, 18% below 1,586,272. A full `z`
   build is about 1.24 MB but raises warm prepare to 17 ms.

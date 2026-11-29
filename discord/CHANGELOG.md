@@ -752,7 +752,7 @@ and verification.
 
 ### Added
 
-- `tools/remap_hermes.py`, `tools/verify-stubs.py`, `tools/telemetry-audit.py`,
+- `tools/remap_hermes.py`, `tools/verify-stubs.py`, `tools/telemetry_audit.py`,
   and `tools/smali-check.sh`. `verify-stubs.py` checks the stubs in the *built*
   APK rather than in the patcher's report, and exits non-zero on failure.
 

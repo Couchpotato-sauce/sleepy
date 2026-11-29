@@ -62,7 +62,7 @@ AMOLED settings activity, and `system-font.py` routes the single Typeface
 resolver through `SleepySettingsActivity.systemFontTypeface`.
 
 `03-build.sh` caches apktool's staging tree against a content manifest
-(`tools/tree-manifest.py`); an unchanged decoded tree reuses it. The built APK
+(`tools/tree_manifest.py`); an unchanged decoded tree reuses it. The built APK
 is cached too: an unchanged tree, sink and settings dex reuse the built and
 signed APK, and a sink-only change rewrites `lib/arm64-v8a/libplg.so` in the
 existing APK instead of running apktool again.

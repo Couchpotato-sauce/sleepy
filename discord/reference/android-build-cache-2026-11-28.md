@@ -25,7 +25,7 @@ The second run logs `decoded tree unchanged; reusing apktool staging`. A test
 that appended a marker to the staged `libplg.so` while the cache was warm
 showed the marker in the built APK, so a native-sink rebuild is not lost.
 
-The manifest tool is `discord/tools/tree-manifest.py`.
+The manifest tool is `discord/tools/tree_manifest.py`.
 
 ## Call audit
 

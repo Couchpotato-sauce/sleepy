@@ -59,7 +59,7 @@ unlock stage.
 | `hermes-decomp` | Hermes bytecode (HBC) disassembler/decompiler/patcher |
 | `hermes-test/` | executes candidate bytecode stubs in a real Hermes VM |
 | `asc` | portable [droidasc](https://github.com/MG1937/ASC) — whole-APK reference search, runs from a venv in `tools/` |
-| `telemetry-audit.py` | every app-level call site into a telemetry sink, across all dex |
+| `telemetry_audit.py` | every app-level call site into a telemetry sink, across all dex |
 | `remap_hermes.py` | re-map the Hermes target IDs in `patches/core.py` for a new bundle |
 | `verify-stubs.py` | check the stubs landed, in the *built APK* rather than in the patcher's report |
 | `patches.py` | list, set, and document build options; `edit` is an interactive selector |
@@ -79,7 +79,7 @@ tools/remap_by_module.py apply <new>.bundle --map /tmp/map.json \
     --out /tmp/remap_struct.json
 tools/merge_remap.py --names /tmp/remap_name.json \
     --struct /tmp/remap_struct.json --conflict name --write
-tools/telemetry-audit.py <apk>          # what still reaches a telemetry sink
+tools/telemetry_audit.py <apk>          # what still reaches a telemetry sink
 tools/verify-stubs.py <built>.apk       # gate: exit code is the failure count
 ```
 

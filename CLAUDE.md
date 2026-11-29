@@ -76,7 +76,7 @@ PATH=$HOME/.local/opt/platform-tools:$PATH \
   buffer queue. Audio calls, chat and the rest of the UI are unaffected.
 - Notifications are Discord's own. The sink does not show in-app toasts or
   hook `READY`/`RELATIONSHIP_ADD`.
-- `03-build.sh` keys apktool's staging tree to `tools/tree-manifest.py`; an
+- `03-build.sh` keys apktool's staging tree to `tools/tree_manifest.py`; an
   unchanged decoded tree reuses it, while a changed or deleted file clears it.
   `libplg.so` and `build/` are not in the key.
 - `verify-stubs.py` reports 27/392 on 357.6: a pre-existing Hermes remap gap,

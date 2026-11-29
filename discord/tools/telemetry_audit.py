@@ -11,7 +11,7 @@ Uses ASC (`tools/asc`) for cross-DEX reference search, which is fast enough
 (~0.2 s per query on a 140 MB APK) to enumerate a whole facade's methods.
 
 Usage:
-    tools/telemetry-audit.py <apk> [--json]
+    tools/telemetry_audit.py <apk> [--json]
 
 Sinks are declared in SINKS below. A sink is a Dalvik class descriptor plus
 an optional method allowlist; with no allowlist every declared method of the

@@ -90,7 +90,7 @@ paths. Push/FCM hosts are deliberately left reachable.
 
 ## Telemetry audit
 
-`tools/telemetry-audit.py` on the 357.4 APK leaves seven app-level call sites
+`tools/telemetry_audit.py` on the 357.4 APK leaves seven app-level call sites
 into the Sentry RN bridge. The core patch nulls the JS SDK init and the native
 Sentry facade; the OkHttp host and path rules and the native sink cover the
 network side. AppsFlyer, TelemetryRing and the Android CrashReporting facade are

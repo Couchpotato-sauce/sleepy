@@ -2,7 +2,7 @@
 """List the Equicord plugins in an Equibop backup by state.
 
 Usage:
-    plugin-set.py [backup.json] [--disabled] [--desktop]
+    plugin_set.py [backup.json] [--disabled] [--desktop]
 
 The default prints the enabled set, which is what the Phoenix ports follow.
 --disabled prints the plugins that must stay out. --desktop prints the local

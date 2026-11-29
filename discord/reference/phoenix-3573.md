@@ -164,7 +164,7 @@ signed the same way. Installing both as updates keeps the same UID and the
 AndroidKeyStore signing alias. Sleepy is back on the 3.15.0 code as
 `3.15.0.1` (31512).
 
-`verify-stubs.py` exits 0. `telemetry-audit.py` reports seven app-level call
+`verify-stubs.py` exits 0. `telemetry_audit.py` reports seven app-level call
 sites into the Sentry RN bridge (`nq`, `es.i`, `f2.d`, `h1.d`, `hp.b`); the Java
 `RNSentryModuleImpl` methods they reach are stubbed, so the bridge is inert.
 

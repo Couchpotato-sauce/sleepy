@@ -38,7 +38,7 @@ mkdir -p "$OUT"
 find "$BASE/assets" -maxdepth 1 -name '*.hdcache' -delete 2>/dev/null || true
 
 # Build cache, desktop-style. Hash every input that reaches the APK:
-# - the decoded tree (tools/tree-manifest.py; excludes `build/` and
+# - the decoded tree (tools/tree_manifest.py; excludes `build/` and
 #   `libplg.so`, whose content is hashed separately),
 # - the native sink the patcher wrote into the tree,
 # - the settings dex compiled by patches/settings.py,
@@ -46,7 +46,7 @@ find "$BASE/assets" -maxdepth 1 -name '*.hdcache' -delete 2>/dev/null || true
 # Unchanged inputs reuse the built and signed APK outright. A sink-only change
 # replaces `lib/arm64-v8a/libplg.so` inside the existing APK instead of running
 # apktool again; anything else rebuilds.
-MANIFEST_TOOL="$TOOLS/tree-manifest.py"
+MANIFEST_TOOL="$TOOLS/tree_manifest.py"
 TREE_MANIFEST="$(python3 -I "$MANIFEST_TOOL" "$BASE")"
 LIB="$BASE/lib/arm64-v8a/libplg.so"
 LIB_KEY="$( [ -f "$LIB" ] && sha256sum "$LIB" | cut -d' ' -f1 || echo none )"

@@ -15,7 +15,7 @@ SKIP = {"lib/arm64-v8a/libplg.so"}
 
 def main() -> int:
     if len(sys.argv) != 2:
-        raise SystemExit("usage: tree-manifest.py <decoded-base-dir>")
+        raise SystemExit("usage: tree_manifest.py <decoded-base-dir>")
     root = os.path.abspath(sys.argv[1])
     digest = hashlib.sha256()
     for dirpath, dirnames, filenames in os.walk(root):

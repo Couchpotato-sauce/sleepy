@@ -52,7 +52,7 @@
 
 ## Android (357.5.0-2, 357205)
 
-- `discord/tools/telemetry-audit.py` on the unsigned 357.5 build reports
+- `discord/tools/telemetry_audit.py` on the unsigned 357.5 build reports
   **7 app-level call sites into watched sinks**, all the Sentry RN bridge
   (`com.discord.nativeapp.modules.tt.run`, `es.f`, `fs.c0`, `h1.d`, `hp.b`).
   No ungated Sentry-facade or WebRTC crash-reporting call sites were found.

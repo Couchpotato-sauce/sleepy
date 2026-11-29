@@ -94,7 +94,7 @@ so the persistence test cannot be raced by a parallel test.
 ## Build cache
 
 `03-build.sh` now hashes every input that reaches the APK: the decoded tree
-(`tree-manifest.py`, excluding `build/` and `libplg.so`), the native sink the
+(`tree_manifest.py`, excluding `build/` and `libplg.so`), the native sink the
 patcher wrote into the tree, the settings dex, and the output name. The
 behavior matches the desktop build:
 

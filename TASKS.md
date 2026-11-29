@@ -1,6 +1,6 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 22:05 CET
+Updated: 2026-11-29 22:11 CET
 
 ## Current requests
 
@@ -15,7 +15,7 @@ Updated: 2026-11-29 22:05 CET
       `channels` by position; a server position change still controls order,
       so record whether the channel's position changes on join.
 - [x] **Publish the desktop tree.** `public-desktop` was force-pushed to the
-      mirror as `desktop` at `3c01c76`.
+      mirror as `desktop` at `c851bac`.
 - [ ] **Verify the system font after the cache change.** A warm start should
       log `system font: <family>` without spawning `fc-match` after the first
       launch.
@@ -116,7 +116,7 @@ Updated: 2026-11-29 22:05 CET
   `f2e146c8...` and seed `33b8e3ca...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>, `desktop` at
-  `3c01c76`.
+  `c851bac`.
 - Reports:
   [`discord/reference/desktop-performance-2026-11-29.md`](discord/reference/desktop-performance-2026-11-29.md),
   [`discord/reference/desktop-safety-2026-11-29.md`](discord/reference/desktop-safety-2026-11-29.md),

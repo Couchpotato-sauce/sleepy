@@ -208,7 +208,7 @@ fn open_log() -> Option<std::fs::File> {
       .create(true)
       .append(true)
       .mode(0o600)
-      .custom_flags(libc::O_NOFOLLOW)
+      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
       .open(path)
       .ok()?;
    // The log can name paths and settings; accept only a regular file owned

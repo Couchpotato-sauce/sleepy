@@ -4,7 +4,7 @@ Updated: 2026-11-29 22:05 CET
 
 ## Current requests
 
-- [ ] **Restart and verify the Server Boosts removal.** Loader `1826b3c7…`
+- [ ] **Restart and verify the Server Boosts removal.** Loader `328dbbbf…`
       is installed, but the running client still maps an earlier loader inode;
       a restart is required. On the next normal start the loader should log
       `boosting: section kind skipped`, and no `Server Boosts` text, gem or
@@ -116,7 +116,7 @@ Updated: 2026-11-29 22:05 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `1826b3c7...` and seed `3e35e9e1...` under
+  `328dbbbf...` and seed `1c128070...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:

@@ -191,6 +191,22 @@ connected, run `tools/install-phone.sh`: it pushes the unsigned APK to Sleepy
 Signer, waits for the signed output, checks `CN=sleepy`, and installs over
 `com.discord`. The pipeline itself never invokes `adb`.
 
+## Performance
+
+Measured on the 357.6 tree:
+
+| Workload | Result |
+| --- | ---: |
+| Full APK build | 26 s |
+| Unchanged tree, cached APK | 1 s |
+| Sink-only change | 3 s |
+| Staged APK | 255 MiB |
+| Native sink `libplg.so` | 437,440 bytes |
+| Sink tests | 24 passed |
+
+The cache is keyed to the decoded tree by `tools/tree-manifest.py`; `libplg.so`
+and `build/` are outside the key.
+
 ## The patch suite
 
 | Script | What it does |

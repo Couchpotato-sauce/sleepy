@@ -39,7 +39,7 @@ Updated: 2026-11-29 20:00 CET
 
 ## Validation
 
-- `cargo test -p quiet`: passing.
+- `cargo test -p quiet`: 24 passed.
 - `cargo clippy -p quiet --no-deps -- -D warnings`: clean.
 - `adb logcat -s PhoenixJS` shows the gateway hook count, filter install and
   system-font lines.

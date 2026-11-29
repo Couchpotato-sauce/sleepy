@@ -80,6 +80,8 @@ def config_path() -> Path:
     if base and os.path.isabs(base):
         return Path(base) / "discord-phoenix" / "quiet.json"
     home = Path.home()
+    if not home.is_absolute():
+        raise SystemExit("unsafe HOME: not an absolute path")
     return home / ".config" / "discord-phoenix" / "quiet.json"
 
 

@@ -4,7 +4,7 @@ Updated: 2026-11-29 20:10 CET
 
 ## Current requests
 
-- [ ] **Restart and verify the Server Boosts removal.** Loader `1ab1be9f…`
+- [ ] **Restart and verify the Server Boosts removal.** Loader `9e56c6e1…`
       is installed. On the next normal start the section builder should log
       `boosting: section header skipped` and `boosting: section row skipped`,
       and the `Server Boosts` header and row should not draw. Set
@@ -57,7 +57,7 @@ Updated: 2026-11-29 20:10 CET
   prepare is 3.2–3.5 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,297,080 bytes, 18% below 1,586,272. A full `z`
+  `sleepy-quiet` at `s`: 1,297,160 bytes, 18% below 1,586,272. A full `z`
   build is about 1.24 MB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
@@ -76,7 +76,7 @@ Updated: 2026-11-29 20:10 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `1ab1be9f...` and seed `fcebe4ff...` under
+  `9e56c6e1...` and seed `fcebe4ff...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:

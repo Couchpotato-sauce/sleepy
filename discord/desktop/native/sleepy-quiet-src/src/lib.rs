@@ -107,8 +107,8 @@ impl log::Log for Logger {
 /// world-writable temp directory is never used: another user could plant a
 /// config, cache or log symlink there.
 pub(crate) fn fallback_base() -> std::path::PathBuf {
-   if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
-      return std::path::PathBuf::from(dir);
+   if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").and_then(|dir| absolute(&dir)) {
+      return dir;
    }
    // SAFETY: `geteuid` has no preconditions.
    std::path::PathBuf::from(format!("/run/user/{}", unsafe { libc::geteuid() }))

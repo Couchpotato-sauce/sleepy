@@ -173,10 +173,8 @@ fn write_cache(family: &str) {
    let Some(path) = cache_path() else {
       return;
    };
-   if let Some(dir) = path.parent()
-      && fs::create_dir_all(dir).is_err()
-   {
-      return;
+   if let Some(dir) = path.parent() {
+      crate::private_dir(dir);
    }
    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
    let text = format!("{family}\n{}\n", config_stamp());

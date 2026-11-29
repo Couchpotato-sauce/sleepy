@@ -1,6 +1,5 @@
-//! x86-64 disassembly and fault-free memory reads for the debug tools.
+//! x86-64 disassembly for the debug tools.
 
-use std::ffi::c_void;
 use std::ops::Range;
 
 pub use iced_x86::Register;
@@ -981,30 +980,6 @@ pub fn literal_loads(image: &Image<'_>, at: usize) -> Vec<CodeRef> {
    let start = loads.iter().filter_map(|load| load.line.target).max();
    loads.retain(|load| load.line.target == start);
    loads
-}
-
-/// Copies `len` bytes of this process's memory at `addr`, or the readable
-/// start of them. Unmapped memory gives `None` instead of a fault.
-#[cfg(target_os = "linux")]
-#[must_use]
-pub fn read_memory(addr: usize, len: usize) -> Option<Vec<u8>> {
-   let mut buffer = vec![0u8; len];
-   let local = libc::iovec {
-      iov_base: buffer.as_mut_ptr().cast(),
-      iov_len: len,
-   };
-   let remote = libc::iovec {
-      iov_base: addr as *mut c_void,
-      iov_len: len,
-   };
-   // SAFETY: `buffer` holds `len` writable bytes, and process_vm_readv checks
-   // the source range instead of faulting.
-   let read = unsafe {
-      libc::process_vm_readv(libc::getpid(), &raw const local, 1, &raw const remote, 1, 0)
-   };
-   let read = usize::try_from(read).ok().filter(|&read| read > 0)?;
-   buffer.truncate(read);
-   Some(buffer)
 }
 
 #[cfg(test)]

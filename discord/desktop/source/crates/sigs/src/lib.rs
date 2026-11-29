@@ -6,7 +6,6 @@
 //! needs no table entry. `cargo run -p sigscan -- liblibdiscord_wasm_host.so`
 //! dumps what it finds.
 
-use std::ffi::c_void;
 
 #[cfg(target_arch = "x86_64")] pub mod desktop;
 #[cfg(feature = "file")] pub mod file;
@@ -50,10 +49,6 @@ pub const LIBRARIES: &[&str] = &["liblibdiscord_wasm_host.so", "libstand_in.so"]
 pub const LIBRARIES: &[&str] = &["discord-phoenix", "libstand_in.so"];
 #[cfg(target_os = "ios")]
 pub const LIBRARIES: &[&str] = &["PhoenixFatClient"];
-
-/// Name of the plugin bundle the patcher stores next to the loader in the APK's
-/// native library directory, a JSON object of plugin name to source.
-pub const PLUGIN_BUNDLE: &str = "libplm.plugins.so";
 
 /// Offset of the handler pointer in a gateway registry entry `{name ptr, name
 /// len, handler}`.
@@ -121,10 +116,6 @@ impl HandlerResult {
       self.0[0] == OK_TAG
    }
 }
-
-/// A gateway registry handler, `handler(store, event, ctx)`.
-pub type GatewayHandler =
-   unsafe extern "C" fn(*mut c_void, *const GatewayEvent, *mut c_void) -> HandlerResult;
 
 #[cfg(test)]
 mod tests {

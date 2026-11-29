@@ -44,7 +44,7 @@ server order and needs a logged-in observation to distinguish the two cases.
 - `sigscan check` still reports the six known misses; every other locator
   passes.
 - The loader is
-  `120d5ea63374d8bd8c8a43a498f4d8350467e00d50ee6f364f46750770819307`,
+  `1826b3c7bee73bfb378136a43bb07ed4afef2c93367ab343160187e0ec781db9`,
   1,299,080 bytes. The seed key is version 5 and the seed is
   `3e35e9e1c513b719ef40fb0f7ca859e51be54348eb8042efa1952e608f67b55b`,
   22,628 bytes.

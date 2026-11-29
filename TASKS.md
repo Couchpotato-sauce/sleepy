@@ -4,7 +4,7 @@ Updated: 2026-11-29 22:05 CET
 
 ## Current requests
 
-- [ ] **Restart and verify the Server Boosts removal.** Loader `120d5ea6…`
+- [ ] **Restart and verify the Server Boosts removal.** Loader `1826b3c7…`
       is installed, but the running client still maps an earlier loader inode;
       a restart is required. On the next normal start the loader should log
       `boosting: section kind skipped`, and no `Server Boosts` text, gem or
@@ -16,7 +16,9 @@ Updated: 2026-11-29 22:05 CET
       so record whether the channel's position changes on join.
 - [ ] **Publish the desktop tree.** The local `public-desktop` branch mirrors
       `desktop` and is ready to push, but the available GitHub credential does
-      not have write access to the mirror. A token with write access is needed.
+      not have write access to the mirror. Authenticate locally with an
+      account that can write, then authorize the force-with-lease update to
+      `desktop`; do not paste a token into chat.
 - [ ] **Verify the system font after the cache change.** A warm start should
       log `system font: <family>` without spawning `fc-match` after the first
       launch.
@@ -114,7 +116,7 @@ Updated: 2026-11-29 22:05 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `120d5ea6...` and seed `3e35e9e1...` under
+  `1826b3c7...` and seed `3e35e9e1...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:

@@ -28,9 +28,6 @@ pub struct Config {
    /// Hide the pending friend and message request counts while the requests
    /// stay listed.
    pub hide_counts: HideCounts,
-   /// Set the staff flag so Discord exposes its Experiments page. There is no
-   /// separate staff switch.
-   pub experiments: bool,
    /// Draw text with the desktop's default font instead of gg sans.
    pub system_font: bool,
 }
@@ -46,7 +43,6 @@ impl Default for Config {
          extras: Extras::default(),
          fakenitro: FakeNitro::default(),
          hide_counts: HideCounts::default(),
-         experiments: false,
          system_font: true,
       }
    }
@@ -64,7 +60,6 @@ pub struct Flags {
    pub staff_tag: bool,
    pub server_tags: bool,
    pub system_font: bool,
-   pub experiments: bool,
    pub hide_friend_requests: bool,
    pub hide_message_requests: bool,
 }
@@ -75,7 +70,6 @@ const FLAG_SERVER_BOOST: u16 = 1 << 2;
 const FLAG_SERVER_SHOP: u16 = 1 << 3;
 const FLAG_STAFF_TAG: u16 = 1 << 4;
 const FLAG_SYSTEM_FONT: u16 = 1 << 5;
-const FLAG_EXPERIMENTS: u16 = 1 << 6;
 const FLAG_HIDE_FRIEND_REQUESTS: u16 = 1 << 7;
 const FLAG_HIDE_MESSAGE_REQUESTS: u16 = 1 << 8;
 const FLAG_SERVER_TAGS: u16 = 1 << 9;
@@ -100,14 +94,11 @@ fn flag_bits(config: &Config) -> u16 {
    if config.declutter.staff_tag {
       bits |= FLAG_STAFF_TAG;
    }
-   if config.declutter.server_tags {
+   if config.declutter.hide_server_tags() {
       bits |= FLAG_SERVER_TAGS;
    }
    if config.system_font {
       bits |= FLAG_SYSTEM_FONT;
-   }
-   if config.experiments {
-      bits |= FLAG_EXPERIMENTS;
    }
    if config.hide_counts.friend_requests {
       bits |= FLAG_HIDE_FRIEND_REQUESTS;
@@ -127,7 +118,6 @@ fn flags_from_bits(bits: u16) -> Flags {
       staff_tag: bits & FLAG_STAFF_TAG != 0,
       server_tags: bits & FLAG_SERVER_TAGS != 0,
       system_font: bits & FLAG_SYSTEM_FONT != 0,
-      experiments: bits & FLAG_EXPERIMENTS != 0,
       hide_friend_requests: bits & FLAG_HIDE_FRIEND_REQUESTS != 0,
       hide_message_requests: bits & FLAG_HIDE_MESSAGE_REQUESTS != 0,
    }
@@ -148,13 +138,15 @@ pub struct Declutter {
    /// Master switch for avatar decorations, nameplates, profile effects,
    /// profile frames and display-name styles.
    pub profile_decorations: bool,
-   /// Hide server/guild tags on users and profiles.
-   pub server_tags: bool,
+   /// Hide server and clan tags. Read the old key only when this key is absent.
+   #[serde(default, skip_serializing_if = "Option::is_none")]
+   server_tags: Option<bool>,
+   #[serde(skip_serializing)]
+   clan_tags: Option<bool>,
    pub avatar_decorations: bool,
    pub nameplates: bool,
    pub profile_effects: bool,
    pub profile_frames: bool,
-   pub clan_tags: bool,
    pub display_name_styles: bool,
    pub boost_info: bool,
    pub quests: bool,
@@ -175,16 +167,23 @@ pub struct Declutter {
    pub server_shop: bool,
 }
 
+impl Declutter {
+   /// Use the legacy value only in settings written before `serverTags`.
+   pub fn hide_server_tags(&self) -> bool {
+      self.server_tags.or(self.clan_tags).unwrap_or(true)
+   }
+}
+
 impl Default for Declutter {
    fn default() -> Self {
       Self {
          profile_decorations: true,
-         server_tags: true,
+         server_tags: Some(true),
+         clan_tags: None,
          avatar_decorations: true,
          nameplates: true,
          profile_effects: true,
          profile_frames: true,
-         clan_tags: true,
          display_name_styles: true,
          boost_info: true,
          quests: true,
@@ -354,9 +353,15 @@ pub fn path() -> PathBuf {
 /// Keeps a regular settings or log file readable only by its owner. A symlink
 /// is left alone; the read path never follows one.
 fn private(path: &std::path::Path) {
-   use std::os::unix::fs::PermissionsExt;
-   if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file()) {
-      let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+   use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+   if let Ok(file) = std::fs::OpenOptions::new()
+      .read(true)
+      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+      .open(path)
+      // SAFETY: geteuid has no preconditions.
+      && file.metadata().is_ok_and(|meta| meta.is_file() && meta.uid() == unsafe { libc::geteuid() })
+   {
+      let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
    }
 }
 
@@ -409,20 +414,20 @@ pub fn start_watcher() {
 /// page uses this so a toggle never rewrites or loses hand-edited values.
 pub fn set_bool(key: &str, value: bool) -> bool {
    let path = path();
-   let mut root = crate::read_private_file(&path, 1 << 20, false)
+   // The constructor creates defaults when the file does not exist. Do not
+   // replace an unreadable or invalid file with defaults from a UI toggle.
+   let Some(mut root) = crate::read_private_file(&path, 1 << 20, false)
       .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-      .unwrap_or_else(|| {
-         serde_json::to_value(Config::default()).unwrap_or(serde_json::Value::Null)
-      });
+      .filter(serde_json::Value::is_object)
+   else {
+      return false;
+   };
    let parts = key.split('.').collect::<Vec<_>>();
    let Some((last, parents)) = parts.split_last() else {
       return false;
    };
    let mut node = &mut root;
    for part in parents {
-      if !node.is_object() {
-         *node = serde_json::Value::Object(serde_json::Map::new());
-      }
       let Some(map) = node.as_object_mut() else {
          return false;
       };
@@ -454,7 +459,6 @@ pub fn set_bool(key: &str, value: bool) -> bool {
    if write().is_err() {
       return false;
    }
-   private(&tmp);
    if std::fs::rename(tmp, path).is_err() {
       return false;
    }
@@ -536,20 +540,17 @@ mod tests {
    }
 
    #[test]
-   fn server_tag_flag_follows_the_switch() {
-      let mut config = Config::default();
-      assert!(flags_from_bits(flag_bits(&config)).server_tags);
-      config.declutter.server_tags = false;
-      assert!(!flags_from_bits(flag_bits(&config)).server_tags);
-   }
-
-   #[test]
-   fn a_missing_server_tags_key_stays_on() {
-      // Older quiet.json files predate `serverTags`; the container default
-      // must keep it on rather than falling back to `false`.
-      let config: Config = serde_json::from_str(r#"{"declutter":{"clanTags":true}}"#)
-         .expect("parse an older quiet.json");
-      assert!(config.declutter.server_tags);
-      assert!(config.declutter.clan_tags);
+   fn server_tag_flag_uses_the_canonical_switch_or_legacy_fallback() {
+      assert!(flags_from_bits(flag_bits(&Config::default())).server_tags);
+      for (declutter, expected) in [
+         (r#"{"clanTags": false}"#, false),
+         (r#"{"clanTags": false, "serverTags": true}"#, true),
+         (r#"{"clanTags": true, "serverTags": false}"#, false),
+         ("{}", true),
+      ] {
+         let config: Config = serde_json::from_str(&format!(r#"{{"declutter": {declutter}}}"#))
+            .expect("parse tag settings");
+         assert_eq!(flags_from_bits(flag_bits(&config)).server_tags, expected);
+      }
    }
 }

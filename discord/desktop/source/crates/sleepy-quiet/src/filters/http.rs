@@ -8,16 +8,10 @@ use crate::{
    net::RequestAction,
 };
 
-fn is_message_post(method: &str, path: &str) -> bool {
-   method.eq_ignore_ascii_case("POST")
-      && path.starts_with("/channels/")
-      && clean_path(path).ends_with("/messages")
-}
-
 /// A body larger than this is passed through without parsing. A hostile or
 /// broken server must not be able to make the filter copy and parse an
 /// unbounded response.
-const MAX_FILTER_BODY: usize = 16 << 20;
+pub(crate) const MAX_FILTER_BODY: usize = 16 << 20;
 /// Message posts are a few kilobytes; this leaves room for attachment
 /// metadata without copying a whole upload.
 const MAX_MESSAGE_BODY: usize = 8 << 20;
@@ -223,13 +217,8 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
       .map_or(authority, |(_, host)| host)
       .to_ascii_lowercase();
    let hostname = host.split(':').next().unwrap_or(&host);
-   let path = clean_path(url);
-   // Host rules see the authority only, and the one path rule its own host,
-   // so a search query that contains a host name is not dropped. Dotted
-   // entries match the exact host or a dot suffix; a bare token stays a
-   // substring so the SDK family names still match.
    let paypal_logger = (host == "www.paypal.com" || host == "www.paypal.com:443")
-      && path.contains("/xoplatform/logger");
+      && clean_path(url).contains("/xoplatform/logger");
    let blocked = BLOCKED_HOSTS.iter().any(|blocked| {
       if blocked.contains('.') {
          hostname == *blocked
@@ -241,7 +230,6 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
       }
    });
    if paypal_logger || blocked {
-      log::debug!("request blocked by host {path}");
       return RequestAction::Drop;
    }
    match crate::net::api_path(url) {
@@ -260,57 +248,56 @@ pub fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
          .any(|blocked| clean.starts_with(blocked))
          || clean.contains("/powerups"))
    {
-      log::debug!("request blocked {clean}");
       return RequestAction::Drop;
    }
    if body.len() > MAX_FILTER_BODY {
       return RequestAction::Pass;
    }
    if let Some(action) = notrack::request(&clean, body, &config) {
-      match &action {
-         RequestAction::Drop => log::debug!("request dropped {clean}"),
-         RequestAction::Replace(_) => log::debug!("request filtered {clean}"),
-         RequestAction::Pass => {},
-      }
       return action;
    }
-   if config.silent_typing
-      && method.eq_ignore_ascii_case("POST")
-      && path.starts_with("/channels/")
-      && clean_path(path).ends_with("/typing")
-   {
-      return RequestAction::Drop;
-   }
-   if is_message_post(method, path) {
-      return rewrite_message_body(body, &config);
+   if method.eq_ignore_ascii_case("POST") && clean.starts_with("/channels/") {
+      if config.silent_typing && clean.ends_with("/typing") {
+         return RequestAction::Drop;
+      }
+      if clean.ends_with("/messages") {
+         return rewrite_message_body(body, &config);
+      }
    }
    RequestAction::Pass
 }
 
-pub fn wants_response(method: &str, path: &str) -> bool {
-   if !method.eq_ignore_ascii_case("GET") {
-      return false;
-   }
+pub fn response_path<'a>(method: &str, path: &'a str) -> Option<std::borrow::Cow<'a, str>> {
    let clean = clean_path(path);
-   // Every channel GET can carry the recipients' user objects, including
-   // the clan tag the DM header draws next to the name.
-   clean.starts_with("/channels/")
-      || clean.ends_with("/users/@me")
-      || clean.starts_with("/quests")
-      || clean.starts_with("/storefront")
-      || clean.starts_with("/billing")
-      || clean.starts_with("/shop")
-      || clean.starts_with("/collectibles")
-      || clean.starts_with("/premium")
-      || clean.starts_with("/entitlements")
-      || clean.starts_with("/orbs")
-      || clean.starts_with("/promotions")
-      || clean.starts_with("/content-inventory")
-      || clean.contains("storefront")
-      || clean.contains("collectibles")
-      || clean.contains("entitlements")
-      || clean.starts_with("/guilds/")
-      || clean.starts_with("/users/")
+   let watch = if method.eq_ignore_ascii_case("GET") {
+      ["/channels", "/guilds", "/messages", "/search"].contains(&clean.as_ref())
+         || clean.starts_with("/channels/")
+         || clean.starts_with("/messages/")
+         || clean.starts_with("/guilds/")
+         || clean.starts_with("/users/")
+         || clean.starts_with("/quests")
+         || clean.starts_with("/storefront")
+         || clean.starts_with("/billing")
+         || clean.starts_with("/shop")
+         || clean.starts_with("/collectibles")
+         || clean.starts_with("/premium")
+         || clean.starts_with("/entitlements")
+         || clean.starts_with("/orbs")
+         || clean.starts_with("/promotions")
+         || clean.starts_with("/content-inventory")
+         || clean.contains("storefront")
+         || clean.contains("collectibles")
+         || clean.contains("entitlements")
+   } else if method.eq_ignore_ascii_case("POST") || method.eq_ignore_ascii_case("PATCH") {
+      // Search tabs and message writes return user data too. Keep other
+      // writes and uploads off the response path.
+      (clean.starts_with("/channels/") || clean.starts_with("/guilds/")
+         || clean.starts_with("/users/@me/"))
+         && (clean.ends_with("/messages") || clean.contains("/messages/"))
+   } else {
+      false
+   };
+   watch.then_some(clean)
 }
 
 /// A path without its query or fragment, percent-decoded and with dot
@@ -366,27 +353,14 @@ fn clean_path(path: &str) -> std::borrow::Cow<'_, str> {
 
 /// Runs the native response filters on a borrowed body. Returns the new body
 /// only when a filter changed it; `None` leaves the host's bytes untouched.
-pub fn on_response(path: &str, status: i32, body: &[u8]) -> (i32, Option<Vec<u8>>) {
-   if body.len() > MAX_FILTER_BODY {
-      return (status, None);
+pub fn on_response(path: &str, status: u16, body: &[u8]) -> Option<Vec<u8>> {
+   if !(200..300).contains(&status) || body.is_empty() || body.len() > MAX_FILTER_BODY {
+      return None;
    }
-   let clean = clean_path(path);
-   if !(200..300).contains(&status) || body.is_empty() {
-      return (status, None);
-   }
-   let config = config::get();
-   let Ok(mut value) = serde_json::from_slice::<Value>(body) else {
-      return (status, None);
-   };
-   let stripped = declutter::response(&mut value, &clean, &config);
-   if !stripped {
-      return (status, None);
-   }
-   log::debug!("response filtered");
-   match serde_json::to_vec(&value) {
-      Ok(body) => (status, Some(body)),
-      Err(_) => (status, None),
-   }
+   let mut value = serde_json::from_slice::<Value>(body).ok()?;
+   declutter::response(&mut value, path, &config::get())
+      .then(|| serde_json::to_vec(&value).ok())
+      .flatten()
 }
 
 #[cfg(test)]
@@ -506,9 +480,18 @@ mod tests {
 
    #[test]
    fn response_filters_only_watch_known_paths() {
-      assert!(wants_response("GET", "/quests/@me"));
-      assert!(wants_response("GET", "/users/@me"));
-      assert!(wants_response("GET", "/channels/42/messages"));
-      assert!(!wants_response("POST", "/users/@me"));
+      for (method, path) in [
+         ("GET", "/quests/@me"), ("GET", "/users/@me"), ("GET", "/channels"),
+         ("GET", "/channels/42/messages"), ("POST", "/users/@me/messages/search/tabs"),
+         ("PATCH", "/channels/42/messages/1"),
+      ] {
+         assert_eq!(response_path(method, path).as_deref(), Some(path));
+      }
+      assert!(response_path("POST", "/users/@me").is_none());
+      assert!(response_path("POST", "/channels/42/attachments").is_none());
+      assert_eq!(
+         response_path("GET", "/channels/42/messages?limit=50").as_deref(),
+         Some("/channels/42/messages"),
+      );
    }
 }

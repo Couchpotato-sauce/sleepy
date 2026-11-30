@@ -1,7 +1,6 @@
 #!/bin/sh
 # Install the native hooks and the current Phoenix launcher for this user,
-# without root. The extracted AppImage tree is the only app tree this install
-# uses; the packaged 2233 build is kept for reference only.
+# without root. Use only the current extracted AppImage tree.
 set -eu
 umask 077
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -26,27 +25,36 @@ case "$root" in
   *[!A-Za-z0-9._/-]*) echo "unsafe app root: $root" >&2; exit 1 ;;
 esac
 
-install -d -m 0700 "${libdir}"
-install -d -m 0755 "${prefix}/bin" "${prefix}/share/applications" \
+uid=$(id -u)
+# Check existing path components before creating or writing through them.
+for dir in "$HOME" "$prefix" "$prefix/lib" "$libdir" "$prefix/bin" \
+           "$prefix/share" "$prefix/share/applications" "$prefix/share/icons" \
+           "$prefix/share/icons/hicolor" "$prefix/share/icons/hicolor/256x256" \
+           "$prefix/share/icons/hicolor/256x256/apps"; do
+  if [ -L "$dir" ] || { [ -e "$dir" ] &&
+       { [ ! -d "$dir" ] || [ "$(stat -c %u -- "$dir")" != "$uid" ] ||
+         [ -n "$(find "$dir" -maxdepth 0 -perm /022 -print)" ]; }; }; then
+    printf 'Unsafe install directory: %s\n' "$dir" >&2
+    exit 1
+  fi
+done
+install -d -m 0700 -- "${libdir}"
+install -d -m 0755 -- "${prefix}/bin" "${prefix}/share/applications" \
   "${prefix}/share/icons/hicolor/256x256/apps"
-[ "$(stat -c %u "${libdir}")" = "$(id -u)" ] || {
-  echo "unsafe libdir: ${libdir}" >&2
-  exit 1
-}
-[ "$(stat -c %u "${prefix}/bin")" = "$(id -u)" ] || {
-  echo "unsafe bin dir: ${prefix}/bin" >&2
-  exit 1
-}
 
-# Replace a file by rename so a running Discord keeps the old inode mapped.
-# Overwriting the mapped loader in place would change the pages under it.
+tmp=
+trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# Rename so a running client keeps the old inode mapped.
 install_atomic() {
   src=$1
   dest=$2
   mode=$3
   tmp=$(mktemp "${dest}.XXXXXX")
-  install -m"${mode}" "${src}" "${tmp}"
-  mv -f "${tmp}" "${dest}"
+  install -m"${mode}" -- "${src}" "${tmp}"
+  mv -fT -- "${tmp}" "${dest}"
+  tmp=
 }
 
 install_atomic "${here}/native/libphoenix.so" "${libdir}/libphoenix.so" 755
@@ -59,13 +67,15 @@ install_atomic "${here}/arch/discord-phoenix.png" \
 tmp=$(mktemp "${prefix}/bin/discord-phoenix.XXXXXX")
 sed "s#__ROOT__#${root}#" "${here}/arch/discord-phoenix.sh" > "${tmp}"
 chmod 755 "${tmp}"
-mv -f "${tmp}" "${prefix}/bin/discord-phoenix"
+mv -fT -- "${tmp}" "${prefix}/bin/discord-phoenix"
+tmp=
 
-desktop_tmp=$(mktemp "${prefix}/share/applications/discord-phoenix.XXXXXX")
+tmp=$(mktemp "${prefix}/share/applications/discord-phoenix.XXXXXX")
 sed "s#^Exec=.*#Exec=${prefix}/bin/discord-phoenix %U#" \
-  "${here}/arch/discord-phoenix.desktop" > "${desktop_tmp}"
-chmod 644 "${desktop_tmp}"
-mv -f "${desktop_tmp}" "${prefix}/share/applications/discord-phoenix.desktop"
+  "${here}/arch/discord-phoenix.desktop" > "${tmp}"
+chmod 644 "${tmp}"
+mv -fT -- "${tmp}" "${prefix}/share/applications/discord-phoenix.desktop"
+tmp=
 
 echo "Installed Phoenix in ${prefix}."
 echo "Start it from the app menu or run: ${prefix}/bin/discord-phoenix"

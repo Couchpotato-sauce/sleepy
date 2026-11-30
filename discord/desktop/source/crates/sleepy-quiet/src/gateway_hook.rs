@@ -1,7 +1,6 @@
 //! Swaps every gateway registry handler for a native detour.
 
 use std::{
-   cell::Cell,
    ffi::c_void,
    panic::{self, AssertUnwindSafe},
    slice, str,
@@ -31,10 +30,6 @@ struct Gateway {
 }
 
 static GATEWAY: OnceLock<Gateway> = OnceLock::new();
-
-thread_local! {
-   static IN_HOOK: Cell<bool> = const { Cell::new(false) };
-}
 
 /// Points every registry entry at [`detour`], remembering the original handler.
 pub fn swap(image: &Image<'static>, registry: &'static GatewayRegistry) -> Result<(), String> {
@@ -93,17 +88,15 @@ pub fn swap(image: &Image<'static>, registry: &'static GatewayRegistry) -> Resul
    Ok(())
 }
 
-/// A gateway name or payload larger than this is forwarded unparsed. The
-/// filter cap is the same size; checking here skips the UTF-8 scan of a huge
-/// host buffer as well.
-const MAX_TEXT: usize = 16 << 20;
+/// Gateway names are registry identifiers, not arbitrary strings.
+const MAX_EVENT_NAME: usize = 128;
 
 /// # Safety
 ///
 /// `raw` describes live UTF-8 bytes owned by the host for the duration of the
 /// gateway call.
-unsafe fn text<'a>(raw: RawStr) -> Option<&'a str> {
-   if raw.ptr.is_null() || raw.len > MAX_TEXT {
+unsafe fn text(raw: &RawStr, max: usize) -> Option<&str> {
+   if raw.ptr.is_null() || raw.len > max {
       return None;
    }
    // SAFETY: forwarded from the caller.
@@ -141,54 +134,37 @@ unsafe extern "C" fn detour(
    let gateway = GATEWAY
       .get()
       .expect("the slots point here only after GATEWAY is set");
-   // SAFETY: `store` is the live `&StoreState` this gateway dispatch received.
-   unsafe { crate::staff::apply(store) };
    if event.is_null() {
       return ok(out);
    }
    // SAFETY: the host passes a live event for the duration of the call.
    let event = unsafe { &*event };
-   let Some(id) = gateway.registry.id(
-      // SAFETY: the event name is a live host string.
-      unsafe { text(event.name) }.unwrap_or_default(),
-   ) else {
+   // SAFETY: the event name is live for this dispatch.
+   let name = unsafe { text(&event.name, MAX_EVENT_NAME) };
+   let Some((id, name)) = name.and_then(|name| Some((gateway.registry.id(name)?, name))) else {
       log::error!("quiet: gateway event without a registry entry, dropped");
       return ok(out);
    };
-   if IN_HOOK.get() {
-      return call(gateway, id, out, store, event, ctx);
-   }
-   // SAFETY: the event name is a live host string.
-   let Some(name) = (unsafe { text(event.name) }) else {
+   // SAFETY: the event data is live for this dispatch.
+   let Some(data) = (unsafe { text(&event.data, gateway::MAX_GATEWAY_BODY) }) else {
       return call(gateway, id, out, store, event, ctx);
    };
-   // Unknown events still reach `run`: it applies the byte-marker prefilter
-   // there, so a user or message update that carries a removable field is
-   // stripped before the store sees it.
-   // SAFETY: the event data is a live host string.
-   let Some(data) = (unsafe { text(event.data) }) else {
-      return call(gateway, id, out, store, event, ctx);
-   };
-   IN_HOOK.set(true);
-   let result = panic::catch_unwind(AssertUnwindSafe(|| match gateway::run(name, data) {
+   // Only the filter is retried as pass-through on panic. The original must
+   // run at most once, even if its unwind ABI changes in a later build.
+   let action = panic::catch_unwind(AssertUnwindSafe(|| gateway::run(name, data)))
+      .unwrap_or_else(|_| {
+         log::error!("quiet: gateway filter panicked; forwarding unchanged");
+         Action::Keep
+      });
+   match action {
       Action::Keep => call(gateway, id, out, store, event, ctx),
       Action::Drop => ok(out),
       Action::Replace(json) => {
          let replaced = GatewayEvent {
-            data: RawStr {
-               ptr: json.as_ptr(),
-               len: json.len(),
-            },
+            data: RawStr { ptr: json.as_ptr(), len: json.len() },
             ..*event
          };
          call(gateway, id, out, store, &replaced, ctx)
       },
-   }));
-   IN_HOOK.set(false);
-   if result.is_ok() {
-      result.unwrap_or(out)
-   } else {
-      log::error!("quiet: a gateway filter panicked, {name} went through unmodified");
-      call(gateway, id, out, store, event, ctx)
    }
 }

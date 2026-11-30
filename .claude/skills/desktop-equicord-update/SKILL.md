@@ -48,11 +48,11 @@ cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings
 target/release/sigscan ../../build/desktop-current/root/usr/bin/discord-phoenix check
 ```
 
-The current build misses six locators: host allocator, Wayland frame, settings
-label, message body, message context menu and native text fields. Every other
-locator must print `ok`, including `pending counts`, `relationship counts`,
-`gpui settings layout style`, `settings layer` and `va scaler`. A miss means
-leave that feature off; never guess an offset.
+The current build misses five locators: Wayland frame, settings label,
+message body, message context menu and native text fields. Every other
+locator must print `ok`, including `host allocator`, `pending counts`,
+`relationship counts`, `gpui settings layout style`, `settings layer` and
+`va scaler`. A miss means leave that feature off; never guess an offset.
 
 **Step 3: release and package**
 
@@ -66,7 +66,7 @@ cd ../../..
 The user client is installed by `install-user.sh`; there is no package build
 path for the current tree. The release profile builds dependencies at
 `opt-level = "z"` and `sleepy-quiet` at `s`, which keeps warm prepare around
-3.6 ms; a full `z` build made it 17 ms.
+3.4 ms; a full `z` build made it 17 ms.
 
 Regenerate `native/quiet-locators.json` whenever `phoenix-sigs` sources or a
 loader-local scan change: delete the user cache at
@@ -85,8 +85,8 @@ This installs `discord-phoenix`, its loader and seed under
 `~/.local/lib/discord-phoenix`. It requires `build/desktop-current/root`;
 there is no packaged fallback.
 `install-user.sh` replaces the loader by rename; a running client keeps its old
-inode until the next start. Do not restart while the user is in a voice call
-unless they asked.
+inode until the next start. Never restart while the user is in a voice call;
+let them restart when the call ends.
 
 **Step 5: verify after restart**
 
@@ -99,9 +99,10 @@ tail -f $HOME/.local/share/discord-phoenix/quiet.log
 
 Or set `QUIET_STDERR=1` to keep records on stderr. Expected: `locators: using
 the packaged seed` on the first start, `div rows: GPUI row hide hooked`,
-`boosting: section header skipped` and `boosting: section row skipped`,
-`locators: N reused, M found`, `quiet: prepare took`, `system font:
-<family>` and the pending count hooks in the log.
+`boosting: section kind skipped`, `boosting: section header skipped`,
+`boosting: section rows skipped`, `locators: N reused, M found`,
+`quiet: prepare took`, `system font: <family>` and the pending count hooks in
+the log.
 In the client, the Sleepy tab shows **Promo rows**, **Server boosts**,
 **Server shop** and **System font**. The Nitro/Shop/Quests/Family Center rows
 and boost/shop families leave layout.
@@ -113,8 +114,8 @@ and boost/shop families leave layout.
 | `Div::id` | display none for promo rows and boost/shop families; writes `font_family` on every id'd Div |
 | `TextBlock::new` | hides the "Not Staff" tag; writes `font_family` on every text block |
 | pending-count builders | hides friend/message request badges |
-| gateway | declutter, ClearURLs, SilenceUsers, StickerBlocker |
-| HTTP | NoTrack, promo/billing paths, embed/URL rewrite, silent typing |
+| gateway | declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker |
+| HTTP | NoTrack, promo/billing paths, embed/URL rewrite, silent typing, tag stripping |
 | va scaler | skips the `vapostproc` lookup that freezes clips |
 | startup cleanup | returns the locator index and free allocator pages once; Linux manages page reclaim and swap after that |
 | log files | opens under `discord-phoenix/logs/` go to `/dev/null`; the journal keeps errors and voice-jitter warnings |
@@ -127,14 +128,17 @@ warm start does not spawn `fc-match`.
 
 ## Settings
 
-`$XDG_CONFIG_HOME/discord-phoenix/quiet.json` is reloaded live; only
-`fakenitro.streamQualityBypass` is read at launch. The
+`$XDG_CONFIG_HOME/discord-phoenix/quiet.json` is reloaded live; the loader
+reads only `fakenitro.streamQualityBypass` at startup. The launcher also reads
+`declutter.serverTags` for the cache migration and `excludeH265`. **Server
+tags** accepts legacy `declutter.clanTags` when `serverTags` is absent. The
 canonical defaults are in `discord/desktop/native/quietctl.py`; add a key there
 and in `config.rs`, never in a second file.
 
 ## References
 
 - GPUI offsets, hooks and memory: [references/desktop-internals.md](references/desktop-internals.md)
+- Desktop loader audit, November 30: `discord/reference/desktop-audit-2026-11-30.md`
 - Desktop memory and safety audit: `discord/reference/desktop-safety-2026-11-29.md`
 - Historical in-call measurements: `discord/reference/desktop-memory-2026-11-27.md`
 - The packaged defaults: `discord/desktop/native/quietctl.py`

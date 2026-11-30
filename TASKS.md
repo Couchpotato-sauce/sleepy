@@ -1,21 +1,28 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-29 23:34 CET
+Updated: 2026-11-30
 
 ## Current requests
 
+- [x] **Fix the remaining server and clan tags and audit the desktop loader.**
+      Delivered: tag clearing covers gateway updates, fetched bodies, tag
+      elements and each profile cache; unused code, size, unsafe contracts,
+      OWASP controls, documentation style and Sunbird changes are recorded in
+      the [desktop audit](discord/reference/desktop-audit-2026-11-30.md). The
+      logged-in tag check remains under the restart item.
 - [x] **Verify the Server Boosts removal.** Confirmed gone after the restart;
       the kind branch and builder layers both apply.
-- [ ] **Restart and verify server and clan tags.** Loader `2e2c7758…` is
-      installed, but the running client still maps an earlier loader inode;
-      a restart is required. The start should log `host allocator ready`.
-      Gateway and HTTP payloads lose the tag fields, `GUILD_TAGS` features are
-      removed, the tag Div elements are set to `display: none`, and unknown
-      gateway events with tag or cosmetic fields are parsed and stripped.
-      The first launch also removes old tag fields and tag features from
-      `cache.sqlite`. A marker at
-      `$XDG_DATA_HOME/discord-phoenix/.server-tags-v2` records the cache
-      cleanup; it is skipped when `serverTags` is false.
+- [ ] **Restart and verify server and clan tags.** Loader `29ce7dcf…` and
+      seed `388a4e11…` are installed, but the running client still maps the
+      earlier loader inode; a restart is required. The start should log
+      `host allocator ready`. Gateway and HTTP payloads lose the tag fields,
+      `GUILD_TAGS` features are removed, the tag Div elements are set to
+      `display: none`, and unknown gateway events with tag or cosmetic fields
+      are parsed and stripped. **Server tags** (`serverTags`, with legacy
+      `clanTags` accepted) is on by default. The first launch also removes
+      old tag fields and tag features from each profile's `cache.sqlite` and
+      writes a `.server-tags-v3` marker in that profile's store directory;
+      the migration is skipped when **Server tags** is off.
 - [x] **Sunbird and memory review.** Upstream tip `ebfc8b1` was checked. The
       parallel `find_in` change saves about 100 ms on a cold prepare but adds
       25,720 bytes and a constructor thread; it was measured and left out.
@@ -42,6 +49,13 @@ Updated: 2026-11-29 23:34 CET
       separate locator helper.
 
 ## Delivered
+
+- **Desktop loader audit, November 30.** Removed the Android hook backend,
+  the retired Sentry helper, unused GPUI locators, the unverified Experiments
+  state write and dormant logging; tightened ELF, HTTP, gateway, settings and
+  file boundaries; and documented the remaining host-ABI limits. The stripped
+  loader is 1,276,864 bytes, 26,144 bytes (2%) below the previous build. See
+  the [desktop audit](discord/reference/desktop-audit-2026-11-30.md).
 
 - **Phoenix 2334 sidebar audit.** Verified the boost kind omission before
   layout and the missing-position default on channel updates. Voice ordering
@@ -110,11 +124,11 @@ Updated: 2026-11-29 23:34 CET
   [`discord/reference/desktop-element-hiding-2026-11-29.md`](discord/reference/desktop-element-hiding-2026-11-29.md).
 - **Font cache.** The detected family is stored in
   `$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp. Warm
-  prepare is about 3.9 ms; a first start still runs `fc-match` once through an
+  prepare is about 3.4 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,303,008 bytes, 18% below 1,586,272. A full `z`
-  build is about 1.24 MB but raises warm prepare to 17 ms.
+  `sleepy-quiet` at `s`: 1,276,864 bytes, 19.5% below 1,586,272. A full `z`
+  build saves about 56 KB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
   null-check, and zero-length mapped segments and `swap_words` slots are
@@ -132,7 +146,7 @@ Updated: 2026-11-29 23:34 CET
 ## Delivery
 
 - Installed at `~/.local` as `discord-phoenix` with loader
-  `2e2c7758...` and seed `0ee96e89...` under
+  `29ce7dcf...` (1,276,864 bytes) and seed `388a4e11...` under
   `~/.local/lib/discord-phoenix`.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
@@ -146,15 +160,15 @@ Updated: 2026-11-29 23:34 CET
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 56 passed.
+- `cargo test -p sleepy-quiet`: 57 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.
-- `cargo test --release -p phoenix-hook -p phoenix-sigs`: passing.
+- `cargo test --release -p phoenix-hook -p phoenix-sigs`: 6 and 7 passed.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.
 - `sigscan check`: all locators pass except the five known misses; the host
-  allocator now reports `alloc 0x970e711, dealloc 0x97113f9`.
-- Isolated starts: seed reused, warm prepare median 3.86 ms (3.49–8.12 ms),
-  no fatal signal, both Server Boosts layers applied and `host allocator
-  ready`.
-- Cache migration tested on a copy: tag-bearing users and guild tag features
-  reach zero, the marker is owner-only, and a `serverTags: false` config
-  leaves the cache untouched.
+  allocator reports `alloc 0x970e711, dealloc 0x97113f9`.
+- Isolated starts: seed reused, warm prepare median 3.38 ms (3.18–3.75 ms)
+  over 7 runs versus 3.63 ms for the previous loader, no fatal signal, both
+  Server Boosts layers applied, `host allocator ready`, and exactly the five
+  expected locator misses.
+- Cache migration: three synthetic tests cover batched TEXT/BLOB migration,
+  the legacy off switch and a busy client, and nonblocking FIFO rejection.

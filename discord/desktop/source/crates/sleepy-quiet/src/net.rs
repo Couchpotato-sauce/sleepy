@@ -41,12 +41,9 @@ const API_HOSTS: [&str; 6] = [
 pub fn api_base(url: &str) -> Option<&str> {
    let rest = url.strip_prefix("https://")?;
    let slash = rest.find('/')?;
-   let authority = rest[..slash].to_ascii_lowercase();
-   if authority.contains('@') {
-      return None;
-   }
-   let host = authority.strip_suffix(":443").unwrap_or(&authority);
-   if !API_HOSTS.contains(&host) {
+   let authority = &rest[..slash];
+   let host = authority.strip_suffix(":443").unwrap_or(authority);
+   if !API_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host)) {
       return None;
    }
    let version = rest[slash..].strip_prefix("/api/v")?;
@@ -73,22 +70,26 @@ pub fn responses_pending() -> bool {
 
 /// The filters' tracking record for the response to `method url`, if they want it.
 pub fn watch_response(method: &str, url: &str) -> Option<InFlight> {
-   let path = api_path(url)?;
-   crate::filters::http::wants_response(method, path).then(|| InFlight {
-      path: path.to_owned(),
-   })
+   let path = crate::filters::http::response_path(method, api_path(url)?)?;
+   Some(InFlight { path: path.into_owned() })
 }
 
-/// Holds `in_flight` until [`take_response`] asks for request `id`.
-pub fn track_response(id: usize, in_flight: InFlight) {
+/// Associates a new future with its filters, clearing any cancelled
+/// future's record if the host reuses its address.
+pub fn track_response(id: usize, in_flight: Option<InFlight>) {
+   if in_flight.is_none() && !responses_pending() {
+      return;
+   }
    let mut tracked = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
-   if tracked.len() >= 64 {
-      tracked.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(60));
+   tracked.remove(&id);
+   if let Some(in_flight) = in_flight {
       if tracked.len() >= 64 {
-         return;
+         tracked.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(60));
+      }
+      if tracked.len() < 64 {
+         tracked.insert(id, (in_flight, Instant::now()));
       }
    }
-   tracked.insert(id, (in_flight, Instant::now()));
    IN_FLIGHT_COUNT.store(tracked.len(), Ordering::Relaxed);
 }
 
@@ -105,7 +106,17 @@ pub fn take_response(id: usize) -> Option<InFlight> {
 
 #[cfg(test)]
 mod tests {
-   use super::api_base;
+   use super::{api_base, take_response, track_response, watch_response};
+
+   #[test]
+   fn a_reused_future_address_does_not_keep_the_cancelled_request() {
+      let id = 42;
+      track_response(id, watch_response("GET", "https://discord.com/api/v9/users/@me"));
+      track_response(id, None);
+      assert!(take_response(id).is_none());
+      track_response(id, watch_response("POST", "https://discord.com/api/v9/users/@me/messages/search/tabs?limit=50"));
+      assert_eq!(take_response(id).unwrap().path, "/users/@me/messages/search/tabs");
+   }
 
    #[test]
    fn api_base_requires_an_exact_discord_host() {

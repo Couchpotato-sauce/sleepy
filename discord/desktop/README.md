@@ -5,7 +5,7 @@ tree (0.1.0.2334). `arch/` holds the launcher, desktop entry and icon.
 
 | Path | Purpose |
 | --- | --- |
-| `arch/` | Current launcher, desktop entry, icon and Sentry patch helper |
+| `arch/` | Current launcher, desktop entry and icon |
 | `native/libphoenix.so` | release native loader (access gate, gateway, HTTP, GPUI row hide, pending counts) |
 | `native/quiet-locators.json` | locator seed for the current tree |
 | `source/` | buildable loader workspace: hooks, signatures, loader and `sigscan` |
@@ -20,9 +20,9 @@ The shipping path is the loader's GPUI `Div::id` hooks: they set
 `serverShop` switch also removes the shop guild features (`GUILD_PRODUCTS`,
 `CREATOR_STORE_PAGE`, subscription features) from guild and READY payloads,
 which removes the Server Shop row next to Browse Channels at its source. The
-current build adds the Server Boosts kind to the sidebar's layout vector. The
-loader makes that kind-0x0a branch unconditional, so the section, icon and
-empty slot never enter layout. The
+stock sidebar adds the Server Boosts kind to its layout vector. The loader
+makes that kind-0x0a branch unconditional, so the section, icon and empty
+slot never enter layout. The
 builder's own no-header and empty-row branches, the label `lea` and the shared
 label blank stay for any other surface that builds it. The gateway filter
 normalizes live guild premium fields.
@@ -42,13 +42,15 @@ natively, plus **Server boosts**, **Server shop**, **Server tags**, **Profile
 decorations**, **Not Staff tag** and **System font**. Notifications stay with
 Discord's own notification settings and sounds. The settings-label locator
 still misses, so the row may keep its stock label; the section locator and the
-switches otherwise load. **Server tags** and **Profile decorations** strip
-guild and clan tags, avatar decorations, nameplates, effects and frames from
-the gateway and HTTP payloads. Both are on by default. The HTTP half now works
-because the host allocator locator follows the ELF GOT shim; without that
-allocator, only gateway payloads are filtered. `GUILD_TAGS` features are
-stripped, the tag element ids are set to `display: none`, and the first start
-after this build removes old tag fields from `cache.sqlite`.
+switches otherwise load. **Server tags** (`serverTags`, with legacy
+`clanTags` accepted) and **Profile decorations** strip guild and clan tags,
+avatar decorations, nameplates, effects and frames from the gateway and HTTP
+payloads. Both are on by default. The HTTP half now works because the host
+allocator locator follows the ELF GOT shim; without that allocator, only
+gateway payloads are filtered. `GUILD_TAGS` features are stripped, the tag
+element ids are set to `display: none`, and the first start after this build
+removes old tag fields from each profile's `cache.sqlite` and writes a
+`.server-tags-v3` marker in that profile's store directory.
 
 The system-font switch rewrites `StyleRefinement.text.font_family` on every
 hooked `Div` and `TextBlock` to the desktop family from
@@ -61,9 +63,9 @@ it changes. Restart after changing `SLEEPY_SYSTEM_FONT` or the system font.
 The loader releases its temporary locator index and returns free allocator
 pages once at startup. The install ships a locator seed next to the loader, so
 the first start after an install is much shorter than a full scan (about
-4–30 ms, depending on the font lookup) instead of scanning the 460 MB
-binary; the loader still revalidates
-every hit before using it.
+7–8 ms when the font is already cached) instead of scanning the 460 MB
+binary; a cold fontconfig cache adds about 170 ms. The loader still
+revalidates every hit before using it.
 
 The loader is Linux x86_64 only. Windows and macOS host paths are not part of
 this repository; the offline `sigscan` and `patcher` parsers retain PE and
@@ -76,9 +78,10 @@ private copy was safe to discard. For measurements and trade-offs, see the
 
 The launcher keeps login, store and cache on disk under
 `~/.local/share/discord-phoenix`, so the store does not use tmpfs. It also runs
-a one-time cache migration that removes old server-tag fields and `GUILD_TAGS`
-features before the app starts; it never prints cache content and is skipped
-when Server tags is off. The loader discards the app's `perf-run.json` writes;
+a one-time cache migration for each profile that removes old server-tag fields
+and `GUILD_TAGS` features before the app starts and then writes a
+`.server-tags-v3` marker; it never prints cache content and is skipped when
+Server tags is off. The loader discards the app's `perf-run.json` writes;
 its `device_prefs.json` heartbeat
 about 56 KiB/min during a call is kept. The launcher enables the six
 Performance settings once and keeps `device_prefs.json` and its backup at

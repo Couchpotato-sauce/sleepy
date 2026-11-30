@@ -85,12 +85,6 @@ fn should_delete(key: &str, config: &Declutter) -> bool {
          || (key == "profile_frame" && config.profile_frames));
    cosmetic
       || (config.staff_tag && (key == "staff_badge" || key == "staff_badge_tooltip"))
-      || (config.server_tags
-         && config.clan_tags
-         && (key == "primary_guild"
-            || key == "guild_tag"
-            || key == "clan_tag"
-            || key == "clan_tag_update"))
       || (config.boost_info && is_boost_key(key))
       || (config.quests && is_quest_key(key))
       || (config.orbs && ORB_KEYS.contains(&key))
@@ -115,12 +109,23 @@ const BOOST_FEATURES: &[&str] = &[
 /// `GUILD_TAGS` and its badge packs. The client reads these features to
 /// decide whether the tag UI exists, so remove them with the tag data.
 fn is_tag_feature(feature: &str) -> bool {
-   feature.len() >= 10 && feature.as_bytes()[..10].eq_ignore_ascii_case(b"GUILD_TAGS")
+   const PREFIX: &[u8] = b"GUILD_TAGS";
+   let feature = feature.as_bytes();
+   feature
+      .get(..PREFIX.len())
+      .is_some_and(|start| start.eq_ignore_ascii_case(PREFIX))
+      && matches!(feature.get(PREFIX.len()), None | Some(b'_'))
 }
 
-fn strip_guild_features(object: &mut Map<String, Value>, config: &Declutter) -> bool {
-   let tags = config.server_tags && config.clan_tags;
-   if !config.server_shop && !config.server_boost && !tags {
+fn strip_guild_features(
+   object: &mut Map<String, Value>,
+   config: &Declutter,
+   tags_only: bool,
+   tags: bool,
+) -> bool {
+   let shop = !tags_only && config.server_shop;
+   let boost = !tags_only && config.server_boost;
+   if !shop && !boost && !tags {
       return false;
    }
    let Some(Value::Array(features)) = object.get_mut("features") else {
@@ -129,48 +134,56 @@ fn strip_guild_features(object: &mut Map<String, Value>, config: &Declutter) -> 
    let before = features.len();
    features.retain(|feature| {
       feature.as_str().is_none_or(|feature| {
-         !((config.server_shop
-            && SHOP_FEATURES
-               .iter()
-               .any(|name| feature.eq_ignore_ascii_case(name)))
-            || (config.server_boost
-               && BOOST_FEATURES
-                  .iter()
-                  .any(|name| feature.eq_ignore_ascii_case(name)))
-            || (tags && is_tag_feature(feature)))
+         !(shop && SHOP_FEATURES.iter().any(|name| feature.eq_ignore_ascii_case(name))
+            || boost && BOOST_FEATURES.iter().any(|name| feature.eq_ignore_ascii_case(name))
+            || tags && is_tag_feature(feature))
       })
    });
    features.len() != before
 }
 
-fn strip_object(object: &mut Map<String, Value>, config: &Declutter, depth: usize) -> bool {
-   if depth > 12 {
-      return false;
-   }
-   let mut changed = strip_guild_features(object, config);
-   // Keep `global_name`: removing it turned people with a display name back
-   // into their lowercase username in every user object. `retain` walks the
-   // entries once; cloning every key first doubled the allocation cost on
-   // every guild and channel payload.
+fn strip_object(object: &mut Map<String, Value>, config: &Declutter, tags_only: bool) -> bool {
+   let tags = config.hide_server_tags();
+   let mut changed = strip_guild_features(object, config, tags_only, tags);
    object.retain(|key, value| {
-      changed |= normalize_boost(key, value, config);
-      if should_delete(key, config) {
-         changed = true;
-         return false;
+      if tags {
+         match key.as_str() {
+            // An omitted field in a partial user update can keep the cached
+            // value. Use the wire format for a user with no primary guild.
+            "primary_guild" => {
+               changed |= !value.is_null();
+               *value = Value::Null;
+               return true;
+            },
+            "guild_tag" | "clan_tag" | "clan_tag_update" => {
+               changed = true;
+               return false;
+            },
+            _ => {},
+         }
       }
-      changed |= strip_value(value, config, depth + 1);
+      if !tags_only {
+         if should_delete(key, config) {
+            changed = true;
+            return false;
+         }
+         changed |= normalize_boost(key, value, config);
+      }
+      changed |= strip_value(value, config, tags_only);
       true
    });
    changed
 }
 
-fn strip_value(value: &mut Value, config: &Declutter, depth: usize) -> bool {
+// The bounded serde_json decoder limits nesting for both HTTP and gateway
+// inputs. This walk only removes or clears data; it cannot deepen the tree.
+fn strip_value(value: &mut Value, config: &Declutter, tags_only: bool) -> bool {
    match value {
-      Value::Object(object) => strip_object(object, config, depth),
+      Value::Object(object) => strip_object(object, config, tags_only),
       Value::Array(items) => {
          let mut changed = false;
          for item in items {
-            changed = strip_value(item, config, depth + 1) || changed;
+            changed |= strip_value(item, config, tags_only);
          }
          changed
       },
@@ -180,7 +193,7 @@ fn strip_value(value: &mut Value, config: &Declutter, depth: usize) -> bool {
 
 /// Strips one gateway payload in place. Returns whether anything changed.
 pub fn strip(value: &mut Value, config: &Config) -> bool {
-   strip_value(value, &config.declutter, 0)
+   strip_value(value, &config.declutter, false)
 }
 
 fn empty_lists(body: &mut Map<String, Value>, keys: &[&str]) -> bool {
@@ -231,28 +244,19 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
       || path.contains("storefront")
       || path.starts_with("/content-inventory");
 
-   let mut changed = false;
-   let strip_only = !is_quest && !is_account && !is_promo && !is_shop;
+   let tags_only = is_quest || is_account || is_promo || is_shop;
 
    if let Value::Array(items) = value {
-      if is_quest && declutter.quests {
+      if (is_quest && declutter.quests || is_promo && declutter.promotions
+         || is_shop && declutter.shop) && !items.is_empty()
+      {
          items.clear();
          return true;
       }
-      if is_promo && declutter.promotions {
-         items.clear();
-         return true;
-      }
-      if is_shop && declutter.shop {
-         items.clear();
-         return true;
-      }
-      for item in items {
-         changed = strip_value(item, declutter, 0) || changed;
-      }
-      return changed;
+      return strip_value(value, declutter, false);
    }
 
+   let mut changed = false;
    let Value::Object(body) = value else {
       return false;
    };
@@ -271,14 +275,6 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
    }
    if (is_quest || is_account) && declutter.orbs {
       changed = remove_keys(body, ORB_KEYS) || changed;
-   }
-   // The account object is not run through `strip_object`; remove its own
-   // server and clan tags here so `/users/@me` does not restore them.
-   if is_account && declutter.server_tags && declutter.clan_tags {
-      changed = remove_keys(
-         body,
-         &["primary_guild", "guild_tag", "clan_tag", "clan_tag_update"],
-      ) || changed;
    }
    if is_promo && declutter.promotions {
       changed = empty_lists(
@@ -325,8 +321,8 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
          }
       }
    }
-   if strip_only {
-      changed = strip_object(body, declutter, 0) || changed;
+   if !tags_only || declutter.hide_server_tags() {
+      changed |= strip_object(body, declutter, tags_only);
    }
    changed
 }
@@ -352,7 +348,7 @@ mod tests {
       assert!(strip(&mut value, &config));
       assert_eq!(value["global_name"], "Sleepy");
       assert!(value.get("avatar_decoration_data").is_none());
-      assert!(value.get("primary_guild").is_none());
+      assert_eq!(value.get("primary_guild"), Some(&Value::Null));
       assert!(value.get("guild_tag").is_none());
       assert!(value.get("clan_tag").is_none());
       assert!(value.get("staff_badge").is_none());
@@ -448,19 +444,20 @@ mod tests {
          "collectibles",
          "profile_effect",
          "profile_frame",
-         "primary_guild",
          "guild_tag",
          "clan_tag",
       ] {
          assert!(value.get(key).is_none(), "{key} was kept");
       }
+      assert_eq!(value.get("primary_guild"), Some(&Value::Null));
+      assert!(!strip(&mut value, &config));
    }
 
    #[test]
    fn decoration_masters_can_be_turned_off() {
-      let mut config = Config::default();
-      config.declutter.profile_decorations = false;
-      config.declutter.server_tags = false;
+      let config = serde_json::from_str(
+         r#"{"declutter":{"profileDecorations":false,"serverTags":false}}"#,
+      ).expect("parse declutter settings");
       let mut value = serde_json::json!({
          "avatar_decoration_data": {"asset": "x"},
          "primary_guild": {"tag": "x"},
@@ -484,7 +481,7 @@ mod tests {
          "content": "hello"
       }]);
       assert!(response(&mut value, "/channels/42/messages", &config));
-      assert!(value[0]["author"].get("primary_guild").is_none());
+      assert_eq!(value[0]["author"].get("primary_guild"), Some(&Value::Null));
       assert!(value[0]["author"].get("clan_tag").is_none());
       assert_eq!(value[0]["content"], "hello");
    }
@@ -497,12 +494,17 @@ mod tests {
          "primary_guild": {"tag": "x"},
          "guild_tag": "x",
          "clan_tag": "x",
+         "user": {"primary_guild": {"tag": "x"}},
+         "premium_tier": 2,
          "keep": true
       });
       assert!(response(&mut value, "/users/@me", &config));
-      for key in ["primary_guild", "guild_tag", "clan_tag"] {
+      for key in ["guild_tag", "clan_tag"] {
          assert!(value.get(key).is_none(), "{key} was kept");
       }
+      assert_eq!(value.get("primary_guild"), Some(&Value::Null));
+      assert_eq!(value["user"].get("primary_guild"), Some(&Value::Null));
+      assert_eq!(value["premium_tier"], 2);
       assert_eq!(value["keep"], true);
    }
 

@@ -23,7 +23,6 @@ mod logfile;
 mod net;
 mod settings;
 mod shared_string;
-mod staff;
 mod stream;
 mod textblock;
 mod ui;
@@ -40,7 +39,6 @@ use std::{
 };
 
 use phoenix_hook::image::Image;
-use phoenix_sigs::LIBRARIES;
 
 /// `mov al, 2; ret`
 const ALLOWED: [u8; 3] = [0xB0, 0x02, 0xC3];
@@ -142,8 +140,8 @@ pub(crate) fn data_dir() -> std::path::PathBuf {
 }
 
 fn log_path() -> std::path::PathBuf {
-   // The launcher points this at the per-user tmpfs copy; opening the file
-   // directly means the loader never follows a `quiet.log` symlink.
+   // The launcher defaults to /dev/null. Explicit log files are opened
+   // without following a symlink.
    std::env::var_os("SLEEPY_LOG_PATH")
       .and_then(|path| absolute(&path))
       .unwrap_or_else(|| data_dir().join("quiet.log"))
@@ -178,7 +176,7 @@ pub(crate) fn read_private_file(
    };
    let mut file = std::fs::OpenOptions::new()
       .read(true)
-      .custom_flags(libc::O_NOFOLLOW)
+      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
       .open(path)
       .ok()?;
    let meta = file.metadata().ok()?;
@@ -186,7 +184,8 @@ pub(crate) fn read_private_file(
    if !meta.is_file() || meta.len() > max || meta.uid() != unsafe { libc::geteuid() } {
       return None;
    }
-   if require_private && (meta.mode() & 0o077) != 0 {
+   let rejected = if require_private { 0o077 } else { 0o022 };
+   if meta.mode() & rejected != 0 {
       return None;
    }
    let mut bytes = Vec::new();
@@ -249,30 +248,9 @@ const CLIENT: &str = "discord-phoenix";
 /// Only the client process runs the hooks. `env`, `nohup`, the launcher shell
 /// and the client's children inherit `LD_PRELOAD`; they load this library but
 /// must not scan, patch, or interpose.
-fn claim() -> bool {
-   std::fs::read_link("/proc/self/exe").is_ok_and(|exe| exe.file_name() == Some(OsStr::new(CLIENT)))
-}
-
-fn target() -> Result<Image<'static>, String> {
-   // SAFETY: the target is the host app's own library, which stays mapped for
-   // the life of the process, and scans run before the host's threads touch
-   // its data.
-   let mut images = unsafe { Image::loaded() };
-   match images
-      .iter()
-      .position(|image| LIBRARIES.contains(&image.file_name()))
-   {
-      Some(index) => Ok(images.swap_remove(index)),
-      None => {
-         let names = images
-            .iter()
-            .map(|image| image.file_name().to_owned())
-            .collect::<Vec<_>>();
-         Err(format!(
-            "no loaded library is one of {LIBRARIES:?}; loaded: {names:?}"
-         ))
-      },
-   }
+fn claim() -> Option<String> {
+   let exe = std::fs::read_link("/proc/self/exe").ok()?;
+   (exe.file_name() == Some(OsStr::new(CLIENT))).then(|| exe.to_string_lossy().into_owned())
 }
 
 fn open_access_gate(image: &Image<'static>) {
@@ -342,7 +320,7 @@ fn rss_kb() -> Option<u64> {
       .ok()
 }
 
-fn prepare() -> Result<(), String> {
+fn prepare(path: String) -> Result<(), String> {
    let started = Instant::now();
    let profile = profiling();
    let rss_before = profile.then(rss_kb).flatten();
@@ -355,13 +333,14 @@ fn prepare() -> Result<(), String> {
       }};
    }
    let pending_font = font::start();
-   let image = target()?;
+   // SAFETY: this is the main executable. It stays mapped, and the
+   // constructor scans and patches it before any host thread accesses it.
+   let image = unsafe { Image::main_executable(path) }.ok_or("no readable main executable")?;
    timed!("locators", locs::load(&image));
    timed!("access gate", open_access_gate(&image));
    if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {
       timed!("gateway", hook_gateway(&image));
    }
-   timed!("staff", staff::prepare(&image));
    timed!("stream", stream::install(&image));
    timed!(
       "va scaler",
@@ -409,14 +388,12 @@ fn prepare() -> Result<(), String> {
 }
 
 extern "C" fn init() {
-   if !claim() {
-      return;
-   }
+   let Some(path) = claim() else { return; };
    ACTIVE.store(true, Ordering::Release);
    logging();
    match panic::catch_unwind(AssertUnwindSafe(|| {
       config::init();
-      prepare()
+      prepare(path)
    })) {
       Ok(Ok(())) => log::info!("quiet: native hooks installed"),
       Ok(Err(err)) => log::error!("quiet: {err}"),

@@ -16,7 +16,7 @@ JavaScript runtime, no `.js` plugins and no second host.
 ```
 discord/
   desktop/
-    arch/                  launcher, desktop entry, icon and Sentry helper
+    arch/                  launcher, desktop entry and icon
     native/                loader, source, seed and settings CLI
     install-user.sh        rootless install under ~/.local
   reference/               measurements, audits and the desktop notes
@@ -34,8 +34,10 @@ disk under `~/.local/share/discord-phoenix`. The loader log is discarded to
 
 ## Settings
 
-`$XDG_CONFIG_HOME/discord-phoenix/quiet.json` reloads while Discord runs. Only
-`fakenitro.streamQualityBypass` is read at launch.
+`$XDG_CONFIG_HOME/discord-phoenix/quiet.json` reloads while Discord runs. The
+loader reads only `fakenitro.streamQualityBypass` at startup; the launcher also
+reads `declutter.serverTags` for the cache migration and `excludeH265` for the
+video codec choice.
 
 ```sh
 discord-phoenix-quiet list

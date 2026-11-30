@@ -32,11 +32,11 @@ discord/desktop/install-user.sh
 
 | Path | What |
 | --- | --- |
-| `discord/desktop/source/` | Buildable loader workspace and all three crates. |
+| `discord/desktop/source/` | Buildable loader workspace and all four crates. |
 | `discord/desktop/native/libphoenix.so` | The shipped stripped loader. |
 | `discord/desktop/native/quiet-locators.json` | Locator seed for the current tree. |
 | `discord/desktop/native/quietctl.py` | Settings defaults and CLI. |
-| `discord/desktop/arch/` | Launcher, desktop entry, icon and Sentry patch helper. |
+| `discord/desktop/arch/` | Launcher, desktop entry and icon. |
 | `discord/desktop/install-user.sh` | Rootless install under `~/.local`. |
 | `.research/sunbird` | Upstream research checkout. Never push it. |
 | `discord/reference/` | Evidence, measurements and the Google style rules. |
@@ -53,7 +53,9 @@ discord/desktop/install-user.sh
   frame, settings label, message body, message context menu and native text
   fields. The host allocator locator follows the ELF GOT shim, so HTTP
   response bodies can be replaced and fetched tags and cosmetics are
-  stripped.
+  stripped. **Server tags** (`serverTags`, with legacy `clanTags` accepted)
+  is on by default and covers gateway updates, fetched bodies, tag Div ids
+  and each profile's `cache.sqlite`.
 - The loader caches the locators it uses in
   `$XDG_CACHE_HOME/discord-phoenix/quiet-locators.json`, keyed to the Discord
   file's size and build id, `locs::VERSION` and `phoenix_sigs::SOURCE`, and
@@ -98,9 +100,9 @@ discord/desktop/install-user.sh
 - The loader is Linux x86_64 only. Windows and macOS host paths are gone;
   offline `sigscan` and `patcher` file parsers still handle other formats.
 - The release profile builds dependencies at `opt-level = "z"` and
-  `sleepy-quiet` at `s`. A full `z` build saves another 56 KB but raises warm
-  prepare to 17 ms; `s` keeps it around 3.9 ms. The stripped loader is
-  1,303,008 bytes.
+  `sleepy-quiet` at `s`. A full `z` build saves about 56 KB but raises warm
+  prepare to 17 ms; `s` keeps it around 3.4 ms. The stripped loader is
+  1,276,864 bytes.
 - A running Discord keeps the old loader mapping; restart to apply. Never
   restart or replace the mapped loader while Sleepy is in a voice call.
 
@@ -113,7 +115,7 @@ cargo clippy -p sleepy-quiet --all-targets -- -D warnings
 cargo test --release -p phoenix-hook -p phoenix-sigs
 cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings
 target/release/sigscan \
-  ../../discord/build/desktop-current/root/usr/bin/discord-phoenix check
+  ../../build/desktop-current/root/usr/bin/discord-phoenix check
 ```
 
 The current build misses five locators: Wayland frame, settings label, message

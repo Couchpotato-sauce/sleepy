@@ -27,6 +27,7 @@ fn filter_message(
       return None;
    }
    let blocked = config.extras.blocked_stickers();
+   let mut changed = false;
    let mut removed_all = false;
    if !blocked.is_empty()
       && let Some(Value::Array(stickers)) = object.get_mut("sticker_items")
@@ -38,7 +39,8 @@ fn filter_message(
             .and_then(Value::as_str)
             .is_none_or(|id| !blocked.contains(id))
       });
-      removed_all = stickers.len() != before && stickers.is_empty();
+      changed = stickers.len() != before;
+      removed_all = changed && stickers.is_empty();
    }
    if removed_all {
       let has_content = object
@@ -57,7 +59,6 @@ fn filter_message(
          return None;
       }
    }
-   let mut changed = false;
    if config.clear_urls {
       if let Some(Value::String(content)) = object.get_mut("content")
          && let Some(cleaned) = urls::clean_links(content)
@@ -161,41 +162,6 @@ fn sort_guild_channels(value: &mut Value) -> bool {
       _ => false,
    }
 }
-
-
-/// Whether `run` changes anything for `name`. Every other event is forwarded
-/// as received, without parsing it into a `Value`; typing and presence events
-/// are the most frequent gateway traffic, so skipping them keeps both the
-/// allocator and the CPU out of the hot path.
-pub(crate) fn handled(name: &str) -> bool {
-   matches!(
-      name,
-      "READY"
-         | "READY_SUPPLEMENTAL"
-         | "MESSAGE_CREATE"
-         | "MESSAGE_UPDATE"
-         | "RELATIONSHIP_ADD"
-         | "RELATIONSHIP_UPDATE"
-         | "CHANNEL_CREATE"
-         | "CHANNEL_UPDATE"
-         | "CHANNEL_RECIPIENT_ADD"
-         | "CHANNEL_RECIPIENT_REMOVE"
-         | "PRESENCE_UPDATE"
-         | "PRESENCES_REPLACE"
-         | "THREAD_MEMBERS_UPDATE"
-         | "GUILD_CREATE"
-         | "GUILD_UPDATE"
-         | "INITIAL_GUILD"
-         | "GUILD_MEMBER_ADD"
-         | "GUILD_MEMBER_UPDATE"
-         | "GUILD_MEMBERS_CHUNK"
-         | "GUILD_MEMBER_LIST_UPDATE"
-         | "MESSAGE_CREATE_DECLUTTER"
-         | "VOICE_STATE_UPDATE"
-         | "USER_GUILD_SETTINGS_UPDATE"
-   )
-}
-
 /// Whether a payload can contain a field [`declutter::strip`] removes.
 ///
 /// Presence, voice-state and member-list events arrive constantly in a voice
@@ -203,7 +169,9 @@ pub(crate) fn handled(name: &str) -> bool {
 /// a `Value` was measurable allocator churn; a substring test over the raw
 /// bytes is enough to skip the parse.
 fn may_have_declutter(data: &str) -> bool {
-   const MARKERS: [&str; 25] = [
+   const MARKERS: &[&str] = &[
+      // Unicode escapes can spell any of the keys below.
+      "\\u",
       "decoration",
       "collectibles",
       "nameplate",
@@ -215,13 +183,13 @@ fn may_have_declutter(data: &str) -> bool {
       "primary_guild",
       "guild_tag",
       "clan_tag",
-      "GUILD_TAGS",
       "features",
       "premium_",
       "boost",
       "quest",
       "bount",
       "orb",
+      "Orbs",
       "promotion",
       "outbound_promotion",
       "user_offers",
@@ -233,97 +201,55 @@ fn may_have_declutter(data: &str) -> bool {
    MARKERS.iter().any(|marker| data.contains(marker))
 }
 
-/// Events whose only filter is [`declutter::strip`]; they may skip the parse
-/// when [`may_have_declutter`] answers no.
-fn strip_only_event(name: &str) -> bool {
-   matches!(
-      name,
-      "PRESENCE_UPDATE"
-         | "PRESENCES_REPLACE"
-         | "CHANNEL_RECIPIENT_ADD"
-         | "CHANNEL_RECIPIENT_REMOVE"
-         | "THREAD_MEMBERS_UPDATE"
-         | "GUILD_MEMBER_ADD"
-         | "GUILD_MEMBER_UPDATE"
-         | "GUILD_MEMBERS_CHUNK"
-         | "GUILD_MEMBER_LIST_UPDATE"
-         | "MESSAGE_CREATE_DECLUTTER"
-         | "VOICE_STATE_UPDATE"
-   )
-}
-
 /// A gateway payload larger than this is forwarded without parsing. A
 /// malformed server payload must not make the filter allocate without bound.
-const MAX_GATEWAY_BODY: usize = 16 << 20;
+pub(crate) const MAX_GATEWAY_BODY: usize = 16 << 20;
 
 /// Runs the native gateway filters for `name` and `data`.
 pub fn run(name: &str, data: &str) -> Action {
-   log::debug!("gateway {name}");
+   run_with_config(name, data, config::get)
+}
+
+fn run_with_config(
+   name: &str,
+   data: &str,
+   get_config: impl FnOnce() -> std::sync::Arc<config::Config>,
+) -> Action {
    if data.len() > MAX_GATEWAY_BODY {
-      log::warn!("quiet: {name} is over {MAX_GATEWAY_BODY} bytes, forwarded unparsed");
       return Action::Keep;
    }
-   if !handled(name) {
-      // Unknown events can still update the user or message store: user
-      // updates, passive guild batches, saved messages and typing events all
-      // carry user objects. Parse only payloads that name a removable field.
-      if !may_have_declutter(data) {
-         return Action::Keep;
-      }
-      let config = config::get();
-      let Ok(mut value) = serde_json::from_str::<Value>(data) else {
-         return Action::Keep;
-      };
-      if declutter::strip(&mut value, &config) {
-         return serde_json::to_string(&value).map_or(Action::Keep, Action::Replace);
-      }
-      return Action::Keep;
-   }
-   if strip_only_event(name) && !may_have_declutter(data) {
-      return Action::Keep;
-   }
+   let sort = matches!(
+      name,
+      "READY" | "READY_SUPPLEMENTAL" | "GUILD_CREATE" | "GUILD_UPDATE" | "INITIAL_GUILD"
+   );
    let message = matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE");
-   // Most messages carry no promo key; skip the recursive declutter walk for
-   // them and only run the per-message filters.
-   let strip_declutter = !message || may_have_declutter(data);
-   let config = config::get();
+   // Any event can update the store. Skip parsing events that have no
+   // message/order filter and don't name a removable field.
+   let strip = sort || may_have_declutter(data);
+   if !message && !strip {
+      return Action::Keep;
+   }
    let Ok(mut value) = serde_json::from_str::<Value>(data) else {
       return Action::Keep;
    };
-
-   match name {
-      "READY" | "READY_SUPPLEMENTAL" => strip_and_maybe_sort(&mut value, &config, true),
-      "USER_GUILD_SETTINGS_UPDATE" => strip_and_maybe_sort(&mut value, &config, false),
-      "MESSAGE_CREATE" | "MESSAGE_UPDATE" => replace_message(&mut value, &config, strip_declutter),
-      "RELATIONSHIP_ADD"
-      | "RELATIONSHIP_UPDATE"
-      | "CHANNEL_CREATE"
-      | "CHANNEL_UPDATE"
-      | "CHANNEL_RECIPIENT_ADD"
-      | "CHANNEL_RECIPIENT_REMOVE"
-      | "PRESENCE_UPDATE"
-      | "PRESENCES_REPLACE"
-      | "THREAD_MEMBERS_UPDATE"
-      | "GUILD_CREATE"
-      | "GUILD_UPDATE"
-      | "INITIAL_GUILD"
-      | "GUILD_MEMBER_ADD"
-      | "GUILD_MEMBER_UPDATE"
-      | "GUILD_MEMBERS_CHUNK"
-      | "GUILD_MEMBER_LIST_UPDATE"
-      | "MESSAGE_CREATE_DECLUTTER"
-      | "VOICE_STATE_UPDATE" => strip_and_maybe_sort(
-         &mut value,
-         &config,
-         matches!(name, "GUILD_CREATE" | "GUILD_UPDATE" | "INITIAL_GUILD"),
-      ),
-      _ => Action::Keep,
+   let config = get_config();
+   if message {
+      replace_message(&mut value, &config, strip)
+   } else {
+      strip_and_maybe_sort(&mut value, &config, sort)
    }
 }
 
 #[cfg(test)]
 mod prefilter_tests {
-   use super::{Action, handled, may_have_declutter, run, sort_guild_channels};
+   use super::{Action, may_have_declutter, replace_message, run_with_config, sort_guild_channels};
+   use crate::config::Config;
+   use serde_json::Value;
+   use std::sync::Arc;
+
+   fn run(name: &str, body: &str) -> Action {
+      run_with_config(name, body, || Arc::new(Config::default()))
+   }
 
    #[test]
    fn sorts_channel_snapshots_by_position() {
@@ -349,29 +275,38 @@ mod prefilter_tests {
    }
 
    #[test]
-   fn handles_guild_updates() {
-      assert!(handled("GUILD_CREATE"));
-      assert!(handled("GUILD_UPDATE"));
-      assert!(handled("INITIAL_GUILD"));
-   }
-
-   #[test]
-   fn handles_dm_recipient_updates() {
-      assert!(handled("CHANNEL_RECIPIENT_ADD"));
-      assert!(handled("CHANNEL_RECIPIENT_REMOVE"));
-   }
-
-   #[test]
-   fn strips_unknown_events_that_carry_user_objects() {
-      let data = r#"{"user":{"id":"1","primary_guild":{"tag":"x"},"collectibles":{}}}"#;
-      match run("USER_UPDATE", data) {
-         Action::Replace(json) => {
-            assert!(!json.contains("primary_guild"));
-            assert!(!json.contains("collectibles"));
-         },
-         Action::Keep | Action::Drop => panic!("USER_UPDATE kept its tag fields"),
+   fn strips_server_tags_from_store_updates_at_all_decodable_depths() {
+      // A deeply nested tag reaches the same filter as one in the root.
+      let data = format!(
+         "{}{}{}",
+         "[".repeat(20),
+         r#"{"user":{"id":"1","primary_guild":{"tag":"x"}}}"#,
+         "]".repeat(20),
+      );
+      for name in ["USER_UPDATE", "CHANNEL_RECIPIENT_ADD", "MESSAGE_SEARCH_RESULTS"] {
+         let Action::Replace(json) = run(name, &data) else {
+            panic!("{name} kept its tag fields");
+         };
+         let value: Value = serde_json::from_str(&json).unwrap();
+         let mut user = &value;
+         for _ in 0..20 {
+            user = &user[0];
+         }
+         assert_eq!(user["user"].get("primary_guild"), Some(&Value::Null));
+         assert_eq!(user["user"]["id"], "1");
+         assert!(user["user"].get("collectibles").is_none());
       }
+      assert!(matches!(run("USER_UPDATE", r#"{"primary_guild":null}"#), Action::Keep));
+   }
 
+   #[test]
+   fn prefilter_accepts_a_unicode_escape_in_a_tag_key() {
+      let escaped = concat!("{\"", "\\", "u0070rimary_guild\":{\"tag\":\"x\"}}");
+      assert!(matches!(run("USER_UPDATE", escaped), Action::Replace(_)));
+   }
+
+   #[test]
+   fn strips_tag_features_from_passive_updates() {
       let data = r#"{"guild":{"features":["GUILD_TAGS","COMMUNITY"]}}"#;
       match run("PASSIVE_UPDATE_V2", data) {
          Action::Replace(json) => {
@@ -380,6 +315,16 @@ mod prefilter_tests {
          },
          Action::Keep | Action::Drop => panic!("PASSIVE_UPDATE_V2 kept GUILD_TAGS"),
       }
+   }
+
+   #[test]
+   fn reports_a_partial_sticker_removal_as_a_replacement() {
+      let config: Config = serde_json::from_str(r#"{"extras":{"blockedStickers":"12345"}}"#).unwrap();
+      let mut value = serde_json::json!({"sticker_items":[{"id":"12345"}, {"id":"67890"}]});
+      let Action::Replace(json) = replace_message(&mut value, &config, false) else {
+         panic!("the filtered message was not returned");
+      };
+      assert_eq!(serde_json::from_str::<Value>(&json).unwrap(), serde_json::json!({"sticker_items":[{"id":"67890"}]}));
    }
 
    #[test]

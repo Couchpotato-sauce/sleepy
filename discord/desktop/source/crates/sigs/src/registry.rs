@@ -126,7 +126,16 @@ impl GatewayRegistry {
             if slot % image.pointer_width != 0 {
                return Err(format!("{}: a registry slot is unaligned", entry.name));
             }
-            match image.read_usize(slot + GATEWAY_HANDLER_FIELD) {
+            let name = image.read_usize(slot).and_then(|name| {
+               let width = image.pointer_width;
+               let len = image.read_usize(slot.checked_add(width)?)?;
+               (len == entry.name.len()).then_some(())?;
+               image.read(name, len)
+            });
+            if image.is_code(slot) || name != Some(entry.name.as_bytes()) {
+               return Err(format!("{}: the registry slot holds another record", entry.name));
+            }
+            match slot.checked_add(2 * image.pointer_width).and_then(|addr| image.read_usize(addr)) {
                Some(found) if found == entry.handler => {},
                Some(found) => {
                   return Err(format!(

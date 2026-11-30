@@ -10,10 +10,9 @@
 
 use std::{
    ffi::c_void,
-   mem::size_of,
-   ptr,
+   mem::{MaybeUninit, size_of},
    sync::{
-      LazyLock, Mutex, OnceLock, PoisonError,
+      OnceLock,
       atomic::{AtomicUsize, Ordering},
    },
 };
@@ -196,11 +195,12 @@ mod gpui {
    }
 
    #[repr(C, align(16))]
-   pub struct Scratch<const N: usize>([u8; N]);
+   // Host constructors can leave inactive fields and padding uninitialized.
+   pub struct Scratch<const N: usize>(MaybeUninit<[u8; N]>);
 
    impl<const N: usize> Scratch<N> {
       const fn zeroed() -> Self {
-         Self([0; N])
+         Self(MaybeUninit::zeroed())
       }
 
       fn put<T>(&mut self, at: usize, value: T) {
@@ -210,6 +210,7 @@ mod gpui {
                self
                   .0
                   .as_mut_ptr()
+                  .cast::<u8>()
                   .add(at)
                   .cast::<T>()
                   .write_unaligned(value);
@@ -222,7 +223,7 @@ mod gpui {
    type RawSwitch = Scratch<{ layout::SCRATCH_CAP }>;
 
    #[repr(C, align(8))]
-   pub struct RawAnyElement([u8; layout::ANY_ELEMENT]);
+   pub struct RawAnyElement(MaybeUninit<[u8; layout::ANY_ELEMENT]>);
 
    #[repr(C)]
    struct RcInner {
@@ -231,33 +232,30 @@ mod gpui {
       action_id: u64,
    }
 
+   type ActionFn = unsafe fn(*const u64, u8, *mut c_void, *mut c_void);
+
    #[repr(C)]
    struct RcFnVtbl {
-      drop_in_place: *const c_void,
+      drop_in_place: fn(*mut c_void),
       size: usize,
       align: usize,
-      call_once: *const c_void,
-      call_mut: *const c_void,
-      call: *const c_void,
-      extra: *const c_void,
+      call_once: ActionFn,
+      call_mut: ActionFn,
+      call: ActionFn,
+      extra: usize,
    }
 
-   // SAFETY: the vtable holds only function pointers and plain integers.
-   // SAFETY: the vtable is immutable after construction and only holds
-   // function pointers.
-   unsafe impl Sync for RcFnVtbl {}
-
-   /// The payload is a plain `u64` action id, so dropping it needs no work.
-   unsafe fn drop_action(_: *mut c_void) {}
+   // The payload is a plain row index, so dropping it has no effect.
+   fn drop_action(_: *mut c_void) {}
 
    static SWITCH_FN_VTBL: RcFnVtbl = RcFnVtbl {
-      drop_in_place: drop_action as *const () as *const c_void,
+      drop_in_place: drop_action,
       size: size_of::<u64>(),
       align: align_of::<u64>(),
-      call_once: switch_callback as *const c_void,
-      call_mut: switch_callback as *const c_void,
-      call: switch_callback as *const c_void,
-      extra: ptr::null(),
+      call_once: switch_callback,
+      call_mut: switch_callback,
+      call: switch_callback,
+      extra: 0,
    };
 
    type DivNewFn = unsafe extern "C" fn(*mut RawDiv, *const c_void) -> *mut RawDiv;
@@ -272,7 +270,7 @@ mod gpui {
    type AllocOrOomFn = unsafe extern "C" fn(usize, usize) -> *mut u8;
 
    struct Symbols {
-      caller_loc: *const c_void,
+      caller_loc: usize,
       div_new: DivNewFn,
       div_flex: DivMutFn,
       div_flex_col: DivMutFn,
@@ -285,12 +283,6 @@ mod gpui {
       alloc_or_oom: AllocOrOomFn,
       layout: SettingsLayout,
    }
-
-   // SAFETY: every field is a function pointer or a pointer to a static
-   // `Location`; the struct is immutable after construction.
-   unsafe impl Send for Symbols {}
-   // SAFETY: all fields are immutable and the functions are reentrant.
-   unsafe impl Sync for Symbols {}
 
    static SYMBOLS: OnceLock<Symbols> = OnceLock::new();
 
@@ -310,7 +302,7 @@ mod gpui {
       // their layouts match `layout`, and these are their Rust ABI types.
       let symbols = unsafe {
          Symbols {
-            caller_loc: gpui.caller_loc as *const c_void,
+            caller_loc: gpui.caller_loc,
             div_new: std::mem::transmute::<usize, DivNewFn>(gpui.div_new),
             div_flex: std::mem::transmute::<usize, DivMutFn>(gpui.div_flex),
             div_flex_col: std::mem::transmute::<usize, DivMutFn>(gpui.div_flex_col),
@@ -344,7 +336,7 @@ mod gpui {
       fn raw_div(&self) -> RawDiv {
          let mut div = RawDiv::zeroed();
          // SAFETY: constructs an empty GPUI `Div` in a buffer that fits it.
-         unsafe { (self.sym.div_new)(&raw mut div, self.sym.caller_loc) };
+         unsafe { (self.sym.div_new)(&raw mut div, self.sym.caller_loc as *const c_void) };
          div
       }
 
@@ -397,7 +389,7 @@ mod gpui {
          label: &'static str,
          description: &'static str,
          checked: bool,
-         key: &'static str,
+         index: usize,
       ) -> RawDiv {
          let at = &self.sym.layout.switch;
          let mut switch = RawSwitch::zeroed();
@@ -408,7 +400,7 @@ mod gpui {
          // The defaults these overwrite own nothing.
          switch.put(at.label, SharedString::from_static(label));
          switch.put(at.description, SharedString::from_static(description));
-         switch.put(at.on_change, self.alloc_action(key));
+         switch.put(at.on_change, self.alloc_action(index));
          switch.put(at.on_change + 8, &raw const SWITCH_FN_VTBL);
          let mut out = RawDiv::zeroed();
          // SAFETY: moves the `Switch` into its `Div`.
@@ -416,8 +408,7 @@ mod gpui {
          out
       }
 
-      fn alloc_action(&self, key: &'static str) -> *mut RcInner {
-         let id = register_action(key);
+      fn alloc_action(&self, index: usize) -> *mut RcInner {
          // SAFETY: Discord's `alloc_or_oom`; its `Rc::drop` frees this layout.
          unsafe {
             let raw = (self.sym.alloc_or_oom)(align_of::<RcInner>(), size_of::<RcInner>());
@@ -425,7 +416,7 @@ mod gpui {
             inner.write(RcInner {
                strong: 1,
                weak: 1,
-               action_id: id,
+               action_id: index as u64,
             });
             inner
          }
@@ -467,22 +458,6 @@ mod gpui {
       u64::from(px.to_bits()) << 32
    }
 
-   static ACTIONS: LazyLock<Mutex<Vec<&'static str>>> = LazyLock::new(|| Mutex::new(Vec::new()));
-
-   fn register_action(key: &'static str) -> u64 {
-      let mut actions = ACTIONS.lock().unwrap_or_else(PoisonError::into_inner);
-      let id = actions.len() as u64;
-      actions.push(key);
-      id
-   }
-
-   fn lookup_action(id: u64) -> Option<&'static str> {
-      let actions = ACTIONS.lock().unwrap_or_else(PoisonError::into_inner);
-      usize::try_from(id)
-         .ok()
-         .and_then(|index| actions.get(index).copied())
-   }
-
    /// Rust ABI, like the `Fn::call` slot it fills.
    unsafe fn switch_callback(
       self_ptr: *const u64,
@@ -496,11 +471,11 @@ mod gpui {
       let _ = std::panic::catch_unwind(|| {
          // SAFETY: points to `RcInner.action_id`.
          let id = unsafe { *self_ptr };
-         let Some(key) = lookup_action(id) else {
+         let Some(row) = usize::try_from(id).ok().and_then(|index| ROWS.get(index)) else {
             return;
          };
-         if !config::set_bool(key, checked != 0) {
-            log::warn!("settings: could not write {key}");
+         if !config::set_bool(row.key, checked != 0) {
+            log::warn!("settings: could not write {}", row.key);
          }
       });
    }
@@ -529,12 +504,12 @@ mod gpui {
          key: "declutter.serverTags",
          label: "Server tags",
          description: "Hide server and clan tags on users and profiles.",
-         value: |config| config.declutter.server_tags,
+         value: |config| config.declutter.hide_server_tags(),
       },
       Row {
          key: "declutter.staffTag",
          label: "Not Staff tag",
-         description: "Best-effort hide; Discord draws it from the staff flag, so keep Experiments off.",
+         description: "Hide the Not Staff label when the client draws it.",
          value: |config| config.declutter.staff_tag,
       },
       Row {
@@ -627,22 +602,12 @@ mod gpui {
          description: "Treat every Go Live resolution and frame rate as available. Takes effect on the next launch.",
          value: |config| config.fakenitro.stream_quality_bypass,
       },
-      Row {
-         key: "experiments",
-         label: "Experiments page",
-         description: "Expose the Experiments page; this also draws a Not Staff tag in DMs.",
-         value: |config| config.experiments,
-      },
    ];
 
    pub fn render_page(sret: *mut RawAnyElement) -> bool {
       let Some(symbols) = SYMBOLS.get() else {
          return false;
       };
-      ACTIONS
-         .lock()
-         .unwrap_or_else(PoisonError::into_inner)
-         .clear();
       let config = config::get();
       let builder = Builder { sym: symbols };
       let mut root = builder.v_stack(10.0);
@@ -653,7 +618,7 @@ mod gpui {
             "Native filters and declutter. Changes save to quiet.json.",
          ),
       );
-      for row in ROWS {
+      for (index, row) in ROWS.iter().enumerate() {
          root = builder.push_div(
             root,
             builder.switch_row(
@@ -661,7 +626,7 @@ mod gpui {
                row.label,
                row.description,
                (row.value)(&config),
-               row.key,
+               index,
             ),
          );
       }

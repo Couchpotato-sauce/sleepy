@@ -26,11 +26,11 @@ loader.
 
 | Path | What |
 | --- | --- |
-| `discord/desktop/source/` | Buildable loader workspace and all three crates. |
+| `discord/desktop/source/` | Buildable loader workspace and all four crates. |
 | `discord/desktop/native/libphoenix.so` | The shipped stripped loader. |
 | `discord/desktop/native/quiet-locators.json` | Locator seed for the current Phoenix build. |
 | `discord/desktop/native/quietctl.py` | Settings defaults and CLI. |
-| `discord/desktop/arch/` | Launcher, desktop entry, icon and Sentry patch helper. |
+| `discord/desktop/arch/` | Launcher, desktop entry and icon. |
 | `discord/desktop/install-user.sh` | Rootless install under `~/.local`. |
 | `.research/sunbird` | Upstream research checkout; never push it. |
 | `CLAUDE.md` | Daily commands and the fast path. |
@@ -51,8 +51,8 @@ discord/desktop/install-user.sh
 ```
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. That keeps warm prepare around 3.9 ms; a full `z`
-build made it 17 ms. The stripped loader is about 1.30 MB.
+`sleepy-quiet` at `s`. That keeps warm prepare around 3.4 ms; a full `z`
+build made it 17 ms. The stripped loader is about 1.28 MB.
 
 `discord/desktop/source/` is the canonical workspace: it builds the shipped
 loader and `sigscan` without the `.research` checkout. `.research/sunbird` is
@@ -65,9 +65,9 @@ an optional upstream checkout for research only.
 | `Div::id` | `display: none` for promo rows and boost/shop families; writes `font_family` on every id'd Div |
 | `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block |
 | pending-count builders | Hides friend and message request badges |
-| gateway | Declutter, ClearURLs, SilenceUsers, StickerBlocker, channel-array position sort |
+| gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, channel-array position sort |
 | voice order | Sorts guild `channels` by position with id tiebreak; does not patch the visual experiment |
-| HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing |
+| HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing, tag stripping |
 | va scaler | Skips the `vapostproc` lookup that freezes clips |
 | startup cleanup | Returns the locator index and free allocator pages once |
 | log files | Opens under `discord-phoenix/logs/` go to `/dev/null`; the journal keeps errors and voice-jitter warnings |
@@ -108,6 +108,7 @@ crash queue and `perf-run.json` opens to `/dev/null`.
 ## References
 
 - [Desktop guide](discord/desktop/README.md)
+- [Desktop loader audit, November 30](discord/reference/desktop-audit-2026-11-30.md)
 - [Desktop memory and safety audit](discord/reference/desktop-safety-2026-11-29.md)
 - [Desktop performance notes](discord/reference/desktop-performance-2026-11-29.md)
 - [Desktop unsafe audit](discord/reference/desktop-unsafe-2026-11-29.md)

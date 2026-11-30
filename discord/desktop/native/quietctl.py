@@ -17,6 +17,7 @@ import os
 import stat
 import sys
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 DEFAULTS = {
@@ -27,7 +28,6 @@ DEFAULTS = {
         "nameplates": True,
         "profileEffects": True,
         "profileFrames": True,
-        "clanTags": True,
         "displayNameStyles": True,
         "boostInfo": True,
         "quests": True,
@@ -87,19 +87,42 @@ def config_path() -> Path:
 
 def load(path: Path) -> dict:
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        return read_json(path)
     except FileNotFoundError:
         return json.loads(json.dumps(DEFAULTS))
-    except OSError as error:
-        raise SystemExit(f"{path}: {error}") from error
-    with os.fdopen(fd, "r", encoding="utf-8") as file:
+    except (OSError, ValueError, RecursionError) as error:
+        raise SystemExit(f"{path}: expected a small, user-owned JSON object") from error
+
+
+def read_json(path: Path) -> dict:
+    limit = 1 << 20
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as file:
         info = os.fstat(file.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 1 << 20:
-            raise SystemExit(f"{path}: not a small regular file")
-        try:
-            return json.load(file)
-        except json.JSONDecodeError as error:
-            raise SystemExit(f"{path}: {error}") from error
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o022 or info.st_size > limit):
+            raise ValueError("not a small user-owned regular file")
+        data = file.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("file grew during read")
+        value = json.loads(data.decode("utf-8"))
+        if not isinstance(value, dict):
+            raise ValueError("JSON root is not an object")
+        return value
+
+
+def server_tags(config: dict) -> bool:
+    """Read the canonical key or the legacy key if the canonical key is absent."""
+    declutter = config.get("declutter", {})
+    if not isinstance(declutter, dict):
+        raise ValueError("declutter is not an object")
+    for key in ("serverTags", "clanTags"):
+        value = declutter.get(key)
+        if value is not None:
+            if not isinstance(value, bool):
+                raise ValueError("tag setting is not a boolean")
+            return value
+    return True
 
 
 def save(path: Path, config: dict) -> None:
@@ -123,6 +146,135 @@ def save(path: Path, config: dict) -> None:
         except FileNotFoundError:
             pass
         raise
+
+
+_TAG_FIELDS = {"guild_tag", "clan_tag", "clan_tag_update"}
+_CACHE_TABLES = ("meta", "users", "members", "messages", "guilds", "relationships", "channels")
+
+
+def clear_tags(value) -> bool:
+    """Clear tag fields without editing message text or unrelated features."""
+    changed = False
+    if isinstance(value, dict):
+        if value.get("primary_guild") is not None:
+            value["primary_guild"] = None
+            changed = True
+        for key in _TAG_FIELDS.intersection(value):
+            del value[key]
+            changed = True
+        features = value.get("features")
+        if isinstance(features, list):
+            keep = [item for item in features if not (
+                isinstance(item, str) and item.lower().split("_", 2)[:2] == ["guild", "tags"]
+            )]
+            if len(keep) != len(features):
+                value["features"] = keep
+                changed = True
+        for child in value.values():
+            changed = clear_tags(child) or changed
+    elif isinstance(value, list):
+        for child in value:
+            changed = clear_tags(child) or changed
+    return changed
+
+
+def owned_path(path: Path, kind) -> bool:
+    info = path.lstat()
+    return kind(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022
+
+
+def migrate_tags(data: Path) -> None:
+    store = data / "store"
+    if not store.is_dir() or not owned_path(store, stat.S_ISDIR):
+        return
+    import sqlite3
+
+    for folder in store.iterdir():
+        if not owned_path(folder, stat.S_ISDIR):
+            continue
+        path = folder / "cache.sqlite"
+        marker = folder / ".server-tags-v3"
+        if marker.exists() or marker.is_symlink():
+            continue
+        try:
+            if not owned_path(path, stat.S_ISREG):
+                return
+        except FileNotFoundError:
+            continue
+        with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)) as db, db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("BEGIN IMMEDIATE")
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+            for table in _CACHE_TABLES:
+                if table not in tables:
+                    continue
+                after = None
+                while True:
+                    # Close the SELECT before writing to the same table. The
+                    # store uses a unique key; walk it in small batches.
+                    position = "k IS NOT NULL" if after is None else "k > ?"
+                    parameters = () if after is None else (after,)
+                    rows = db.execute(
+                        f"SELECT k, v FROM {table} WHERE {position} "
+                        "AND length(CAST(v AS BLOB)) <= ? AND ("
+                        "instr(CAST(v AS TEXT), 'primary_guild') OR instr(CAST(v AS TEXT), 'guild_tag') "
+                        "OR instr(CAST(v AS TEXT), 'clan_tag') OR instr(CAST(v AS TEXT), 'features') "
+                        "OR instr(CAST(v AS TEXT), char(92) || 'u')) ORDER BY k LIMIT 8",
+                        (*parameters, 16 << 20),
+                    ).fetchall()
+                    if not rows:
+                        break
+                    after = rows[-1][0]
+                    for key, value in rows:
+                        if not isinstance(value, (str, bytes)):
+                            continue
+                        try:
+                            parsed = json.loads(value)
+                            if not clear_tags(parsed):
+                                continue
+                            updated = json.dumps(parsed, separators=(",", ":"))
+                        except (ValueError, RecursionError):
+                            continue
+                        db.execute(f"UPDATE {table} SET v=? WHERE k=?", (
+                            updated.encode() if isinstance(value, bytes) else updated, key,
+                        ))
+        with marker.open("x", encoding="ascii") as file:
+            file.write("1\n")
+
+
+def enable_performance(data: Path) -> None:
+    path = data / "device_prefs.json"
+    prefs = read_json(path)
+    field = "desktop.performance"
+    if field not in prefs:
+        save(path.with_suffix(".json.pre-performance"), prefs)
+        prefs[field] = json.dumps(dict.fromkeys((
+            "freeze_media", "plain_names", "flat_effects", "calm_loops", "small_caches", "no_prefetch",
+        ), True), separators=(",", ":"))
+        save(path, prefs)
+
+
+def prepare(data: Path, idle: bool) -> int:
+    try:
+        config = read_json(config_path())
+    except FileNotFoundError:
+        config = {}
+    except (OSError, ValueError, RecursionError):
+        return 0
+    if idle and data.is_dir() and owned_path(data.parent, stat.S_ISDIR) and owned_path(data, stat.S_ISDIR):
+        try:
+            enable_performance(data)
+        except (OSError, ValueError, RecursionError):
+            pass
+        try:
+            if server_tags(config):
+                migrate_tags(data)
+        except Exception:
+            # Never print database errors: they can include values from a row.
+            print("discord-phoenix: cache migration skipped or incomplete", file=sys.stderr)
+    if config.get("excludeH265") is True:
+        print("h265")
+    return 0
 
 
 def walk(config: dict, dotted: str):
@@ -170,10 +322,22 @@ def main(argv: list[str]) -> int:
         print(__doc__.strip())
         return 0
     command = argv[0]
-    config = load(path)
     if command == "path":
         print(path)
         return 0
+    if command == "_prepare" and len(argv) == 3 and Path(argv[1]).is_absolute():
+        return prepare(Path(argv[1]), argv[2] == "0")
+    config = load(path)
+    # Normalize the legacy key before displaying or editing this switch.
+    if len(argv) > 1 and argv[1] == "declutter.clanTags":
+        raise SystemExit("use declutter.serverTags instead")
+    if command == "list" or len(argv) > 1 and argv[1] == "declutter.serverTags":
+        try:
+            enabled = server_tags(config)
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
+        config.setdefault("declutter", {})["serverTags"] = enabled
+        config["declutter"].pop("clanTags", None)
     if command == "list":
         print(json.dumps(config, indent=2))
         return 0
@@ -222,4 +386,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    os.umask(0o077)
     raise SystemExit(main(sys.argv[1:]))

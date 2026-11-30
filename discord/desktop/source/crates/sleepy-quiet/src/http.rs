@@ -10,11 +10,9 @@
 //!
 //! Only a poll result whose layout the locator decoded is read. Every field is
 //! read through its own pointer, after its tag, so an inactive enum payload is
-//! never assumed initialized. Captured session headers stay in memory only and
-//! `authorization` is never logged or persisted.
+//! never assumed initialized. The hook does not read request headers.
 
 use std::{
-   borrow::Cow,
    ffi::c_void,
    panic::{self, AssertUnwindSafe},
    ptr, slice, str,
@@ -44,10 +42,6 @@ const REQUEST_BODY_EMPTY: u64 = 0;
 const REQUEST_BODY_BYTES: u64 = 1;
 /// The response body enum's `Full(Bytes)` variant.
 const RESPONSE_FULL: u64 = 0;
-/// The response body enum's `Stream` variant; copied through untouched.
-const RESPONSE_STREAM: u64 = 1;
-/// The response body enum's `Empty` variant.
-const RESPONSE_EMPTY: u64 = 2;
 
 // ---------------------------------------------------------------------------
 // ABI mirror of Desktop Phoenix's `libdiscord/crates/http` transport types
@@ -105,6 +99,7 @@ struct Installed {
 }
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
+static RESPONSES_READY: AtomicBool = AtomicBool::new(false);
 static NO_ALLOCATOR_LOGGED: AtomicBool = AtomicBool::new(false);
 
 // ---------------------------------------------------------------------------
@@ -291,6 +286,7 @@ pub fn install(image: &Image<'static>) {
    // `poll_fn`, and `poll_detour` matches its Rust ABI.
    match unsafe { image.swap_words(&polls) } {
       Ok(_) => {
+         RESPONSES_READY.store(host_alloc.is_some(), Ordering::Release);
          log::info!(
             "discord desktop: hooked HTTP send and {} poll vtable slots; host allocator {}",
             found.poll_slots.len(),
@@ -312,7 +308,7 @@ unsafe fn read_str(raw: &RawVec) -> Option<&str> {
    if raw.len == 0 {
       return Some("");
    }
-   if raw.ptr.is_null() {
+   if raw.ptr.is_null() || raw.len > raw.cap || raw.len > 64 << 10 {
       return None;
    }
    // SAFETY: host guarantees valid UTF-8 `String` bytes.
@@ -323,7 +319,7 @@ unsafe fn read_str(raw: &RawVec) -> Option<&str> {
 ///
 /// `ptr` is a live host buffer of `len` bytes for the returned lifetime.
 const unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
-   if len == 0 || ptr.is_null() {
+   if len == 0 || len > http::MAX_FILTER_BODY || ptr.is_null() {
       return &[];
    }
    // SAFETY: host guarantees the buffer is valid for `len` bytes.
@@ -333,37 +329,12 @@ const unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
 /// # Safety
 ///
 /// `raw` points at a live `http::Method` owned by the host.
-unsafe fn read_method(raw: *const u8) -> Cow<'static, str> {
-   // Only the tag is read before the variant it belongs to.
+unsafe fn read_method(raw: *const u8) -> &'static str {
+   // No filter needs an extension method. Do not read its payload or treat
+   // an unknown tag as GET.
    // SAFETY: the caller guarantees a live `http::Method`.
    let tag = unsafe { raw.read() };
-   if let Some(&name) = STANDARD_METHODS.get(usize::from(tag)) {
-      return Cow::Borrowed(name);
-   }
-   if tag == 10 {
-      // SAFETY: the inline variant stores its length at +16 and its bytes at
-      // +1.
-      let len = usize::from(unsafe { raw.add(16).read() }).min(15);
-      if len > 0 {
-         // SAFETY: the inline bytes are inside the value.
-         let text = unsafe { slice::from_raw_parts(raw.add(1), len) };
-         return Cow::Owned(String::from_utf8_lossy(text).into_owned());
-      }
-      return Cow::Borrowed("GET");
-   }
-   if tag == 11 {
-      // SAFETY: the extension variant stores a pointer and length at
-      // +8/+16, both live for the call.
-      let ptr = unsafe { raw.add(8).cast::<*const u8>().read_unaligned() };
-      // SAFETY: the extension variant stores a live length at +16.
-      let len = unsafe { raw.add(16).cast::<usize>().read_unaligned() };
-      if !ptr.is_null() && len <= 64 {
-         // SAFETY: `ExtensionAllocated` stores a valid UTF-8 `Box<str>`.
-         let bytes = unsafe { slice::from_raw_parts(ptr, len) };
-         return Cow::Owned(String::from_utf8_lossy(bytes).into_owned());
-      }
-   }
-   Cow::Borrowed("GET")
+   STANDARD_METHODS.get(usize::from(tag)).copied().unwrap_or_default()
 }
 
 /// Drops the `Bytes` payload at `body + 8` through its own vtable.
@@ -385,6 +356,7 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
       .get()
       .expect("send_detour only runs after INSTALLED is set");
 
+   let track = RESPONSES_READY.load(Ordering::Acquire);
    let mut watched = None;
 
    if !req.is_null()
@@ -396,19 +368,7 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
          // SAFETY: reading the live Method's tag first, then its variant.
          let method_text = unsafe { read_method(base.add(layout.method)) };
          // SAFETY: `url` points at the live String checked above.
-         let url_text = unsafe { read_str(url) }.unwrap_or_default();
-         let api = net::api_path(url_text);
-         if let Some(path) = api {
-            if path.starts_with("/users/@me") {
-               // Paths carry user and channel ids; keep them out of the
-               // on-disk log unless a debug build asks for them.
-               log::debug!("http {method_text} {path}");
-            }
-            log::debug!(
-               "http {method_text} {}",
-               path.split('?').next().unwrap_or(path)
-            );
-         }
+         let Some(url_text) = (unsafe { read_str(url) }) else { return; };
          // SAFETY: `req` is a live request; the body field is inside it.
          let body = unsafe { base.add(layout.body) };
          // SAFETY: the body enum's tag is a live u64.
@@ -422,7 +382,7 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
             &[]
          };
 
-         match http::on_request_url(&method_text, url_text, body_bytes) {
+         match http::on_request_url(method_text, url_text, body_bytes) {
             RequestAction::Pass => {},
             RequestAction::Drop => {
                // Zeroing `url.len` keeps the host's `String` capacity/pointer
@@ -432,19 +392,18 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
                return;
             },
             RequestAction::Replace(new_body) => {
+               // Unknown body variants keep their host-owned payloads.
                if body_tag != REQUEST_BODY_BYTES && body_tag != REQUEST_BODY_EMPTY {
-                  // Other body variants own payloads this loader does not
-                  // know how to replace; leave the request untouched.
-                  log::debug!(
-                     "discord desktop: request body variant {body_tag:#x} is not replaced"
-                  );
-               } else if installed.host_alloc.is_none() {
+                  return;
+               }
+               if installed.host_alloc.is_none() {
                   if !NO_ALLOCATOR_LOGGED.swap(true, Ordering::Relaxed) {
                      log::warn!(
                         "discord desktop: no host allocator; replaced request bodies are skipped"
                      );
                   }
                } else {
+                  let replacement = make_owned_bytes(new_body);
                   if body_tag == REQUEST_BODY_BYTES {
                      // SAFETY: the old body is a live `Bytes`.
                      unsafe { drop_bytes(body) };
@@ -455,15 +414,15 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
                      body
                         .add(8)
                         .cast::<RawBytes>()
-                        .write_unaligned(make_owned_bytes(new_body));
+                        .write_unaligned(replacement);
                      body.cast::<u64>().write_unaligned(REQUEST_BODY_BYTES);
                   }
                }
             },
          }
 
-         if installed.responses.is_some() {
-            watched = net::watch_response(&method_text, url_text);
+         if track {
+            watched = net::watch_response(method_text, url_text);
          }
       }))
       .is_err()
@@ -474,10 +433,8 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
    // SAFETY: forward directly to the original `ReqwestTransport::send`.
    let future = unsafe { (installed.send)(self_ptr, req) };
 
-   if let Some(in_flight) = watched
-      && !future.data.is_null()
-   {
-      net::track_response(future.data.addr(), in_flight);
+   if track && !future.data.is_null() {
+      net::track_response(future.data.addr(), watched);
    }
 
    future
@@ -498,7 +455,7 @@ unsafe extern "C" fn poll_detour(
    // result buffer, which is as large as this build writes.
    unsafe { (installed.poll)(out, future, cx) };
 
-   let Some(layout) = installed.responses else {
+   let Some(layout) = installed.responses.filter(|_| net::responses_pending()) else {
       return out;
    };
    // SAFETY: the located layout puts the poll tag at word 0.
@@ -520,20 +477,13 @@ unsafe extern "C" fn poll_detour(
       let body = unsafe { out.cast::<u8>().add(layout.body) };
       // SAFETY: the body enum's tag is a live u64.
       let body_tag = unsafe { body.cast::<u64>().read_unaligned() };
-      let body_bytes = match body_tag {
-         RESPONSE_FULL => {
-            // SAFETY: the full variant's payload is a live Bytes.
-            let bytes = unsafe { body.add(8).cast::<RawBytes>().read_unaligned() };
-            // SAFETY: the Bytes fields point at its live payload.
-            unsafe { read_bytes(bytes.ptr, bytes.len) }
-         },
-         RESPONSE_EMPTY => &[][..],
-         RESPONSE_STREAM => {
-            // Streamed responses are forwarded untouched.
-            return;
-         },
-         _ => return,
-      };
+      if body_tag != RESPONSE_FULL {
+         return;
+      }
+      // SAFETY: the full variant owns a live `Bytes` payload.
+      let bytes = unsafe { body.add(8).cast::<RawBytes>().read_unaligned() };
+      // SAFETY: the payload is live for this poll result.
+      let body_bytes = unsafe { read_bytes(bytes.ptr, bytes.len) };
       // SAFETY: the located layout says the status is a live u16.
       let status = unsafe {
          out.cast::<u8>()
@@ -541,41 +491,15 @@ unsafe extern "C" fn poll_detour(
             .cast::<u16>()
             .read_unaligned()
       };
-      let (new_status, new_body) =
-         http::on_response(&in_flight.path, i32::from(status), body_bytes);
-      let new_status = u16::try_from(new_status).unwrap_or(status);
-      // SAFETY: the status field is a live u16.
-      unsafe {
-         out.cast::<u8>()
-            .add(layout.status)
-            .cast::<u16>()
-            .write_unaligned(new_status);
-      }
-      let Some(new_body) = new_body else {
+      let Some(new_body) = http::on_response(&in_flight.path, status, body_bytes) else {
          return;
       };
-      if installed.host_alloc.is_none() {
-         if !NO_ALLOCATOR_LOGGED.swap(true, Ordering::Relaxed) {
-            log::warn!("discord desktop: no host allocator; replaced response bodies are skipped");
-         }
-         return;
-      }
-      if body_tag == RESPONSE_FULL {
-         // SAFETY: a full body's payload is a live `Bytes`.
-         unsafe { drop_bytes(body) };
-      }
-      if new_body.is_empty() {
-         // SAFETY: the tag is written last; the empty variant has no payload.
-         unsafe { body.cast::<u64>().write_unaligned(RESPONSE_EMPTY) };
-      } else {
-         // SAFETY: the payload holds a Bytes and the tag is written last.
-         unsafe {
-            body
-               .add(8)
-               .cast::<RawBytes>()
-               .write_unaligned(make_owned_bytes(new_body));
-            body.cast::<u64>().write_unaligned(RESPONSE_FULL);
-         }
+      let replacement = make_owned_bytes(new_body);
+      // SAFETY: the full variant owns the old `Bytes`. The replacement is
+      // already built, needs no tag change, and takes the same slot.
+      unsafe {
+         drop_bytes(body);
+         body.add(8).cast::<RawBytes>().write_unaligned(replacement);
       }
    }))
    .is_err()

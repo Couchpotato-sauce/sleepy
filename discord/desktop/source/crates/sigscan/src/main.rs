@@ -307,42 +307,33 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
             desktop::va_scaler_lookup(image)
                .map(|skip| format!("{} {:02x?}", at(skip.at), skip.patch)),
          );
+         let point = |func| desktop::hook_point(image, func).map(|hook| match hook {
+            desktop::HookPoint::Entry(prologue) => format!("entry/{}", prologue.len),
+            desktop::HookPoint::Slots(slots) => format!("slots/{}", slots.len()),
+         });
          report(
             "pending counts",
             desktop::pending_counts(image).and_then(|counts| {
                let home = desktop::home_count(image, counts.friend_requests)?;
                let badge = desktop::home_badge(image, counts.friend_requests)?;
-               let point = |func: usize| match desktop::hook_point(image, func) {
-                  Ok(desktop::HookPoint::Entry(prologue)) => {
-                     format!("entry/{}", prologue.len)
-                  },
-                  Ok(desktop::HookPoint::Slots(slots)) => format!("slots/{}", slots.len()),
-                  Err(err) => err,
-               };
+               let badges = counts.badges.iter().map(|&f| point(f)).collect::<Result<Vec<_>, _>>()?;
                Ok(format!(
                   "{} badge(s) [{}], requests {} [{}], home {} [{}], home badge {} [{}]",
-                  counts.badges.len(),
-                  counts.badges.iter().map(|&f| point(f)).collect::<Vec<_>>().join(", "),
+                  badges.len(),
+                  badges.join(", "),
                   at(counts.friend_requests),
-                  point(counts.friend_requests),
+                  point(counts.friend_requests)?,
                   at(home),
-                  point(home),
+                  point(home)?,
                   at(badge),
-                  point(badge)
+                  point(badge)?
                ))
             }),
          );
          report(
             "relationship counts",
-            desktop::relationship_counts(image).map(|func| {
-               let point = match desktop::hook_point(image, func) {
-                  Ok(desktop::HookPoint::Entry(prologue)) => {
-                     format!("entry/{}", prologue.len)
-                  },
-                  Ok(desktop::HookPoint::Slots(slots)) => format!("slots/{}", slots.len()),
-                  Err(err) => err,
-               };
-               format!("{} [{}]", at(func), point)
+            desktop::relationship_counts(image).and_then(|func| {
+               Ok(format!("{} [{}]", at(func), point(func)?))
             }),
          );
          let json = desktop::message_json(image);

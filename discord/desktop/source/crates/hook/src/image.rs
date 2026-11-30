@@ -2,7 +2,7 @@ use memchr::memmem;
 use std::{borrow::Cow, fmt, path::Path};
 #[cfg(unix)]
 use std::{
-   ffi::{CStr, c_int, c_void},
+   ffi::{c_int, c_void},
    slice,
    sync::atomic::{AtomicUsize, Ordering},
 };
@@ -129,8 +129,12 @@ pub struct SegmentBytes<'a> {
 
 impl SegmentBytes<'_> {
    /// Read `len` bytes at the live address `addr` on each access.
-   #[must_use]
-   pub const fn mapped(addr: usize, len: usize) -> Self {
+   ///
+   /// # Safety
+   ///
+   /// The checked, readable mapping must stay live, and all slice views must
+   /// end before a patch or host write to the same bytes.
+   const unsafe fn mapped(addr: usize, len: usize) -> Self {
       Self {
          mapped: Some((addr, len)),
          file: Cow::Borrowed(&[]),
@@ -196,7 +200,14 @@ pub struct Segment<'a> {
 impl Segment<'_> {
    #[must_use]
    pub fn contains(&self, addr: usize) -> bool {
-      (self.addr..self.addr + self.bytes.len()).contains(&addr)
+      addr.checked_sub(self.addr).is_some_and(|offset| offset < self.bytes.len())
+   }
+
+   fn covers_live(&self, addr: usize, len: usize) -> bool {
+      let Some((start, size)) = self.bytes.mapped else { return false; };
+      addr.checked_sub(start)
+         .and_then(|offset| offset.checked_add(len))
+         .is_some_and(|end| end <= size)
    }
 }
 
@@ -221,66 +232,69 @@ pub struct Image<'a> {
    pub pointer_width: usize,
 }
 
-/// Swaps each `(slot, value)` pair with every page in `restore` made writable,
-/// then gives each page its protection back. A page that stays writable after
-/// a failed restore is left that way, since the swap has already landed.
-///
+#[cfg(unix)]
+fn protect(page: usize, page_size: usize, prot: c_int) -> std::io::Result<()> {
+   // SAFETY: mprotect validates the addresses and never dereferences Rust
+   // data. Callers only change pages they can patch under quiescence.
+   if unsafe { libc::mprotect(page as *mut c_void, page_size, prot) } == 0 {
+      Ok(())
+   } else {
+      Err(std::io::Error::last_os_error())
+   }
+}
+
+#[cfg(unix)]
+fn restore_pages(
+   pages: &[(usize, c_int)],
+   page_size: usize,
+   state: &'static str,
+) -> Result<(), crate::Error> {
+   let mut result = Ok(());
+   for &(addr, prot) in pages {
+      if let Err(source) = protect(addr, page_size, prot)
+         && result.is_ok()
+      {
+         result = Err(crate::Error::Restore { addr, state, source });
+      }
+   }
+   result
+}
+
 /// # Safety
 ///
-/// Every slot is a pointer-aligned word on one of the pages in `restore`, and
-/// code that reads it accepts either value.
+/// The caller holds `PROTECT` since before looking up permissions. All slots
+/// are mapped, aligned, and unborrowed for the duration of the write.
 #[cfg(unix)]
 unsafe fn swap_protected(
    writes: &[(usize, usize)],
    page_size: usize,
    restore: &[(usize, c_int)],
 ) -> Result<Vec<usize>, crate::Error> {
-   let protect = |page: usize, prot: c_int| {
-      // SAFETY: `page` is a mapped page the caller looked up.
-      if unsafe { libc::mprotect(page as *mut c_void, page_size, prot) } == 0 {
-         Ok(())
-      } else {
-         Err(crate::Error::Protect {
-            addr: page,
-            source: std::io::Error::last_os_error(),
-         })
-      }
-   };
-
-   let _serial = PROTECT
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner);
-   for (done, &(page, prot)) in restore.iter().enumerate() {
-      if let Err(err) = protect(page, prot | libc::PROT_WRITE) {
-         for &(page, prot) in &restore[..done] {
-            let _ = protect(page, prot);
-         }
-         return Err(err);
+   let mut previous = Vec::with_capacity(writes.len());
+   for (done, &(addr, prot)) in restore.iter().enumerate() {
+      if let Err(source) = protect(addr, page_size, prot | libc::PROT_WRITE) {
+         restore_pages(&restore[..done], page_size, "patch not applied")?;
+         return Err(crate::Error::Protect { addr, source });
       }
    }
-   let previous = writes
-      .iter()
-      // SAFETY: the caller guarantees aligned slots, now writable.
-      .map(|&(slot, value)| {
-         // SAFETY: the caller checked that the slot is aligned and writable.
-         unsafe { AtomicUsize::from_ptr(slot as *mut usize) }.swap(value, Ordering::AcqRel)
-      })
-      .collect();
-   for &(page, prot) in restore {
-      let _ = protect(page, prot);
+   for &(slot, value) in writes {
+      // SAFETY: the caller guarantees aligned, unborrowed slots, now writable.
+      previous.push(unsafe { AtomicUsize::from_ptr(slot as *mut usize) }.swap(value, Ordering::AcqRel));
    }
+   restore_pages(restore, page_size, "patch applied")?;
    Ok(previous)
 }
 
 #[cfg(unix)]
 impl Image<'static> {
-   /// Every module `dl_iterate_phdr` reports.
+   /// The executable load segments reported by `dl_iterate_phdr`.
    ///
    /// # Safety
    ///
-   /// The segments borrow mapped memory. The modules stay loaded while the
-   /// images live, and no thread writes the writable segments during a scan.
-   pub unsafe fn loaded() -> Vec<Self> {
+   /// No thread may write over any borrowed segment bytes; scans and patches
+   /// must not overlap. `path` names the main executable for the cache key.
+   #[must_use]
+   pub unsafe fn main_executable(path: String) -> Option<Self> {
       #[allow(
          clippy::cast_possible_truncation,
          reason = "ElfW(Addr) is pointer-sized, so these casts are lossless on every target"
@@ -290,9 +304,10 @@ impl Image<'static> {
          _size: usize,
          out: *mut c_void,
       ) -> c_int {
-         // SAFETY: the loader passes a valid info record and `out` is the Vec
-         // below.
-         let (info, images) = unsafe { (&*info, &mut *out.cast::<Vec<Image<'static>>>()) };
+         // SAFETY: the loader passes a valid info record, and `out` is the
+         // image on the caller's stack. Stop after the first record (the main
+         // executable on Linux) rather than borrowing unloadable modules.
+         let (info, image) = unsafe { (&*info, &mut *out.cast::<Image<'static>>()) };
          let bias = info.dlpi_addr as usize;
          let headers = if info.dlpi_phdr.is_null() {
             &[][..]
@@ -300,65 +315,54 @@ impl Image<'static> {
             // SAFETY: the loader reports dlpi_phnum headers at dlpi_phdr.
             unsafe { slice::from_raw_parts(info.dlpi_phdr, usize::from(info.dlpi_phnum)) }
          };
-         let mut path = if info.dlpi_name.is_null() {
-            String::new()
-         } else {
-            // SAFETY: dlpi_name is NUL-terminated when present.
-            unsafe { CStr::from_ptr(info.dlpi_name) }
-               .to_string_lossy()
-               .into_owned()
-         };
-         // The loader reports the main executable first and without a name.
-         if path.is_empty()
-            && images.is_empty()
-            && let Ok(exe) = std::fs::read_link("/proc/self/exe")
-         {
-            path = exe.to_string_lossy().into_owned();
-         }
-
-         let mut image = Image {
-            path,
-            build_id: None,
-            segments: Vec::new(),
-            eh_frame_hdr: None,
-            arm_exidx: None,
-            pdata: None,
-            pointer_width: size_of::<usize>(),
-         };
          for header in headers {
-            let addr = bias + header.p_vaddr as usize;
+            let Some(addr) = bias.checked_add(header.p_vaddr as usize) else {
+               continue;
+            };
             let len = header.p_memsz as usize;
-            if len == 0 || addr == 0 {
+            if len == 0 || addr == 0 || len > isize::MAX as usize || addr.checked_add(len).is_none() {
                continue;
             }
-            // SAFETY: PT_LOAD and PT_NOTE ranges are mapped for the module's
-            // lifetime.
-            let bytes = || unsafe { slice::from_raw_parts(addr as *const u8, len) };
             match header.p_type {
                libc::PT_LOAD if header.p_flags & PF_R != 0 => {
                   image.segments.push(Segment {
                      addr,
-                     bytes: SegmentBytes::mapped(addr, len),
+                     // SAFETY: a checked readable PT_LOAD span, covered by
+                     // this function's module-lifetime and quiescence contract.
+                     bytes: unsafe { SegmentBytes::mapped(addr, len) },
                      executable: header.p_flags & PF_X != 0,
                      writable: header.p_flags & PF_W != 0,
                   });
-               },
-               libc::PT_NOTE if image.build_id.is_none() => {
-                  image.build_id = BuildId::from_notes(bytes());
                },
                libc::PT_GNU_EH_FRAME => image.eh_frame_hdr = Some(addr),
                PT_ARM_EXIDX => image.arm_exidx = Some((addr, len)),
                _ => {},
             }
          }
-         images.push(image);
-         0
+         // PT_NOTE is metadata, not a separate readable mapping. Read only
+         // file-backed note bytes that fit in a readable load segment.
+         image.build_id = headers.iter()
+            .filter(|header| header.p_type == libc::PT_NOTE)
+            .find_map(|header| {
+               let addr = bias.checked_add(header.p_vaddr as usize)?;
+               let len = header.p_filesz as usize;
+               BuildId::from_notes(image.read(addr, len)?)
+            });
+         1
       }
 
-      let mut images = Vec::new();
-      // SAFETY: `visit` only touches `images` through the pointer it is handed.
-      unsafe { libc::dl_iterate_phdr(Some(visit), (&raw mut images).cast()) };
-      images
+      let mut image = Self {
+         path,
+         build_id: None,
+         segments: Vec::new(),
+         eh_frame_hdr: None,
+         arm_exidx: None,
+         pdata: None,
+         pointer_width: size_of::<usize>(),
+      };
+      // SAFETY: `visit` only touches `image` during the call.
+      unsafe { libc::dl_iterate_phdr(Some(visit), (&raw mut image).cast()) };
+      (!image.segments.is_empty()).then_some(image)
    }
 }
 
@@ -370,37 +374,34 @@ impl Image<'static> {
    ///
    /// # Safety
    ///
-   /// Every slot is a pointer-aligned word in this module, and no thread reads
-   /// a slot while it is written.
+   /// Every slot is a pointer-aligned word in the live module. No thread
+   /// reads a slot while it is written, and no slice view aliases the write.
    pub unsafe fn swap_words(&self, writes: &[(usize, usize)]) -> Result<Vec<usize>, crate::Error> {
+      let _serial = PROTECT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+      // SAFETY: forwarded from the caller, under the patch lock.
+      unsafe { self.swap_words_locked(writes) }
+   }
+
+   unsafe fn swap_words_locked(&self, writes: &[(usize, usize)]) -> Result<Vec<usize>, crate::Error> {
       let width = size_of::<usize>();
       for &(slot, _) in writes {
-         let end = slot
-            .checked_add(width)
-            .ok_or(crate::Error::Unmapped { addr: slot })?;
-         let inside = self
-            .segments
-            .iter()
-            .any(|segment| segment.addr <= slot && end <= segment.addr + segment.bytes.len());
-         if !inside {
+         if !slot.is_multiple_of(width)
+            || !self.segments.iter().any(|segment| segment.covers_live(slot, width))
+         {
             return Err(crate::Error::Unmapped { addr: slot });
          }
       }
-      // SAFETY: forwarded from the caller, now confined to this image.
-      unsafe { swap_words(writes) }
+      // SAFETY: checked to be aligned words inside live segments, and the
+      // entry points hold the lock through merge, protection, and restoration.
+      unsafe { swap_words_locked(writes) }
    }
 }
 
 #[cfg(unix)]
-/// Atomically swaps each `(slot, value)` pair in mapped memory and returns the
-/// values the slots held. Read-only pages are made writable for the write and
-/// get their protection back afterwards.
-///
-/// # Safety
-///
-/// Every slot is a mapped, pointer-aligned word, and code that reads it accepts
-/// either value.
-pub unsafe fn swap_words(writes: &[(usize, usize)]) -> Result<Vec<usize>, crate::Error> {
+unsafe fn swap_words_locked(writes: &[(usize, usize)]) -> Result<Vec<usize>, crate::Error> {
+   if writes.is_empty() {
+      return Ok(Vec::new());
+   }
    // SAFETY: sysconf has no preconditions.
    let page_size = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096);
    if page_size == 0 || !page_size.is_power_of_two() {
@@ -408,12 +409,6 @@ pub unsafe fn swap_words(writes: &[(usize, usize)]) -> Result<Vec<usize>, crate:
          addr: 0,
          source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad page size"),
       });
-   }
-   let width = size_of::<usize>();
-   for &(slot, _) in writes {
-      if slot % width != 0 {
-         return Err(crate::Error::Unmapped { addr: slot });
-      }
    }
    let mut pages = writes
       .iter()
@@ -464,11 +459,16 @@ impl Image<'static> {
    ///
    /// # Safety
    ///
-   /// No thread runs or reads the bytes while they are written, which spans
-   /// more than one atomic write when they cross a word boundary.
+   /// No thread runs the bytes or reads any aligned word being written, and
+   /// no scan slice aliases those words.
    pub unsafe fn write_code(&self, addr: usize, bytes: &[u8]) -> Result<(), crate::Error> {
       const WORD: usize = size_of::<usize>();
-      let span = addr..addr + bytes.len();
+      if bytes.is_empty() {
+         return Ok(());
+      }
+      let end = addr.checked_add(bytes.len()).ok_or(crate::Error::Unmapped { addr })?;
+      let span = addr..end;
+      let _serial = PROTECT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
       let mut writes = Vec::new();
       for word in (span.start & !(WORD - 1)..span.end).step_by(WORD) {
          let mut current: [u8; WORD] = self
@@ -483,44 +483,17 @@ impl Image<'static> {
          writes.push((word, usize::from_le_bytes(current)));
       }
       // SAFETY: aligned words in this module, under the caller's guarantee.
-      unsafe { self.swap_words(&writes) }.map(drop)
+      unsafe { self.swap_words_locked(&writes) }.map(drop)
    }
 
-   /// Sends calls to the function at `addr` to `detour` with an absolute jump
-   /// over its first `prologue_len` bytes, and returns a trampoline that runs
-   /// those bytes and jumps back past them: the detour calls the trampoline to
-   /// reach the original. The detour can run as soon as the jump is written,
-   /// before this returns, so install it from a constructor or make it cope with a
-   /// trampoline not stored yet.
-   ///
-   /// `prologue` must match at `addr`, cover whole instructions with no
-   /// RIP-relative operands, and span at least the jump's 14 bytes, so the
-   /// displaced instructions run unchanged from the trampoline.
+   /// Redirects an entry and calls `publish` with its RX trampoline before
+   /// installing the jump. The displaced instructions must be relocatable.
    ///
    /// # Safety
    ///
-   /// `detour` has the function's exact ABI, and no thread runs the
-   /// function's first bytes while they are written.
-   #[cfg(target_arch = "x86_64")]
-   pub unsafe fn hook_entry(
-      &self,
-      addr: usize,
-      prologue: Pattern,
-      prologue_len: usize,
-      detour: usize,
-   ) -> Result<usize, crate::Error> {
-      // SAFETY: forwarded from the caller.
-      unsafe { self.hook_entry_with(addr, prologue, prologue_len, detour, |_| {}) }
-   }
-
-   /// [`Self::hook_entry`], calling `publish` with the trampoline before the
-   /// entry is patched. Store the original there so a detour that runs as soon
-   /// as the jump lands can call it.
-   ///
-   /// # Safety
-   ///
-   /// As for [`Self::hook_entry`]. `publish` must not panic or call the
-   /// patched function.
+   /// `detour` has the function's exact ABI. No thread executes or reads any
+   /// word being written, including via a scan view. `publish` must not panic
+   /// or call the patched function.
    #[cfg(target_arch = "x86_64")]
    pub unsafe fn hook_entry_with<F: FnOnce(usize)>(
       &self,
@@ -530,11 +503,14 @@ impl Image<'static> {
       detour: usize,
       publish: F,
    ) -> Result<usize, crate::Error> {
-      let refuse = |message: &str| crate::Error::Attach {
-         backend: "inline",
-         target: addr,
-         message: message.to_owned(),
-      };
+      let refuse = |message| crate::Error::Attach { target: addr, message };
+      let resume = addr.checked_add(prologue_len)
+         .ok_or(crate::Error::Unmapped { addr })?;
+      if !self.segments.iter().any(|segment| {
+         segment.executable && segment.covers_live(addr, prologue_len.saturating_add(1))
+      }) || !self.function_bounds(addr).is_some_and(|(start, end)| addr == start && resume < end) {
+         return Err(refuse("the patch does not fit inside a live function"));
+      }
       let displaced = self
          .read(addr, prologue_len)
          .ok_or(crate::Error::Unmapped { addr })?;
@@ -547,7 +523,7 @@ impl Image<'static> {
          ));
       }
       let mut code = displaced.to_vec();
-      code.extend(absolute_jump(addr + prologue_len));
+      code.extend(absolute_jump(resume));
       let trampoline =
          alloc_exec(0, code.len()).ok_or_else(|| refuse("no memory for the trampoline"))?;
       // SAFETY: `trampoline` holds `code.len()` writable bytes.
@@ -669,7 +645,7 @@ impl Image<'_> {
          .iter()
          .find(|segment| segment.contains(addr))?;
       let offset = addr - segment.addr;
-      segment.bytes.get(offset..offset + len)
+      segment.bytes.get(offset..offset.checked_add(len)?)
    }
 
    #[must_use]

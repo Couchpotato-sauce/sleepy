@@ -42,17 +42,6 @@ pub struct StaffField {
    pub value: usize,
 }
 
-/// Libraries that carry the gateway registry, Phoenix's and the stand-in's.
-#[cfg(not(any(
-   target_os = "ios",
-   all(target_os = "linux", target_arch = "x86_64")
-)))]
-pub const LIBRARIES: &[&str] = &["liblibdiscord_wasm_host.so", "libstand_in.so"];
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub const LIBRARIES: &[&str] = &["discord-phoenix", "libstand_in.so"];
-#[cfg(target_os = "ios")]
-pub const LIBRARIES: &[&str] = &["PhoenixFatClient"];
-
 /// Offset of the handler pointer in a gateway registry entry `{name ptr, name
 /// len, handler}`.
 pub const GATEWAY_HANDLER_FIELD: usize = 2 * size_of::<usize>();
@@ -79,7 +68,7 @@ pub const REST_WORDS: usize = 0;
 pub struct GatewayEvent {
    pub name: RawStr,
    pub data: RawStr,
-   pub rest: [u64; REST_WORDS],
+   pub rest: [std::mem::MaybeUninit<u64>; REST_WORDS],
 }
 
 /// The Rust `Result` a handler returns through a hidden pointer:

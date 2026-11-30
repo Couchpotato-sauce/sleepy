@@ -12,8 +12,8 @@ checkout.
 | `build.sh` | Tests, lint, release build and copy into `../native/`. |
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. The stripped loader is about 1.30 MB and warm prepare
-is about 3.9 ms.
+`sleepy-quiet` at `s`. The stripped loader is about 1.28 MB and warm prepare
+is about 3.4 ms.
 
 ## Build
 
@@ -37,5 +37,4 @@ seed is keyed to the Discord file's size and build id, `locs::VERSION` and
 ## Dependencies
 
 The workspace pins `iced-x86`, `serde`, `serde_json`, `flub`, `object`,
-`misstep` and `libc` in `Cargo.lock`. The Android-only `sunhook-sys` git
-dependency is declared for the upstream hook crate but is not built on Linux.
+`misstep` and `libc` in `Cargo.lock`. There are no git dependencies.

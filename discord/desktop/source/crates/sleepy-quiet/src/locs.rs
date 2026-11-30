@@ -17,7 +17,7 @@ use std::{
 
 use phoenix_hook::image::Image;
 use phoenix_sigs::{
-   Found, StaffField,
+   Found,
    desktop::{self, Gpui, PendingCounts, Section, SettingsLabel, SettingsLayout, StyleOffsets},
    http::DesktopHttpTransport,
 };
@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -120,7 +120,7 @@ pub fn load(image: &Image<'_>) {
 
 /// One cache file that matches this image and loader version.
 fn read_saved(path: &Path, key: &str) -> Option<Saved> {
-   crate::read_private_file(path, 1 << 20, false)
+   crate::read_private_file(path, 1 << 20, true)
       .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
       .filter(|saved| {
          saved.key == key
@@ -439,15 +439,13 @@ fn style_ok(style: &StyleOffsets) -> bool {
 
 fn switch_ok(switch: &desktop::SwitchLayout) -> bool {
    let size = switch.size;
-   (8..=4096).contains(&size)
-      && [switch.label, switch.description, switch.on_change]
-         .into_iter()
-         .all(|offset| offset < size)
-      && switch.label != switch.description
-      && switch.label != switch.on_change
-      && switch.description != switch.on_change
-      && switch.label.max(switch.description).saturating_add(24) <= size
-      && switch.on_change.saturating_add(16) <= size
+   let mut fields = [(switch.label, 24), (switch.description, 24), (switch.on_change, 16)];
+   fields.sort_unstable();
+   (8..=desktop::layout::SCRATCH_CAP).contains(&size)
+      && fields.iter().all(|&(offset, width)| {
+         offset.is_multiple_of(8) && offset.saturating_add(width) <= size
+      })
+      && fields.windows(2).all(|pair| pair[0].0.saturating_add(pair[0].1) <= pair[1].0)
 }
 
 fn http_ok(image: &Image<'_>, http: &DesktopHttpTransport) -> bool {
@@ -558,18 +556,6 @@ pub fn relationship_counts(image: &Image<'_>) -> Found<usize> {
       || desktop::relationship_counts(image),
       |&func| image.is_function(func),
    )
-}
-
-fn staff_ok(field: &StaffField) -> bool {
-   field.tag < 0x10000
-      && field.value < 0x10000
-      && field.tag.is_multiple_of(4)
-      && field.value.is_multiple_of(8)
-      && field.value >= field.tag.saturating_add(8)
-}
-
-pub fn staff(image: &Image<'_>) -> Found<StaffField> {
-   get_validated("staff", || desktop::staff(image), staff_ok)
 }
 
 pub fn access_gate(image: &Image<'_>) -> Found<usize> {
@@ -707,7 +693,6 @@ mod bench {
          home,
          badge,
          super::relationship_counts(image),
-         super::staff(image),
          super::access_gate(image),
          super::stream_quality(image),
          super::composer_gift(image),

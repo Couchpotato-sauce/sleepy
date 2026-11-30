@@ -35,8 +35,9 @@ The cold scan runs only after a Discord update or a seed miss. A normal start
 reads the packed seed and does not scan the 460 MB binary. The loader locates
 the host allocator, so HTTP response filters can replace fetched bodies;
 server and clan tags are removed from gateway data, messages, profiles and
-each profile cache, and the Friends and DM row builders take their own
-no-badge branch for compressed streamed user responses. The Alpha build-expiry
+each profile cache, and the Friends, DM and tag builders take their own
+no-badge or empty paths for compressed streamed user responses; the shared
+user row record drops the cloned tag field as well. The Alpha build-expiry
 check is removed as well. The
 measurements and trade-offs are in the
 [desktop performance notes](discord/reference/desktop-performance-2026-11-29.md)

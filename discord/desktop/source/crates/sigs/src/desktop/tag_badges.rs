@@ -69,6 +69,106 @@ const TAG_LIST: Site = Site {
    no_badge: &[0x4c, 0x89, 0x01],
 };
 
+// `mana_html::hosted::clan_tag::ClanTag` has two render variants. Their
+// zero-tag path returns the stock empty component, so forcing it keeps the
+// layout valid and renders no tag.
+// The row-specific tag components beside a display name. Each has a stock
+// empty path for an absent tag: it returns an empty element or copies the
+// bare row element, so forcing it removes the pill without touching the name.
+const FRIENDS_ROW_TAG: Site = Site {
+   surface: "Friends row tag",
+   function: 0x0bcb_3f29,
+   branch: 0x0bcb_3f3f,
+   // cmp qword [rdx+0x130], -1; je .empty
+   check: &[0x48, 0x83, 0xba, 0x30, 0x01, 0x00, 0x00, 0xff],
+   destination: 0x0bcb_3f74,
+   // and qword [rbx], 0; return
+   no_badge: &[0x48, 0x83, 0x23, 0x00],
+};
+
+const DM_ROW_TAG: Site = Site {
+   surface: "DM row tag",
+   function: 0x0a93_4f7f,
+   branch: 0x0a93_4fcd,
+   // cmp qword [r14+0x18], -1; je .empty
+   check: &[0x49, 0x83, 0x7e, 0x18, 0xff],
+   destination: 0x0a93_500d,
+   // lea rsi, [rsp+0x108]; copy the bare row element
+   no_badge: &[0x48, 0x8d, 0xb4, 0x24, 0x08, 0x01],
+};
+
+// The Direct Messages row composes the tag element only when the user's tag
+// option is present. Its stock absent path marks the tag absent and skips the
+// whole pill, including the text that the tag component would otherwise copy.
+const DM_ROW: Site = Site {
+   surface: "DM row",
+   function: 0x0a94_4bbb,
+   branch: 0x0a94_7b60,
+   // cmp qword [rsp+0x4e0], -1; je .absent
+   check: &[0x48, 0x83, 0xbc, 0x24, 0xe0, 0x04, 0x00, 0x00, 0xff],
+   destination: 0x0a94_7cf0,
+   // or qword [rsp+0xf18], -1; continue the stock row assembly
+   no_badge: &[0x48, 0x83, 0x8c, 0x24, 0x18, 0x0f, 0x00, 0x00, 0xff],
+};
+
+// The DM header composes a separate `dm-tip-tag` pill from its own tag props.
+// Its absent branch stores the empty element state instead of building one.
+const DM_HEADER_TAG: Site = Site {
+   surface: "DM header tag",
+   function: 0x0a94_31a5,
+   branch: 0x0a94_31ba,
+   // cmp qword [rsi], -1; je .empty
+   check: &[0x48, 0x83, 0x3e, 0xff],
+   destination: 0x0a94_31ee,
+   // mov byte [rsp+0x262], 2
+   no_badge: &[0xc6, 0x84, 0x24, 0x62, 0x02, 0x00, 0x00, 0x02],
+};
+
+// The shared user row record clones the user's tag into the record at +0x130.
+// Its absent branch writes -1 instead of cloning, so every caller of the
+// accessor gets a tagless record and the source keeps its own allocation.
+const USER_TAG_RECORD: Site = Site {
+   surface: "User tag record",
+   function: 0x14da_def0,
+   branch: 0x14da_e36c,
+   // cmp qword [r14+0xc0], -1; je .absent
+   check: &[0x49, 0x83, 0xbe, 0xc0, 0x00, 0x00, 0x00, 0xff],
+   destination: 0x14da_e386,
+   // or qword [rsp+0x50], -1
+   no_badge: &[0x48, 0x83, 0x4c, 0x24, 0x50, 0xff],
+};
+
+const CLAN_TAG_LIST: Site = Site {
+   surface: "Clan tag list",
+   function: 0x14ba_9c80,
+   branch: 0x14ba_9ca2,
+   // test ebp, ebp; je .empty
+   check: &[0x85, 0xed],
+   destination: 0x14ba_9d36,
+   no_badge: &[0x49, 0x81, 0xc6, 0x90, 0x02, 0x00, 0x00],
+};
+
+const CLAN_TAG_DETAIL: Site = Site {
+   surface: "Clan tag detail",
+   function: 0x14ba_9e20,
+   branch: 0x14ba_9e57,
+   // test eax, eax; je .empty
+   check: &[0x85, 0xc0],
+   destination: 0x14ba_9f4d,
+   no_badge: &[0x48, 0x8d, 0x35],
+};
+
+// The GPUI-side hosted variant.
+const CLAN_TAG_GPUI: Site = Site {
+   surface: "Clan tag GPUI",
+   function: 0x153b_6b50,
+   branch: 0x153b_6b87,
+   // test eax, eax; je .empty
+   check: &[0x85, 0xc0],
+   destination: 0x153b_6c7d,
+   no_badge: &[0x48, 0x8d, 0x35],
+};
+
 const TAG_LIST_DETAIL: Site = Site {
    surface: "Tag list detail",
    function: 0x0a54_c136,
@@ -113,11 +213,11 @@ impl Site {
    }
 }
 
-/// Finds both no-badge branches or refuses to patch this build.
+/// Finds every no-badge branch or refuses to patch this build.
 ///
 /// The table is intentionally build-specific. A generic optional-field test could
 /// skip a different sibling element or bypass drops in another build.
-pub fn server_tag_badges(image: &Image<'_>) -> Found<[TagBadgeSkip; 4]> {
+pub fn server_tag_badges(image: &Image<'_>) -> Found<[TagBadgeSkip; 12]> {
    if image.build_id.as_ref().map(BuildId::as_bytes) != Some(&BUILD_2334)
       || image.eh_frame_hdr.is_none() || image.pointer_width != 8
    {
@@ -133,6 +233,14 @@ pub fn server_tag_badges(image: &Image<'_>) -> Found<[TagBadgeSkip; 4]> {
       find(&DIRECT_MESSAGES)?,
       find(&TAG_LIST)?,
       find(&TAG_LIST_DETAIL)?,
+      find(&CLAN_TAG_LIST)?,
+      find(&CLAN_TAG_DETAIL)?,
+      find(&CLAN_TAG_GPUI)?,
+      find(&FRIENDS_ROW_TAG)?,
+      find(&DM_ROW_TAG)?,
+      find(&DM_ROW)?,
+      find(&DM_HEADER_TAG)?,
+      find(&USER_TAG_RECORD)?,
    ])
 }
 
@@ -146,6 +254,14 @@ mod tests {
       let friends = [0x0f, 0x84, 0x8f, 0, 0, 0];
       let tag_list = [0x0f, 0x84, 0xa1, 0x01, 0, 0];
       let tag_list_detail = [0x0f, 0x84, 0x4b, 0x04, 0, 0];
+      let clan_tag = [0x0f, 0x84, 0x8e, 0x00, 0, 0];
+      let clan_tag_detail = [0x0f, 0x84, 0xf0, 0x00, 0, 0];
+      let clan_tag_gpui = [0x0f, 0x84, 0xf0, 0x00, 0, 0];
+      let friends_row_tag = [0x74, 0x33];
+      let dm_row_tag = [0x74, 0x3e];
+      let dm_row = [0x0f, 0x84, 0x8a, 0x01, 0, 0];
+      let dm_header_tag = [0x74, 0x32];
+      let user_tag_record = [0x74, 0x18];
       assert_eq!(force_je(DIRECT_MESSAGES.branch, &dm), Some((0x0a81_e21d, &[0xeb][..])));
       assert_eq!(force_je(FRIENDS.branch, &friends), Some((0x0bb9_5cdb, &[0x90, 0xe9][..])));
       assert_eq!(force_je(TAG_LIST.branch, &tag_list), Some((0x0a54_c0a1, &[0x90, 0xe9][..])));
@@ -153,7 +269,49 @@ mod tests {
          force_je(TAG_LIST_DETAIL.branch, &tag_list_detail),
          Some((0x0a54_c5a9, &[0x90, 0xe9][..]))
       );
-      for code in [&dm[..], &friends[..], &tag_list[..], &tag_list_detail[..]] {
+      assert_eq!(force_je(CLAN_TAG_LIST.branch, &clan_tag), Some((0x14ba_9d36, &[0x90, 0xe9][..])));
+      assert_eq!(
+         force_je(CLAN_TAG_DETAIL.branch, &clan_tag_detail),
+         Some((0x14ba_9f4d, &[0x90, 0xe9][..]))
+      );
+      assert_eq!(
+         force_je(CLAN_TAG_GPUI.branch, &clan_tag_gpui),
+         Some((0x153b_6c7d, &[0x90, 0xe9][..]))
+      );
+      assert_eq!(
+         force_je(FRIENDS_ROW_TAG.branch, &friends_row_tag),
+         Some((0x0bcb_3f74, &[0xeb][..]))
+      );
+      assert_eq!(
+         force_je(DM_ROW_TAG.branch, &dm_row_tag),
+         Some((0x0a93_500d, &[0xeb][..]))
+      );
+      assert_eq!(
+         force_je(DM_ROW.branch, &dm_row),
+         Some((0x0a94_7cf0, &[0x90, 0xe9][..]))
+      );
+      assert_eq!(
+         force_je(DM_HEADER_TAG.branch, &dm_header_tag),
+         Some((0x0a94_31ee, &[0xeb][..]))
+      );
+      assert_eq!(
+         force_je(USER_TAG_RECORD.branch, &user_tag_record),
+         Some((0x14da_e386, &[0xeb][..]))
+      );
+      for code in [
+         &dm[..],
+         &friends[..],
+         &tag_list[..],
+         &tag_list_detail[..],
+         &clan_tag[..],
+         &clan_tag_detail[..],
+         &clan_tag_gpui[..],
+         &friends_row_tag[..],
+         &dm_row_tag[..],
+         &dm_row[..],
+         &dm_header_tag[..],
+         &user_tag_record[..],
+      ] {
          let (target, prefix) = force_je(0x1000, code).unwrap();
          let mut patched = code.to_vec();
          patched[..prefix.len()].copy_from_slice(prefix);

@@ -130,6 +130,9 @@ pub(crate) fn is_staff(id: &[u8]) -> bool {
 /// adopt flow use the same families. Hiding the element removes its layout
 /// slot, not only its paint.
 const TAG_PREFIXES: &[&[u8]] = &[
+   b"dm-tag",
+   b"friend-tag",
+   b"gdm-tag",
    b"guild-tag",
    b"guild_tag",
    b"clan-tag",
@@ -594,6 +597,64 @@ unsafe extern "C" fn detour_b(
    unsafe { handle(out, div, id_ptr, id_len, *ORIGINAL_B.wait()) }
 }
 
+/// `SLEEPY_LOG_UI=1` logs the ids and decisions for emoji, reaction,
+/// expression and quick-reaction elements, plus every element a hide rule
+/// matches. Digits are replaced, so the log holds component names rather
+/// than account or channel ids. `Div::id` does not expose chat text.
+pub(crate) fn ui_logging() -> bool {
+   use std::sync::OnceLock;
+   static ENABLED: OnceLock<bool> = OnceLock::new();
+   *ENABLED.get_or_init(|| std::env::var_os("SLEEPY_LOG_UI").is_some())
+}
+
+fn ui_interest(id: &[u8]) -> bool {
+   const NEEDLES: [&[u8]; 7] = [
+      b"emoji",
+      b"reaction",
+      b"expression",
+      b"quick",
+      b"frequent",
+      b"recommend",
+      b"react",
+   ];
+   NEEDLES
+      .iter()
+      .any(|needle| contains_ignore_ascii_case(id, needle))
+}
+
+fn log_ui(id: &[u8], quick: bool, hidden: bool) {
+   use std::{
+      collections::HashSet,
+      sync::{Mutex, OnceLock, PoisonError},
+   };
+   if !ui_logging() || (!ui_interest(id) && !hidden) {
+      return;
+   }
+   static SEEN: OnceLock<Mutex<HashSet<Vec<u8>>>> = OnceLock::new();
+   let mut seen = SEEN
+      .get_or_init(|| Mutex::new(HashSet::new()))
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   if seen.len() >= 256 {
+      return;
+   }
+   let clean = id
+      .iter()
+      .take(48)
+      .map(|&byte| match byte {
+         b'0'..=b'9' => b'#',
+         0x20..=0x7e => byte,
+         _ => b'?',
+      })
+      .collect::<Vec<_>>();
+   if seen.insert(clean.clone()) {
+      log::info!(
+         "ui id: {} quick={quick} hidden={hidden}",
+         String::from_utf8_lossy(&clean)
+      );
+   }
+}
+
 unsafe fn handle(
    out: *mut u8,
    div: *mut u8,
@@ -619,7 +680,18 @@ unsafe fn handle(
          let is_shop = flags.server_shop && is_shop(id);
          let is_staff = flags.staff_tag && is_staff(id);
          let is_tag = flags.server_tags && is_server_tag(id);
-         let is_quick = id.starts_with(b"quick-emoji-");
+         // Keep the app font out of emoji and reaction surfaces: a Latin
+         // system family can make some emoji glyphs render blank, while the
+         // quick reaction slot and custom emoji images already keep working.
+         let is_quick = id.starts_with(b"quick-emoji-")
+            || contains_ignore_ascii_case(id, b"emoji")
+            || contains_ignore_ascii_case(id, b"reaction")
+            || contains_ignore_ascii_case(id, b"expression");
+         log_ui(
+            id,
+            is_quick,
+            is_row || is_composer || is_boost || is_shop || is_staff || is_tag,
+         );
          (
             is_row, is_composer, is_boost, is_shop, is_staff, is_tag, is_quick,
          )
@@ -728,6 +800,9 @@ mod tests {
    #[test]
    fn classifies_server_tag_surfaces() {
       for id in [
+         &b"dm-tag"[..],
+         &b"friend-tag"[..],
+         &b"gdm-tags"[..],
          &b"profile-guild-tag"[..],
          &b"shell-profile-server-tag"[..],
          &b"guild-tag-badges"[..],

@@ -31,6 +31,7 @@ mod config;
 mod counts;
 mod crash;
 mod divhide;
+mod emoji_url;
 mod expiry;
 mod filters;
 mod font;
@@ -360,6 +361,7 @@ fn prepare(path: String) -> Result<(), String> {
    timed!("locators", locs::load(&image));
    timed!("build expiry", expiry::install(&image));
    timed!("server tags", tag_badges::install(&image));
+   timed!("emoji images", emoji_url::install(&image));
    timed!("access gate", open_access_gate(&image));
    if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {
       timed!("gateway", hook_gateway(&image));

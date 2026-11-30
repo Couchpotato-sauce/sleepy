@@ -22,7 +22,9 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Fixed
 
-- Friends and Direct Messages rows no longer draw server or clan tag badges beside the name.
+- Friends, Direct Messages, profiles and member lists no longer draw server or clan tag badges beside the name, including the tag text in the Direct Messages list and header.
+- Reaction slots and emoji suggestions keep the host emoji font, so color emoji stay visible with the system font on.
+- Custom emoji in the quick reaction strip and the Add Reaction submenu use their static PNG image, so animated emoji no longer leave a blank slot.
 - The **Server tags** filter now clears tag data in nested updates, message search and write responses, and each profile cache.
 - Large guild and member snapshots up to 64 MiB are filtered instead of passed through.
 - Opening from the dock no longer waits five seconds after the tag migration has run.

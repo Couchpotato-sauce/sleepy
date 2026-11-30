@@ -4,13 +4,21 @@ Updated: 2026-11-30
 
 ## Current requests
 
-- [ ] **Verify the Friends and DM tag badges after restart.** Loader
-      `b3c706a9…` skips both row branches and both shared tag-list builders,
-      and an isolated start of the installed launcher logs all four skips. The package
-      `57e56527…` is installed; the running client keeps its old mapping until
-      a restart. Restart when no call is active, then check a Friends row and
-      a Direct Messages row. See
+- [x] **Remove the server and clan tags.** Confirmed gone from the Friends
+      list, the Direct Messages list, the DM header, profiles and member
+      lists. Loader `b9d7a695…` (tags and UTF-8 emoji labels) skipped all
+      twelve no-badge branches; see
       [the tag note](discord/reference/desktop-tags-2026-11-30.md).
+- [ ] **Verify animated custom emoji after restart.** The quick reaction
+      strip and Add Reaction submenu left custom emoji blank while the picker
+      rendered them. An instrumented run showed the loader does not hide the
+      emoji image (`emoji-img` hidden=false); the blank ones use the animated
+      URL extension from `getEmojiURL`. Loader `cb617648…` forces that
+      builder to the static PNG extension, so the image should render without
+      animation. The client keeps its old mapping until a restart. Check the
+      quick reaction strip and the Add Reaction submenu after the next start.
+      Set `SLEEPY_NO_EMOJI_STATIC=1` to leave the GIF extension. See
+      [the emoji note](discord/reference/desktop-emoji-2026-11-30.md).
 - [x] **Audit the loader and update the mirror.** OWASP and ASVS guidance,
       unsafe boundaries, unused and duplicate code, startup, RAM and VRAM,
       the Sunbird suite and the Linux fixture gate are recorded in the
@@ -75,13 +83,27 @@ Updated: 2026-11-30
   they do not, add the two hooks next.
 
 - **Friends and DM tag badges, November 30.** The loader takes the client's
-  own no-badge branch in the Friends row builder (`0x0bb9_5c46`) and the
-  Direct Messages row builder (`0x0a81_e1cd`). The locator checks the exact
-  2334 build ID, the compare bytes, the destination instruction and the
-  mapping bounds. The ineffective shared decoder rename is removed. Loader
-  `b3c706a9…` is 1,296,840 bytes; seed `8dc864f9…` is 22,720 bytes; warm
-  prepare is 3.76 ms median. An isolated start logs all four skips. The logged-in
-  render is not yet verified.
+  own no-badge branch in the Friends row builder, the Direct Messages row
+  builder, both shared tag-list builders, the clan tag list, detail and GPUI
+  variants, both row tag components, the DM row's absent-tag path, the DM
+  header tag and the shared user record's tag field. The locator checks the
+  exact 2334 build ID, the compare bytes, the destination instruction and the
+  mapping bounds for all twelve sites. The ineffective shared decoder rename
+  is removed. Loader `b9d7a695…` is 1,305,528 bytes; the logged-in render is
+  not yet verified.
+- **Reaction emoji with the system font, November 30.** The `TextBlock` hook
+  no longer writes the desktop family into a label that contains a color
+  emoji, so the quick reaction strip keeps the host emoji font. The first
+  build had no effect because the `SharedString` reader rejected non-ASCII
+  text; it now accepts valid UTF-8 and still rejects binary payloads. See
+  [the emoji note](discord/reference/desktop-emoji-2026-11-30.md).
+- **Animated custom emoji in the reaction menu, November 30.** The blank
+  slots are animated custom emoji whose GIF URL the expressions renderer
+  builds through `getEmojiURL`. An instrumented start logged `emoji-img`
+  as visible and unhidden, which ruled out the Div hide rules. Loader
+  `cb617648…` (1,308,992 bytes) clears the builder's animated selector so
+  those slots use the static PNG; `SLEEPY_NO_EMOJI_STATIC=1` opts out. The
+  logged-in render is not yet verified.
 - **Final loader audit, November 30.** 75 workspace tests, Clippy with
   `-D warnings`, the Linux fixture gate, 156 unsafe blocks with documented
   safety comments, no dead code or markers, and the new launcher, settings,

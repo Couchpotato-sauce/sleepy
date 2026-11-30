@@ -51,12 +51,15 @@ pub unsafe fn bytes<'a>(value: *const u8) -> Option<&'a [u8]> {
    // SAFETY: inline bytes live in the argument; static and heap payloads are
    // owned by the caller and live for the call.
    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-   // Element ids and titles are ASCII. A low pointer or binary payload means
-   // the argument is some other 24-byte value, not a SmolStr.
-   bytes
-      .iter()
-      .all(|&byte| byte == b'\t' || byte == b'\n' || (0x20..=0x7E).contains(&byte))
-      .then_some(bytes)
+   // Text is UTF-8 without control characters other than tab and newline.
+   // Non-ASCII is valid: TextBlock titles carry emoji, and the font hook
+   // needs to see them. A low pointer, invalid UTF-8 or a binary payload
+   // means the argument is some other 24-byte value, not a SmolStr.
+   (std::str::from_utf8(bytes).is_ok()
+      && bytes
+         .iter()
+         .all(|&byte| byte == b'\t' || byte == b'\n' || !byte.is_ascii_control()))
+   .then_some(bytes)
 }
 
 #[cfg(test)]
@@ -92,6 +95,25 @@ mod tests {
       value[0] = 0x18;
       value[8..16].copy_from_slice(&10usize.to_le_bytes());
       // SAFETY: the test builds a live 24-byte value.
+      assert!(unsafe { bytes(value.as_ptr()) }.is_none());
+   }
+
+   #[test]
+   fn reads_utf8_text_but_rejects_binary() {
+      // An inline emoji: tag 4, then the four UTF-8 bytes.
+      let mut value = [0u8; 24];
+      value[0] = 4;
+      value[1..5].copy_from_slice("👍".as_bytes());
+      // SAFETY: the test builds a live inline value.
+      assert_eq!(unsafe { bytes(value.as_ptr()) }, Some("👍".as_bytes()));
+
+      // Invalid UTF-8 and a control byte are not text.
+      value[0] = 1;
+      value[1] = 0xFF;
+      // SAFETY: the test builds a live value with invalid UTF-8.
+      assert!(unsafe { bytes(value.as_ptr()) }.is_none());
+      value[1] = 0x07;
+      // SAFETY: the test builds a live value with a control byte.
       assert!(unsafe { bytes(value.as_ptr()) }.is_none());
    }
 

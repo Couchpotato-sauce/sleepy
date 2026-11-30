@@ -72,12 +72,12 @@ an optional upstream checkout for research only.
 | Hook | Effect |
 | --- | --- |
 | `Div::id` | `display: none` for promo rows and boost/shop families; writes `font_family` on every id'd Div |
-| `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block |
+| `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block except labels that contain a color emoji |
 | pending-count builders | Hides friend and message request badges |
 | gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, channel-array position sort |
 | voice order | Sorts guild `channels` by position with id tiebreak; does not patch the visual experiment |
 | HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing, tag stripping |
-| server tag badges | Takes the client's own no-badge branch in the Friends and DM row builders |
+| server tag badges | Takes the client's own no-badge or empty path in the Friends, DM, tag-list, clan-tag and row-tag builders, including the DM row's whole-pill absent path and the shared user record's absent tag field |
 | build expiry | Copies the Alpha state function's own "not expiring" return over its entry; `SLEEPY_NO_EXPIRY=1` leaves it |
 | va scaler | Skips the `vapostproc` lookup that freezes clips |
 | startup cleanup | Returns the locator index and free allocator pages once |

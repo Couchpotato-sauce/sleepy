@@ -131,6 +131,15 @@ if [ "$running" = 0 ] && [ -O "$base" ] && [ ! -L "$base" ] &&
   rm -f -- "$data/perf-run.json"
 fi
 
+# A marker asks for sanitized element ids and hide decisions in the loader
+# log. Digits are replaced, so the log holds component names rather than
+# account or channel ids.
+if [ -e "$base/.log-div-ids" ]; then
+  export SLEEPY_LOG_UI=1
+  SLEEPY_LOG_PATH="${SLEEPY_LOG_PATH:-$base/div.log}"
+  rm -f -- "$base/.log-div-ids"
+fi
+
 # The CLI reads the same absolute settings path as the loader. Perform file
 # maintenance before exporting LD_PRELOAD, so Python never maps the loader.
 helper="$HOME/.local/bin/discord-phoenix-quiet"

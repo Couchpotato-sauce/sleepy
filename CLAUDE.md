@@ -67,7 +67,12 @@ sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
   is on by default and covers gateway updates, fetched bodies, tag Div ids
   and each profile's `cache.sqlite`. For the Friends and DM rows built from
   compressed streamed user bodies, the loader takes the client's own no-badge
-  branch; the patch checks the exact 2334 build and applies at startup.
+  or empty paths in the row builders, tag lists, clan tag variants, the DM
+  row's absent-tag path and the shared user record's absent tag field, which
+  removes the whole pill and leaves the source allocation owned by the store;
+  the patches check the exact 2334 build and apply at startup. Text blocks
+  that contain a color emoji keep the host emoji font instead of the system
+  family.
 - The loader copies the Alpha `build_expiry` state function's own
   "not expiring" return over its entry. `SLEEPY_NO_EXPIRY=1` leaves the
   shipped check in place.

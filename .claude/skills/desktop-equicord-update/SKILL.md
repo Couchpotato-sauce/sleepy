@@ -123,7 +123,7 @@ and boost/shop families leave layout.
 | Hook | Effect |
 | --- | --- |
 | `Div::id` | display none for promo rows and boost/shop families; writes `font_family` on every id'd Div |
-| `TextBlock::new` | hides the "Not Staff" tag; writes `font_family` on every text block |
+| `TextBlock::new` | hides the "Not Staff" tag; writes `font_family` on every text block except labels that contain a color emoji |
 | pending-count builders | hides friend/message request badges |
 | gateway | declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker |
 | HTTP | NoTrack, promo/billing paths, embed/URL rewrite, silent typing, tag stripping |

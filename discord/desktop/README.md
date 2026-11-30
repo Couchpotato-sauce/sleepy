@@ -53,10 +53,14 @@ removes old tag fields from each profile's `cache.sqlite` and writes a
 `.server-tags-v3` marker in that profile's store directory. Compressed
 streamed `/users` bodies never reach the body filter, and the Friends and
 Direct Messages rows build the badge from those objects. The loader takes the
-client's own no-badge branch in both row builders, so the name, avatar and
-status stay stock and the badge is never created. The patch checks the exact
-Phoenix 0.1.0.2334 build, the branch bytes and its destination, and applies
-once at startup.
+client's own no-badge branches in the Friends and DM row builders, both shared
+tag-list builders, the clan tag list, detail and GPUI variants, the row tag
+components, the DM row's absent-tag path, the DM header tag and the shared
+user record's tag field. The DM row path marks the tag absent before the pill
+is composed, so the text and icon both stay out of the row; the user record
+path stops the tag clone, so profiles and member rows see no tag either. The
+patches check the exact Phoenix 0.1.0.2334 build, the branch bytes and each
+destination, and apply once at startup.
 
 The loader also removes the Alpha build-expiry killswitch. It finds the state
 function by its channel check, its 14- and 7-day constants and its own zero
@@ -65,7 +69,12 @@ leave the shipped check in place.
 
 The system-font switch rewrites `StyleRefinement.text.font_family` on every
 hooked `Div` and `TextBlock` to the desktop family from
-`fc-match -f %{family[0]} sans-serif`. Set `SLEEPY_SYSTEM_FONT` to override it.
+`fc-match -f %{family[0]} sans-serif`. A text block whose label contains a
+color emoji keeps the host emoji font, so reaction slots and suggestions stay
+visible. Custom emoji URLs use their static PNG extension, so animated custom
+emoji keep an image in the quick reaction strip; set
+`SLEEPY_NO_EMOJI_STATIC=1` to leave the GIF extension. Set
+`SLEEPY_SYSTEM_FONT` to override the family.
 The family is cached in `$XDG_CACHE_HOME/discord-phoenix/font-family` with a
 fontconfig stamp, so later starts skip the lookup until a font changes.
 The family is resolved at launch; the switch applies to styles written after

@@ -66,6 +66,12 @@ class PrepareTest(unittest.TestCase):
         self.assertIn("desktop.performance", json.loads(prefs.read_text()))
         self.assertFalse(self.marker.exists())
 
+    def test_list_does_not_advertise_the_dead_experiments_key(self):
+        self.config.write_text("{}")
+        listed = json.loads(self.cli("list"))
+        self.assertNotIn("experiments", listed)
+        self.assertIn("declutter", listed)
+
     def test_first_set_creates_the_settings_directory(self):
         self.config = self.data / "missing" / "quiet.json"
         self.cli("set", "silentTyping", "off")

@@ -117,8 +117,9 @@ bandwidth. It applies on the next launch. Turn it on with
 `discord-phoenix-quiet set excludeH265 on`; see
 [`reference/desktop-camera-2026-11-28.md`](../reference/desktop-camera-2026-11-28.md).
 
-`quiet.json` is created with mode `0600`; the loader refuses symlinks and
-files owned by another user. No `quiet.log` is created by default. The
+`quiet.json` is created with mode `0600`; the loader refuses symlinks, files
+owned by another user, and files other users can write. No `quiet.log` is
+created by default. The
 loader blocks the Sentry, errmon and external-reports hosts at the transport.
 The launcher clears queued crash files when no client is running.
 

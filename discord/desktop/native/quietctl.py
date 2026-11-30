@@ -3,8 +3,8 @@
 
 The loader reloads quiet.json while Discord runs. These keys are launch-only:
 fakenitro.streamQualityBypass, declutter.composerButtons, declutter.serverTags
-(the row badge patch), declutter.serverBoost, declutter.serverShop and
-excludeH265. They take effect on the next launch.
+(the row badge patch), declutter.serverBoost, and excludeH265. They take
+effect on the next launch.
 
     discord-phoenix-quiet list
     discord-phoenix-quiet get declutter.quests
@@ -67,7 +67,6 @@ DEFAULTS = {
         "friendRequests": True,
         "messageRequests": True,
     },
-    "experiments": False,
     "systemFont": True,
     # Deny H.265 receive so senders negotiate H.264. Read by the launcher;
     # the loader ignores it. Takes effect on the next launch.
@@ -204,10 +203,16 @@ def migrate_tags(data: Path) -> None:
                 return
         except FileNotFoundError:
             continue
-        with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)) as db, db:
+        with closing(sqlite3.connect(
+            path.as_uri() + "?mode=rw", uri=True, timeout=1,
+        )) as db, db:
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("BEGIN IMMEDIATE")
-            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+            tables = {
+                row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_schema WHERE type='table'",
+                )
+            }
             for table in _CACHE_TABLES:
                 if table not in tables:
                     continue
@@ -277,7 +282,8 @@ def prepare(data: Path, idle: bool) -> int:
         # but do not edit caches under an unknown tag setting.
         config = {}
         valid = False
-    if idle and data.is_dir() and owned_path(data.parent, stat.S_ISDIR) and owned_path(data, stat.S_ISDIR):
+    if (idle and data.is_dir() and owned_path(data.parent, stat.S_ISDIR)
+            and owned_path(data, stat.S_ISDIR)):
         try:
             enable_performance(data)
         except (OSError, ValueError, RecursionError):

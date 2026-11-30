@@ -10,13 +10,13 @@ authentication, its private Rust ABI or the closed-source app.
 
 | Artifact | Result |
 | --- | --- |
-| Loader `native/libphoenix.so` | `3494bc33…`, 1,294,472 bytes |
+| Loader `native/libphoenix.so` | `f54f47ef…`, 1,296,136 bytes |
 | Locator seed | `6062882f…`, 22,720 bytes, 23 results |
-| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,914,768 bytes, `497ff94a…` |
+| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,915,800 bytes, `f407454d…` |
 | Workspace tests | 75 passed (59 loader, 10 signatures, 6 hook) |
 | Clippy | clean with `-D warnings` on all targets and features |
 | Fixture gate | `check-fixture.sh` accepts exactly the five known misses |
-| Warm prepare | median 3.58 ms over 6 runs, peak RSS 67,592 KiB |
+| Warm prepare | median 3.93 ms over 6 runs, peak RSS 67,816 KiB |
 | Live client | PSS 412 MiB, VRAM 182 MiB, GTT and swap unchanged |
 
 ## Server and clan tags
@@ -91,6 +91,13 @@ local preload library. Findings fixed in this pass:
   setting is unknown. A relative `SLEEPY_LOG_PATH` is rejected by the
   launcher. The loader no longer adds a second `discord-phoenix` component to
   `LIBDISCORD_DATA_DIR`.
+- **A01/A02, data root.** The launcher refuses a data or cache directory that
+  is a symlink, another user's, or writable by other users; copies a seed
+  through a temp file and rename; accepts only this user's or root's helper
+  without group/other write; and requires an absolute `HOME` under `set -u`.
+- **A03/A08, package tree.** The package rejects absolute or `..` symlinks,
+  special files, and file capabilities, and the rootless installer verifies
+  the loader is a 64-bit x86 ELF before replacing the installed copy.
 - **A01/A09, process identity.** The launcher strips the kernel's ` (deleted)`
   suffix, so a package upgrade does not hide the still-running client from
   the idle check.
@@ -104,6 +111,9 @@ local preload library. Findings fixed in this pass:
 - **A09/A10, lock handling.** The settings lock opens with `O_NONBLOCK` and
   `O_CLOEXEC`, so a FIFO cannot freeze the settings page and a child cannot
   keep the lock alive.
+- **A09/A10, settings writes.** A failed settings write removes its temp
+  file, fsyncs the file before the rename, and logs only the JSON error class
+  with line and column, never the value.
 - **A08/A09, reload and rollback.** The settings cache keys on inode and
   ctime as well as mtime, so a same-mtime replacement or a permission repair
   triggers a reload. A quiet.json that other users could write is ignored
@@ -115,19 +125,23 @@ local preload library. Findings fixed in this pass:
   under the effective `XDG_DATA_HOME` and leaves existing directory modes
   alone.
 
-Residual: the launcher accepts an absolute data path whose ancestors another
-local account could control; the loader's file checks cover the leaf, not
-every ancestor. The system seed is root-owned and is copied by the launcher
-into the user cache. Install only a trusted package. There is no listener,
-webview, JavaScript runtime or second host.
+Residual: the launcher checks the data and cache directories themselves, not
+every ancestor above them. The package's local sources still use
+`sha256sums=('SKIP' …)`, so a dirty working tree would package silently, and
+`cp -a` can preserve extended attributes other than capabilities. The system
+seed is root-owned and is copied by the launcher into the user cache. Install
+only a trusted package. There is no listener, webview, JavaScript runtime or
+second host.
 
 ## Unused and duplicate code
 
 - `tagfield.rs` and `TAG_FIELDS` are removed. The locator cache version is 11,
   so old cached tag-field results are ignored.
-- Removed the uncalled `sret_byte_stores`, `OBJECT_BUFFERS` and
-  `SwitchEntrypoint.enabled_config`; `HandlerResult::is_ok` is test-only. The
-  two 14-byte jump constants now share `phoenix_hook::image::ABSOLUTE_JUMP_LEN`.
+- Removed the uncalled `sret_byte_stores`, `OBJECT_BUFFERS`,
+  `SwitchEntrypoint.enabled_config` and the dead `experiments` CLI default;
+  `HandlerResult::is_ok` is test-only, and `makedepends` no longer repeats the
+  runtime `python` dependency. The two 14-byte jump constants now share
+  `phoenix_hook::image::ABSOLUTE_JUMP_LEN`.
 - The crate-wide `pedantic`/`nursery` allowance is documented: it covers
   low-level FFI style, while the unsafe and safety-doc lints stay denied.
 - Every dependency is read by a crate: `iced-x86` and `memchr` by the hook,
@@ -149,9 +163,9 @@ The tag stage costs about 164 µs for two page writes.
 
 | Measure | Previous loader | Final loader |
 | --- | ---: | ---: |
-| Stripped size | 1,304,216 bytes | 1,294,472 bytes |
-| Warm prepare, median | 3.66 ms | 3.58 ms |
-| Peak RSS, headless | 70,652 KiB | 67,592 KiB |
+| Stripped size | 1,304,216 bytes | 1,296,136 bytes |
+| Warm prepare, median | 3.66 ms | 3.93 ms |
+| Peak RSS, headless | 70,652 KiB | 67,816 KiB |
 | Full scan, no seed | — | 1.14 s |
 | First seeded start | — | 182 ms (cold font cache) |
 
@@ -192,6 +206,7 @@ python3 -I -m unittest discover -s discord/desktop/tests
 
 The fixture prints `ok` for every locator except Wayland frame, settings
 label, message body, message context menu and native text fields. The
-settings tests pass 9 cases, including section rejection, sparse defaults,
-lock permissions, first-write directory creation, malformed settings,
+settings tests pass 10 cases, including section rejection, sparse defaults,
+lock permissions, first-write directory creation, the dead-key listing,
+malformed settings,
 tightened preference modes and an explicit Performance rollback.

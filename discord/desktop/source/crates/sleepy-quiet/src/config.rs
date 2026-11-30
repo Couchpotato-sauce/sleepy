@@ -499,7 +499,10 @@ pub fn set_bool(key: &str, value: bool) -> bool {
    let Ok(text) = serde_json::to_string_pretty(&root) else {
       return false;
    };
-   let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+   let nanos = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map_or(0, |elapsed| elapsed.as_nanos());
+   let tmp = path.with_extension(format!("tmp.{}.{nanos}", std::process::id()));
    let write = || -> std::io::Result<()> {
       use std::{io::Write, os::unix::fs::OpenOptionsExt, os::unix::fs::PermissionsExt};
       let mut file = std::fs::OpenOptions::new()
@@ -511,12 +514,15 @@ pub fn set_bool(key: &str, value: bool) -> bool {
       file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
       file.write_all(text.as_bytes())?;
       file.write_all(b"\n")?;
+      file.sync_all()?;
       Ok(())
    };
    if write().is_err() {
+      let _ = std::fs::remove_file(&tmp);
       return false;
    }
-   if std::fs::rename(tmp, path).is_err() {
+   if std::fs::rename(&tmp, path).is_err() {
+      let _ = std::fs::remove_file(&tmp);
       return false;
    }
    if let Some(cache) = CACHE.get() {
@@ -545,7 +551,14 @@ pub fn get() -> Arc<Config> {
       return config;
    }
    let config = match crate::read_private_file(&path, 1 << 20, false) {
-      Some(bytes) => serde_json::from_slice::<Config>(&bytes).map_err(|err| err.to_string()),
+      Some(bytes) => serde_json::from_slice::<Config>(&bytes).map_err(|err| {
+         format!(
+            "{:?} error at line {}, column {}",
+            err.classify(),
+            err.line(),
+            err.column()
+         )
+      }),
       None => Err("not a readable regular file".to_owned()),
    };
    let config = match config {

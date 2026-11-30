@@ -4,7 +4,12 @@
 # The extracted app tree comes from the Sunbird AppImage. Login, store and
 # cache stay in the app's data directory; the loader log is discarded unless
 # SLEEPY_LOG_PATH names a file.
+set -u
 
+if [ -z "${HOME:-}" ] || [ "${HOME#/}" = "$HOME" ]; then
+  echo "discord-phoenix: HOME must be an absolute path" >&2
+  exit 1
+fi
 case "${XDG_DATA_HOME:-}" in
   ""|/*) ;;
   *) echo "discord-phoenix: XDG_DATA_HOME must be absolute" >&2; exit 1 ;;
@@ -45,13 +50,36 @@ umask 077
 mkdir -p -- "$base" "$base/cache" || exit 1
 data="$base/discord-phoenix"
 
+# Writable files in this root can redirect the app, the cache or the loader
+# settings. Refuse a data or cache directory another account can replace.
+safe_dir() {
+  [ -d "$1" ] && [ ! -L "$1" ] &&
+    [ "$(stat -c %u -- "$1" 2>/dev/null)" = "$(id -u)" ] &&
+    [ -z "$(find "$1" -maxdepth 0 -perm /022 -print 2>/dev/null)" ]
+}
+for dir in "$base" "$base/cache"; do
+  if ! safe_dir "$dir"; then
+    printf 'discord-phoenix: unsafe data directory: %s\n' "$dir" >&2
+    exit 1
+  fi
+done
+
 # A system package seed is root-owned, so the loader cannot read it in place.
-# Copy it to the user cache when it is newer than the cache copy.
+# Copy it to the user cache when its content differs from the cached copy.
 seed_src="$libdir/quiet-locators.json"
 seed_dst="$base/cache/discord-phoenix/quiet-locators.json"
 if [ -f "$seed_src" ] && ! cmp -s -- "$seed_src" "$seed_dst" 2>/dev/null; then
   mkdir -p -- "${seed_dst%/*}" 2>/dev/null || true
-  install -m600 -- "$seed_src" "$seed_dst" 2>/dev/null || true
+  if safe_dir "${seed_dst%/*}"; then
+    seed_tmp=$(mktemp "${seed_dst}.XXXXXX" 2>/dev/null) || seed_tmp=
+    if [ -n "$seed_tmp" ]; then
+      if install -m600 -- "$seed_src" "$seed_tmp" 2>/dev/null; then
+        mv -fT -- "$seed_tmp" "$seed_dst" 2>/dev/null || rm -f -- "$seed_tmp"
+      else
+        rm -f -- "$seed_tmp"
+      fi
+    fi
+  fi
 fi
 
 # Wait only when a profile still needs the tag migration. Once every profile
@@ -109,7 +137,16 @@ helper="$HOME/.local/bin/discord-phoenix-quiet"
 if [ ! -x "$helper" ] && command -v discord-phoenix-quiet >/dev/null 2>&1; then
   helper=$(command -v discord-phoenix-quiet)
 fi
-if [ -x /usr/bin/python3 ] && [ -f "$helper" ] &&
+safe_helper=0
+if [ -f "$helper" ] && [ ! -L "$helper" ] && [ -x "$helper" ] &&
+   [ -z "$(find "$helper" -maxdepth 1 -perm /022 -print 2>/dev/null)" ]; then
+  # The system helper is root-owned; a rootless one belongs to this user.
+  helper_uid=$(stat -c %u -- "$helper" 2>/dev/null)
+  if [ "$helper_uid" = "$(id -u)" ] || [ "$helper_uid" = 0 ]; then
+    safe_helper=1
+  fi
+fi
+if [ -x /usr/bin/python3 ] && [ "$safe_helper" = 1 ] &&
    [ "$(/usr/bin/python3 -I "$helper" _prepare "$data" "$running")" = h265 ]; then
   export LIBDISCORD_VIDEO_DENY_CODECS=H265
 fi
@@ -123,7 +160,13 @@ export MALLOC_ARENA_MAX=2
 export MALLOC_MMAP_THRESHOLD_=131072
 export MALLOC_TRIM_THRESHOLD_=131072
 export MALLOC_TOP_PAD_=65536
-export RUST_LOG="${RUST_LOG:-error,discord_desktop_voice::voice::video=error,discord_desktop_platform::frames=error,golive_diag=error,media_engine=error,libdave=error,dave=error,video_jitter=warn,video_pipeline=error,cros_codecs=error,libdiscord_voice=error}"
+default_log="error,discord_desktop_voice::voice::video=error,"
+default_log="${default_log}discord_desktop_platform::frames=error,"
+default_log="${default_log}golive_diag=error,media_engine=error,libdave=error,"
+default_log="${default_log}dave=error,video_jitter=warn,"
+default_log="${default_log}video_pipeline=error,cros_codecs=error,"
+default_log="${default_log}libdiscord_voice=error"
+export RUST_LOG="${RUST_LOG:-$default_log}"
 export LD_PRELOAD="$libdir/libphoenix.so${LD_PRELOAD:+:$LD_PRELOAD}"
 
 if [ "${QUIET_STDERR:-}" = 1 ]; then

@@ -22,7 +22,10 @@ Updated: 2026-11-30
       `clanTags` accepted) is on by default. The first launch also removes
       old tag fields and tag features from each profile's `cache.sqlite` and
       writes a `.server-tags-v3` marker in that profile's store directory;
-      the migration is skipped when **Server tags** is off.
+      the migration is skipped when **Server tags** is off. Fully quit every
+      running client before launching, or the launcher skips the migration
+      while another `discord-phoenix` process is still exiting. The 09:23
+      start loaded the new loader but skipped the migration for that reason.
 - [x] **Sunbird and memory review.** Upstream tip `ebfc8b1` was checked. The
       parallel `find_in` change saves about 100 ms on a cold prepare but adds
       25,720 bytes and a constructor thread; it was measured and left out.

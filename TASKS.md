@@ -172,3 +172,5 @@ Updated: 2026-11-30
   expected locator misses.
 - Cache migration: three synthetic tests cover batched TEXT/BLOB migration,
   the legacy off switch and a busy client, and nonblocking FIFO rejection.
+  On a read-only copy of the live profile, 1,171 non-null `primary_guild`
+  objects and 16 `GUILD_TAGS` features reached zero.

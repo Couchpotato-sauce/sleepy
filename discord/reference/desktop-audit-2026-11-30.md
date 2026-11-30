@@ -35,6 +35,12 @@ exists. An old loader mapping does not explain the report.
   TEXT and BLOB storage types. A new profile has its own marker. Oversized,
   non-JSON, and otherwise unrecognized rows are not rewritten.
 
+On November 30, a read-only copy of the live profile cache held 1,171
+non-null `primary_guild` objects and 16 `GUILD_TAGS` features. Running the
+migration on that copy cleared both counts to zero and wrote the marker. The
+live cache is migrated by the launcher on the next start; the migration does
+not edit ordinary message text that happens to mention a tag field name.
+
 These cases have synthetic regression coverage. The logged-in render of the
 reported tag is not verified. If you still see a tag after a full restart,
 note whether it's in a message, a profile, the member list, or a DM header.

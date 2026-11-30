@@ -12,7 +12,7 @@ authentication, its private Rust ABI or the closed-source app.
 | --- | --- |
 | Loader `native/libphoenix.so` | `1e0f902c…`, 1,293,720 bytes |
 | Locator seed | `e2cdcbc5…`, 22,720 bytes, 23 results |
-| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,914,311 bytes, `a9feb073…` |
+| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,914,370 bytes, `ed7d0271…` |
 | Workspace tests | 75 passed (59 loader, 10 signatures, 6 hook) |
 | Clippy | clean with `-D warnings` on all targets and features |
 | Fixture gate | `check-fixture.sh` accepts exactly the five known misses |

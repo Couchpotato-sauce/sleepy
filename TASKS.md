@@ -7,7 +7,7 @@ Updated: 2026-11-30
 - [ ] **Verify the Friends and DM tag badges after restart.** Loader
       `1e0f902c…` takes each row builder's own no-badge branch, and an
       isolated start of the installed launcher logs both skips. The package
-      `a9feb073…` is installed; the running client keeps its old mapping until
+      `ed7d0271…` is installed; the running client keeps its old mapping until
       a restart. Restart when no call is active, then check a Friends row and
       a Direct Messages row. See
       [the tag note](discord/reference/desktop-tags-2026-11-30.md).
@@ -225,7 +225,7 @@ Updated: 2026-11-30
   `/usr/bin/discord-phoenix-quiet`.
 - User copy at `~/.local` with loader `1e0f902c...` (1,293,720 bytes) and
   seed `e2cdcbc5...` under `~/.local/lib/discord-phoenix`; the dock entry
-  Execs the system launcher. The rebuilt package `a9feb073...` is installed
+  Execs the system launcher. The rebuilt package `ed7d0271...` is installed
   system-wide; the running client keeps its old loader mapping until a
   restart.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
@@ -248,7 +248,7 @@ Updated: 2026-11-30
   bytes with 23 results. Isolated starts log both badge skips, a seeded first
   run prepares in 183 ms with a cold font cache, and warm runs prepare in
   3.56 ms median (3.48–3.60, 6 runs) with 67,556 KiB peak RSS.
-- The package `discord-phoenix 0.1.0.2334-2` (`a9feb073…`, 367,914,311
+- The package `discord-phoenix 0.1.0.2334-2` (`ed7d0271…`, 367,914,370
   bytes) is installed; the installed launcher logged both badge skips and 28
   reused locators under `bwrap`. The rootless copy has `1e0f902c…` and
   `e2cdcbc5…`.

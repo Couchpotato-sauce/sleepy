@@ -65,17 +65,17 @@ if [ -d "$data/store" ]; then
 fi
 # Count only a running app binary. The launcher script itself also has the
 # process name `discord-phoenix`, so pgrep alone always sees one client.
-client="$root/usr/bin/discord-phoenix"
 client_running() {
   for pid in $(pgrep -u "$(id -u)" -x discord-phoenix 2>/dev/null); do
     [ "$pid" = "$$" ] && continue
     exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
     # A package replacement unlinks the running binary; the kernel reports it
-    # with a " (deleted)" suffix that is not part of the path.
+    # with a " (deleted)" suffix that is not part of the path. Compare the
+    # basename so a client from either install tree still blocks maintenance.
     case "$exe" in
       *" (deleted)") exe=${exe%" (deleted)"} ;;
     esac
-    [ "$exe" = "$client" ] && return 0
+    [ "${exe##*/}" = "discord-phoenix" ] && return 0
   done
   return 1
 }

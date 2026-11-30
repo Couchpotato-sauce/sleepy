@@ -58,6 +58,10 @@ Updated: 2026-11-30
 
 ## Delivered
 
+- **Mirror update, November 30.** The `desktop` branch at `686abcf` was
+  pushed to <https://github.com/Couchpotato-sauce/sleepy>; it carries the
+  loader source, native loader `db9477b7…`, seed `5b17cf46…` and the new
+  reference docs.
 - **Build expiry and streamed tags, November 30.** The loader copies the
   Alpha `build_expiry` state function's own "not expiring" return over its
   entry and renames the `primary_guild` and `guild_tag` decoder field names,

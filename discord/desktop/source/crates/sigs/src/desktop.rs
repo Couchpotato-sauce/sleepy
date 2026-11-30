@@ -629,6 +629,163 @@ pub(crate) fn callees(image: &Image<'_>, start: usize, end: usize) -> Vec<usize>
    out
 }
 
+/// The Alpha build-expiry state function and its own "not expiring" return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct BuildExpiry {
+   /// The state function the runtime can rewrite.
+   pub state: usize,
+   /// The `xor eax, eax; ret` its channel check falls through to.
+   pub tail:  usize,
+   pub len:   usize,
+}
+
+/// The entry check: channel byte at `+0x11` (or `+0x12`) is zero, else return
+/// "not expiring". Its fall-through is the tail used for the rewrite.
+const EXPIRY_PREFIXES: [Pattern; 2] = [
+   Pattern::new("80 ?? 11 00 74 03 31 C0 C3"),
+   Pattern::new("80 ?? 12 00 74 03 31 C0 C3"),
+];
+
+/// Finds the Alpha `build_expiry` state function.
+///
+/// It checks the release channel, holds the 14-day and 7-day constants,
+/// scales the build stamp by 1000, and has a tail that returns zero. Copying
+/// that tail over the entry keeps a build past its window connecting.
+pub fn build_expiry(image: &Image<'_>) -> Found<BuildExpiry> {
+   // The cached shape is rechecked by [`build_expiry_ok`].
+   const EXPIRY: [u8; 4] = (14 * 86_400_000_u32).to_le_bytes();
+   const NAG: [u8; 4] = (7 * 86_400_000_u32).to_le_bytes();
+   const DAYS_ADD: [u8; 2] = [0x48, 0x05];
+   const NAG_CMP: [u8; 2] = [0x48, 0x3D];
+   const STAMP: [u8; 5] = [0xB8, 0xE8, 0x03, 0x00, 0x00];
+   let mut found = Vec::new();
+   for prefix in EXPIRY_PREFIXES {
+      for state in image.scan(prefix) {
+         // A field or table can contain the same bytes; only a function entry
+         // can be rewritten with its own tail.
+         let Some((start, end)) = image.function_bounds(state) else {
+            continue;
+         };
+         if start != state {
+            continue;
+         }
+         let Some(code) = image.read(start, end - start) else {
+            continue;
+         };
+         // The scan's wildcard is the ModRM byte: `cmp byte [reg+0x11], 0`.
+         if code.get(1).is_none_or(|modrm| modrm & 0xF8 != 0x78) {
+            continue;
+         }
+         let has = |head: &[u8], constant: &[u8]| {
+            code.windows(head.len() + constant.len())
+               .any(|window| window.starts_with(head) && window.ends_with(constant))
+         };
+         if !has(&DAYS_ADD, &EXPIRY)
+            || !has(&NAG_CMP, &NAG)
+            || !code.windows(STAMP.len()).any(|window| window == STAMP)
+            || !code.windows(2).any(|window| window == [0x48, 0xF7])
+         {
+            continue;
+         }
+         found.push(BuildExpiry {
+            state,
+            tail: state + 6,
+            len: 3,
+         });
+      }
+   }
+   found.sort_unstable_by_key(|found| found.state);
+   found.dedup_by_key(|found| found.state);
+   one("build expiry state", &found)
+}
+
+/// Decoder field names that carry server and clan tags, and same-length keys
+/// Discord never sends.
+pub const TAG_FIELDS: [(&[u8], &[u8]); 4] = [
+   (b"primary_guild", b"primary_Guild"),
+   (b"guild_tag", b"guild_Tag"),
+   (b"clan_tag", b"clan_Tag"),
+   (b"clan_tag_update", b"clan_Tag_update"),
+];
+
+/// A decoder field name to rename and the bytes that replace it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct TagField {
+   pub at: usize,
+   pub original: Vec<u8>,
+   pub replacement: Vec<u8>,
+}
+
+/// Finds the tag field-name literals that a decoder field table references.
+///
+/// A serde field table is a run of `(pointer, length)` pairs in writable
+/// data; after relocation the pointer is the literal's runtime address. Only
+/// a literal whose exact length is named by a field table is selected, so an
+/// occurrence inside a longer identifier such as `primary_guild_id` is left
+/// alone.
+pub fn tag_fields(image: &Image<'_>) -> Found<Vec<TagField>> {
+   let mut candidates = Vec::new();
+   for &(original, replacement) in &TAG_FIELDS {
+      for at in image.find_bytes(original) {
+         candidates.push((at, original, replacement));
+      }
+   }
+   let mut found = Vec::new();
+   for segment in image.segments.iter().filter(|segment| segment.writable) {
+      let bytes: &[u8] = &segment.bytes;
+      let Some(last) = bytes.len().checked_sub(16) else {
+         continue;
+      };
+      for offset in (0..=last).step_by(8) {
+         let word = |at: usize| {
+            let mut value = [0u8; 8];
+            value.copy_from_slice(&bytes[at..at + 8]);
+            u64::from_le_bytes(value)
+         };
+         let Ok(ptr) = usize::try_from(word(offset)) else {
+            continue;
+         };
+         let Some(&(_, original, replacement)) = candidates
+            .iter()
+            .find(|&&(at, original, _)| at == ptr && original.len() as u64 == word(offset + 8))
+         else {
+            continue;
+         };
+         found.push(TagField {
+            at: ptr,
+            original: original.to_vec(),
+            replacement: replacement.to_vec(),
+         });
+      }
+   }
+   found.sort_unstable_by_key(|field| field.at);
+   found.dedup_by_key(|field| field.at);
+   if found.is_empty() {
+      Err("no decoder field table names a tag field".to_owned())
+   } else {
+      Ok(found)
+   }
+}
+
+/// Whether a located or cached [`BuildExpiry`] still names the shipped entry
+/// shape and its own non-expiring tail.
+#[must_use]
+pub fn build_expiry_ok(image: &Image<'_>, found: &BuildExpiry) -> bool {
+   found.len == 3
+      && found.tail == found.state + 6
+      && image.is_function(found.state)
+      && image.read(found.state, 9).is_some_and(|head| {
+         head[0] == 0x80
+            && head[1] & 0xF8 == 0x78
+            && matches!(head[2], 0x11 | 0x12)
+            && head[3] == 0
+            && head[4..9] == [0x74, 0x03, 0x31, 0xC0, 0xC3]
+      })
+      && image.read(found.tail, found.len) == Some(&[0x31, 0xC0, 0xC3])
+}
+
 /// The function `ClientAccessGate` reads through, which the runtime makes
 /// answer "no gate". Its one small caller is `signed_in && access(..) != 2`.
 pub fn access_gate(image: &Image<'_>) -> Found<usize> {
@@ -3061,5 +3218,76 @@ mod hook_slot_tests {
       assert!(!slots[0].matches(&image, FUNC + 1));
       image.segments[0].bytes.owned_mut().expect("owned test image")[2] ^= 1;
       assert!(!slots[0].matches(&image, FUNC));
+   }
+
+   #[test]
+   fn tag_fields_need_an_exact_field_table_entry() {
+      let mut rodata = vec![0u8; 0x40];
+      rodata[..13].copy_from_slice(b"primary_guild");
+      rodata[13..23].copy_from_slice(b"incomplete");
+      rodata[0x20..0x30].copy_from_slice(b"primary_guild_id");
+      let mut data = vec![0u8; 0x40];
+      // (pointer, length) entries as the relocated serde field table holds them.
+      data[..8].copy_from_slice(&0x1000u64.to_le_bytes());
+      data[8..16].copy_from_slice(&13u64.to_le_bytes());
+      data[16..24].copy_from_slice(&0x1020u64.to_le_bytes());
+      data[24..32].copy_from_slice(&17u64.to_le_bytes());
+      let image = Image {
+         path:          String::new(),
+         build_id:      None,
+         segments:      vec![
+            Segment { addr: 0x1000, bytes: rodata.into(), executable: false, writable: false },
+            Segment { addr: 0x2000, bytes: data.into(), executable: false, writable: true },
+         ],
+         eh_frame_hdr:  None,
+         arm_exidx:     None,
+         pdata:         None,
+         pointer_width: 8,
+      };
+      let fields = tag_fields(&image).expect("one field table");
+      assert_eq!(fields.len(), 1, "{fields:?}");
+      assert_eq!(fields[0].at, 0x1000);
+      assert_eq!(fields[0].original, b"primary_guild");
+      assert_eq!(fields[0].replacement, b"primary_Guild");
+   }
+
+   #[test]
+   fn build_expiry_ok_requires_the_entry_shape_and_tail() {
+      let mut code = vec![0u8; 0x20];
+      code[..9].copy_from_slice(&[0x80, 0x7F, 0x11, 0x00, 0x74, 0x03, 0x31, 0xC0, 0xC3]);
+      let image = Image {
+         path:          String::new(),
+         build_id:      None,
+         segments:      vec![Segment {
+            addr:        0x1000,
+            bytes:       code.into(),
+            executable:  true,
+            writable:    false,
+         }],
+         eh_frame_hdr:  None,
+         arm_exidx:     None,
+         pdata:         None,
+         pointer_width: 8,
+      };
+      let good = BuildExpiry {
+         state: 0x1000,
+         tail:  0x1006,
+         len:   3,
+      };
+      assert!(build_expiry_ok(&image, &good));
+      assert!(!build_expiry_ok(
+         &image,
+         &BuildExpiry {
+            state: 0x1001,
+            ..good
+         }
+      ));
+      assert!(!build_expiry_ok(
+         &image,
+         &BuildExpiry {
+            tail: 0x1007,
+            ..good
+         }
+      ));
    }
 }

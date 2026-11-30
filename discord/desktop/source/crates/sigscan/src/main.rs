@@ -166,6 +166,21 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
          );
          report("settings layer", desktop::settings_layer(image).map(at));
          report("access gate", desktop::access_gate(image).map(at));
+         report(
+            "build expiry",
+            desktop::build_expiry(image).map(|found| {
+               format!(
+                  "{} (tail {}, {} bytes)",
+                  at(found.state),
+                  at(found.tail),
+                  found.len
+               )
+            }),
+         );
+         report(
+            "server tags",
+            desktop::tag_fields(image).map(|fields| format!("{} field tables", fields.len())),
+         );
          if abi == x86::Abi::SysV {
             report(
                "wayland frame",

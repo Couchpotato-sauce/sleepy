@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 7;
+const VERSION: u32 = 10;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -169,6 +169,25 @@ fn store<T: Serialize>(name: &str, value: &T) {
       cache.changed = true;
       cache.found += 1;
    }
+}
+
+/// The tag field-name literals that a decoder field table references. The
+/// locator lives in `phoenix_sigs` so `sigscan check` can run it offline; the
+/// cached result is revalidated against the known pairs and the image bytes.
+pub fn tag_fields(image: &Image<'_>) -> Found<Vec<desktop::TagField>> {
+   get_validated(
+      "server tag fields",
+      || desktop::tag_fields(image),
+      |fields| {
+         fields.iter().all(|field| {
+            desktop::TAG_FIELDS.iter().any(|&(original, replacement)| {
+               original == field.original.as_slice()
+                  && replacement == field.replacement.as_slice()
+                  && image.read(field.at, original.len()) == Some(original)
+            })
+         })
+      },
+   )
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -566,6 +585,14 @@ pub fn access_gate(image: &Image<'_>) -> Found<usize> {
    )
 }
 
+pub fn build_expiry(image: &Image<'_>) -> Found<desktop::BuildExpiry> {
+   get_validated(
+      "build_expiry",
+      || desktop::build_expiry(image),
+      |found| desktop::build_expiry_ok(image, found),
+   )
+}
+
 pub fn stream_quality(image: &Image<'_>) -> Found<usize> {
    get_validated(
       "stream_quality",
@@ -701,6 +728,7 @@ mod bench {
          super::settings_section(image),
          super::http_transport(image),
          super::find_bytes(image, "scan:boosts-row", b"boosts-row"),
+         (super::tag_fields(image), super::build_expiry(image)),
       );
       serde_json::to_value(&values).expect("values serialize")
    }
@@ -715,6 +743,8 @@ mod bench {
       let parsed = phoenix_sigs::file::BinaryFile::parse(path.to_str().expect("utf-8 path"), &data)
          .expect("parse the benchmark binary");
       let image = parsed.image();
+      println!("server tag fields: {:?}", super::tag_fields(image));
+      println!("build expiry: {:?}", super::build_expiry(image));
 
       // The validators must accept the values a cold scan produces.
       let gpui = super::gpui(image);

@@ -14,6 +14,7 @@ mod config;
 mod counts;
 mod crash;
 mod divhide;
+mod expiry;
 mod filters;
 mod font;
 mod gateway_hook;
@@ -24,6 +25,7 @@ mod net;
 mod settings;
 mod shared_string;
 mod stream;
+mod tagfield;
 mod textblock;
 mod ui;
 
@@ -337,6 +339,8 @@ fn prepare(path: String) -> Result<(), String> {
    // constructor scans and patches it before any host thread accesses it.
    let image = unsafe { Image::main_executable(path) }.ok_or("no readable main executable")?;
    timed!("locators", locs::load(&image));
+   timed!("build expiry", expiry::install(&image));
+   timed!("server tags", tagfield::install(&image));
    timed!("access gate", open_access_gate(&image));
    if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {
       timed!("gateway", hook_gateway(&image));

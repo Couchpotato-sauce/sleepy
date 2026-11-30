@@ -18,12 +18,14 @@ runtime: no QuickJS, no `.js` plugins, no webview and no daemon.
 
 ## Performance
 
-Measured on November 30, 2026, with loader `29ce7dcf…`:
+Measured on November 30, 2026:
 
 | Workload | Result |
 | --- | ---: |
-| Stripped loader size | 1,276,864 bytes (19.5% below 1,586,272) |
-| Warm start, 7 runs | median 3.38 ms (3.18–3.75 ms) |
+| Stripped loader size (loader `f40f8a0d…`) | 1,277,384 bytes (19.5% below 1,586,272) |
+| Warm loader prepare, 7 runs (previous loader) | median 3.38 ms (3.18–3.75 ms) |
+| Dock launch overhead, migration marker present | 31 ms |
+| Dock launch overhead, migration pending | 5.0 s |
 | First start with the packaged seed, font cached | 7.5–7.9 ms |
 | Cold locator scan, no seed or cache | 1.12 s |
 | Desktop RSS / PSS / VRAM, last logged-in sample (November 29) | 391 MB / 352 MB / 68 MiB |

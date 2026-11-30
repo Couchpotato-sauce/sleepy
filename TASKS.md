@@ -12,19 +12,22 @@ Updated: 2026-11-30
       logged-in tag check remains under the restart item.
 - [x] **Verify the Server Boosts removal.** Confirmed gone after the restart;
       the kind branch and builder layers both apply.
-- [ ] **Launch from the dock and verify server and clan tags.** Package
-      `discord-phoenix 0.1.0.2334-1` is installed at `/opt/discord-phoenix`
-      with loader `29ce7dcf…` and seed `388a4e11…` under
-      `/usr/lib/discord-phoenix`. The dock favorite is `discord-phoenix`, and
-      both the visible and `com.discord.libdiscord` entries Exec
-      `/usr/bin/discord-phoenix`. The cache is already clean: the live
-      migration ran with no client running, wrote a mode-`0600`
-      `.server-tags-v3` marker, and all structural tag counts reached zero
-      with `quick_check` `ok`. Launch from the dock and confirm that no clan
-      or server tag appears. If one remains, note whether it is in a message,
-      a profile, the member list, or a DM header; do not include a screenshot
-      or content. **Server tags** (`serverTags`, with legacy `clanTags`
-      accepted) is on by default and the migration is skipped when it is off.
+- [ ] **Restart and verify server and clan tags.** Package
+      `discord-phoenix 0.1.0.2334-2` is registered; loader `f40f8a0d…`,
+      launcher and seed are installed under `/usr`, and the dock favorite is
+      `discord-phoenix`. The running client still maps the previous loader
+      and has repopulated 801 user and 73 message tag records; the
+      `.server-tags-v3` marker was removed so the next clean start re-runs
+      the cache migration. The new loader watches `/relationships` and
+      `/private-channels` responses and parses gateway and response bodies up
+      to 64 MiB. The launcher now waits only when a profile lacks the marker;
+      a run with a client present measured 31 ms. Fully quit every client,
+      then launch from the dock. The start should migrate the cache, log
+      `host allocator ready`, and show no tag. If one remains, note whether
+      it is in a message, a profile, the member list, or a DM header; do not
+      include a screenshot or content. **Server tags** (`serverTags`, with
+      legacy `clanTags` accepted) is on by default and the migration is
+      skipped when it is off.
 - [x] **Sunbird and memory review.** Upstream tip `ebfc8b1` was checked. The
       parallel `find_in` change saves about 100 ms on a cold prepare but adds
       25,720 bytes and a constructor thread; it was measured and left out.
@@ -52,23 +55,31 @@ Updated: 2026-11-30
 
 ## Delivered
 
-- **System package, November 30.** `discord-phoenix 0.1.0.2334-1` is
-  installed with `pacman -U`. The app tree is `/opt/discord-phoenix`, the
-  loader and seed are `/usr/lib/discord-phoenix`, the launcher and settings CLI
-  are `/usr/bin/discord-phoenix` and `/usr/bin/discord-phoenix-quiet`, and
-  the package is
-  `discord/desktop/arch/discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst`
+- **System package, November 30.** `discord-phoenix 0.1.0.2334-2` is
+  registered with pacman; the app tree is `/opt/discord-phoenix`, the loader
+  and seed are `/usr/lib/discord-phoenix`, the launcher and settings CLI are
+  `/usr/bin/discord-phoenix` and `/usr/bin/discord-phoenix-quiet`, and the
+  package is
+  `discord/desktop/arch/discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst`
   (351 MB, ignored by git). The package also ships a hidden
   `com.discord.libdiscord.desktop` entry so an existing dock favorite uses
-  the launcher; the favorite now points at `discord-phoenix`. An isolated
-  start reused the packaged seed and installed the gateway, HTTP, GPUI, and
-  count hooks.
+  the launcher; the favorite now points at `discord-phoenix`. The running
+  call kept the previous `/opt` tree; the loader and launcher were replaced
+  atomically, and the package tree has the same content.
+- **Tag leaks and dock startup, November 30.** The response filter now
+  watches `/relationships` and `/private-channels`, and the gateway and
+  response bounds are 64 MiB so large member snapshots are parsed. The
+  launcher waits for an exiting client only when a profile still needs the
+  tag migration. Loader `f40f8a0d…` is 1,277,384 bytes; 58 loader tests
+  pass. A warm launcher run with a client present measured 31 ms versus 5 s
+  when migration is pending. An isolated system start reused the packaged
+  seed and installed the gateway, HTTP, GPUI, and count hooks.
 
 - **Desktop loader audit, November 30.** Removed the Android hook backend,
   the retired Sentry helper, unused GPUI locators, the unverified Experiments
   state write and dormant logging; tightened ELF, HTTP, gateway, settings and
   file boundaries; and documented the remaining host-ABI limits. The stripped
-  loader is 1,276,864 bytes, 26,144 bytes (2%) below the previous build. See
+  loader is 1,277,384 bytes, 25,624 bytes (2%) below the previous build. See
   the [desktop audit](discord/reference/desktop-audit-2026-11-30.md).
 
 - **Phoenix 2334 sidebar audit.** Verified the boost kind omission before
@@ -141,7 +152,7 @@ Updated: 2026-11-30
   prepare is about 3.4 ms; a first start still runs `fc-match` once through an
   absolute path.
 - **Smaller loader.** Dependencies build at `opt-level = "z"` and
-  `sleepy-quiet` at `s`: 1,276,864 bytes, 19.5% below 1,586,272. A full `z`
+  `sleepy-quiet` at `s`: 1,277,384 bytes, 19.5% below 1,586,272. A full `z`
   build saves about 56 KB but raises warm prepare to 17 ms.
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
@@ -160,11 +171,11 @@ Updated: 2026-11-30
 
 ## Delivery
 
-- System package `discord-phoenix 0.1.0.2334-1` at `/opt/discord-phoenix`,
+- System package `discord-phoenix 0.1.0.2334-2` at `/opt/discord-phoenix`,
   with launcher `/usr/bin/discord-phoenix`, loader and seed under
   `/usr/lib/discord-phoenix`, and settings CLI
   `/usr/bin/discord-phoenix-quiet`.
-- User copy at `~/.local` with loader `29ce7dcf...` (1,276,864 bytes) and
+- User copy at `~/.local` with loader `f40f8a0d...` (1,277,384 bytes) and
   seed `388a4e11...` under `~/.local/lib/discord-phoenix`; the dock entry
   Execs the system launcher.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
@@ -179,7 +190,7 @@ Updated: 2026-11-30
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 57 passed.
+- `cargo test -p sleepy-quiet`: 58 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.
 - `cargo test --release -p phoenix-hook -p phoenix-sigs`: 6 and 7 passed.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.
@@ -189,9 +200,9 @@ Updated: 2026-11-30
   over 7 runs versus 3.63 ms for the previous loader, no fatal signal, both
   Server Boosts layers applied, `host allocator ready`, and exactly the five
   expected locator misses.
-- System package: `pacman -Q discord-phoenix` reports `0.1.0.2334-1`; the
+- System package: `pacman -Q discord-phoenix` reports `0.1.0.2334-2`; the
   installed app binary is `9266d886…`, matching the build tree; loader and
-  seed match `29ce7dcf…` and `388a4e11…`. An isolated start from
+  seed match `f40f8a0d…` and `388a4e11…`. An isolated start from
   `/usr/bin/discord-phoenix` reused 27 locators and installed the gateway,
   HTTP, GPUI, and count hooks.
 - Cache migration: three synthetic tests cover batched TEXT/BLOB migration,
@@ -202,3 +213,10 @@ Updated: 2026-11-30
   `discord-phoenix-quiet _prepare` wrote `.server-tags-v3` with mode `0600`
   and cleared the live `primary_guild` and `GUILD_TAGS` counts to zero;
   SQLite `quick_check` returned `ok`.
+- Tag path tests: `/relationships` and `/private-channels` responses clear
+  `primary_guild`, and the gateway and response bounds are 64 MiB.
+- Launcher timing: 31 ms with the migration marker and another client
+  present, versus 5.0 s when the marker is missing and the wait is needed.
+- The previous loader repopulated 801 user and 73 message tag rows after the
+  live migration; the marker was removed so the next clean start reruns the
+  cleanup.

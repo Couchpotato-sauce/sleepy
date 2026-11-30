@@ -8,10 +8,13 @@ use crate::{
    net::RequestAction,
 };
 
-/// A body larger than this is passed through without parsing. A hostile or
-/// broken server must not be able to make the filter copy and parse an
-/// unbounded response.
+/// A request body larger than this is passed through without parsing. A
+/// hostile or broken server must not be able to make the filter copy and
+/// parse an unbounded request.
 pub(crate) const MAX_FILTER_BODY: usize = 16 << 20;
+/// A response larger than this is passed through without parsing. Large
+/// relationship and message-history responses can exceed 16 MiB.
+pub(crate) const MAX_RESPONSE_BODY: usize = 64 << 20;
 /// Message posts are a few kilobytes; this leaves room for attachment
 /// metadata without copying a whole upload.
 const MAX_MESSAGE_BODY: usize = 8 << 20;
@@ -275,6 +278,10 @@ pub fn response_path<'a>(method: &str, path: &'a str) -> Option<std::borrow::Cow
          || clean.starts_with("/messages/")
          || clean.starts_with("/guilds/")
          || clean.starts_with("/users/")
+         || clean == "/relationships"
+         || clean.starts_with("/relationships/")
+         || clean == "/private-channels"
+         || clean.starts_with("/private-channels/")
          || clean.starts_with("/quests")
          || clean.starts_with("/storefront")
          || clean.starts_with("/billing")
@@ -354,7 +361,7 @@ fn clean_path(path: &str) -> std::borrow::Cow<'_, str> {
 /// Runs the native response filters on a borrowed body. Returns the new body
 /// only when a filter changed it; `None` leaves the host's bytes untouched.
 pub fn on_response(path: &str, status: u16, body: &[u8]) -> Option<Vec<u8>> {
-   if !(200..300).contains(&status) || body.is_empty() || body.len() > MAX_FILTER_BODY {
+   if !(200..300).contains(&status) || body.is_empty() || body.len() > MAX_RESPONSE_BODY {
       return None;
    }
    let mut value = serde_json::from_slice::<Value>(body).ok()?;
@@ -479,11 +486,25 @@ mod tests {
    }
 
    #[test]
+   fn relationship_and_private_channel_responses_lose_server_tags() {
+      let relationships = br#"[{"id":"1","type":1,"user":{"id":"2","username":"x","primary_guild":{"tag":"GRLY","badge":"x"}}}]"#;
+      let out = on_response("/relationships", 200, relationships).expect("a replacement");
+      let value: Value = serde_json::from_slice(&out).unwrap();
+      assert!(value[0]["user"]["primary_guild"].is_null());
+
+      let channels = br#"[{"id":"3","type":1,"recipients":[{"id":"4","username":"y","primary_guild":{"tag":"VALT","badge":"x"}}]}]"#;
+      let out = on_response("/private-channels", 200, channels).expect("a replacement");
+      let value: Value = serde_json::from_slice(&out).unwrap();
+      assert!(value[0]["recipients"][0]["primary_guild"].is_null());
+   }
+
+   #[test]
    fn response_filters_only_watch_known_paths() {
       for (method, path) in [
          ("GET", "/quests/@me"), ("GET", "/users/@me"), ("GET", "/channels"),
          ("GET", "/channels/42/messages"), ("POST", "/users/@me/messages/search/tabs"),
-         ("PATCH", "/channels/42/messages/1"),
+         ("PATCH", "/channels/42/messages/1"), ("GET", "/relationships"),
+         ("GET", "/users/@me/relationships"), ("GET", "/private-channels"),
       ] {
          assert_eq!(response_path(method, path).as_deref(), Some(path));
       }

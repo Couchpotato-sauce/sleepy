@@ -319,7 +319,7 @@ unsafe fn read_str(raw: &RawVec) -> Option<&str> {
 ///
 /// `ptr` is a live host buffer of `len` bytes for the returned lifetime.
 const unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
-   if len == 0 || len > http::MAX_FILTER_BODY || ptr.is_null() {
+   if len == 0 || len > http::MAX_RESPONSE_BODY || ptr.is_null() {
       return &[];
    }
    // SAFETY: host guarantees the buffer is valid for `len` bytes.

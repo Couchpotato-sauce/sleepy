@@ -131,15 +131,15 @@ Build and install the system package from the extracted tree:
 ```sh
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 `/usr/bin/discord-phoenix`, the loader and seed at `/usr/lib/discord-phoenix`,
 and the settings CLI at `/usr/bin/discord-phoenix-quiet`. The desktop entry
-uses the system launcher. The launcher waits briefly for an exiting client,
-copies the root-owned seed into the user cache, and runs the tag migration
-before the app starts. A rootless copy is available with
+uses the system launcher. The launcher waits for an exiting client only when
+a profile still needs the tag migration, copies the root-owned seed into the
+user cache, and runs the migration before the app starts. A rootless copy is available with
 `discord/desktop/install-user.sh`; it installs the launcher, loader and seed
 under `~/.local`.
 

@@ -203,7 +203,9 @@ fn may_have_declutter(data: &str) -> bool {
 
 /// A gateway payload larger than this is forwarded without parsing. A
 /// malformed server payload must not make the filter allocate without bound.
-pub(crate) const MAX_GATEWAY_BODY: usize = 16 << 20;
+/// Large guild snapshots and member-list ranges exceed 16 MiB, so the bound
+/// leaves room for them while still capping the parse.
+pub(crate) const MAX_GATEWAY_BODY: usize = 64 << 20;
 
 /// Runs the native gateway filters for `name` and `data`.
 pub fn run(name: &str, data: &str) -> Action {

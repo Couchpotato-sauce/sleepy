@@ -24,10 +24,15 @@ exists. An old loader mapping does not explain the report.
 - **HTTP.** The previous hook watched only `GET` on selected path prefixes.
   It now also watches message search and selected write responses that return
   messages. The packed executable contains `/users/@me/messages/search/tabs`.
-  Responses to other writes, streaming bodies, and bodies over the size cap
-  still pass through. The tracker keeps a path without its query, registers
-  only after poll installation succeeds, and clears a cancelled request's
-  record if its future address is reused.
+  The friend and DM user objects also arrive from `/relationships` and
+  `/private-channels`, which the old list did not watch; both routes are now
+  tracked. Responses to other writes and streaming bodies still pass through,
+  and the response bound is 64 MiB. The tracker keeps a path without its
+  query, registers only after poll installation succeeds, and clears a
+  cancelled request's record if its future address is reused.
+- **Gateway bound.** Guild and member snapshots over 16 MiB bypassed the
+  filter and repopulated tags. The bound is now 64 MiB; an oversized payload
+  logs its event name and size before it is forwarded.
 - **Settings and cache.** **Server tags** controls the layout, gateway, HTTP,
   and cache layers. Older `clanTags` values still work when `serverTags` is
   absent. The launcher migrates each existing cache separately, writes a
@@ -42,6 +47,11 @@ installed launcher migration ran on the live cache: all structural tag counts
 reached zero, the `.server-tags-v3` marker is mode `0600`, and SQLite
 `quick_check` is `ok`. The migration does not edit ordinary message text that
 happens to mention a tag field name.
+
+The client then started with the older loader and repopulated 801 user and 73
+message tag rows through the unwatched relationship routes. The marker was
+removed so the next clean start reruns the migration; the new loader also
+watches those routes, so they should not repopulate.
 
 These cases have synthetic regression coverage. The logged-in render of the
 reported tag is not verified. If you still see a tag after a full restart,
@@ -63,19 +73,23 @@ Do not include a screenshot or message content.
   warm-start regression (17 ms); abort-on-panic would remove filter recovery.
   The Intel formatter still serves live locator predicates. A typed decoder
   migration is a separate change and needs parity tests. The final stripped
-  loader is 1,276,864 bytes, 26,144 bytes (2%) below the previous build.
+  loader is 1,277,384 bytes, 25,624 bytes (2%) below the previous build.
 
 ## System package
 
-The `discord-phoenix 0.1.0.2334-1` package installs the extracted tree at
+The `discord-phoenix 0.1.0.2334-2` package installs the extracted tree at
 `/opt/discord-phoenix`, the launcher at `/usr/bin/discord-phoenix`, and the
 loader and seed under `/usr/lib/discord-phoenix`. The installed app binary is
 `9266d886…`, matching the build tree. A root-owned package seed cannot satisfy
 the loader's owner check, so the launcher copies it into the user cache with
 mode `0600` before the first start. A hidden `com.discord.libdiscord.desktop`
 entry keeps an existing dock favorite on the launcher instead of the bare app
-binary. An isolated `--help` start from the installed launcher reused 27
-locator hits and installed the gateway, HTTP, GPUI and count hooks.
+binary. The launcher waits for an exiting client only when a profile lacks the
+`.server-tags-v3` marker; a run with a client present measured 31 ms with the
+marker and 5.0 s while migration was pending. An isolated `--help` start from
+the installed launcher reused 27 locator hits and installed the gateway, HTTP,
+GPUI and count hooks. The loader is `f40f8a0d…` (1,277,384 bytes) and 58
+loader tests pass.
 
 ## Unsafe boundaries
 
@@ -144,13 +158,15 @@ with 32 open PRs. No upstream code was run or ported.
 
 ## Verification
 
-The final loader is 1,276,864 bytes (SHA-256 `29ce7dcf…`) and its seed is
-22,642 bytes (`388a4e11…`). The loader tests (57), release hook and signature
+The final loader is 1,277,384 bytes (SHA-256 `f40f8a0d…`) and its seed is
+22,642 bytes (`388a4e11…`). The loader tests (58), release hook and signature
 tests (6 and 7), Clippy, `sigscan check` (exactly the five known misses),
-synthetic launcher and migration tests (3), and isolated starts (warm prepare
-median 3.38 ms over 7 runs, versus 3.63 ms for the previous loader) are
-recorded on the [task board](../../TASKS.md#validation). The system package
-`discord-phoenix 0.1.0.2334-1` was installed with `pacman -U` and its app
-binary matches the build tree. The loader and seed were installed by atomic
+synthetic launcher and migration tests (3), relationship and private-channel
+response tests, launcher timing (31 ms with the marker versus 5.0 s while
+pending), and isolated starts (warm prepare median 3.38 ms over 7 runs, versus
+3.63 ms for the previous loader) are recorded on the
+[task board](../../TASKS.md#validation). The system package
+`discord-phoenix 0.1.0.2334-2` is registered with pacman and its app binary
+matches the build tree. The loader and launcher were installed by atomic
 rename; the running client still maps the previous loader inode. No live
 Discord restart was performed.

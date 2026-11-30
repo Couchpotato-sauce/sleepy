@@ -145,6 +145,12 @@ unsafe extern "C" fn detour(
       log::error!("quiet: gateway event without a registry entry, dropped");
       return ok(out);
    };
+   if event.data.len > gateway::MAX_GATEWAY_BODY {
+      log::warn!(
+         "gateway: {name} is {} bytes, above the filter bound; forwarding unchanged",
+         event.data.len
+      );
+   }
    // SAFETY: the event data is live for this dispatch.
    let Some(data) = (unsafe { text(&event.data, gateway::MAX_GATEWAY_BODY) }) else {
       return call(gateway, id, out, store, event, ctx);

@@ -52,7 +52,7 @@ discord/desktop/install-user.sh
 # System package
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at

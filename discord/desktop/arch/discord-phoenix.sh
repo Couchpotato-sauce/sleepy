@@ -49,18 +49,30 @@ if [ -f "$seed_src" ] && { [ ! -e "$seed_dst" ] || [ "$seed_src" -nt "$seed_dst"
   install -m600 -- "$seed_src" "$seed_dst" 2>/dev/null || true
 fi
 
-# When another client might be using the store, do not edit its files. Wait
-# briefly for an exiting client so the cache migration still runs on restart.
+# Wait only when a profile still needs the tag migration. Once every profile
+# has its marker, an existing client must not delay the launch.
+migration_pending=0
+if [ -d "$data/store" ]; then
+  for profile in "$data/store"/*; do
+    [ -d "$profile" ] || continue
+    [ -e "$profile/.server-tags-v3" ] || { migration_pending=1; break; }
+  done
+fi
 running=1
 if command -v pgrep >/dev/null 2>&1; then
-  for _ in 1 2 3 4 5; do
-    pgrep -u "$(id -u)" -x discord-phoenix >/dev/null 2>&1
-    if [ "$?" = 1 ]; then
-      running=0
-      break
-    fi
-    sleep 1
-  done
+  pgrep -u "$(id -u)" -x discord-phoenix >/dev/null 2>&1
+  if [ "$?" = 1 ]; then
+    running=0
+  elif [ "$migration_pending" = 1 ]; then
+    for _ in 1 2 3 4 5; do
+      pgrep -u "$(id -u)" -x discord-phoenix >/dev/null 2>&1
+      if [ "$?" = 1 ]; then
+        running=0
+        break
+      fi
+      sleep 1
+    done
+  fi
 fi
 if [ "$running" = 0 ] && [ -O "$base" ] && [ ! -L "$base" ] &&
    [ -O "$data" ] && [ ! -L "$data" ]; then

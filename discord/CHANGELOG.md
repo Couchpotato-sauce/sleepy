@@ -23,6 +23,9 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ### Fixed
 
 - The **Server tags** filter now clears tag data in nested updates, message search and write responses, and each profile cache.
+- Your friends and DM lists no longer keep server tags from relationship responses.
+- Large guild and member snapshots up to 64 MiB are filtered instead of passed through.
+- Opening from the dock no longer waits five seconds after the tag migration has run.
 - The launcher waits for an exiting client before the cache migration, so the tag cleanup runs on the first clean start.
 - The package seed is copied into your cache with owner-only permissions before the loader reads it.
 - Your dock favorite launches the Sleepy launcher even when it uses the stock `com.discord.libdiscord` id.

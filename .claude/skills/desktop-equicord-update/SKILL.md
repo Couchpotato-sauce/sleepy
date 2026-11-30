@@ -81,7 +81,7 @@ revalidates every seed hit before use, so a stale seed falls back to a scan.
 ```sh
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
 discord/desktop/install-user.sh
 ```
 
@@ -89,10 +89,10 @@ The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 `/usr/bin/discord-phoenix`, and the loader and seed at
 `/usr/lib/discord-phoenix`. `install-user.sh` updates the rootless copy under
 `~/.local`. Both replace files by rename; a running client keeps its old inode
-until the next start. The launcher waits for an exiting client, copies the
-root-owned seed into the user cache, and runs the tag migration before the app
-starts. Never restart while the user is in a voice call; let them restart when
-the call ends.
+until the next start. The launcher waits for an exiting client only when a
+profile still needs the tag migration, copies the root-owned seed into the
+user cache, and runs the migration before the app starts. Never restart while
+the user is in a voice call; let them restart when the call ends.
 
 **Step 5: verify after restart**
 

@@ -30,7 +30,7 @@ discord/desktop/install-user.sh
 # System package from the extracted tree
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
 ```
 
 ## Layout
@@ -54,9 +54,9 @@ sudo pacman -U discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst
   and seed. The system package installs the same files under `/usr` and the
   app tree at `/opt/discord-phoenix`; the dock entry uses
   `/usr/bin/discord-phoenix`.
-- The launcher waits briefly for an exiting client before the cache
-  migration, then copies the root-owned package seed into the user cache so
-  the loader can read it and run the tag cleanup on the first clean start.
+- The launcher waits for an exiting client only when a profile still needs the
+  cache migration, then copies the root-owned package seed into the user cache
+  so the loader can read it and run the tag cleanup on the first clean start.
 - The loader hooks `Div::id`, `TextBlock::new`, the GPUI style offsets, the
   pending-count builders, the gateway and the HTTP transport. `sigscan check`
   reports the five known misses and `ok` for every other locator: Wayland
@@ -112,7 +112,7 @@ sudo pacman -U discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saves about 56 KB but raises warm
   prepare to 17 ms; `s` keeps it around 3.4 ms. The stripped loader is
-  1,276,864 bytes.
+  1,277,384 bytes.
 - A running Discord keeps the old loader mapping; restart to apply. Never
   restart or replace the mapped loader while Sleepy is in a voice call.
 

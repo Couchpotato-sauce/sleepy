@@ -353,8 +353,12 @@ def main(argv: list[str]) -> int:
     if command in ("set", "toggle"):
         # Hold the same sibling lock as the in-app writer from read to replace.
         # The descriptor closes when this short-lived process exits.
+        path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         lock = path.with_name(path.name + ".lock")
-        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        except OSError as error:
+            raise SystemExit(f"cannot lock settings: {error.strerror}") from error
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
             raise SystemExit("unsafe settings lock file")

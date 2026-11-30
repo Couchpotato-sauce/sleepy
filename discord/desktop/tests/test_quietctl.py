@@ -66,6 +66,12 @@ class PrepareTest(unittest.TestCase):
         self.assertIn("desktop.performance", json.loads(prefs.read_text()))
         self.assertFalse(self.marker.exists())
 
+    def test_first_set_creates_the_settings_directory(self):
+        self.config = self.data / "missing" / "quiet.json"
+        self.cli("set", "silentTyping", "off")
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(self.config.parent.is_dir())
+
     def test_removed_performance_stays_removed(self):
         prefs = self.data / "device_prefs.json"
         backup = prefs.with_suffix(".json.pre-performance")

@@ -12,7 +12,7 @@ authentication, its private Rust ABI or the closed-source app.
 | --- | --- |
 | Loader `native/libphoenix.so` | `1e0f902c…`, 1,293,720 bytes |
 | Locator seed | `e2cdcbc5…`, 22,720 bytes, 23 results |
-| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,914,215 bytes, `ba1b865a…` |
+| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,914,311 bytes, `a9feb073…` |
 | Workspace tests | 75 passed (59 loader, 10 signatures, 6 hook) |
 | Clippy | clean with `-D warnings` on all targets and features |
 | Fixture gate | `check-fixture.sh` accepts exactly the five known misses |
@@ -89,6 +89,9 @@ local preload library. Findings fixed in this pass:
   setting is unknown. A relative `SLEEPY_LOG_PATH` is rejected by the
   launcher. The loader no longer adds a second `discord-phoenix` component to
   `LIBDISCORD_DATA_DIR`.
+- **A01/A09, process identity.** The launcher strips the kernel's ` (deleted)`
+  suffix, so a package upgrade does not hide the still-running client from
+  the idle check.
 - **A08/A09, reload and rollback.** The settings cache keys on inode and
   ctime as well as mtime, so a same-mtime replacement or a permission repair
   triggers a reload. A quiet.json that other users could write is ignored
@@ -172,5 +175,6 @@ python3 -I -m unittest discover -s discord/desktop/tests
 
 The fixture prints `ok` for every locator except Wayland frame, settings
 label, message body, message context menu and native text fields. The
-settings tests pass 7 cases, including section rejection, sparse defaults,
-lock permissions, malformed settings and tightened preference modes.
+settings tests pass 9 cases, including section rejection, sparse defaults,
+lock permissions, first-write directory creation, malformed settings,
+tightened preference modes and an explicit Performance rollback.

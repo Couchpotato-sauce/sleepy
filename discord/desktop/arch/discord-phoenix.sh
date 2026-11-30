@@ -69,7 +69,13 @@ client="$root/usr/bin/discord-phoenix"
 client_running() {
   for pid in $(pgrep -u "$(id -u)" -x discord-phoenix 2>/dev/null); do
     [ "$pid" = "$$" ] && continue
-    [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$client" ] && return 0
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
+    # A package replacement unlinks the running binary; the kernel reports it
+    # with a " (deleted)" suffix that is not part of the path.
+    case "$exe" in
+      *" (deleted)") exe=${exe%" (deleted)"} ;;
+    esac
+    [ "$exe" = "$client" ] && return 0
   done
   return 1
 }

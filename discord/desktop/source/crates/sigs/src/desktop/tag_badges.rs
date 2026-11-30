@@ -1,4 +1,8 @@
 //! Verified no-badge branches for Linux Phoenix 0.1.0.2334.
+//!
+//! This is a deliberate fixed-address table for one build, not a general
+//! locator. The build ID and the per-site byte checks fail closed; a new
+//! build needs a new table or a discovered signature.
 
 use phoenix_hook::image::{BuildId, Image};
 

@@ -5,9 +5,9 @@ Updated: 2026-11-30
 ## Current requests
 
 - [ ] **Verify the Friends and DM tag badges after restart.** Loader
-      `1e0f902c…` takes each row builder's own no-badge branch, and an
+      `3494bc33…` takes each row builder's own no-badge branch, and an
       isolated start of the installed launcher logs both skips. The package
-      `ed7d0271…` is installed; the running client keeps its old mapping until
+      `497ff94a…` is installed; the running client keeps its old mapping until
       a restart. Restart when no call is active, then check a Friends row and
       a Direct Messages row. See
       [the tag note](discord/reference/desktop-tags-2026-11-30.md).
@@ -67,15 +67,18 @@ Updated: 2026-11-30
   Direct Messages row builder (`0x0a81_e1cd`). The locator checks the exact
   2334 build ID, the compare bytes, the destination instruction and the
   mapping bounds. The ineffective shared decoder rename is removed. Loader
-  `1e0f902c…` is 1,293,720 bytes; seed `e2cdcbc5…` is 22,720 bytes; warm
-  prepare is 3.56 ms median. An isolated start logs both skips. The logged-in
+  `3494bc33…` is 1,294,472 bytes; seed `6062882f…` is 22,720 bytes; warm
+  prepare is 3.58 ms median. An isolated start logs both skips. The logged-in
   render is not yet verified.
 - **Final loader audit, November 30.** 75 workspace tests, Clippy with
   `-D warnings`, the Linux fixture gate, 156 unsafe blocks with documented
   safety comments, no dead code or markers, and the new launcher, settings,
-  lock, package-mode and installer fixes. The live client reports 412 MiB PSS
-  and 182 MiB VRAM; the loader adds about 1.3 MiB of file-backed mapping.
-  See the [final audit](discord/reference/desktop-audit-2026-11-30-final.md).
+  lock, package-mode and installer fixes. The cached HTTP layout now rechecks
+  the header map, response tag and allocator shape; the stream entry is
+  bounded by its function; the settings lock is nonblocking and close-on-exec.
+  The live client reports 412 MiB PSS and 182 MiB VRAM; the loader adds about
+  1.3 MiB of file-backed mapping. See the
+  [final audit](discord/reference/desktop-audit-2026-11-30-final.md).
 - **Sunbird evening review, November 30.** `main` is `23fb3af`, one Android
   commit past `99136c2`; 48 open PRs. The Linux fixture lane can be skipped,
   so this tree runs `check-fixture.sh` instead. EUPL-1.2 upstream, MIT here;
@@ -223,9 +226,9 @@ Updated: 2026-11-30
   with launcher `/usr/bin/discord-phoenix`, loader and seed under
   `/usr/lib/discord-phoenix`, and settings CLI
   `/usr/bin/discord-phoenix-quiet`.
-- User copy at `~/.local` with loader `1e0f902c...` (1,293,720 bytes) and
-  seed `e2cdcbc5...` under `~/.local/lib/discord-phoenix`; the dock entry
-  Execs the system launcher. The rebuilt package `ed7d0271...` is installed
+- User copy at `~/.local` with loader `3494bc33...` (1,294,472 bytes) and
+  seed `6062882f...` under `~/.local/lib/discord-phoenix`; the dock entry
+  Execs the system launcher. The rebuilt package `497ff94a...` is installed
   system-wide; the running client keeps its old loader mapping until a
   restart.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
@@ -244,14 +247,14 @@ Updated: 2026-11-30
   all targets and features. `check-fixture.sh` accepts exactly the five known
   misses and reports `server tags Friends 0x0bb9_5c46, Direct Messages
   0x0a81_e1cd`.
-- Final loader `1e0f902c…` is 1,293,720 bytes; seed `e2cdcbc5…` is 22,720
+- Final loader `3494bc33…` is 1,294,472 bytes; seed `6062882f…` is 22,720
   bytes with 23 results. Isolated starts log both badge skips, a seeded first
   run prepares in 183 ms with a cold font cache, and warm runs prepare in
-  3.56 ms median (3.48–3.60, 6 runs) with 67,556 KiB peak RSS.
-- The package `discord-phoenix 0.1.0.2334-2` (`ed7d0271…`, 367,914,370
+  3.58 ms median (3.48–4.38, 6 runs) with 67,592 KiB peak RSS.
+- The package `discord-phoenix 0.1.0.2334-2` (`497ff94a…`, 367,914,768
   bytes) is installed; the installed launcher logged both badge skips and 28
-  reused locators under `bwrap`. The rootless copy has `1e0f902c…` and
-  `e2cdcbc5…`.
+  reused locators under `bwrap`. The rootless copy has `3494bc33…` and
+  `6062882f…`.
 - Settings tests: 9 pass, including section-write rejection, sparse defaults,
   lock mode, first-write directory creation, malformed settings,
   preference-mode tightening and an explicit Performance rollback. The reload

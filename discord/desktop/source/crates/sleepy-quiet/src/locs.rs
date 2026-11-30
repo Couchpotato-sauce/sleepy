@@ -449,37 +449,54 @@ fn switch_ok(switch: &desktop::SwitchLayout) -> bool {
 }
 
 fn http_ok(image: &Image<'_>, http: &DesktopHttpTransport) -> bool {
+   use phoenix_sigs::http::{BODY_SIZE, HEADER_MAP_SIZE, RESPONSE_BODY_SIZE, STRING_SIZE};
    let small = |offset: usize| offset < 0x1000;
    // Two fields with these minimum widths cannot overlap.
    let disjoint = |a: usize, aw: usize, b: usize, bw: usize| {
       a.saturating_add(aw) <= b || b.saturating_add(bw) <= a
    };
-   let responses = http.responses.as_ref().is_ok_and(|layout| {
-      // `poll_detour` reads a `u16` status and a 0x28-byte body enum at these
-      // offsets; both must fit, keep their alignment, and not overlap.
-      small(layout.size)
-         && small(layout.status)
-         && small(layout.body)
-         && layout.status.is_multiple_of(2)
-         && layout.status.saturating_add(2) <= layout.size
-         && layout.body.is_multiple_of(8)
-         && layout.body.saturating_add(0x28) <= layout.size
-         && disjoint(layout.status, 2, layout.body, 0x28)
-   });
+   // The request-only fallback is valid when the poll layout is unprovable.
+   let responses = match http.responses.as_ref() {
+      Ok(layout) => {
+         // `poll_detour` reads a `u16` status and the body enum at these
+         // offsets; neither may touch word 0's result tag, both must fit,
+         // keep their alignment, and not overlap.
+         layout.status >= 8
+            && layout.body >= 8
+            && small(layout.size)
+            && small(layout.status)
+            && small(layout.body)
+            && layout.status.is_multiple_of(2)
+            && layout.status.saturating_add(2) <= layout.size
+            && layout.body.is_multiple_of(8)
+            && layout.body.saturating_add(RESPONSE_BODY_SIZE) <= layout.size
+            && disjoint(layout.status, 2, layout.body, RESPONSE_BODY_SIZE)
+      },
+      Err(_) => true,
+   };
    image.is_code(http.send_fn)
       && image.is_code(http.poll_fn)
+      // The `HeaderMap` occupies 0..HEADER_MAP_SIZE; no request field may sit
+      // inside it or overlap another field.
+      && http.request.body >= HEADER_MAP_SIZE
+      && http.request.url >= HEADER_MAP_SIZE
+      && http.request.method >= HEADER_MAP_SIZE
       && small(http.request.body)
       && small(http.request.url)
       && small(http.request.method)
       && http.request.body.is_multiple_of(8)
       && http.request.url.is_multiple_of(8)
       && http.request.method.is_multiple_of(8)
-      && disjoint(http.request.body, 0x38, http.request.url, 0x18)
-      && disjoint(http.request.body, 0x38, http.request.method, 0x18)
-      && disjoint(http.request.url, 0x18, http.request.method, 0x18)
+      && disjoint(http.request.body, BODY_SIZE, http.request.url, STRING_SIZE)
+      && disjoint(http.request.body, BODY_SIZE, http.request.method, STRING_SIZE)
+      && disjoint(http.request.url, STRING_SIZE, http.request.method, STRING_SIZE)
       && responses
-      && http.host_alloc.is_none_or(|addr| image.is_code(addr))
-      && http.host_dealloc.is_none_or(|addr| image.is_code(addr))
+      && phoenix_sigs::http::host_allocator_ok(
+         image,
+         phoenix_hook::x86::Abi::of(image),
+         http.host_alloc,
+         http.host_dealloc,
+      )
       && http
          .send_slots
          .iter()

@@ -31,8 +31,17 @@ pub fn install(image: &Image<'static>) {
    jump[0] = 0xFF;
    jump[1] = 0x25;
    jump[6..].copy_from_slice(&(can_stream as *const () as usize).to_le_bytes());
-   // The whole entry is overwritten, so a `ret` inside the displaced bytes
-   // would mean a shorter function and a write past its body.
+   // The whole entry is overwritten, so the function must start here and be
+   // at least as long as the jump. A `ret` inside the displaced bytes is
+   // checked separately for images without unwind bounds.
+   let Some((start, end)) = image.function_bounds(func) else {
+      log::warn!("stream quality: @ {func:#x} has no function bounds");
+      return;
+   };
+   if start != func || end.saturating_sub(func) < jump.len() {
+      log::warn!("stream quality: @ {func:#x} is shorter than the entry jump");
+      return;
+   }
    match image.read(func, jump.len()) {
       Some(head) if head.len() == jump.len() && !head.contains(&0xC3) => {},
       Some(_) => {

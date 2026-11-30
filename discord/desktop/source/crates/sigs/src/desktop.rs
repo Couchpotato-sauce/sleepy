@@ -1130,7 +1130,7 @@ fn reg32_name(register: Register) -> String {
 }
 
 /// The `jmp [rip]` and 8-byte target [`Image::hook_entry`] writes.
-const ENTRY_JUMP_LEN: usize = 14;
+const ENTRY_JUMP_LEN: usize = phoenix_hook::image::ABSOLUTE_JUMP_LEN;
 
 /// The whole instructions opening `func` that an absolute jump covers, for a
 /// hook on a function no fixed prologue describes.

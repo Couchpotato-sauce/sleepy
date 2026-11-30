@@ -230,16 +230,11 @@ const SWITCH_ENTRYPOINT: Pattern = Pattern::new(
     08 ?? ?? ?? ?? ?? ?? ?? ?? 58 07 08 01",
 );
 
-/// The key and value buffer ids of a `NewObjectWithBufferLong`, after its
-/// opcode and register.
-pub const OBJECT_BUFFERS: usize = 8;
-
 /// File offsets of the buffer ids of the Phoenix switch experiment's two
 /// configs in `main.jsbundle`. Discord offers the switch to staff, developers
 /// and users whose config of this experiment is enabled.
 pub struct SwitchEntrypoint {
    pub default_config: usize,
-   pub enabled_config: usize,
 }
 
 pub fn switch_entrypoint(bundle: &[u8]) -> Found<SwitchEntrypoint> {
@@ -249,7 +244,6 @@ pub fn switch_entrypoint(bundle: &[u8]) -> Found<SwitchEntrypoint> {
    )?;
    Ok(SwitchEntrypoint {
       default_config: at + 12,
-      enabled_config: at + 32,
    })
 }
 

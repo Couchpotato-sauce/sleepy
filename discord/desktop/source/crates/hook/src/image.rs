@@ -16,7 +16,7 @@ static PROTECT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// `jmp [rip]` followed by its 8-byte target.
 #[cfg(target_arch = "x86_64")]
-pub(crate) const ABSOLUTE_JUMP_LEN: usize = 14;
+pub const ABSOLUTE_JUMP_LEN: usize = 14;
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn absolute_jump(to: usize) -> [u8; ABSOLUTE_JUMP_LEN] {

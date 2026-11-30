@@ -449,7 +449,7 @@ fn lock_settings(path: &std::path::Path) -> Option<std::fs::File> {
       .write(true)
       .create(true)
       .mode(0o600)
-      .custom_flags(libc::O_NOFOLLOW)
+      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
       .open(path.with_file_name(format!("{name}.lock")))
       .ok()?;
    let meta = file.metadata().ok()?;

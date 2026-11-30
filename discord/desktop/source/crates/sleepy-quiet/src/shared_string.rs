@@ -34,7 +34,10 @@ pub unsafe fn bytes<'a>(value: *const u8) -> Option<&'a [u8]> {
          let base = unsafe { value.add(8).cast::<*const u8>().read_unaligned() };
          // SAFETY: the heap variant stores a live length at `+16`.
          let len = unsafe { value.add(16).cast::<usize>().read_unaligned() };
-         if base.is_null() {
+         if base.is_null()
+            || (base as usize) < 0x10000
+            || (base as usize).checked_add(16).is_none()
+         {
             return None;
          }
          // SAFETY: the checked heap base points at the `ArcInner<str>`.

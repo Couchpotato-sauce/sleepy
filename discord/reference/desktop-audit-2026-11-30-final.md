@@ -10,13 +10,13 @@ authentication, its private Rust ABI or the closed-source app.
 
 | Artifact | Result |
 | --- | --- |
-| Loader `native/libphoenix.so` | `1e0f902c…`, 1,293,720 bytes |
-| Locator seed | `e2cdcbc5…`, 22,720 bytes, 23 results |
-| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,914,370 bytes, `ed7d0271…` |
+| Loader `native/libphoenix.so` | `3494bc33…`, 1,294,472 bytes |
+| Locator seed | `6062882f…`, 22,720 bytes, 23 results |
+| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,914,768 bytes, `497ff94a…` |
 | Workspace tests | 75 passed (59 loader, 10 signatures, 6 hook) |
 | Clippy | clean with `-D warnings` on all targets and features |
 | Fixture gate | `check-fixture.sh` accepts exactly the five known misses |
-| Warm prepare | median 3.56 ms over 6 runs, peak RSS 67,556 KiB |
+| Warm prepare | median 3.58 ms over 6 runs, peak RSS 67,592 KiB |
 | Live client | PSS 412 MiB, VRAM 182 MiB, GTT and swap unchanged |
 
 ## Server and clan tags
@@ -56,7 +56,9 @@ The existing host boundaries remain: the custom HTTP `Bytes` vtable cannot
 supply the host's `BytesMut` conversion, the variadic open interposers model
 fixed arity, and native callbacks rely on the located SysV layouts. No safe
 replacement exists for those, and the review does not certify them. A host
-panic across a non-unwinding C-ABI detour can abort.
+panic across a non-unwinding C-ABI detour can abort. The tag badge module is a
+documented fixed-address exception for one build; the build ID and per-site
+bytes make a wrong build fail closed.
 
 Residual risk: if a page-protection restore fails after a swap, the function
 reports the error but the process continues. This predates the change and is
@@ -92,6 +94,16 @@ local preload library. Findings fixed in this pass:
 - **A01/A09, process identity.** The launcher strips the kernel's ` (deleted)`
   suffix, so a package upgrade does not hide the still-running client from
   the idle check.
+- **A03/A08, cached transport.** The cached HTTP layout now rechecks the
+  request's 0x60-byte header map, the response's word-0 tag, and the two
+  allocator entry points against the cold locator's shape. An unprovable
+  poll layout keeps the request-only fallback instead of disabling both.
+- **A05/A06, patch extent.** The stream-quality entry write requires the
+  located address to start a function at least 14 bytes long. The shared
+  string reader rejects a heap base that would overflow at `+16`.
+- **A09/A10, lock handling.** The settings lock opens with `O_NONBLOCK` and
+  `O_CLOEXEC`, so a FIFO cannot freeze the settings page and a child cannot
+  keep the lock alive.
 - **A08/A09, reload and rollback.** The settings cache keys on inode and
   ctime as well as mtime, so a same-mtime replacement or a permission repair
   triggers a reload. A quiet.json that other users could write is ignored
@@ -113,6 +125,11 @@ webview, JavaScript runtime or second host.
 
 - `tagfield.rs` and `TAG_FIELDS` are removed. The locator cache version is 11,
   so old cached tag-field results are ignored.
+- Removed the uncalled `sret_byte_stores`, `OBJECT_BUFFERS` and
+  `SwitchEntrypoint.enabled_config`; `HandlerResult::is_ok` is test-only. The
+  two 14-byte jump constants now share `phoenix_hook::image::ABSOLUTE_JUMP_LEN`.
+- The crate-wide `pedantic`/`nursery` allowance is documented: it covers
+  low-level FFI style, while the unsafe and safety-doc lints stay denied.
 - Every dependency is read by a crate: `iced-x86` and `memchr` by the hook,
   `object` by the file parsers, `flub` by signature helpers, `misstep` by
   `sigscan`, and `libc`, `log`, `serde` and `serde_json` by the loader.
@@ -132,9 +149,9 @@ The tag stage costs about 164 µs for two page writes.
 
 | Measure | Previous loader | Final loader |
 | --- | ---: | ---: |
-| Stripped size | 1,304,216 bytes | 1,293,720 bytes |
-| Warm prepare, median | 3.66 ms | 3.56 ms |
-| Peak RSS, headless | 70,652 KiB | 67,556 KiB |
+| Stripped size | 1,304,216 bytes | 1,294,472 bytes |
+| Warm prepare, median | 3.66 ms | 3.58 ms |
+| Peak RSS, headless | 70,652 KiB | 67,592 KiB |
 | Full scan, no seed | — | 1.14 s |
 | First seeded start | — | 182 ms (cold font cache) |
 

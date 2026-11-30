@@ -103,6 +103,7 @@ impl HandlerResult {
       Self(words)
    };
 
+   #[cfg(test)]
    #[must_use]
    pub const fn is_ok(&self) -> bool {
       self.0[0] == OK_TAG

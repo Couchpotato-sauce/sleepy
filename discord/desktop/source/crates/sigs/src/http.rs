@@ -579,6 +579,29 @@ fn allocator_static(image: &Image<'_>, abi: Abi, shim: usize) -> Option<usize> {
       .map(|(_, target)| target)
 }
 
+/// Whether a cached allocator pair still has the shape the cold locator
+/// requires: each present address is a function that names a static allocator
+/// in its first argument, and a pair names the same one.
+#[must_use]
+pub fn host_allocator_ok(
+   image: &Image<'_>,
+   abi: Abi,
+   alloc: Option<usize>,
+   dealloc: Option<usize>,
+) -> bool {
+   let valid = |addr: usize| image.is_function(addr) && allocator_static(image, abi, addr).is_some();
+   match (alloc, dealloc) {
+      (None, None) => true,
+      (Some(alloc), None) => valid(alloc),
+      (None, Some(dealloc)) => valid(dealloc),
+      (Some(alloc), Some(dealloc)) => {
+         valid(alloc)
+            && valid(dealloc)
+            && allocator_static(image, abi, alloc) == allocator_static(image, abi, dealloc)
+      },
+   }
+}
+
 /// Each `lea <first argument>, [rip + disp32]` in `code` at `ip`, as
 /// (instruction, target).
 fn lea_arg0(abi: Abi, code: &[u8], ip: usize) -> impl Iterator<Item = (usize, usize)> + '_ {

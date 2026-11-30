@@ -61,7 +61,7 @@ The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 
 The release profile builds dependencies at `opt-level = "z"` and
 `sleepy-quiet` at `s`. That keeps warm prepare around 3.4 ms; a full `z`
-build made it 17 ms. The stripped loader is about 1.28 MB.
+build made it 17 ms. The stripped loader is about 1.30 MB.
 
 `discord/desktop/source/` is the canonical workspace: it builds the shipped
 loader and `sigscan` without the `.research` checkout. `.research/sunbird` is
@@ -77,6 +77,8 @@ an optional upstream checkout for research only.
 | gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, channel-array position sort |
 | voice order | Sorts guild `channels` by position with id tiebreak; does not patch the visual experiment |
 | HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing, tag stripping |
+| server tag decoder | Renames the shared `primary_guild` and `guild_tag` field names so compressed streamed user bodies drop the tag |
+| build expiry | Copies the Alpha state function's own "not expiring" return over its entry; `SLEEPY_NO_EXPIRY=1` leaves it |
 | va scaler | Skips the `vapostproc` lookup that freezes clips |
 | startup cleanup | Returns the locator index and free allocator pages once |
 | log files | Opens under `discord-phoenix/logs/` go to `/dev/null`; the journal keeps errors and voice-jitter warnings |
@@ -93,6 +95,16 @@ The gateway keeps voice channel order stable by sorting each guild snapshot's
 server array reorder with unchanged positions therefore does not move the
 joined channel. The `2025-12_voice_channel_hoisting` experiment only supplies
 waveform and highlight flags, so the loader does not patch it.
+
+The server tag decoder rename covers the compressed `/users` stream bodies
+that the HTTP body filter cannot parse. It is gated by `serverTags`, runs once
+at startup and keeps the field length. Turning the setting off takes effect on
+the next start, not in the running client.
+
+Phoenix Alpha builds stop connecting 14 days after their build stamp. The
+loader finds the `build_expiry` state function by its channel check, its
+14- and 7-day constants and its own zero return, then copies that return over
+the entry. `SLEEPY_NO_EXPIRY=1` leaves the shipped check.
 
 The system font comes from `fc-match -f %{family[0]} sans-serif`, overridable
 with `SLEEPY_SYSTEM_FONT`. The family is cached in

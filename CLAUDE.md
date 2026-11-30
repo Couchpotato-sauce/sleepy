@@ -65,7 +65,13 @@ sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
   response bodies can be replaced and fetched tags and cosmetics are
   stripped. **Server tags** (`serverTags`, with legacy `clanTags` accepted)
   is on by default and covers gateway updates, fetched bodies, tag Div ids
-  and each profile's `cache.sqlite`.
+  and each profile's `cache.sqlite`. The loader also renames the shared
+  `primary_guild` and `guild_tag` decoder field names in the main executable,
+  so compressed streamed user bodies drop the tag; the rename is applied at
+  startup.
+- The loader copies the Alpha `build_expiry` state function's own
+  "not expiring" return over its entry. `SLEEPY_NO_EXPIRY=1` leaves the
+  shipped check in place.
 - The loader caches the locators it uses in
   `$XDG_CACHE_HOME/discord-phoenix/quiet-locators.json`, keyed to the Discord
   file's size and build id, `locs::VERSION` and `phoenix_sigs::SOURCE`, and
@@ -111,8 +117,8 @@ sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
   offline `sigscan` and `patcher` file parsers still handle other formats.
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saves about 56 KB but raises warm
-  prepare to 17 ms; `s` keeps it around 3.4 ms. The stripped loader is
-  1,277,384 bytes.
+  prepare to 17 ms; `s` keeps it around 3.8 ms. The stripped loader is
+  1,304,216 bytes.
 - A running Discord keeps the old loader mapping; restart to apply. Never
   restart or replace the mapped loader while Sleepy is in a voice call.
 

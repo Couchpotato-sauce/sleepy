@@ -4,18 +4,27 @@ Updated: 2026-11-30
 
 ## Current requests
 
-- [ ] **Fix the remaining server and clan tags.** Tags still appear. A clean
-      cache, a fresh `.server-tags-v3` migration and the new loader left
-      800+ user rows with `primary_guild` after login. The `/users` responses
-      are compressed stream bodies; the response filter never sees them.
-      Renaming the key in the stream, forcing identity encodings, and
-      dropping every replaced gateway payload all left old-key rows. The
-      [audit](discord/reference/desktop-audit-2026-11-30.md) records the
-      evidence; the next fix must decode and filter the HTTP body stream or
-      patch the user model's deserialization. Do not claim this is fixed.
-- [x] **Audit the desktop loader.** Delivered: unused code, size, unsafe
-      contracts, OWASP controls and documentation style are recorded in the
-      [desktop audit](discord/reference/desktop-audit-2026-11-30.md).
+- [ ] **Fix the remaining server and clan tags.** The loader now renames the
+      shared decoder field names (`primary_guild` and `guild_tag`) in the
+      main executable, so compressed `/users` stream bodies drop the tag even
+      though the response filter never sees them. The locator found both field
+      tables on 2334 and an isolated start logged two renames. The client must
+      restart to apply the new loader, and the logged-in render is still
+      unverified. See [the tag note](discord/reference/desktop-tags-2026-11-30.md).
+      Do not claim this is fixed until a restart shows the tags gone.
+- [x] **Remove the Alpha build expiry.** The loader copies the state
+      function's own "not expiring" return over its entry; `SLEEPY_NO_EXPIRY=1`
+      leaves it. The locator found the 2334 function and an isolated start
+      logged `build expiry: off`. See
+      [build expiry](discord/reference/desktop-expiry-2026-11-30.md).
+- [x] **Audit the desktop loader.** Delivered: the first pass is in the
+      [desktop audit](discord/reference/desktop-audit-2026-11-30.md); the
+      follow-up covering the decoder rename and expiry rewrite is in the
+      [follow-up audit](discord/reference/desktop-audit-2026-11-30-followup.md).
+- [x] **Sunbird review, November 30.** Upstream `main` moved from `ebfc8b1`
+      to `99136c2` (52 commits, `v0.5.0`). PR #310 is a WASM plugin host and
+      is not portable; the build-expiry removal was ported. See
+      [`sunbird-2026-11-30.md`](discord/reference/sunbird-2026-11-30.md).
 - [x] **Verify the Server Boosts removal.** Confirmed gone after the restart;
       the kind branch and builder layers both apply.
 - [x] **Fix the dock startup wait.** The launcher waits only when a profile
@@ -49,6 +58,15 @@ Updated: 2026-11-30
 
 ## Delivered
 
+- **Build expiry and streamed tags, November 30.** The loader copies the
+  Alpha `build_expiry` state function's own "not expiring" return over its
+  entry and renames the `primary_guild` and `guild_tag` decoder field names,
+  so a restart should clear tags that the compressed `/users` streams kept.
+  Loader `db9477b7…` is 1,304,216 bytes, seed `5b17cf46…` is 23,017 bytes,
+  warm prepare is 3.80–4.58 ms (median 3.83), and an isolated start logged
+  `build expiry: off` and `renamed 2 decoder field names`. The rootless
+  install is updated. The package was rebuilt but needs a password for
+  `pacman -U`; the logged-in tag render is not yet verified.
 - **System package, November 30.** `discord-phoenix 0.1.0.2334-2` is
   registered with pacman; the app tree is `/opt/discord-phoenix`, the loader
   and seed are `/usr/lib/discord-phoenix`, the launcher and settings CLI are
@@ -188,21 +206,24 @@ Updated: 2026-11-30
 
 ## Validation
 
-- `cargo test -p sleepy-quiet`: 58 passed.
+- `cargo test -p sleepy-quiet`: 59 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.
-- `cargo test --release -p phoenix-hook -p phoenix-sigs`: 6 and 7 passed.
+- `cargo test --release -p phoenix-hook -p phoenix-sigs`: 6 and 9 passed.
 - `cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings`: clean.
 - `sigscan check`: all locators pass except the five known misses; the host
   allocator reports `alloc 0x970e711, dealloc 0x97113f9`.
-- Isolated starts: seed reused, warm prepare median 3.38 ms (3.18–3.75 ms)
-  over 7 runs versus 3.63 ms for the previous loader, no fatal signal, both
-  Server Boosts layers applied, `host allocator ready`, and exactly the five
-  expected locator misses.
-- System package: `pacman -Q discord-phoenix` reports `0.1.0.2334-2`; the
-  installed app binary is `9266d886…`, matching the build tree; loader and
-  seed match `f40f8a0d…` and `388a4e11…`. An isolated start from
-  `/usr/bin/discord-phoenix` reused 27 locators and installed the gateway,
-  HTTP, GPUI, and count hooks.
+- Isolated starts with the final loader: 5 locators reused and 24 found on
+  the cold run; `build expiry: off` and `server tags: renamed 2 decoder field
+  names`; no fatal signal; warm prepare 3.80–4.58 ms over 3 runs (median
+  3.83; build expiry about 115 µs, tag fields about 160 µs).
+- Build expiry and tag locators on the 2334 file image: state
+  `0x1a1b5fe0`, tail `0x1a1b5fe6`; tag literals `0x291f56a` and `0x2a5e9fe`.
+- System package: rebuilt as `discord-phoenix 0.1.0.2334-2`; its loader and
+  seed match `db9477b7…` and `5b17cf46…`. `pacman -U` needs a password and
+  was not run; the running client still maps the previous
+  `/usr/lib/discord-phoenix/libphoenix.so`.
+- Rootless install: `~/.local/lib/discord-phoenix` has loader `db9477b7…`
+  and seed `5b17cf46…`.
 - Cache migration: three synthetic tests cover batched TEXT/BLOB migration,
   the legacy off switch and a busy client, and nonblocking FIFO rejection.
   On a read-only copy of the live profile, 1,171 non-null `primary_guild`

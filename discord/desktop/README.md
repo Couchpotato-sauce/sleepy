@@ -6,7 +6,7 @@ tree (0.1.0.2334). `arch/` holds the launcher, desktop entry and icon.
 | Path | Purpose |
 | --- | --- |
 | `arch/` | Launcher, desktop entry, icon and system package |
-| `native/libphoenix.so` | release native loader (access gate, gateway, HTTP, GPUI row hide, pending counts) |
+| `native/libphoenix.so` | release native loader (access gate, build expiry, gateway, HTTP, GPUI row hide, pending counts) |
 | `native/quiet-locators.json` | locator seed for the current tree |
 | `source/` | buildable loader workspace: hooks, signatures, loader and `sigscan` |
 | `install-user.sh` | rootless install under `~/.local` |
@@ -50,7 +50,16 @@ allocator locator follows the ELF GOT shim; without that allocator, only
 gateway payloads are filtered. `GUILD_TAGS` features are stripped, the tag
 element ids are set to `display: none`, and the first start after this build
 removes old tag fields from each profile's `cache.sqlite` and writes a
-`.server-tags-v3` marker in that profile's store directory.
+`.server-tags-v3` marker in that profile's store directory. Compressed
+streamed `/users` bodies never reach the body filter; the loader instead
+renames the shared `primary_guild` and `guild_tag` decoder field names in the
+main executable, so the typed decoders treat the tag as absent. The rename
+runs once at startup and keeps the field length.
+
+The loader also removes the Alpha build-expiry killswitch. It finds the state
+function by its channel check, its 14- and 7-day constants and its own zero
+return, then copies that return over the entry. Set `SLEEPY_NO_EXPIRY=1` to
+leave the shipped check in place.
 
 The system-font switch rewrites `StyleRefinement.text.font_family` on every
 hooked `Div` and `TextBlock` to the desktop family from
@@ -63,7 +72,7 @@ it changes. Restart after changing `SLEEPY_SYSTEM_FONT` or the system font.
 The loader releases its temporary locator index and returns free allocator
 pages once at startup. The install ships a locator seed next to the loader, so
 the first start after an install is much shorter than a full scan (about
-7–8 ms when the font is already cached) instead of scanning the 460 MB
+3.7 ms when the font is already cached) instead of scanning the 460 MB
 binary; a cold fontconfig cache adds about 170 ms. The loader still
 revalidates every hit before using it.
 

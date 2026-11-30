@@ -53,6 +53,17 @@ message tag rows through the unwatched relationship routes. The marker was
 removed so the next clean start reruns the migration; the new loader also
 watches those routes, so they should not repopulate.
 
+A later logged-in run still showed the badges. A fresh cache, a clean
+`.server-tags-v3` migration, and the new loader all left 800+ user rows with
+`primary_guild` after login. The `/users` responses are the stream body
+variant (tag 1) and their chunks are compressed; the full-body response
+filter never runs. Forcing identity encodings and renaming the key inside the
+streamed chunks still left old-key rows. Dropping every gateway payload the
+filter would replace also left them. A field-table rename changed
+serialization but not deserialization. The stable `f40f8a0d` build is
+restored. The next fix has to decode and filter the HTTP body stream or patch
+the user model's deserialization; do not claim the tags are fixed.
+
 These cases have synthetic regression coverage. The logged-in render of the
 reported tag is not verified. If you still see a tag after a full restart,
 note whether it's in a message, a profile, the member list, or a DM header.

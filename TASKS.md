@@ -4,30 +4,24 @@ Updated: 2026-11-30
 
 ## Current requests
 
-- [x] **Fix the remaining server and clan tags and audit the desktop loader.**
-      Delivered: tag clearing covers gateway updates, fetched bodies, tag
-      elements and each profile cache; unused code, size, unsafe contracts,
-      OWASP controls, documentation style and Sunbird changes are recorded in
-      the [desktop audit](discord/reference/desktop-audit-2026-11-30.md). The
-      logged-in tag check remains under the restart item.
+- [ ] **Fix the remaining server and clan tags.** Tags still appear. A clean
+      cache, a fresh `.server-tags-v3` migration and the new loader left
+      800+ user rows with `primary_guild` after login. The `/users` responses
+      are compressed stream bodies; the response filter never sees them.
+      Renaming the key in the stream, forcing identity encodings, and
+      dropping every replaced gateway payload all left old-key rows. The
+      [audit](discord/reference/desktop-audit-2026-11-30.md) records the
+      evidence; the next fix must decode and filter the HTTP body stream or
+      patch the user model's deserialization. Do not claim this is fixed.
+- [x] **Audit the desktop loader.** Delivered: unused code, size, unsafe
+      contracts, OWASP controls and documentation style are recorded in the
+      [desktop audit](discord/reference/desktop-audit-2026-11-30.md).
 - [x] **Verify the Server Boosts removal.** Confirmed gone after the restart;
       the kind branch and builder layers both apply.
-- [ ] **Restart and verify server and clan tags.** Package
-      `discord-phoenix 0.1.0.2334-2` is registered; loader `f40f8a0d…`,
-      launcher and seed are installed under `/usr`, and the dock favorite is
-      `discord-phoenix`. The running client still maps the previous loader
-      and has repopulated 801 user and 73 message tag records; the
-      `.server-tags-v3` marker was removed so the next clean start re-runs
-      the cache migration. The new loader watches `/relationships` and
-      `/private-channels` responses and parses gateway and response bodies up
-      to 64 MiB. The launcher now waits only when a profile lacks the marker;
-      a run with a client present measured 31 ms. Fully quit every client,
-      then launch from the dock. The start should migrate the cache, log
-      `host allocator ready`, and show no tag. If one remains, note whether
-      it is in a message, a profile, the member list, or a DM header; do not
-      include a screenshot or content. **Server tags** (`serverTags`, with
-      legacy `clanTags` accepted) is on by default and the migration is
-      skipped when it is off.
+- [x] **Fix the dock startup wait.** The launcher waits only when a profile
+      lacks the migration marker; a run with a client present measured 31 ms
+      instead of 5 s. Loader `f40f8a0d…`, package `0.1.0.2334-2`, seed and
+      dock entry are installed from the stable tree.
 - [x] **Sunbird and memory review.** Upstream tip `ebfc8b1` was checked. The
       parallel `find_in` change saves about 100 ms on a cold prepare but adds
       25,720 bytes and a constructor thread; it was measured and left out.
@@ -66,14 +60,18 @@ Updated: 2026-11-30
   the launcher; the favorite now points at `discord-phoenix`. The running
   call kept the previous `/opt` tree; the loader and launcher were replaced
   atomically, and the package tree has the same content.
-- **Tag leaks and dock startup, November 30.** The response filter now
-  watches `/relationships` and `/private-channels`, and the gateway and
-  response bounds are 64 MiB so large member snapshots are parsed. The
-  launcher waits for an exiting client only when a profile still needs the
-  tag migration. Loader `f40f8a0d…` is 1,277,384 bytes; 58 loader tests
-  pass. A warm launcher run with a client present measured 31 ms versus 5 s
-  when migration is pending. An isolated system start reused the packaged
-  seed and installed the gateway, HTTP, GPUI, and count hooks.
+- **Dock startup, November 30.** The launcher waits for an exiting client
+  only when a profile still needs the tag migration. A warm launcher run with
+  a client present measured 31 ms versus 5 s when migration is pending.
+  Loader `f40f8a0d…` is 1,277,384 bytes; 58 loader tests pass. The response
+  filter also watches `/relationships` and `/private-channels`, and the
+  gateway and response bounds are 64 MiB, but those changes did not stop the
+  streamed user tags; the audit records the follow-up.
+- **Tag follow-up, November 30.** The stable `f40f8a0d` loader is installed
+  after the experimental encoding, stream-rename and field-table patches
+  were reverted. The original cache was restored and both tag key variants
+  cleared; the migration marker is set. Tags still return from the
+  compressed `/users` streams, so the request stays open.
 
 - **Desktop loader audit, November 30.** Removed the Android hook backend,
   the retired Sentry helper, unused GPUI locators, the unverified Experiments
@@ -218,5 +216,10 @@ Updated: 2026-11-30
 - Launcher timing: 31 ms with the migration marker and another client
   present, versus 5.0 s when the marker is missing and the wait is needed.
 - The previous loader repopulated 801 user and 73 message tag rows after the
-  live migration; the marker was removed so the next clean start reruns the
-  cleanup.
+  live migration.
+- Tag follow-up: a fresh database and clean marker still produced 800+
+  `primary_guild` user rows. The `/users` body is the stream variant; its
+  chunks are compressed. Identity encoding patches, a key rename inside
+  streamed chunks, and dropping every replaced gateway payload all left
+  old-key rows. The experimental patches are reverted and the stable
+  `f40f8a0d` loader is installed.

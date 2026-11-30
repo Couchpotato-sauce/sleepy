@@ -33,8 +33,9 @@ Measured on November 30, 2026:
 The cold scan runs only after a Discord update or a seed miss. A normal start
 reads the packed seed and does not scan the 460 MB binary. The loader locates
 the host allocator, so HTTP response filters can replace fetched bodies;
-server and clan tags are removed from messages, profiles, member rows, guild
-features and each profile cache. The measurements and trade-offs are in the
+server and clan tags are removed from gateway data, messages, profiles and
+each profile cache; streamed user responses still bypass the filter. The
+measurements and trade-offs are in the
 [desktop performance notes](discord/reference/desktop-performance-2026-11-29.md)
 and the [memory and safety audit](discord/reference/desktop-safety-2026-11-29.md).
 

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Read and change the native quiet filters' settings.
 
-The loader reloads quiet.json while Discord runs. Keys marked as launch-only
-take effect on the next launch.
+The loader reloads quiet.json while Discord runs. These keys are launch-only:
+fakenitro.streamQualityBypass, declutter.composerButtons, declutter.serverTags
+(the row badge patch), declutter.serverBoost, declutter.serverShop and
+excludeH265. They take effect on the next launch.
 
     discord-phoenix-quiet list
     discord-phoenix-quiet get declutter.quests
@@ -253,8 +255,11 @@ def enable_performance(data: Path) -> None:
         except FileNotFoundError:
             pass
     field = "desktop.performance"
-    if field not in prefs:
-        save(path.with_suffix(".json.pre-performance"), prefs)
+    backup = path.with_suffix(".json.pre-performance")
+    # An existing backup means the migration already ran. If the field is
+    # gone now, the user removed it on purpose; do not put it back.
+    if field not in prefs and not backup.exists():
+        save(backup, prefs)
         prefs[field] = json.dumps(dict.fromkeys((
             "freeze_media", "plain_names", "flat_effects", "calm_loops", "small_caches", "no_prefetch",
         ), True), separators=(",", ":"))

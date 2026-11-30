@@ -9,7 +9,7 @@
 This pass covers the Linux x86-64 loader, all four workspace crates, the
 launcher, the installer, and the settings CLI. It compares the shipped
 Phoenix 0.1.0.2334 image (ELF build ID
-`cbe4ba16fbcb47d4653b5a666f7dd6f65bfccbb825`) with the source, checks the
+`cbe4ba16fbcb47d4653b5a666f7dd6f65bcbb825`) with the source, checks the
 package, and exercises startup in a fresh profile with no network or display.
 It does not inspect live payloads, prove Discord's private Rust ABI, or assess
 Discord's authentication, server, or media security.

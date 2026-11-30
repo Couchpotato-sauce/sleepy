@@ -66,6 +66,16 @@ class PrepareTest(unittest.TestCase):
         self.assertIn("desktop.performance", json.loads(prefs.read_text()))
         self.assertFalse(self.marker.exists())
 
+    def test_removed_performance_stays_removed(self):
+        prefs = self.data / "device_prefs.json"
+        backup = prefs.with_suffix(".json.pre-performance")
+        prefs.write_text("{}")
+        prefs.chmod(0o600)
+        backup.write_text("{}")
+        backup.chmod(0o600)
+        self.cli("_prepare", self.data, "0")
+        self.assertNotIn("desktop.performance", json.loads(prefs.read_text()))
+
     def test_existing_performance_files_are_tightened(self):
         prefs = self.data / "device_prefs.json"
         prefs.write_text('{"desktop.performance":"{}"}')

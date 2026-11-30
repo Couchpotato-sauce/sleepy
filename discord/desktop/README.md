@@ -122,6 +122,9 @@ files owned by another user. No `quiet.log` is created by default. The
 loader blocks the Sentry, errmon and external-reports hosts at the transport.
 The launcher clears queued crash files when no client is running.
 
+Both install paths read `discord/build/desktop-current/root`. Extract the
+Phoenix 0.1.0.2334 AppImage there first; the app tree is not checked in.
+
 Build the loader from the published source workspace:
 
 ```sh

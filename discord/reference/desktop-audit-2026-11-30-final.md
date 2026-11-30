@@ -5,18 +5,18 @@
 This pass covers the Linux x86-64 loader, all four workspace crates, the
 launcher, the rootless installer, the settings CLI and the system package. It
 checks the Phoenix 0.1.0.2334 image with ELF build ID
-`cbe4ba16fbcb47d4653b5a666f7dd6f65bfccbb825`. It does not certify Discord's
+`cbe4ba16fbcb47d4653b5a666f7dd6f65bcbb825`. It does not certify Discord's
 authentication, its private Rust ABI or the closed-source app.
 
 | Artifact | Result |
 | --- | --- |
-| Loader `native/libphoenix.so` | `0a08ccf4…`, 1,293,080 bytes |
+| Loader `native/libphoenix.so` | `1e0f902c…`, 1,293,720 bytes |
 | Locator seed | `e2cdcbc5…`, 22,720 bytes, 23 results |
-| System package | `discord-phoenix 0.1.0.2334-2`, 367,914,273 bytes, `1396b1a6…` |
+| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,914,215 bytes, `ba1b865a…` |
 | Workspace tests | 75 passed (59 loader, 10 signatures, 6 hook) |
 | Clippy | clean with `-D warnings` on all targets and features |
 | Fixture gate | `check-fixture.sh` accepts exactly the five known misses |
-| Warm prepare | median 3.55 ms over 6 runs, peak RSS 67,656 KiB |
+| Warm prepare | median 3.56 ms over 6 runs, peak RSS 67,556 KiB |
 | Live client | PSS 412 MiB, VRAM 182 MiB, GTT and swap unchanged |
 
 ## Server and clan tags
@@ -33,8 +33,8 @@ takes each row builder's own no-badge branch instead.
   badge skipped in Friends` and `server tags: badge skipped in Direct
   Messages`.
 - The logged-in render is not verified. The running client maps the previous
-  system loader `db9477b7…`, and the rebuilt package needs a password for
-  `pacman -U`. Restart after the install to apply it.
+  previous mapping until a restart. The package is installed; restart when
+  no call is active to apply it.
 
 Details are in [the tag note](desktop-tags-2026-11-30.md).
 
@@ -89,6 +89,13 @@ local preload library. Findings fixed in this pass:
   setting is unknown. A relative `SLEEPY_LOG_PATH` is rejected by the
   launcher. The loader no longer adds a second `discord-phoenix` component to
   `LIBDISCORD_DATA_DIR`.
+- **A08/A09, reload and rollback.** The settings cache keys on inode and
+  ctime as well as mtime, so a same-mtime replacement or a permission repair
+  triggers a reload. A quiet.json that other users could write is ignored
+  instead of being chmodded and trusted. The Performance migration respects
+  a deliberate removal when its backup already exists.
+- **A03/A08, package identity.** The package now requires the 2334 build ID
+  in the app binary, not just any ELF file.
 - **A01/A02, configuration.** The rootless installer writes desktop entries
   under the effective `XDG_DATA_HOME` and leaves existing directory modes
   alone.
@@ -122,9 +129,9 @@ The tag stage costs about 164 µs for two page writes.
 
 | Measure | Previous loader | Final loader |
 | --- | ---: | ---: |
-| Stripped size | 1,304,216 bytes | 1,293,080 bytes |
-| Warm prepare, median | 3.66 ms | 3.55 ms |
-| Peak RSS, headless | 70,652 KiB | 67,656 KiB |
+| Stripped size | 1,304,216 bytes | 1,293,720 bytes |
+| Warm prepare, median | 3.66 ms | 3.56 ms |
+| Peak RSS, headless | 70,652 KiB | 67,556 KiB |
 | Full scan, no seed | — | 1.14 s |
 | First seeded start | — | 182 ms (cold font cache) |
 

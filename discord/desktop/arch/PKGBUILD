@@ -26,7 +26,7 @@ depends=(
   'python'
   'libnotify'
 )
-makedepends=('python')
+makedepends=('binutils' 'python')
 options=('!strip' '!debug' '!lto')
 _appdir="${_appdir:-$startdir/../../build/desktop-current/root}"
 _native="${_native:-$startdir/../native}"
@@ -41,6 +41,13 @@ package() {
       exit 1
     fi
   done
+  # Capture the notes: a pipeline can report readelf's status instead of the
+  # match when makepkg enables pipefail.
+  notes=$(readelf -n "$_appdir/usr/bin/discord-phoenix" 2>&1 || true)
+  case "$notes" in
+    *cbe4ba16fbcb47d4653b5a666f7dd6f65bcbb825*) ;;
+    *) printf '%s\n' 'the app tree is not Phoenix 0.1.0.2334' >&2; exit 1 ;;
+  esac
   install -d "$pkgdir/opt/discord-phoenix"
   cp -a "$_appdir/." "$pkgdir/opt/discord-phoenix/"
   # Never prune through a staged symlink, and never ship writable or set-ID

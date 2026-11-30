@@ -25,7 +25,7 @@ and skips the badge builder. The Direct Messages target sets the optional
 child to null and jumps to the standard row assembly at `0x0a81_e5c9`.
 
 `phoenix_sigs::desktop::server_tag_badges` refuses any build other than the
-Phoenix 2334 build ID `cbe4ba16fbcb47d4653b5a666f7dd6f65bfccbb825`. It also
+Phoenix 2334 build ID `cbe4ba16fbcb47d4653b5a666f7dd6f65bcbb825`. It also
 checks the owning function, the compare bytes before each branch, the exact
 destination, the instruction bytes at that destination, and the executable
 mapping bounds. A mismatch leaves the client unchanged.
@@ -53,10 +53,10 @@ mapping bounds. A mismatch leaves the client unchanged.
 
 ## Residual
 
-The logged-in render is not verified. The running client still maps the
-previous system package loader `db9477b7…`; the new rootless copy is
-`0a08ccf4…`. Install the rebuilt package and restart when no call is active,
-then check a Friends row and a Direct Messages row. If a badge remains, record
+The logged-in render is not verified. The rebuilt package is installed and
+the rootless copy is `1e0f902c…`, but the running client keeps its previous
+mapping until a restart. Restart when no call is active, then check a
+Friends row and a Direct Messages row. If a badge remains, record
 where it appears without a screenshot or message content.
 
 Only these two row builders are patched. Profile headers, member lists and

@@ -336,7 +336,28 @@ fn id_set(value: &str) -> HashSet<String> {
    out
 }
 
-type CacheEntry = Option<(Option<SystemTime>, Instant, Arc<Config>)>;
+/// Identity and change time as well as mtime, so a same-mtime replacement or
+/// a permission repair triggers a reload.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+   modified:   Option<SystemTime>,
+   inode:      u64,
+   ctime:      i64,
+   ctime_nsec: i64,
+}
+
+fn stamp(path: &std::path::Path) -> Option<Stamp> {
+   use std::os::unix::fs::MetadataExt;
+   let meta = std::fs::symlink_metadata(path).ok()?;
+   meta.file_type().is_file().then(|| Stamp {
+      modified:   meta.modified().ok(),
+      inode:      meta.ino(),
+      ctime:      meta.ctime(),
+      ctime_nsec: meta.ctime_nsec(),
+   })
+}
+
+type CacheEntry = Option<(Option<Stamp>, Instant, Arc<Config>)>;
 
 static CACHE: OnceLock<Mutex<CacheEntry>> = OnceLock::new();
 
@@ -389,7 +410,15 @@ pub fn init() {
          }
       }
    }
-   private(&path);
+   // Do not make a file that another user could have written look private:
+   // the read path rejects group/other write bits and falls back to defaults.
+   use std::os::unix::fs::MetadataExt;
+   let writable = std::fs::metadata(&path).is_ok_and(|meta| meta.mode() & 0o022 != 0);
+   if writable {
+      log::warn!("quiet: {} is writable by others; using defaults", path.display());
+   } else {
+      private(&path);
+   }
    // Publish before installing hooks. The watcher starts after every hook is
    // in place, so the client is still single-threaded while code is patched.
    let _ = get();
@@ -508,14 +537,11 @@ pub fn get() -> Arc<Config> {
       return Arc::clone(config);
    }
    let path = path();
-   let modified = std::fs::symlink_metadata(&path)
-      .ok()
-      .filter(|meta| meta.file_type().is_file())
-      .and_then(|meta| meta.modified().ok());
-   let unchanged = matches!(guard.as_ref(), Some((known, _, _)) if *known == modified);
+   let current = stamp(&path);
+   let unchanged = matches!(guard.as_ref(), Some((known, _, _)) if *known == current);
    if unchanged {
       let config = Arc::clone(&guard.as_ref().expect("checked above").2);
-      *guard = Some((modified, now, Arc::clone(&config)));
+      *guard = Some((current, now, Arc::clone(&config)));
       return config;
    }
    let config = match crate::read_private_file(&path, 1 << 20, false) {
@@ -530,7 +556,7 @@ pub fn get() -> Arc<Config> {
       },
    };
    FLAGS.store(flag_bits(&config), Ordering::Release);
-   *guard = Some((modified, now, Arc::clone(&config)));
+   *guard = Some((current, now, Arc::clone(&config)));
    config
 }
 

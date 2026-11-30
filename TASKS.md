@@ -5,11 +5,11 @@ Updated: 2026-11-30
 ## Current requests
 
 - [ ] **Verify the Friends and DM tag badges after restart.** Loader
-      `0a08ccf4…` takes each row builder's own no-badge branch, and an
-      isolated start logs both skips. The running client still maps the
-      system package loader `db9477b7…`; the rebuilt package needs a password
-      for `pacman -U`. Restart when no call is active, then check a Friends
-      row and a Direct Messages row. See
+      `1e0f902c…` takes each row builder's own no-badge branch, and an
+      isolated start of the installed launcher logs both skips. The package
+      `ba1b865a…` is installed; the running client keeps its old mapping until
+      a restart. Restart when no call is active, then check a Friends row and
+      a Direct Messages row. See
       [the tag note](discord/reference/desktop-tags-2026-11-30.md).
 - [x] **Audit the loader and update the mirror.** OWASP and ASVS guidance,
       unsafe boundaries, unused and duplicate code, startup, RAM and VRAM,
@@ -67,8 +67,8 @@ Updated: 2026-11-30
   Direct Messages row builder (`0x0a81_e1cd`). The locator checks the exact
   2334 build ID, the compare bytes, the destination instruction and the
   mapping bounds. The ineffective shared decoder rename is removed. Loader
-  `0a08ccf4…` is 1,293,080 bytes; seed `e2cdcbc5…` is 22,720 bytes; warm
-  prepare is 3.55 ms median. An isolated start logs both skips. The logged-in
+  `1e0f902c…` is 1,293,720 bytes; seed `e2cdcbc5…` is 22,720 bytes; warm
+  prepare is 3.56 ms median. An isolated start logs both skips. The logged-in
   render is not yet verified.
 - **Final loader audit, November 30.** 75 workspace tests, Clippy with
   `-D warnings`, the Linux fixture gate, 156 unsafe blocks with documented
@@ -223,11 +223,11 @@ Updated: 2026-11-30
   with launcher `/usr/bin/discord-phoenix`, loader and seed under
   `/usr/lib/discord-phoenix`, and settings CLI
   `/usr/bin/discord-phoenix-quiet`.
-- User copy at `~/.local` with loader `0a08ccf4...` (1,293,080 bytes) and
+- User copy at `~/.local` with loader `1e0f902c...` (1,293,720 bytes) and
   seed `e2cdcbc5...` under `~/.local/lib/discord-phoenix`; the dock entry
-  Execs the system launcher. The rebuilt package
-  `1396b1a6...` is built but not installed because `pacman -U` needs a
-  password.
+  Execs the system launcher. The rebuilt package `ba1b865a...` is installed
+  system-wide; the running client keeps its old loader mapping until a
+  restart.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
   [`discord/reference/desktop-performance-2026-11-29.md`](discord/reference/desktop-performance-2026-11-29.md),
@@ -244,15 +244,17 @@ Updated: 2026-11-30
   all targets and features. `check-fixture.sh` accepts exactly the five known
   misses and reports `server tags Friends 0x0bb9_5c46, Direct Messages
   0x0a81_e1cd`.
-- Final loader `0a08ccf4…` is 1,293,080 bytes; seed `e2cdcbc5…` is 22,720
+- Final loader `1e0f902c…` is 1,293,720 bytes; seed `e2cdcbc5…` is 22,720
   bytes with 23 results. Isolated starts log both badge skips, a seeded first
-  run prepares in 182 ms with a cold font cache, and warm runs prepare in
-  3.55 ms median (3.47–3.85, 6 runs) with 67,656 KiB peak RSS.
-- The package is rebuilt as `discord-phoenix 0.1.0.2334-2`
-  (`1396b1a6…`, 367,914,273 bytes) but not installed; `pacman -U` needs a
-  password. The rootless copy has `0a08ccf4…` and `e2cdcbc5…`.
-- Settings tests: 7 pass, including section-write rejection, sparse defaults,
-  lock mode, malformed settings and preference-mode tightening.
+  run prepares in 183 ms with a cold font cache, and warm runs prepare in
+  3.56 ms median (3.48–3.60, 6 runs) with 67,556 KiB peak RSS.
+- The package `discord-phoenix 0.1.0.2334-2` (`ba1b865a…`, 367,914,215
+  bytes) is installed; the installed launcher logged both badge skips and 28
+  reused locators under `bwrap`. The rootless copy has `1e0f902c…` and
+  `e2cdcbc5…`.
+- Settings tests: 8 pass, including section-write rejection, sparse defaults,
+  lock mode, malformed settings, preference-mode tightening and an explicit
+  Performance rollback. The reload cache keys on inode and ctime.
 - Live client: PSS 412 MiB, RSS 501 MiB, VRAM 182 MiB, swap 0; the loader adds
   about 1.3 MiB of file-backed mapping.
 

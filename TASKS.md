@@ -81,7 +81,8 @@ Updated: 2026-11-30
   so this tree runs `check-fixture.sh` instead. EUPL-1.2 upstream, MIT here;
   no source is copied. See
   [`sunbird-2026-11-30.md`](discord/reference/sunbird-2026-11-30.md).
-- **Mirror update, November 30 evening.** The `desktop` branch carries the
+- **Mirror update, November 30 evening.** The `desktop` branch at `7aa0f49`
+  was pushed to <https://github.com/Couchpotato-sauce/sleepy>; it carries the
   badge loader, the regenerated seed, the final audit and the launcher and
   settings fixes.
 - **Mirror update, November 30.** The `desktop` branch at `686abcf` was

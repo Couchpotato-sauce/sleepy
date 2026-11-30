@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Discord Phoenix
+NoDisplay=true
+Exec=/usr/bin/discord-phoenix %U
+Icon=discord-phoenix
+Terminal=false
+Categories=Network;InstantMessaging;
+MimeType=x-scheme-handler/discord;
+StartupWMClass=com.discord.libdiscord

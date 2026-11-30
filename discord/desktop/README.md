@@ -5,7 +5,7 @@ tree (0.1.0.2334). `arch/` holds the launcher, desktop entry and icon.
 
 | Path | Purpose |
 | --- | --- |
-| `arch/` | Current launcher, desktop entry and icon |
+| `arch/` | Launcher, desktop entry, icon and system package |
 | `native/libphoenix.so` | release native loader (access gate, gateway, HTTP, GPUI row hide, pending counts) |
 | `native/quiet-locators.json` | locator seed for the current tree |
 | `source/` | buildable loader workspace: hooks, signatures, loader and `sigscan` |
@@ -126,7 +126,22 @@ move the installed seed aside, run the launcher once, copy the regenerated
 cache into `native/quiet-locators.json`, and reinstall. The loader revalidates
 every seed hit before use.
 
-Run `discord/desktop/install-user.sh` to install the current launcher, loader
-and seed under `~/.local`. It requires `build/desktop-current/root`, which
-points at the extracted tree. There is no package build for the current tree. Startup, size and memory
-measurements are in the [project README](../../README.md#performance).
+Build and install the system package from the extracted tree:
+
+```sh
+cd discord/desktop/arch
+makepkg -f
+sudo pacman -U discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst
+```
+
+The package installs the app tree at `/opt/discord-phoenix`, the launcher at
+`/usr/bin/discord-phoenix`, the loader and seed at `/usr/lib/discord-phoenix`,
+and the settings CLI at `/usr/bin/discord-phoenix-quiet`. The desktop entry
+uses the system launcher. The launcher waits briefly for an exiting client,
+copies the root-owned seed into the user cache, and runs the tag migration
+before the app starts. A rootless copy is available with
+`discord/desktop/install-user.sh`; it installs the launcher, loader and seed
+under `~/.local`.
+
+Startup, size and memory measurements are in the
+[project README](../../README.md#performance).

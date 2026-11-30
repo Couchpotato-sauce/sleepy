@@ -6,7 +6,8 @@ runtime: no QuickJS, no `.js` plugins, no webview and no daemon.
 
 - App: Discord Phoenix 0.1.0.2334
 - Loader: `discord/desktop/native/libphoenix.so`
-- Install: `discord/desktop/install-user.sh`
+- Install: `discord/desktop/arch/PKGBUILD` (pacman) or
+  `discord/desktop/install-user.sh` (rootless)
 - Settings: `discord/desktop/native/quietctl.py`
 - Guide: [`discord/desktop/README.md`](discord/desktop/README.md)
 - Daily commands: [`CLAUDE.md`](CLAUDE.md)

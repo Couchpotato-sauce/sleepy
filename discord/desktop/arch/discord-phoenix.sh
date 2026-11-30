@@ -40,11 +40,27 @@ umask 077
 mkdir -p -- "$base" "$base/cache" || exit 1
 data="$base/discord-phoenix"
 
-# When another client might be using the store, do not edit its files.
+# A system package seed is root-owned, so the loader cannot read it in place.
+# Copy it to the user cache when it is newer than the cache copy.
+seed_src="$libdir/quiet-locators.json"
+seed_dst="$base/cache/discord-phoenix/quiet-locators.json"
+if [ -f "$seed_src" ] && { [ ! -e "$seed_dst" ] || [ "$seed_src" -nt "$seed_dst" ]; }; then
+  mkdir -p -- "${seed_dst%/*}" 2>/dev/null || true
+  install -m600 -- "$seed_src" "$seed_dst" 2>/dev/null || true
+fi
+
+# When another client might be using the store, do not edit its files. Wait
+# briefly for an exiting client so the cache migration still runs on restart.
 running=1
 if command -v pgrep >/dev/null 2>&1; then
-  pgrep -u "$(id -u)" -x discord-phoenix >/dev/null 2>&1
-  [ "$?" = 1 ] && running=0
+  for _ in 1 2 3 4 5; do
+    pgrep -u "$(id -u)" -x discord-phoenix >/dev/null 2>&1
+    if [ "$?" = 1 ]; then
+      running=0
+      break
+    fi
+    sleep 1
+  done
 fi
 if [ "$running" = 0 ] && [ -O "$base" ] && [ ! -L "$base" ] &&
    [ -O "$data" ] && [ ! -L "$data" ]; then
@@ -59,6 +75,9 @@ fi
 # The CLI reads the same absolute settings path as the loader. Perform file
 # maintenance before exporting LD_PRELOAD, so Python never maps the loader.
 helper="$HOME/.local/bin/discord-phoenix-quiet"
+if [ ! -x "$helper" ] && command -v discord-phoenix-quiet >/dev/null 2>&1; then
+  helper=$(command -v discord-phoenix-quiet)
+fi
 if [ -x /usr/bin/python3 ] && [ -f "$helper" ] &&
    [ "$(/usr/bin/python3 -I "$helper" _prepare "$data" "$running")" = h265 ]; then
   export LIBDISCORD_VIDEO_DENY_CODECS=H265

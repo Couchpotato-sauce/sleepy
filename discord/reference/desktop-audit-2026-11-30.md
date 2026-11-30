@@ -36,10 +36,12 @@ exists. An old loader mapping does not explain the report.
   non-JSON, and otherwise unrecognized rows are not rewritten.
 
 On November 30, a read-only copy of the live profile cache held 1,171
-non-null `primary_guild` objects and 16 `GUILD_TAGS` features. Running the
-migration on that copy cleared both counts to zero and wrote the marker. The
-live cache is migrated by the launcher on the next start; the migration does
-not edit ordinary message text that happens to mention a tag field name.
+non-null `primary_guild` objects and 16 `GUILD_TAGS` features; running the
+migration on that copy cleared both to zero. After the client exited, the
+installed launcher migration ran on the live cache: all structural tag counts
+reached zero, the `.server-tags-v3` marker is mode `0600`, and SQLite
+`quick_check` is `ok`. The migration does not edit ordinary message text that
+happens to mention a tag field name.
 
 These cases have synthetic regression coverage. The logged-in render of the
 reported tag is not verified. If you still see a tag after a full restart,
@@ -62,6 +64,18 @@ Do not include a screenshot or message content.
   The Intel formatter still serves live locator predicates. A typed decoder
   migration is a separate change and needs parity tests. The final stripped
   loader is 1,276,864 bytes, 26,144 bytes (2%) below the previous build.
+
+## System package
+
+The `discord-phoenix 0.1.0.2334-1` package installs the extracted tree at
+`/opt/discord-phoenix`, the launcher at `/usr/bin/discord-phoenix`, and the
+loader and seed under `/usr/lib/discord-phoenix`. The installed app binary is
+`9266d886…`, matching the build tree. A root-owned package seed cannot satisfy
+the loader's owner check, so the launcher copies it into the user cache with
+mode `0600` before the first start. A hidden `com.discord.libdiscord.desktop`
+entry keeps an existing dock favorite on the launcher instead of the bare app
+binary. An isolated `--help` start from the installed launcher reused 27
+locator hits and installed the gateway, HTTP, GPUI and count hooks.
 
 ## Unsafe boundaries
 
@@ -135,6 +149,8 @@ The final loader is 1,276,864 bytes (SHA-256 `29ce7dcf…`) and its seed is
 tests (6 and 7), Clippy, `sigscan check` (exactly the five known misses),
 synthetic launcher and migration tests (3), and isolated starts (warm prepare
 median 3.38 ms over 7 runs, versus 3.63 ms for the previous loader) are
-recorded on the [task board](../../TASKS.md#validation). The loader and seed
-were installed by atomic rename; the running client still maps the previous
-loader inode. No live Discord restart was performed.
+recorded on the [task board](../../TASKS.md#validation). The system package
+`discord-phoenix 0.1.0.2334-1` was installed with `pacman -U` and its app
+binary matches the build tree. The loader and seed were installed by atomic
+rename; the running client still maps the previous loader inode. No live
+Discord restart was performed.

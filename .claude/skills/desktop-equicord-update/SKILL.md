@@ -63,10 +63,11 @@ cp target/release/libsleepy_quiet.so ../native/libphoenix.so
 cd ../../..
 ```
 
-The user client is installed by `install-user.sh`; there is no package build
-path for the current tree. The release profile builds dependencies at
-`opt-level = "z"` and `sleepy-quiet` at `s`, which keeps warm prepare around
-3.4 ms; a full `z` build made it 17 ms.
+The normal install is the pacman package built from
+`discord/desktop/arch/PKGBUILD`; `install-user.sh` is the rootless copy. The
+release profile builds dependencies at `opt-level = "z"` and `sleepy-quiet`
+at `s`, which keeps warm prepare around 3.4 ms; a full `z` build made it
+17 ms.
 
 Regenerate `native/quiet-locators.json` whenever `phoenix-sigs` sources or a
 loader-local scan change: delete the user cache at
@@ -75,18 +76,23 @@ run the launcher once under `bwrap` (no network or display), copy the
 regenerated cache into `native/`, and reinstall the loader. The loader
 revalidates every seed hit before use, so a stale seed falls back to a scan.
 
-**Step 4: install the user copy**
+**Step 4: install the package**
 
 ```sh
+cd discord/desktop/arch
+makepkg -f
+sudo pacman -U discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst
 discord/desktop/install-user.sh
 ```
 
-This installs `discord-phoenix`, its loader and seed under
-`~/.local/lib/discord-phoenix`. It requires `build/desktop-current/root`;
-there is no packaged fallback.
-`install-user.sh` replaces the loader by rename; a running client keeps its old
-inode until the next start. Never restart while the user is in a voice call;
-let them restart when the call ends.
+The package installs the app tree at `/opt/discord-phoenix`, the launcher at
+`/usr/bin/discord-phoenix`, and the loader and seed at
+`/usr/lib/discord-phoenix`. `install-user.sh` updates the rootless copy under
+`~/.local`. Both replace files by rename; a running client keeps its old inode
+until the next start. The launcher waits for an exiting client, copies the
+root-owned seed into the user cache, and runs the tag migration before the app
+starts. Never restart while the user is in a voice call; let them restart when
+the call ends.
 
 **Step 5: verify after restart**
 
@@ -102,7 +108,9 @@ the packaged seed` on the first start, `div rows: GPUI row hide hooked`,
 `boosting: section kind skipped`, `boosting: section header skipped`,
 `boosting: section rows skipped`, `locators: N reused, M found`,
 `quiet: prepare took`, `system font: <family>` and the pending count hooks in
-the log.
+the log. The first clean start after a package install writes
+`store/<id>/.server-tags-v3` in the profile directory; if it is missing, quit
+every client and launch again so the launcher can run the migration.
 In the client, the Sleepy tab shows **Promo rows**, **Server boosts**,
 **Server shop** and **System font**. The Nitro/Shop/Quests/Family Center rows
 and boost/shop families leave layout.

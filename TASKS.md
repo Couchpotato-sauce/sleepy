@@ -12,20 +12,19 @@ Updated: 2026-11-30
       logged-in tag check remains under the restart item.
 - [x] **Verify the Server Boosts removal.** Confirmed gone after the restart;
       the kind branch and builder layers both apply.
-- [ ] **Restart and verify server and clan tags.** Loader `29ce7dcf…` and
-      seed `388a4e11…` are installed, but the running client still maps the
-      earlier loader inode; a restart is required. The start should log
-      `host allocator ready`. Gateway and HTTP payloads lose the tag fields,
-      `GUILD_TAGS` features are removed, the tag Div elements are set to
-      `display: none`, and unknown gateway events with tag or cosmetic fields
-      are parsed and stripped. **Server tags** (`serverTags`, with legacy
-      `clanTags` accepted) is on by default. The first launch also removes
-      old tag fields and tag features from each profile's `cache.sqlite` and
-      writes a `.server-tags-v3` marker in that profile's store directory;
-      the migration is skipped when **Server tags** is off. Fully quit every
-      running client before launching, or the launcher skips the migration
-      while another `discord-phoenix` process is still exiting. The 09:23
-      start loaded the new loader but skipped the migration for that reason.
+- [ ] **Launch from the dock and verify server and clan tags.** Package
+      `discord-phoenix 0.1.0.2334-1` is installed at `/opt/discord-phoenix`
+      with loader `29ce7dcf…` and seed `388a4e11…` under
+      `/usr/lib/discord-phoenix`. The dock favorite is `discord-phoenix`, and
+      both the visible and `com.discord.libdiscord` entries Exec
+      `/usr/bin/discord-phoenix`. The cache is already clean: the live
+      migration ran with no client running, wrote a mode-`0600`
+      `.server-tags-v3` marker, and all structural tag counts reached zero
+      with `quick_check` `ok`. Launch from the dock and confirm that no clan
+      or server tag appears. If one remains, note whether it is in a message,
+      a profile, the member list, or a DM header; do not include a screenshot
+      or content. **Server tags** (`serverTags`, with legacy `clanTags`
+      accepted) is on by default and the migration is skipped when it is off.
 - [x] **Sunbird and memory review.** Upstream tip `ebfc8b1` was checked. The
       parallel `find_in` change saves about 100 ms on a cold prepare but adds
       25,720 bytes and a constructor thread; it was measured and left out.
@@ -52,6 +51,18 @@ Updated: 2026-11-30
       separate locator helper.
 
 ## Delivered
+
+- **System package, November 30.** `discord-phoenix 0.1.0.2334-1` is
+  installed with `pacman -U`. The app tree is `/opt/discord-phoenix`, the
+  loader and seed are `/usr/lib/discord-phoenix`, the launcher and settings CLI
+  are `/usr/bin/discord-phoenix` and `/usr/bin/discord-phoenix-quiet`, and
+  the package is
+  `discord/desktop/arch/discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst`
+  (351 MB, ignored by git). The package also ships a hidden
+  `com.discord.libdiscord.desktop` entry so an existing dock favorite uses
+  the launcher; the favorite now points at `discord-phoenix`. An isolated
+  start reused the packaged seed and installed the gateway, HTTP, GPUI, and
+  count hooks.
 
 - **Desktop loader audit, November 30.** Removed the Android hook backend,
   the retired Sentry helper, unused GPUI locators, the unverified Experiments
@@ -138,8 +149,9 @@ Updated: 2026-11-30
   guarded. Apple, mobile and Win32 loader paths are gated out; offline
   `sigscan` and `patcher` parsers keep PE and Mach-O behind `file`.
 - **Phoenix 0.1.0.2334.** The extracted tree is the only app tree. The 2233
-  package and fallback are removed. The blank first right-click reaction
-  issue is fixed by 2334.
+  package and fallback are removed; the 2334 package installs the tree at
+  `/opt/discord-phoenix`. The blank first right-click reaction issue is fixed
+  by 2334.
 - **Quiet logging.** App stdout/stderr, app log files, voice logs, crash
   files and `perf-run.json` go to `/dev/null` unless `SLEEPY_LOG_PATH` names
   a file.
@@ -148,9 +160,13 @@ Updated: 2026-11-30
 
 ## Delivery
 
-- Installed at `~/.local` as `discord-phoenix` with loader
-  `29ce7dcf...` (1,276,864 bytes) and seed `388a4e11...` under
-  `~/.local/lib/discord-phoenix`.
+- System package `discord-phoenix 0.1.0.2334-1` at `/opt/discord-phoenix`,
+  with launcher `/usr/bin/discord-phoenix`, loader and seed under
+  `/usr/lib/discord-phoenix`, and settings CLI
+  `/usr/bin/discord-phoenix-quiet`.
+- User copy at `~/.local` with loader `29ce7dcf...` (1,276,864 bytes) and
+  seed `388a4e11...` under `~/.local/lib/discord-phoenix`; the dock entry
+  Execs the system launcher.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
   [`discord/reference/desktop-performance-2026-11-29.md`](discord/reference/desktop-performance-2026-11-29.md),
@@ -173,7 +189,16 @@ Updated: 2026-11-30
   over 7 runs versus 3.63 ms for the previous loader, no fatal signal, both
   Server Boosts layers applied, `host allocator ready`, and exactly the five
   expected locator misses.
+- System package: `pacman -Q discord-phoenix` reports `0.1.0.2334-1`; the
+  installed app binary is `9266d886…`, matching the build tree; loader and
+  seed match `29ce7dcf…` and `388a4e11…`. An isolated start from
+  `/usr/bin/discord-phoenix` reused 27 locators and installed the gateway,
+  HTTP, GPUI, and count hooks.
 - Cache migration: three synthetic tests cover batched TEXT/BLOB migration,
   the legacy off switch and a busy client, and nonblocking FIFO rejection.
   On a read-only copy of the live profile, 1,171 non-null `primary_guild`
   objects and 16 `GUILD_TAGS` features reached zero.
+- Live cache migration: with no client running, the installed
+  `discord-phoenix-quiet _prepare` wrote `.server-tags-v3` with mode `0600`
+  and cleared the live `primary_guild` and `GUILD_TAGS` counts to zero;
+  SQLite `quick_check` returned `ok`.

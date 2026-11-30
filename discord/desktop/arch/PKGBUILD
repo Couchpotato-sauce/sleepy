@@ -1,0 +1,72 @@
+# Maintainer: sleepy
+# Build from the repository tree:
+#   cd discord/desktop/arch
+#   makepkg -f
+# The app tree comes from discord/build/desktop-current/root. Override
+# _appdir or _native for another extracted tree.
+pkgname=discord-phoenix
+pkgver=0.1.0.2334
+pkgrel=1
+pkgdesc="Discord Phoenix desktop with native quiet hooks"
+arch=('x86_64')
+url="https://discord.com/"
+license=('custom')
+depends=(
+  'glibc'
+  'gcc-libs'
+  'alsa-lib'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'libpulse'
+  'libxcb'
+  'dbus'
+  'libsndfile'
+  'systemd-libs'
+  'sqlite'
+  'python'
+  'libnotify'
+)
+makedepends=('python')
+options=('!strip' '!debug' '!lto')
+_appdir="${_appdir:-$startdir/../../build/desktop-current/root}"
+_native="${_native:-$startdir/../native}"
+source=("discord-phoenix.sh" "discord-phoenix.desktop" "com.discord.libdiscord.desktop" "discord-phoenix.png")
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+package() {
+  install -d "$pkgdir/opt/discord-phoenix"
+  cp -a "$_appdir/." "$pkgdir/opt/discord-phoenix/"
+  rm -f "$pkgdir/opt/discord-phoenix/AppRun" \
+        "$pkgdir/opt/discord-phoenix/com.discord.libdiscord.desktop" \
+        "$pkgdir/opt/discord-phoenix/.DirIcon" \
+        "$pkgdir/opt/discord-phoenix/usr/share/applications/com.discord.libdiscord.desktop"
+
+  # The system launcher reads the app tree, loader and settings CLI from
+  # fixed locations. A user install keeps its own copy under ~/.local.
+  install -d "$pkgdir/usr/bin" "$pkgdir/usr/lib/discord-phoenix"
+  sed -e 's#__ROOT__#/opt/discord-phoenix#' \
+      -e 's#\$HOME/.local/lib/discord-phoenix#/usr/lib/discord-phoenix#' \
+      -e 's#\$HOME/.local/bin/discord-phoenix-quiet#/usr/bin/discord-phoenix-quiet#' \
+      "$srcdir/discord-phoenix.sh" > "$pkgdir/usr/bin/discord-phoenix"
+  chmod 755 "$pkgdir/usr/bin/discord-phoenix"
+
+  install -Dm644 "$srcdir/discord-phoenix.desktop" \
+    "$pkgdir/usr/share/applications/discord-phoenix.desktop"
+  # The stock app ID stays resolvable for an existing dock favorite, but it
+  # launches the Sleepy launcher instead of the bare app binary.
+  install -Dm644 "$srcdir/com.discord.libdiscord.desktop" \
+    "$pkgdir/usr/share/applications/com.discord.libdiscord.desktop"
+  install -Dm644 "$srcdir/discord-phoenix.png" \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/discord-phoenix.png"
+
+  install -Dm755 "$_native/libphoenix.so" \
+    "$pkgdir/usr/lib/discord-phoenix/libphoenix.so"
+  install -Dm644 "$_native/quiet-locators.json" \
+    "$pkgdir/usr/lib/discord-phoenix/quiet-locators.json"
+  install -Dm755 "$_native/quietctl.py" \
+    "$pkgdir/usr/bin/discord-phoenix-quiet"
+
+  # The loader blocks Sentry and redirects the crash queue; do not ship the
+  # standalone handler that the old package patched.
+  rm -f "$pkgdir/opt/discord-phoenix/usr/lib/discord-phoenix/discord-desktop-crash-handler"
+}

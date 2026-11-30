@@ -16,7 +16,7 @@ JavaScript runtime, no `.js` plugins and no second host.
 ```
 discord/
   desktop/
-    arch/                  launcher, desktop entry and icon
+    arch/                  launcher, desktop entry, icon and PKGBUILD
     native/                loader, source, seed and settings CLI
     install-user.sh        rootless install under ~/.local
   reference/               measurements, audits and the desktop notes
@@ -25,8 +25,14 @@ discord/
 ## Install
 
 ```sh
-discord/desktop/install-user.sh
+cd discord/desktop/arch
+makepkg -f
+sudo pacman -U discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst
 ```
+
+The package installs the app tree at `/opt/discord-phoenix` and the launcher
+at `/usr/bin/discord-phoenix`. For a rootless copy, run
+`discord/desktop/install-user.sh`.
 
 The launcher starts the extracted Phoenix tree with login, store and cache on
 disk under `~/.local/share/discord-phoenix`. The loader log is discarded to

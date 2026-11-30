@@ -26,6 +26,11 @@ for daily work.
 # Loader tests, lint, release build and the user install
 discord/desktop/source/build.sh
 discord/desktop/install-user.sh
+
+# System package from the extracted tree
+cd discord/desktop/arch
+makepkg -f
+sudo pacman -U discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst
 ```
 
 ## Layout
@@ -36,7 +41,7 @@ discord/desktop/install-user.sh
 | `discord/desktop/native/libphoenix.so` | The shipped stripped loader. |
 | `discord/desktop/native/quiet-locators.json` | Locator seed for the current tree. |
 | `discord/desktop/native/quietctl.py` | Settings defaults and CLI. |
-| `discord/desktop/arch/` | Launcher, desktop entry and icon. |
+| `discord/desktop/arch/` | Launcher, desktop entry, icon and `PKGBUILD`. |
 | `discord/desktop/install-user.sh` | Rootless install under `~/.local`. |
 | `.research/sunbird` | Upstream research checkout. Never push it. |
 | `discord/reference/` | Evidence, measurements and the Google style rules. |
@@ -46,7 +51,12 @@ discord/desktop/install-user.sh
 
 - `~/.local/bin/discord-phoenix` runs the extracted Phoenix tree with a
   disk-backed data directory. `install-user.sh` installs the launcher, loader
-  and seed.
+  and seed. The system package installs the same files under `/usr` and the
+  app tree at `/opt/discord-phoenix`; the dock entry uses
+  `/usr/bin/discord-phoenix`.
+- The launcher waits briefly for an exiting client before the cache
+  migration, then copies the root-owned package seed into the user cache so
+  the loader can read it and run the tag cleanup on the first clean start.
 - The loader hooks `Div::id`, `TextBlock::new`, the GPUI style offsets, the
   pending-count builders, the gateway and the HTTP transport. `sigscan check`
   reports the five known misses and `ok` for every other locator: Wayland

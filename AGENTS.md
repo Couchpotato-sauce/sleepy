@@ -30,7 +30,7 @@ loader.
 | `discord/desktop/native/libphoenix.so` | The shipped stripped loader. |
 | `discord/desktop/native/quiet-locators.json` | Locator seed for the current Phoenix build. |
 | `discord/desktop/native/quietctl.py` | Settings defaults and CLI. |
-| `discord/desktop/arch/` | Launcher, desktop entry and icon. |
+| `discord/desktop/arch/` | Launcher, desktop entry, icon and `PKGBUILD`. |
 | `discord/desktop/install-user.sh` | Rootless install under `~/.local`. |
 | `.research/sunbird` | Upstream research checkout; never push it. |
 | `CLAUDE.md` | Daily commands and the fast path. |
@@ -48,7 +48,16 @@ cp target/release/libsleepy_quiet.so ../native/libphoenix.so
 
 cd ../../..
 discord/desktop/install-user.sh
+
+# System package
+cd discord/desktop/arch
+makepkg -f
+sudo pacman -U discord-phoenix-0.1.0.2334-1-x86_64.pkg.tar.zst
 ```
+
+The package installs the app tree at `/opt/discord-phoenix`, the launcher at
+`/usr/bin/discord-phoenix`, and the loader and seed at
+`/usr/lib/discord-phoenix`.
 
 The release profile builds dependencies at `opt-level = "z"` and
 `sleepy-quiet` at `s`. That keeps warm prepare around 3.4 ms; a full `z`

@@ -55,6 +55,31 @@ const DIRECT_MESSAGES: Site = Site {
    no_badge: &[0x45, 0x31, 0xf6, 0xe9, 0xa4, 0x03, 0x00, 0x00],
 };
 
+// The two `GuildTagList` builders append one `ClanTag` per tag. Their empty
+// input path writes the existing output length and returns, so taking it
+// leaves the name, avatar and status in place without any tag element.
+const TAG_LIST: Site = Site {
+   surface: "Tag list",
+   function: 0x0a54_bed8,
+   branch: 0x0a54_befa,
+   // cmp rbx, rax; je .empty
+   check: &[0x48, 0x39, 0xc3],
+   destination: 0x0a54_c0a1,
+   // mov qword [rcx], r8; add rsp, 748h
+   no_badge: &[0x4c, 0x89, 0x01],
+};
+
+const TAG_LIST_DETAIL: Site = Site {
+   surface: "Tag list detail",
+   function: 0x0a54_c136,
+   branch: 0x0a54_c158,
+   // cmp r9, rax; je .empty
+   check: &[0x49, 0x39, 0xc1],
+   destination: 0x0a54_c5a9,
+   // mov qword [rcx], r8; add rsp, 408h
+   no_badge: &[0x4c, 0x89, 0x01],
+};
+
 // Keep the original displacement and the end of the instruction. A near
 // jump needs the leading NOP: JMP rel32 is one byte shorter than JE rel32.
 fn force_je(at: usize, code: &[u8]) -> Option<(usize, &'static [u8])> {
@@ -92,7 +117,7 @@ impl Site {
 ///
 /// The table is intentionally build-specific. A generic optional-field test could
 /// skip a different sibling element or bypass drops in another build.
-pub fn server_tag_badges(image: &Image<'_>) -> Found<[TagBadgeSkip; 2]> {
+pub fn server_tag_badges(image: &Image<'_>) -> Found<[TagBadgeSkip; 4]> {
    if image.build_id.as_ref().map(BuildId::as_bytes) != Some(&BUILD_2334)
       || image.eh_frame_hdr.is_none() || image.pointer_width != 8
    {
@@ -103,7 +128,12 @@ pub fn server_tag_badges(image: &Image<'_>) -> Found<[TagBadgeSkip; 2]> {
       site.locate(image, base)
          .ok_or_else(|| format!("{} no-badge branch changed", site.surface))
    };
-   Ok([find(&FRIENDS)?, find(&DIRECT_MESSAGES)?])
+   Ok([
+      find(&FRIENDS)?,
+      find(&DIRECT_MESSAGES)?,
+      find(&TAG_LIST)?,
+      find(&TAG_LIST_DETAIL)?,
+   ])
 }
 
 #[cfg(test)]
@@ -114,9 +144,16 @@ mod tests {
    fn no_badge_patches_keep_the_shipped_targets() {
       let dm = [0x74, 0x4e];
       let friends = [0x0f, 0x84, 0x8f, 0, 0, 0];
+      let tag_list = [0x0f, 0x84, 0xa1, 0x01, 0, 0];
+      let tag_list_detail = [0x0f, 0x84, 0x4b, 0x04, 0, 0];
       assert_eq!(force_je(DIRECT_MESSAGES.branch, &dm), Some((0x0a81_e21d, &[0xeb][..])));
       assert_eq!(force_je(FRIENDS.branch, &friends), Some((0x0bb9_5cdb, &[0x90, 0xe9][..])));
-      for code in [&dm[..], &friends[..]] {
+      assert_eq!(force_je(TAG_LIST.branch, &tag_list), Some((0x0a54_c0a1, &[0x90, 0xe9][..])));
+      assert_eq!(
+         force_je(TAG_LIST_DETAIL.branch, &tag_list_detail),
+         Some((0x0a54_c5a9, &[0x90, 0xe9][..]))
+      );
+      for code in [&dm[..], &friends[..], &tag_list[..], &tag_list_detail[..]] {
          let (target, prefix) = force_je(0x1000, code).unwrap();
          let mut patched = code.to_vec();
          patched[..prefix.len()].copy_from_slice(prefix);

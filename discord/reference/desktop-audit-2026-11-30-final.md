@@ -10,13 +10,13 @@ authentication, its private Rust ABI or the closed-source app.
 
 | Artifact | Result |
 | --- | --- |
-| Loader `native/libphoenix.so` | `44454b31…`, 1,296,136 bytes |
-| Locator seed | `bbd80cb1…`, 22,720 bytes, 23 results |
-| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,915,780 bytes, `2d5cae01…` |
+| Loader `native/libphoenix.so` | `b3c706a9…`, 1,296,840 bytes |
+| Locator seed | `8dc864f9…`, 22,720 bytes, 23 results |
+| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,915,527 bytes, `57e56527…` |
 | Workspace tests | 75 passed (59 loader, 10 signatures, 6 hook) |
 | Clippy | clean with `-D warnings` on all targets and features |
 | Fixture gate | `check-fixture.sh` accepts exactly the five known misses |
-| Warm prepare | median 3.82 ms over 6 runs, peak RSS 67,744 KiB |
+| Warm prepare | median 3.76 ms over 6 runs, peak RSS 67,858 KiB |
 | Live client | PSS 412 MiB, VRAM 182 MiB, GTT and swap unchanged |
 
 ## Server and clan tags
@@ -165,9 +165,9 @@ The tag stage costs about 164 µs for two page writes.
 
 | Measure | Previous loader | Final loader |
 | --- | ---: | ---: |
-| Stripped size | 1,304,216 bytes | 1,296,136 bytes |
-| Warm prepare, median | 3.66 ms | 3.82 ms |
-| Peak RSS, headless | 70,652 KiB | 67,744 KiB |
+| Stripped size | 1,304,216 bytes | 1,296,840 bytes |
+| Warm prepare, median | 3.66 ms | 3.76 ms |
+| Peak RSS, headless | 70,652 KiB | 67,858 KiB |
 | Full scan, no seed | — | 1.14 s |
 | First seeded start | — | 182 ms (cold font cache) |
 

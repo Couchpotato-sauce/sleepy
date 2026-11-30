@@ -5,9 +5,9 @@ Updated: 2026-11-30
 ## Current requests
 
 - [ ] **Verify the Friends and DM tag badges after restart.** Loader
-      `44454b31…` takes each row builder's own no-badge branch, and an
-      isolated start of the installed launcher logs both skips. The package
-      `2d5cae01…` is installed; the running client keeps its old mapping until
+      `b3c706a9…` skips both row branches and both shared tag-list builders,
+      and an isolated start of the installed launcher logs all four skips. The package
+      `57e56527…` is installed; the running client keeps its old mapping until
       a restart. Restart when no call is active, then check a Friends row and
       a Direct Messages row. See
       [the tag note](discord/reference/desktop-tags-2026-11-30.md).
@@ -79,8 +79,8 @@ Updated: 2026-11-30
   Direct Messages row builder (`0x0a81_e1cd`). The locator checks the exact
   2334 build ID, the compare bytes, the destination instruction and the
   mapping bounds. The ineffective shared decoder rename is removed. Loader
-  `44454b31…` is 1,296,136 bytes; seed `bbd80cb1…` is 22,720 bytes; warm
-  prepare is 3.82 ms median. An isolated start logs both skips. The logged-in
+  `b3c706a9…` is 1,296,840 bytes; seed `8dc864f9…` is 22,720 bytes; warm
+  prepare is 3.76 ms median. An isolated start logs all four skips. The logged-in
   render is not yet verified.
 - **Final loader audit, November 30.** 75 workspace tests, Clippy with
   `-D warnings`, the Linux fixture gate, 156 unsafe blocks with documented
@@ -241,9 +241,9 @@ Updated: 2026-11-30
   with launcher `/usr/bin/discord-phoenix`, loader and seed under
   `/usr/lib/discord-phoenix`, and settings CLI
   `/usr/bin/discord-phoenix-quiet`.
-- User copy at `~/.local` with loader `44454b31...` (1,296,136 bytes) and
-  seed `bbd80cb1...` under `~/.local/lib/discord-phoenix`; the dock entry
-  Execs the system launcher. The rebuilt package `2d5cae01...` is installed
+- User copy at `~/.local` with loader `b3c706a9...` (1,296,840 bytes) and
+  seed `8dc864f9...` under `~/.local/lib/discord-phoenix`; the dock entry
+  Execs the system launcher. The rebuilt package `57e56527...` is installed
   system-wide; the running client keeps its old loader mapping until a
   restart.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
@@ -262,14 +262,14 @@ Updated: 2026-11-30
   all targets and features. `check-fixture.sh` accepts exactly the five known
   misses and reports `server tags Friends 0x0bb9_5c46, Direct Messages
   0x0a81_e1cd`.
-- Final loader `44454b31…` is 1,296,136 bytes; seed `bbd80cb1…` is 22,720
+- Final loader `b3c706a9…` is 1,296,840 bytes; seed `8dc864f9…` is 22,720
   bytes with 23 results. Isolated starts log both badge skips, a seeded first
   run prepares in 183 ms with a cold font cache, and warm runs prepare in
-  3.82 ms median (3.50–4.09, 6 runs) with 67,744 KiB peak RSS.
-- The package `discord-phoenix 0.1.0.2334-2` (`2d5cae01…`, 367,915,780
+  3.76 ms median (3.71–3.79, 6 runs) with 67,858 KiB peak RSS.
+- The package `discord-phoenix 0.1.0.2334-2` (`57e56527…`, 367,915,527
   bytes) is installed; the installed launcher logged both badge skips and 28
-  reused locators under `bwrap`. The rootless copy has `44454b31…` and
-  `bbd80cb1…`.
+  reused locators under `bwrap`. The rootless copy has `b3c706a9…` and
+  `8dc864f9…`.
 - Settings tests: 10 pass, including section-write rejection, sparse defaults,
   lock mode, first-write directory creation, the dead-key listing, malformed settings,
   preference-mode tightening and an explicit Performance rollback. The reload

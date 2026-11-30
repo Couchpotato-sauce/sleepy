@@ -22,8 +22,8 @@ Measured on November 30, 2026:
 
 | Workload | Result |
 | --- | ---: |
-| Stripped loader size (loader `44454b31…`) | 1,296,136 bytes (18.3% below 1,586,272) |
-| Warm loader prepare, 6 runs (this loader) | median 3.82 ms (3.50–4.09 ms) |
+| Stripped loader size (loader `b3c706a9…`) | 1,296,840 bytes (18.3% below 1,586,272) |
+| Warm loader prepare, 6 runs (this loader) | median 3.76 ms (3.71–3.79 ms) |
 | Warm loader prepare, 9 runs (previous loader) | median 3.66 ms (3.43–4.13 ms) |
 | Dock launch overhead, migration marker present | 31 ms |
 | Dock launch overhead, migration pending | 5.0 s |

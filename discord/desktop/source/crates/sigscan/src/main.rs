@@ -180,8 +180,12 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
          if abi == x86::Abi::SysV {
             report(
                "server tags",
-               desktop::server_tag_badges(image).map(|[friends, dms]| {
-                  format!("{} {}, {} {}", friends.surface, at(friends.at), dms.surface, at(dms.at))
+               desktop::server_tag_badges(image).map(|sites| {
+                  sites
+                     .iter()
+                     .map(|site| format!("{} {}", site.surface, at(site.at)))
+                     .collect::<Vec<_>>()
+                     .join(", ")
                }),
             );
             report(

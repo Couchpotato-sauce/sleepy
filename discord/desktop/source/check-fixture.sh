@@ -22,7 +22,7 @@ native text fields
 settings label
 wayland frame'
 if [ "$status" -ne 1 ] || [ "$misses" != "$expected" ] ||
-   ! printf '%s\n' "$result" | grep -q '^ok    server tags .*Friends .*Direct Messages ' ||
+   ! printf '%s\n' "$result" | grep -q '^ok    server tags .*Friends .*Direct Messages .*Tag list .*Tag list detail ' ||
    ! printf '%s\n' "$result" | grep -qx 'Error: 5 locators missed this build'; then
   printf '%s\n' 'Unexpected Linux fixture result.' >&2
   exit 1

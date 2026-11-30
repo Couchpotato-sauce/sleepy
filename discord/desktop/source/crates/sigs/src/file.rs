@@ -99,21 +99,12 @@ pub enum Machine {
    Arm,
 }
 
-/// A `PT_LOAD` segment's place in the file.
-#[derive(Clone, Copy, Debug)]
-struct FileLoad {
-   vaddr:  usize,
-   offset: usize,
-   size:   usize,
-}
-
 pub struct ElfFile<'a> {
    /// Segments at their link addresses with `R_*_RELATIVE` relocations applied,
    /// from `.rela.dyn` plain or Android APS2-packed. RELR and REL keep the
    /// addend in place, which with a zero load base is already the final value.
    pub image:   Image<'a>,
    pub machine: Machine,
-   loads:       Vec<FileLoad>,
 }
 
 impl<'a> ElfFile<'a> {
@@ -177,7 +168,6 @@ impl<'a> ElfFile<'a> {
          pdata: None,
          pointer_width,
       };
-      let mut loads = Vec::new();
       for segment in header.program_headers(endian, data).map_err(parse)? {
          let bytes = segment.data(endian, data).map_err(|()| truncated())?;
          let vaddr = usize::try_from(segment.p_vaddr(endian).into()).map_err(address)?;
@@ -195,11 +185,6 @@ impl<'a> ElfFile<'a> {
                      .into(),
                   executable: flags.0 & elf::PF_X.0 != 0,
                   writable:   flags.0 & elf::PF_W.0 != 0,
-               });
-               loads.push(FileLoad {
-                  vaddr,
-                  offset: usize::try_from(segment.p_offset(endian).into()).map_err(address)?,
-                  size: bytes.len(),
                });
             },
             elf::PT_NOTE if image.build_id.is_none() => image.build_id = BuildId::from_notes(bytes),
@@ -219,22 +204,7 @@ impl<'a> ElfFile<'a> {
          apply_relocations(path, endian, data, &sections, relative, &mut image.segments)?;
       }
 
-      Ok(Self {
-         image,
-         machine,
-         loads,
-      })
-   }
-
-   /// Where the byte at link address `vaddr` sits in the file, when it has file
-   /// backing.
-   #[must_use]
-   pub fn file_offset(&self, vaddr: usize) -> Option<usize> {
-      self
-         .loads
-         .iter()
-         .find(|load| (load.vaddr..load.vaddr + load.size).contains(&vaddr))
-         .map(|load| vaddr - load.vaddr + load.offset)
+      Ok(Self { image, machine })
    }
 }
 
@@ -242,19 +212,6 @@ impl<'a> ElfFile<'a> {
 /// for offline tools.
 pub struct MachOFile<'a> {
    pub image: Image<'a>,
-   /// `(vmaddr, file offset, size)` per instruction section, to map a link
-   /// address back to its byte in the file.
-   code:      Vec<(usize, usize, usize)>,
-}
-
-impl MachOFile<'_> {
-   /// File offset of a link address, if it falls in an instruction section.
-   #[must_use]
-   pub fn file_offset(&self, vaddr: usize) -> Option<usize> {
-      self.code.iter().find_map(|&(addr, offset, size)| {
-         (vaddr >= addr && vaddr < addr + size).then(|| offset + (vaddr - addr))
-      })
-   }
 }
 
 impl<'a> MachOFile<'a> {
@@ -305,7 +262,6 @@ impl<'a> MachOFile<'a> {
       let mut by_index = Vec::new();
       let mut text = 0;
       let mut fixups = None;
-      let mut code = Vec::new();
       for command in header.load_commands(endian, data, 0).map_err(parse)? {
          match command.map_err(parse)?.variant().map_err(parse)? {
             LoadCommandVariant::Segment64(segment, sections) => {
@@ -317,8 +273,6 @@ impl<'a> MachOFile<'a> {
                   by_index.push(None);
                   continue;
                }
-               // `__TEXT` maps strings and constants executable beside the
-               // code, so only instruction sections count as code.
                if segment.initprot(endian).0 & macho::VM_PROT_EXECUTE.0 != 0 {
                   by_index.push(None);
                   for section in segment.sections(endian, sections).map_err(parse)? {
@@ -327,9 +281,6 @@ impl<'a> MachOFile<'a> {
                      let instructions =
                         macho::S_ATTR_PURE_INSTRUCTIONS.0 | macho::S_ATTR_SOME_INSTRUCTIONS.0;
                      let addr = usize::try_from(section.addr(endian)).map_err(address)?;
-                     if section.flags(endian).0 & instructions != 0 {
-                        code.push((addr, start, length));
-                     }
                      image.segments.push(Segment {
                         addr,
                         bytes: Cow::Borrowed(
@@ -392,7 +343,7 @@ impl<'a> MachOFile<'a> {
                .copy_from_slice(&value.to_le_bytes());
          }
       }
-      Ok(Self { image, code })
+      Ok(Self { image })
    }
 }
 

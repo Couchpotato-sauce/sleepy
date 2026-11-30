@@ -1,8 +1,23 @@
 // This is a low-level LD_PRELOAD hook: the casts mirror the target's pointer
-// widths and the ABI structs. The pedantic and nursery style groups would
-// rewrite FFI layouts for lint uniformity; the safety lints stay enabled
-// through the workspace and `unsafe_op_in_unsafe_fn`.
-#![allow(clippy::pedantic, clippy::nursery)]
+// widths and the ABI structs. These are the style lints the ABI code trips;
+// the rest of `pedantic` and `nursery` still applies, and the safety lints
+// stay denied through the workspace and `unsafe_op_in_unsafe_fn`.
+#![allow(
+   clippy::assert_is_empty,
+   clippy::cast_possible_truncation,
+   clippy::cast_ptr_alignment,
+   clippy::doc_markdown,
+   clippy::items_after_statements,
+   clippy::manual_is_variant_and,
+   clippy::missing_const_for_fn,
+   clippy::option_if_let_else,
+   clippy::redundant_pub_crate,
+   clippy::struct_excessive_bools,
+   clippy::too_many_lines,
+   clippy::unnecessary_wraps,
+   clippy::useless_let_if_seq,
+   clippy::wildcard_imports,
+)]
 
 //! Native desktop hooks for Phoenix: access gate, HTTP and gateway filters.
 //!

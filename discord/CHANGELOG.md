@@ -16,7 +16,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Removed
 
-- The desktop tree no longer ships the Android hook backend, the retired Sentry patch helper, or unused modal locators.
+- The desktop tree no longer ships the Android hook backend, the retired Sentry patch helper, unused modal locators, or the uncalled offline file-offset helpers.
 - The optional Vulkan layer and its `visualHide` setting are removed; native row hooks still hide promotions.
 - The unverified **Experiments page** toggle is removed; Discord keeps control of its staff state.
 

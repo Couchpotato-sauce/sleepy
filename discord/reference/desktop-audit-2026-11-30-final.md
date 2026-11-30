@@ -10,13 +10,13 @@ authentication, its private Rust ABI or the closed-source app.
 
 | Artifact | Result |
 | --- | --- |
-| Loader `native/libphoenix.so` | `f54f47ef…`, 1,296,136 bytes |
-| Locator seed | `6062882f…`, 22,720 bytes, 23 results |
-| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,915,800 bytes, `f407454d…` |
+| Loader `native/libphoenix.so` | `44454b31…`, 1,296,136 bytes |
+| Locator seed | `bbd80cb1…`, 22,720 bytes, 23 results |
+| System package | `discord-phoenix 0.1.0.2334-2`, installed, 367,915,780 bytes, `2d5cae01…` |
 | Workspace tests | 75 passed (59 loader, 10 signatures, 6 hook) |
 | Clippy | clean with `-D warnings` on all targets and features |
 | Fixture gate | `check-fixture.sh` accepts exactly the five known misses |
-| Warm prepare | median 3.93 ms over 6 runs, peak RSS 67,816 KiB |
+| Warm prepare | median 3.82 ms over 6 runs, peak RSS 67,744 KiB |
 | Live client | PSS 412 MiB, VRAM 182 MiB, GTT and swap unchanged |
 
 ## Server and clan tags
@@ -138,12 +138,14 @@ second host.
 - `tagfield.rs` and `TAG_FIELDS` are removed. The locator cache version is 11,
   so old cached tag-field results are ignored.
 - Removed the uncalled `sret_byte_stores`, `OBJECT_BUFFERS`,
-  `SwitchEntrypoint.enabled_config` and the dead `experiments` CLI default;
+  `SwitchEntrypoint.enabled_config`, the offline `file_offset` helpers and
+  their index vectors, and the dead `experiments` CLI default;
   `HandlerResult::is_ok` is test-only, and `makedepends` no longer repeats the
   runtime `python` dependency. The two 14-byte jump constants now share
   `phoenix_hook::image::ABSOLUTE_JUMP_LEN`.
-- The crate-wide `pedantic`/`nursery` allowance is documented: it covers
-  low-level FFI style, while the unsafe and safety-doc lints stay denied.
+- `sleepy-quiet` now allows only the 14 style lints its ABI code trips; the
+  rest of `pedantic` and `nursery` still applies. The unsafe and safety-doc
+  lints stay denied.
 - Every dependency is read by a crate: `iced-x86` and `memchr` by the hook,
   `object` by the file parsers, `flub` by signature helpers, `misstep` by
   `sigscan`, and `libc`, `log`, `serde` and `serde_json` by the loader.
@@ -164,8 +166,8 @@ The tag stage costs about 164 µs for two page writes.
 | Measure | Previous loader | Final loader |
 | --- | ---: | ---: |
 | Stripped size | 1,304,216 bytes | 1,296,136 bytes |
-| Warm prepare, median | 3.66 ms | 3.93 ms |
-| Peak RSS, headless | 70,652 KiB | 67,816 KiB |
+| Warm prepare, median | 3.66 ms | 3.82 ms |
+| Peak RSS, headless | 70,652 KiB | 67,744 KiB |
 | Full scan, no seed | — | 1.14 s |
 | First seeded start | — | 182 ms (cold font cache) |
 
@@ -176,6 +178,21 @@ file-backed mapping and allocates nothing that scales with the session. The
 GPU allocations belong to Discord's renderer; the loader has no setting that
 changes them. Do not add `MADV_DONTNEED` over live mappings, a trim thread or
 a swap policy to chase RSS; Linux owns reclaim.
+
+### Options measured and rejected
+
+| Option | Size | Warm prepare | Decision |
+| --- | ---: | ---: | --- |
+| `sleepy-quiet` `opt-level = 3` | +123,448 bytes | 3.62 ms vs 3.89 ms, A/B | Rejected: 0.27 ms is not worth 9.5% |
+| `panic = "abort"` | −65,208 bytes | not measured | Rejected: loses `catch_unwind` |
+| `-Wl,--build-id=none` | −144 bytes | unchanged | Not added; negligible |
+| Full `opt-level = "z"` | smaller | about 17 ms | Rejected earlier |
+
+The warm stage profile is dominated by `counts` (1.29 ms) and `div rows`
+(0.89 ms). Cutting those would mean caching relocated hook plans and a second
+fast hook path; that is new unsafe surface for under 1 ms, so it is not
+taken. The cold full scan is 1.14 s; a seeded first start is about 184 ms
+because of the one-time fontconfig lookup, and later starts skip both.
 
 ## Sunbird
 

@@ -54,7 +54,7 @@ mapping bounds. A mismatch leaves the client unchanged.
 ## Residual
 
 The logged-in render is not verified. The rebuilt package is installed and
-the rootless copy is `f54f47ef…`, but the running client keeps its previous
+the rootless copy is `44454b31…`, but the running client keeps its previous
 mapping until a restart. Restart when no call is active, then check a
 Friends row and a Direct Messages row. If a badge remains, record
 where it appears without a screenshot or message content.

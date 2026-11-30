@@ -12,6 +12,7 @@ take effect on the next launch.
     discord-phoenix-quiet path
 """
 
+import fcntl
 import json
 import os
 import stat
@@ -245,6 +246,12 @@ def migrate_tags(data: Path) -> None:
 def enable_performance(data: Path) -> None:
     path = data / "device_prefs.json"
     prefs = read_json(path)
+    # Imported preferences and older backups may predate the 0600 default.
+    for target in (path, path.with_suffix(".json.pre-performance")):
+        try:
+            os.chmod(target, 0o600, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
     field = "desktop.performance"
     if field not in prefs:
         save(path.with_suffix(".json.pre-performance"), prefs)
@@ -255,19 +262,23 @@ def enable_performance(data: Path) -> None:
 
 
 def prepare(data: Path, idle: bool) -> int:
+    valid = True
     try:
         config = read_json(config_path())
     except FileNotFoundError:
         config = {}
     except (OSError, ValueError, RecursionError):
-        return 0
+        # Keep device preferences working even when quiet.json needs repair,
+        # but do not edit caches under an unknown tag setting.
+        config = {}
+        valid = False
     if idle and data.is_dir() and owned_path(data.parent, stat.S_ISDIR) and owned_path(data, stat.S_ISDIR):
         try:
             enable_performance(data)
         except (OSError, ValueError, RecursionError):
             pass
         try:
-            if server_tags(config):
+            if valid and server_tags(config):
                 migrate_tags(data)
         except Exception:
             # Never print database errors: they can include values from a row.
@@ -277,15 +288,22 @@ def prepare(data: Path, idle: bool) -> int:
     return 0
 
 
-def walk(config: dict, dotted: str):
+def walk(config: dict, dotted: str, create: bool = False):
+    """Find the object that owns the last dotted part. A valid sparse file may
+    omit a section the loader defaults; create those only for a write."""
     node = config
     parts = dotted.split(".")
-    for part in parts[:-1]:
-        if part not in node:
-            raise SystemExit(f"no setting named {dotted}")
-        node = node[part]
+    for index, part in enumerate(parts[:-1]):
         if not isinstance(node, dict):
-            raise SystemExit(f"{dotted}: {part} is not a section")
+            return None
+        if part not in node:
+            default = default_at(".".join(parts[:index + 1]))
+            if not create or not isinstance(default, dict):
+                return None
+            node[part] = {}
+        node = node[part]
+    if not isinstance(node, dict):
+        return None
     return node, parts[-1]
 
 
@@ -327,6 +345,15 @@ def main(argv: list[str]) -> int:
         return 0
     if command == "_prepare" and len(argv) == 3 and Path(argv[1]).is_absolute():
         return prepare(Path(argv[1]), argv[2] == "0")
+    if command in ("set", "toggle"):
+        # Hold the same sibling lock as the in-app writer from read to replace.
+        # The descriptor closes when this short-lived process exits.
+        lock = path.with_name(path.name + ".lock")
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+            raise SystemExit("unsafe settings lock file")
+        fcntl.flock(fd, fcntl.LOCK_EX)
     config = load(path)
     # Normalize the legacy key before displaying or editing this switch.
     if len(argv) > 1 and argv[1] == "declutter.clanTags":
@@ -344,24 +371,32 @@ def main(argv: list[str]) -> int:
     if command == "get":
         if len(argv) != 2:
             raise SystemExit("usage: discord-phoenix-quiet get <key>")
-        node, leaf = walk(config, argv[1])
-        if leaf not in node:
+        found = walk(config, argv[1])
+        if found is None or found[1] not in found[0]:
             default = default_at(argv[1])
             if default is None or isinstance(default, dict):
                 raise SystemExit(f"no setting named {argv[1]}")
             print(json.dumps(default) if isinstance(default, bool) else default)
             return 0
+        node, leaf = found
         print(json.dumps(node[leaf]) if isinstance(node[leaf], bool) else node[leaf])
         return 0
     if command == "set":
         if len(argv) != 3:
             raise SystemExit("usage: discord-phoenix-quiet set <key> <value>")
-        node, leaf = walk(config, argv[1])
+        found = walk(config, argv[1], create=True)
+        if found is None:
+            raise SystemExit(f"no setting named {argv[1]}")
+        node, leaf = found
+        default = default_at(argv[1])
+        if leaf in node and isinstance(node[leaf], (dict, list)):
+            raise SystemExit(f"{argv[1]} is a section")
         if leaf not in node:
-            default = default_at(argv[1])
             if default is None or isinstance(default, dict):
                 raise SystemExit(f"no setting named {argv[1]}")
             node[leaf] = default
+        elif isinstance(default, dict):
+            raise SystemExit(f"{argv[1]} is a section")
         node[leaf] = coerce(node[leaf], argv[2])
         save(path, config)
         value = json.dumps(node[leaf]) if isinstance(node[leaf], bool) else node[leaf]
@@ -370,7 +405,12 @@ def main(argv: list[str]) -> int:
     if command == "toggle":
         if len(argv) != 2:
             raise SystemExit("usage: discord-phoenix-quiet toggle <key>")
-        node, leaf = walk(config, argv[1])
+        found = walk(config, argv[1], create=True)
+        if found is None:
+            raise SystemExit(f"{argv[1]} is not a switch")
+        node, leaf = found
+        if leaf in node and isinstance(node[leaf], (dict, list)):
+            raise SystemExit(f"{argv[1]} is a section")
         if leaf not in node:
             default = default_at(argv[1])
             if default is None or not isinstance(default, bool):

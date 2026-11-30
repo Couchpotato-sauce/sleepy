@@ -1,11 +1,11 @@
 //! Where Desktop Phoenix (`Discord.exe` on Windows, `discord-phoenix` on
 //! Linux) keeps what the runtime patches.
 //!
-//! Found from strings, call graphs and instruction shapes, never fixed
-//! addresses. The runtime installs from these, and `sigscan check` runs them on
-//! a new build before anyone ships against it.
+//! Found from strings, call graphs and instruction shapes. Exact-build recipes
+//! additionally check the build ID, instruction bytes, and branch destination.
+//! `sigscan check` runs the locators against the offline image.
 //!
-//! Both builds compile the same Rust, so every locator runs on both. What
+//! Most locators run on both builds. What
 //! differs is isolated here: argument registers and prologues come from the
 //! image's [`Abi`], [`call_target`] follows the GOT calls ELF builds make, and
 //! [`literal`] finds strings ELF packs without a trailing NUL.
@@ -38,6 +38,9 @@ use crate::{
    StaffField,
    one,
 };
+
+mod tag_badges;
+pub use tag_badges::{TagBadgeSkip, server_tag_badges};
 
 /// Win64 `MessageRow::render` and `build_message_body` prologue: 8 pushes and
 /// `mov eax, imm32`, before `call __chkstk`.
@@ -698,75 +701,6 @@ pub fn build_expiry(image: &Image<'_>) -> Found<BuildExpiry> {
    found.sort_unstable_by_key(|found| found.state);
    found.dedup_by_key(|found| found.state);
    one("build expiry state", &found)
-}
-
-/// Decoder field names that carry server and clan tags, and same-length keys
-/// Discord never sends.
-pub const TAG_FIELDS: [(&[u8], &[u8]); 4] = [
-   (b"primary_guild", b"primary_Guild"),
-   (b"guild_tag", b"guild_Tag"),
-   (b"clan_tag", b"clan_Tag"),
-   (b"clan_tag_update", b"clan_Tag_update"),
-];
-
-/// A decoder field name to rename and the bytes that replace it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct TagField {
-   pub at: usize,
-   pub original: Vec<u8>,
-   pub replacement: Vec<u8>,
-}
-
-/// Finds the tag field-name literals that a decoder field table references.
-///
-/// A serde field table is a run of `(pointer, length)` pairs in writable
-/// data; after relocation the pointer is the literal's runtime address. Only
-/// a literal whose exact length is named by a field table is selected, so an
-/// occurrence inside a longer identifier such as `primary_guild_id` is left
-/// alone.
-pub fn tag_fields(image: &Image<'_>) -> Found<Vec<TagField>> {
-   let mut candidates = Vec::new();
-   for &(original, replacement) in &TAG_FIELDS {
-      for at in image.find_bytes(original) {
-         candidates.push((at, original, replacement));
-      }
-   }
-   let mut found = Vec::new();
-   for segment in image.segments.iter().filter(|segment| segment.writable) {
-      let bytes: &[u8] = &segment.bytes;
-      let Some(last) = bytes.len().checked_sub(16) else {
-         continue;
-      };
-      for offset in (0..=last).step_by(8) {
-         let word = |at: usize| {
-            let mut value = [0u8; 8];
-            value.copy_from_slice(&bytes[at..at + 8]);
-            u64::from_le_bytes(value)
-         };
-         let Ok(ptr) = usize::try_from(word(offset)) else {
-            continue;
-         };
-         let Some(&(_, original, replacement)) = candidates
-            .iter()
-            .find(|&&(at, original, _)| at == ptr && original.len() as u64 == word(offset + 8))
-         else {
-            continue;
-         };
-         found.push(TagField {
-            at: ptr,
-            original: original.to_vec(),
-            replacement: replacement.to_vec(),
-         });
-      }
-   }
-   found.sort_unstable_by_key(|field| field.at);
-   found.dedup_by_key(|field| field.at);
-   if found.is_empty() {
-      Err("no decoder field table names a tag field".to_owned())
-   } else {
-      Ok(found)
-   }
 }
 
 /// Whether a located or cached [`BuildExpiry`] still names the shipped entry
@@ -3218,37 +3152,6 @@ mod hook_slot_tests {
       assert!(!slots[0].matches(&image, FUNC + 1));
       image.segments[0].bytes.owned_mut().expect("owned test image")[2] ^= 1;
       assert!(!slots[0].matches(&image, FUNC));
-   }
-
-   #[test]
-   fn tag_fields_need_an_exact_field_table_entry() {
-      let mut rodata = vec![0u8; 0x40];
-      rodata[..13].copy_from_slice(b"primary_guild");
-      rodata[13..23].copy_from_slice(b"incomplete");
-      rodata[0x20..0x30].copy_from_slice(b"primary_guild_id");
-      let mut data = vec![0u8; 0x40];
-      // (pointer, length) entries as the relocated serde field table holds them.
-      data[..8].copy_from_slice(&0x1000u64.to_le_bytes());
-      data[8..16].copy_from_slice(&13u64.to_le_bytes());
-      data[16..24].copy_from_slice(&0x1020u64.to_le_bytes());
-      data[24..32].copy_from_slice(&17u64.to_le_bytes());
-      let image = Image {
-         path:          String::new(),
-         build_id:      None,
-         segments:      vec![
-            Segment { addr: 0x1000, bytes: rodata.into(), executable: false, writable: false },
-            Segment { addr: 0x2000, bytes: data.into(), executable: false, writable: true },
-         ],
-         eh_frame_hdr:  None,
-         arm_exidx:     None,
-         pdata:         None,
-         pointer_width: 8,
-      };
-      let fields = tag_fields(&image).expect("one field table");
-      assert_eq!(fields.len(), 1, "{fields:?}");
-      assert_eq!(fields[0].at, 0x1000);
-      assert_eq!(fields[0].original, b"primary_guild");
-      assert_eq!(fields[0].replacement, b"primary_Guild");
    }
 
    #[test]

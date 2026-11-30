@@ -25,7 +25,7 @@ mod net;
 mod settings;
 mod shared_string;
 mod stream;
-mod tagfield;
+mod tag_badges;
 mod textblock;
 mod ui;
 
@@ -136,9 +136,11 @@ pub(crate) fn xdg_dir(variable: &str, home_suffix: &str) -> Option<std::path::Pa
 pub(crate) fn data_dir() -> std::path::PathBuf {
    std::env::var_os("LIBDISCORD_DATA_DIR")
       .and_then(|dir| absolute(&dir))
-      .or_else(|| xdg_dir("XDG_DATA_HOME", ".local/share"))
-      .unwrap_or_else(fallback_base)
-      .join("discord-phoenix")
+      .unwrap_or_else(|| {
+         xdg_dir("XDG_DATA_HOME", ".local/share")
+            .unwrap_or_else(fallback_base)
+            .join("discord-phoenix")
+      })
 }
 
 fn log_path() -> std::path::PathBuf {
@@ -340,7 +342,7 @@ fn prepare(path: String) -> Result<(), String> {
    let image = unsafe { Image::main_executable(path) }.ok_or("no readable main executable")?;
    timed!("locators", locs::load(&image));
    timed!("build expiry", expiry::install(&image));
-   timed!("server tags", tagfield::install(&image));
+   timed!("server tags", tag_badges::install(&image));
    timed!("access gate", open_access_gate(&image));
    if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {
       timed!("gateway", hook_gateway(&image));

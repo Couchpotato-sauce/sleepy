@@ -34,12 +34,27 @@ source=("discord-phoenix.sh" "discord-phoenix.desktop" "com.discord.libdiscord.d
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
+  # Refuse a tree or loader that is not the expected x86-64 ELF payload.
+  for file in "$_appdir/usr/bin/discord-phoenix" "$_native/libphoenix.so"; do
+    if [ "$(od -An -tx1 -N4 -- "$file" 2>/dev/null | tr -d ' \n')" != 7f454c46 ]; then
+      printf '%s\n' "$file is not an ELF file" >&2
+      exit 1
+    fi
+  done
   install -d "$pkgdir/opt/discord-phoenix"
   cp -a "$_appdir/." "$pkgdir/opt/discord-phoenix/"
+  # Never prune through a staged symlink, and never ship writable or set-ID
+  # modes inherited from an extraction.
+  if [ -L "$pkgdir/opt/discord-phoenix/usr/share/applications" ]; then
+    printf '%s\n' 'unsafe applications symlink in the app tree' >&2
+    exit 1
+  fi
   rm -f "$pkgdir/opt/discord-phoenix/AppRun" \
         "$pkgdir/opt/discord-phoenix/com.discord.libdiscord.desktop" \
         "$pkgdir/opt/discord-phoenix/.DirIcon" \
         "$pkgdir/opt/discord-phoenix/usr/share/applications/com.discord.libdiscord.desktop"
+  find "$pkgdir" -xdev -perm /6000 -exec chmod a-s {} + 2>/dev/null || true
+  chmod -R go-w "$pkgdir" 2>/dev/null || true
 
   # The system launcher reads the app tree, loader and settings CLI from
   # fixed locations. A user install keeps its own copy under ~/.local.

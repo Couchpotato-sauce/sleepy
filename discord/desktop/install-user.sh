@@ -25,12 +25,17 @@ case "$root" in
   *[!A-Za-z0-9._/-]*) echo "unsafe app root: $root" >&2; exit 1 ;;
 esac
 
+data_home="${XDG_DATA_HOME:-${prefix}/share}"
+case "$data_home" in
+  /*) ;;
+  *) echo "unsafe XDG_DATA_HOME: not absolute" >&2; exit 1 ;;
+esac
 uid=$(id -u)
 # Check existing path components before creating or writing through them.
 for dir in "$HOME" "$prefix" "$prefix/lib" "$libdir" "$prefix/bin" \
-           "$prefix/share" "$prefix/share/applications" "$prefix/share/icons" \
-           "$prefix/share/icons/hicolor" "$prefix/share/icons/hicolor/256x256" \
-           "$prefix/share/icons/hicolor/256x256/apps"; do
+           "$data_home" "$data_home/applications" "$data_home/icons" \
+           "$data_home/icons/hicolor" "$data_home/icons/hicolor/256x256" \
+           "$data_home/icons/hicolor/256x256/apps"; do
   if [ -L "$dir" ] || { [ -e "$dir" ] &&
        { [ ! -d "$dir" ] || [ "$(stat -c %u -- "$dir")" != "$uid" ] ||
          [ -n "$(find "$dir" -maxdepth 0 -perm /022 -print)" ]; }; }; then
@@ -38,9 +43,14 @@ for dir in "$HOME" "$prefix" "$prefix/lib" "$libdir" "$prefix/bin" \
     exit 1
   fi
 done
-install -d -m 0700 -- "${libdir}"
-install -d -m 0755 -- "${prefix}/bin" "${prefix}/share/applications" \
-  "${prefix}/share/icons/hicolor/256x256/apps"
+# Set a mode only when creating a directory; an existing one keeps its mode.
+ensure_dir() {
+  [ -d "$1" ] || install -d -m "$2" -- "$1"
+}
+ensure_dir "${libdir}" 0700
+ensure_dir "${prefix}/bin" 0755
+ensure_dir "${data_home}/applications" 0755
+ensure_dir "${data_home}/icons/hicolor/256x256/apps" 0755
 
 tmp=
 trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
@@ -62,7 +72,7 @@ install_atomic "${here}/native/quiet-locators.json" \
   "${libdir}/quiet-locators.json" 600
 install_atomic "${here}/native/quietctl.py" "${prefix}/bin/discord-phoenix-quiet" 755
 install_atomic "${here}/arch/discord-phoenix.png" \
-  "${prefix}/share/icons/hicolor/256x256/apps/discord-phoenix.png" 644
+  "${data_home}/icons/hicolor/256x256/apps/discord-phoenix.png" 644
 
 tmp=$(mktemp "${prefix}/bin/discord-phoenix.XXXXXX")
 sed "s#__ROOT__#${root}#" "${here}/arch/discord-phoenix.sh" > "${tmp}"
@@ -70,11 +80,11 @@ chmod 755 "${tmp}"
 mv -fT -- "${tmp}" "${prefix}/bin/discord-phoenix"
 tmp=
 
-tmp=$(mktemp "${prefix}/share/applications/discord-phoenix.XXXXXX")
+tmp=$(mktemp "${data_home}/applications/discord-phoenix.XXXXXX")
 sed "s#^Exec=.*#Exec=${prefix}/bin/discord-phoenix %U#" \
   "${here}/arch/discord-phoenix.desktop" > "${tmp}"
 chmod 644 "${tmp}"
-mv -fT -- "${tmp}" "${prefix}/share/applications/discord-phoenix.desktop"
+mv -fT -- "${tmp}" "${data_home}/applications/discord-phoenix.desktop"
 tmp=
 
 echo "Installed Phoenix in ${prefix}."

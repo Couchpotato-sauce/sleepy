@@ -177,11 +177,13 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
                )
             }),
          );
-         report(
-            "server tags",
-            desktop::tag_fields(image).map(|fields| format!("{} field tables", fields.len())),
-         );
          if abi == x86::Abi::SysV {
+            report(
+               "server tags",
+               desktop::server_tag_badges(image).map(|[friends, dms]| {
+                  format!("{} {}, {} {}", friends.surface, at(friends.at), dms.surface, at(dms.at))
+               }),
+            );
             report(
                "wayland frame",
                desktop::wayland_frame(image).map(|found| {

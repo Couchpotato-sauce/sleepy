@@ -1,5 +1,9 @@
 # Desktop loader audit — November 30, 2026
 
+> Historical. The final pass is in
+> [desktop-audit-2026-11-30-final.md](desktop-audit-2026-11-30-final.md).
+
+
 ## Scope
 
 This pass covers the Linux x86-64 loader, all four workspace crates, the

@@ -1,5 +1,9 @@
 # Desktop loader audit follow-up — 2026-11-30
 
+> Historical. The final pass is in
+> [desktop-audit-2026-11-30-final.md](desktop-audit-2026-11-30-final.md).
+
+
 This pass covers the two fixes added after the
 [first audit](desktop-audit-2026-11-30.md): the streamed-tag decoder rename
 and the build-expiry rewrite. It also reruns the workspace checks over all

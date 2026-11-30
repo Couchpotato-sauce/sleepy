@@ -22,21 +22,21 @@ Measured on November 30, 2026:
 
 | Workload | Result |
 | --- | ---: |
-| Stripped loader size (loader `db9477b7…`) | 1,304,216 bytes (17.8% below 1,586,272) |
-| Warm loader prepare, 3 runs (this loader) | median 3.83 ms (3.80–4.58 ms) |
-| Warm loader prepare, 7 runs (previous loader) | median 3.38 ms (3.18–3.75 ms) |
+| Stripped loader size (loader `0a08ccf4…`) | 1,293,080 bytes (18.5% below 1,586,272) |
+| Warm loader prepare, 6 runs (this loader) | median 3.55 ms (3.47–3.85 ms) |
+| Warm loader prepare, 9 runs (previous loader) | median 3.66 ms (3.43–4.13 ms) |
 | Dock launch overhead, migration marker present | 31 ms |
 | Dock launch overhead, migration pending | 5.0 s |
-| First start with the packaged seed, font cached | 3.7 ms |
-| Cold locator scan, no seed or cache | 1.27 s |
-| Desktop RSS / PSS / VRAM, last logged-in sample (November 29) | 391 MB / 352 MB / 68 MiB |
+| First seeded start, cold font cache | 182 ms |
+| Cold locator scan, no seed or cache | 1.14 s |
+| Desktop RSS / PSS / VRAM, logged-in sample (November 30) | 490 MB / 402 MB / 182 MiB |
 
 The cold scan runs only after a Discord update or a seed miss. A normal start
 reads the packed seed and does not scan the 460 MB binary. The loader locates
 the host allocator, so HTTP response filters can replace fetched bodies;
 server and clan tags are removed from gateway data, messages, profiles and
-each profile cache, and the loader renames the decoder field names so
-compressed streamed user responses drop the tag too. The Alpha build-expiry
+each profile cache, and the Friends and DM row builders take their own
+no-badge branch for compressed streamed user responses. The Alpha build-expiry
 check is removed as well. The
 measurements and trade-offs are in the
 [desktop performance notes](discord/reference/desktop-performance-2026-11-29.md)

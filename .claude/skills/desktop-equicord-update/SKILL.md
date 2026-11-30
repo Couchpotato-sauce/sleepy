@@ -36,45 +36,46 @@ Desktop progress:
 
 ```sh
 cd discord/desktop/source
-cargo test -p sleepy-quiet
-cargo clippy -p sleepy-quiet --all-targets --all-features -- -D warnings
-cargo test --release -p phoenix-hook -p phoenix-sigs
-cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings
+cargo test --locked --workspace --all-features
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --release -p phoenix-hook -p phoenix-sigs
+cargo clippy --locked --release --workspace --all-targets --all-features -- -D warnings
 ```
 
 **Step 2: locators**
 
 ```sh
-target/release/sigscan ../../build/desktop-current/root/usr/bin/discord-phoenix check
+cargo build --locked --release -p sigscan
+./check-fixture.sh ../../build/desktop-current/root/usr/bin/discord-phoenix
 ```
 
-The current build misses five locators: Wayland frame, settings label,
-message body, message context menu and native text fields. Every other
-locator must print `ok`, including `host allocator`, `pending counts`,
+`check-fixture.sh` requires the five known misses, so it accepts the Linux
+2334 baseline and rejects any other result. Every other locator must print
+`ok`, including `host allocator`, `server tags`, `pending counts`,
 `relationship counts`, `gpui settings layout style`, `settings layer` and
 `va scaler`. A miss means leave that feature off; never guess an offset.
 
 **Step 3: release and package**
 
 ```sh
-cargo build -p sleepy-quiet --release
-strip --strip-all target/release/libsleepy_quiet.so
-cp target/release/libsleepy_quiet.so ../native/libphoenix.so
-cd ../../..
+discord/desktop/source/build.sh
 ```
 
-The normal install is the pacman package built from
-`discord/desktop/arch/PKGBUILD`; `install-user.sh` is the rootless copy. The
-release profile builds dependencies at `opt-level = "z"` and `sleepy-quiet`
-at `s`, which keeps warm prepare around 3.4 ms; a full `z` build made it
-17 ms.
+The script stages the stripped loader under `native/` and replaces it by
+rename, so an interrupted build cannot leave a partial loader. It reads the
+same `target/` directory it builds. The normal install is the pacman package
+built from `discord/desktop/arch/PKGBUILD`; `install-user.sh` is the rootless
+copy. The release profile builds dependencies at `opt-level = "z"` and
+`sleepy-quiet` at `s`, which keeps warm prepare around 3.5 ms; a full `z`
+build made it 17 ms.
 
 Regenerate `native/quiet-locators.json` whenever `phoenix-sigs` sources or a
-loader-local scan change: delete the user cache at
-`~/.local/share/discord-phoenix/cache/discord-phoenix/quiet-locators.json`,
-run the launcher once under `bwrap` (no network or display), copy the
-regenerated cache into `native/`, and reinstall the loader. The loader
-revalidates every seed hit before use, so a stale seed falls back to a scan.
+loader-local scan change: bump `locs::VERSION`, delete the user cache at
+`~/.local/share/discord-phoenix/cache/discord-phoenix/quiet-locators.json`
+and `native/quiet-locators.json`, run the new loader once under `bwrap` (no
+network or display), copy the regenerated cache into `native/`, and reinstall
+the loader. The loader revalidates every seed hit before use, so a stale seed
+falls back to a scan.
 
 **Step 4: install the package**
 
@@ -82,6 +83,7 @@ revalidates every seed hit before use, so a stale seed falls back to a scan.
 cd discord/desktop/arch
 makepkg -f
 sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
+# Or install the rootless copy from the repository root:
 discord/desktop/install-user.sh
 ```
 
@@ -103,12 +105,13 @@ SLEEPY_LOG_PATH=$HOME/.local/share/discord-phoenix/quiet.log discord-phoenix
 tail -f $HOME/.local/share/discord-phoenix/quiet.log
 ```
 
-Or set `QUIET_STDERR=1` to keep records on stderr. Expected: `locators: using
-the packaged seed` on the first start, `div rows: GPUI row hide hooked`,
-`boosting: section kind skipped`, `boosting: section header skipped`,
-`boosting: section rows skipped`, `locators: N reused, M found`,
-`quiet: prepare took`, `system font: <family>` and the pending count hooks in
-the log. The first clean start after a package install writes
+Or set `QUIET_STDERR=1` to keep records on stderr. Expected: `div rows: GPUI
+row hide hooked`, `boosting: section kind skipped`, `boosting: section header
+skipped`, `boosting: section rows skipped`, `server tags: badge skipped in
+Friends`, `server tags: badge skipped in Direct Messages`, `locators: N
+reused, M found`, `quiet: prepare took`, `system font: <family>` and the
+pending count hooks in the log. A seeded first start logs cache reuse, not a
+scan. The first clean start after a package install writes
 `store/<id>/.server-tags-v3` in the profile directory; if it is missing, quit
 every client and launch again so the launcher can run the migration.
 In the client, the Sleepy tab shows **Promo rows**, **Server boosts**,

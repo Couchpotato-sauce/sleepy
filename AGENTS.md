@@ -60,7 +60,7 @@ The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 `/usr/lib/discord-phoenix`.
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. That keeps warm prepare around 3.4 ms; a full `z`
+`sleepy-quiet` at `s`. That keeps warm prepare around 3.5 ms; a full `z`
 build made it 17 ms. The stripped loader is about 1.30 MB.
 
 `discord/desktop/source/` is the canonical workspace: it builds the shipped
@@ -77,7 +77,7 @@ an optional upstream checkout for research only.
 | gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, channel-array position sort |
 | voice order | Sorts guild `channels` by position with id tiebreak; does not patch the visual experiment |
 | HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing, tag stripping |
-| server tag decoder | Renames the shared `primary_guild` and `guild_tag` field names so compressed streamed user bodies drop the tag |
+| server tag badges | Takes the client's own no-badge branch in the Friends and DM row builders |
 | build expiry | Copies the Alpha state function's own "not expiring" return over its entry; `SLEEPY_NO_EXPIRY=1` leaves it |
 | va scaler | Skips the `vapostproc` lookup that freezes clips |
 | startup cleanup | Returns the locator index and free allocator pages once |
@@ -96,10 +96,11 @@ server array reorder with unchanged positions therefore does not move the
 joined channel. The `2025-12_voice_channel_hoisting` experiment only supplies
 waveform and highlight flags, so the loader does not patch it.
 
-The server tag decoder rename covers the compressed `/users` stream bodies
-that the HTTP body filter cannot parse. It is gated by `serverTags`, runs once
-at startup and keeps the field length. Turning the setting off takes effect on
-the next start, not in the running client.
+The server tag badge patch covers the rows whose streamed user objects the
+HTTP filter never sees. It is gated by `serverTags`, checks the exact Phoenix
+0.1.0.2334 build, the branch bytes and the destination, and runs once at
+startup. Turning the setting off takes effect on the next start, not in the
+running client.
 
 Phoenix Alpha builds stop connecting 14 days after their build stamp. The
 loader finds the `build_expiry` state function by its channel check, its
@@ -130,6 +131,7 @@ crash queue and `perf-run.json` opens to `/dev/null`.
 
 - [Desktop guide](discord/desktop/README.md)
 - [Desktop loader audit, November 30](discord/reference/desktop-audit-2026-11-30.md)
+- [Final desktop audit, November 30](discord/reference/desktop-audit-2026-11-30-final.md)
 - [Desktop memory and safety audit](discord/reference/desktop-safety-2026-11-29.md)
 - [Desktop performance notes](discord/reference/desktop-performance-2026-11-29.md)
 - [Desktop unsafe audit](discord/reference/desktop-unsafe-2026-11-29.md)

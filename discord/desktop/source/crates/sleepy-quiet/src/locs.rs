@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -169,25 +169,6 @@ fn store<T: Serialize>(name: &str, value: &T) {
       cache.changed = true;
       cache.found += 1;
    }
-}
-
-/// The tag field-name literals that a decoder field table references. The
-/// locator lives in `phoenix_sigs` so `sigscan check` can run it offline; the
-/// cached result is revalidated against the known pairs and the image bytes.
-pub fn tag_fields(image: &Image<'_>) -> Found<Vec<desktop::TagField>> {
-   get_validated(
-      "server tag fields",
-      || desktop::tag_fields(image),
-      |fields| {
-         fields.iter().all(|field| {
-            desktop::TAG_FIELDS.iter().any(|&(original, replacement)| {
-               original == field.original.as_slice()
-                  && replacement == field.replacement.as_slice()
-                  && image.read(field.at, original.len()) == Some(original)
-            })
-         })
-      },
-   )
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -728,7 +709,7 @@ mod bench {
          super::settings_section(image),
          super::http_transport(image),
          super::find_bytes(image, "scan:boosts-row", b"boosts-row"),
-         (super::tag_fields(image), super::build_expiry(image)),
+         super::build_expiry(image),
       );
       serde_json::to_value(&values).expect("values serialize")
    }
@@ -743,7 +724,7 @@ mod bench {
       let parsed = phoenix_sigs::file::BinaryFile::parse(path.to_str().expect("utf-8 path"), &data)
          .expect("parse the benchmark binary");
       let image = parsed.image();
-      println!("server tag fields: {:?}", super::tag_fields(image));
+      assert!(desktop::server_tag_badges(image).is_ok(), "server tags");
       println!("build expiry: {:?}", super::build_expiry(image));
 
       // The validators must accept the values a cold scan produces.

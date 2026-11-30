@@ -410,10 +410,38 @@ pub fn start_watcher() {
    }
 }
 
+/// Holds the same sibling lock as the settings CLI from read to replace.
+fn lock_settings(path: &std::path::Path) -> Option<std::fs::File> {
+   use std::os::fd::AsRawFd as _;
+   use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+   let name = path.file_name()?.to_str()?;
+   let file = std::fs::OpenOptions::new()
+      .read(true)
+      .write(true)
+      .create(true)
+      .mode(0o600)
+      .custom_flags(libc::O_NOFOLLOW)
+      .open(path.with_file_name(format!("{name}.lock")))
+      .ok()?;
+   let meta = file.metadata().ok()?;
+   // SAFETY: geteuid has no preconditions.
+   if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } {
+      return None;
+   }
+   // SAFETY: flock receives this open regular file's descriptor.
+   if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+      return None;
+   }
+   Some(file)
+}
+
 /// Writes one boolean, preserving every other key in the file. The settings
 /// page uses this so a toggle never rewrites or loses hand-edited values.
 pub fn set_bool(key: &str, value: bool) -> bool {
    let path = path();
+   let Some(_lock) = lock_settings(&path) else {
+      return false;
+   };
    // The constructor creates defaults when the file does not exist. Do not
    // replace an unreadable or invalid file with defaults from a UI toggle.
    let Some(mut root) = crate::read_private_file(&path, 1 << 20, false)

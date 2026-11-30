@@ -8,12 +8,12 @@ checkout.
 | `crates/sleepy-quiet/` | Loader hooks, filters, settings page and locator cache. |
 | `crates/hook/` | Inline hooks, image views, pattern scans and x86 relocation checks. |
 | `crates/sigs/` | Phoenix signatures, gateway registry and HTTP layouts. |
-| `crates/sigscan/` | Offline `sigscan check` and locator seed tool. |
+| `crates/sigscan/` | Offline `sigscan check` locator verifier. |
 | `build.sh` | Tests, lint, release build and copy into `../native/`. |
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. The stripped loader is about 1.28 MB and warm prepare
-is about 3.4 ms.
+`sleepy-quiet` at `s`. The stripped loader is about 1.29 MB and warm prepare
+is about 3.55 ms.
 
 ## Build
 
@@ -21,9 +21,9 @@ is about 3.4 ms.
 discord/desktop/source/build.sh
 ```
 
-The script writes `../native/libphoenix.so` and leaves the `sigscan` binary in
-`target/release/`. The loader hash is printed at the end; the repository copy
-was built with rustc 1.100 from this tree.
+The script writes `../native/libphoenix.so` by rename and leaves the
+`sigscan` binary in `target/release/`. The loader hash is printed at the end;
+the repository copy was built with rustc 1.100 from this tree.
 
 ## Locator seed
 

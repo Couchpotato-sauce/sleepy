@@ -4,14 +4,18 @@ Updated: 2026-11-30
 
 ## Current requests
 
-- [ ] **Fix the remaining server and clan tags.** The loader now renames the
-      shared decoder field names (`primary_guild` and `guild_tag`) in the
-      main executable, so compressed `/users` stream bodies drop the tag even
-      though the response filter never sees them. The locator found both field
-      tables on 2334 and an isolated start logged two renames. The client must
-      restart to apply the new loader, and the logged-in render is still
-      unverified. See [the tag note](discord/reference/desktop-tags-2026-11-30.md).
-      Do not claim this is fixed until a restart shows the tags gone.
+- [ ] **Verify the Friends and DM tag badges after restart.** Loader
+      `0a08ccf4…` takes each row builder's own no-badge branch, and an
+      isolated start logs both skips. The running client still maps the
+      system package loader `db9477b7…`; the rebuilt package needs a password
+      for `pacman -U`. Restart when no call is active, then check a Friends
+      row and a Direct Messages row. See
+      [the tag note](discord/reference/desktop-tags-2026-11-30.md).
+- [x] **Audit the loader and update the mirror.** OWASP and ASVS guidance,
+      unsafe boundaries, unused and duplicate code, startup, RAM and VRAM,
+      the Sunbird suite and the Linux fixture gate are recorded in the
+      [final audit](discord/reference/desktop-audit-2026-11-30-final.md).
+      The mirror is updated below.
 - [x] **Remove the Alpha build expiry.** The loader copies the state
       function's own "not expiring" return over its entry; `SLEEPY_NO_EXPIRY=1`
       leaves it. The locator found the 2334 function and an isolated start
@@ -58,6 +62,28 @@ Updated: 2026-11-30
 
 ## Delivered
 
+- **Friends and DM tag badges, November 30.** The loader takes the client's
+  own no-badge branch in the Friends row builder (`0x0bb9_5c46`) and the
+  Direct Messages row builder (`0x0a81_e1cd`). The locator checks the exact
+  2334 build ID, the compare bytes, the destination instruction and the
+  mapping bounds. The ineffective shared decoder rename is removed. Loader
+  `0a08ccf4…` is 1,293,080 bytes; seed `e2cdcbc5…` is 22,720 bytes; warm
+  prepare is 3.55 ms median. An isolated start logs both skips. The logged-in
+  render is not yet verified.
+- **Final loader audit, November 30.** 75 workspace tests, Clippy with
+  `-D warnings`, the Linux fixture gate, 156 unsafe blocks with documented
+  safety comments, no dead code or markers, and the new launcher, settings,
+  lock, package-mode and installer fixes. The live client reports 412 MiB PSS
+  and 182 MiB VRAM; the loader adds about 1.3 MiB of file-backed mapping.
+  See the [final audit](discord/reference/desktop-audit-2026-11-30-final.md).
+- **Sunbird evening review, November 30.** `main` is `23fb3af`, one Android
+  commit past `99136c2`; 48 open PRs. The Linux fixture lane can be skipped,
+  so this tree runs `check-fixture.sh` instead. EUPL-1.2 upstream, MIT here;
+  no source is copied. See
+  [`sunbird-2026-11-30.md`](discord/reference/sunbird-2026-11-30.md).
+- **Mirror update, November 30 evening.** The `desktop` branch carries the
+  badge loader, the regenerated seed, the final audit and the launcher and
+  settings fixes.
 - **Mirror update, November 30.** The `desktop` branch at `686abcf` was
   pushed to <https://github.com/Couchpotato-sauce/sleepy>; it carries the
   loader source, native loader `db9477b7…`, seed `5b17cf46…` and the new
@@ -70,7 +96,8 @@ Updated: 2026-11-30
   warm prepare is 3.80–4.58 ms (median 3.83), and an isolated start logged
   `build expiry: off` and `renamed 2 decoder field names`. The rootless
   install is updated. The package was rebuilt but needs a password for
-  `pacman -U`; the logged-in tag render is not yet verified.
+  `pacman -U`; the logged-in tag render is not yet verified. The decoder
+  rename is superseded by the row no-badge patch above; the expiry half stays.
 - **System package, November 30.** `discord-phoenix 0.1.0.2334-2` is
   registered with pacman; the app tree is `/opt/discord-phoenix`, the loader
   and seed are `/usr/lib/discord-phoenix`, the launcher and settings CLI are
@@ -195,9 +222,11 @@ Updated: 2026-11-30
   with launcher `/usr/bin/discord-phoenix`, loader and seed under
   `/usr/lib/discord-phoenix`, and settings CLI
   `/usr/bin/discord-phoenix-quiet`.
-- User copy at `~/.local` with loader `f40f8a0d...` (1,277,384 bytes) and
-  seed `388a4e11...` under `~/.local/lib/discord-phoenix`; the dock entry
-  Execs the system launcher.
+- User copy at `~/.local` with loader `0a08ccf4...` (1,293,080 bytes) and
+  seed `e2cdcbc5...` under `~/.local/lib/discord-phoenix`; the dock entry
+  Execs the system launcher. The rebuilt package
+  `1396b1a6...` is built but not installed because `pacman -U` needs a
+  password.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
   [`discord/reference/desktop-performance-2026-11-29.md`](discord/reference/desktop-performance-2026-11-29.md),
@@ -209,6 +238,22 @@ Updated: 2026-11-30
   [`discord/reference/sunbird-2026-11-29.md`](discord/reference/sunbird-2026-11-29.md).
 
 ## Validation
+
+- Final pass: 75 workspace tests pass; Clippy is clean with `-D warnings` on
+  all targets and features. `check-fixture.sh` accepts exactly the five known
+  misses and reports `server tags Friends 0x0bb9_5c46, Direct Messages
+  0x0a81_e1cd`.
+- Final loader `0a08ccf4…` is 1,293,080 bytes; seed `e2cdcbc5…` is 22,720
+  bytes with 23 results. Isolated starts log both badge skips, a seeded first
+  run prepares in 182 ms with a cold font cache, and warm runs prepare in
+  3.55 ms median (3.47–3.85, 6 runs) with 67,656 KiB peak RSS.
+- The package is rebuilt as `discord-phoenix 0.1.0.2334-2`
+  (`1396b1a6…`, 367,914,273 bytes) but not installed; `pacman -U` needs a
+  password. The rootless copy has `0a08ccf4…` and `e2cdcbc5…`.
+- Settings tests: 7 pass, including section-write rejection, sparse defaults,
+  lock mode, malformed settings and preference-mode tightening.
+- Live client: PSS 412 MiB, RSS 501 MiB, VRAM 182 MiB, swap 0; the loader adds
+  about 1.3 MiB of file-backed mapping.
 
 - `cargo test -p sleepy-quiet`: 59 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.

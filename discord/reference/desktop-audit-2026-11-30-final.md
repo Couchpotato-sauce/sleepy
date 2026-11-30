@@ -1,0 +1,169 @@
+# Desktop loader audit — November 30, 2026 (final)
+
+## Scope and result
+
+This pass covers the Linux x86-64 loader, all four workspace crates, the
+launcher, the rootless installer, the settings CLI and the system package. It
+checks the Phoenix 0.1.0.2334 image with ELF build ID
+`cbe4ba16fbcb47d4653b5a666f7dd6f65bfccbb825`. It does not certify Discord's
+authentication, its private Rust ABI or the closed-source app.
+
+| Artifact | Result |
+| --- | --- |
+| Loader `native/libphoenix.so` | `0a08ccf4…`, 1,293,080 bytes |
+| Locator seed | `e2cdcbc5…`, 22,720 bytes, 23 results |
+| System package | `discord-phoenix 0.1.0.2334-2`, 367,914,273 bytes, `1396b1a6…` |
+| Workspace tests | 75 passed (59 loader, 10 signatures, 6 hook) |
+| Clippy | clean with `-D warnings` on all targets and features |
+| Fixture gate | `check-fixture.sh` accepts exactly the five known misses |
+| Warm prepare | median 3.55 ms over 6 runs, peak RSS 67,656 KiB |
+| Live client | PSS 412 MiB, VRAM 182 MiB, GTT and swap unchanged |
+
+## Server and clan tags
+
+The Friends and Direct Messages rows built a tag badge from compressed
+streamed `/users` objects. The shared decoder-field rename did not stop them;
+it changed serialization only and cost two field-table scans. The loader now
+takes each row builder's own no-badge branch instead.
+
+- The branch, the owning function, the compare bytes, the destination
+  instruction and the mapped bounds are checked against the exact 2334 build.
+  A different build is left stock.
+- `sigscan check` reports both sites; an isolated start logged `server tags:
+  badge skipped in Friends` and `server tags: badge skipped in Direct
+  Messages`.
+- The logged-in render is not verified. The running client maps the previous
+  system loader `db9477b7…`, and the rebuilt package needs a password for
+  `pacman -U`. Restart after the install to apply it.
+
+Details are in [the tag note](desktop-tags-2026-11-30.md).
+
+## Unsafe code
+
+| Check | Result |
+| --- | --- |
+| Unsafe blocks | 156, 66 `unsafe fn`, 167 `SAFETY` comments |
+| Safety documentation | `undocumented_unsafe_blocks`, `missing_safety_doc` and `unsafe_op_in_unsafe_fn` at deny |
+| Lint allowances | 9, each with a reason: long parser and locator functions, one lossless x86 cast, one address truncation |
+| Markers | no `TODO`, `FIXME`, `XXX` or `HACK` |
+
+The new writes are two small branch patches made through `write_code` from
+the constructor. The image is checked before the write, the write keeps
+instruction boundaries, and no host thread runs yet. The helper merges whole
+aligned words and restores each page's original protection under a mutex.
+
+The existing host boundaries remain: the custom HTTP `Bytes` vtable cannot
+supply the host's `BytesMut` conversion, the variadic open interposers model
+fixed arity, and native callbacks rely on the located SysV layouts. No safe
+replacement exists for those, and the review does not certify them. A host
+panic across a non-unwinding C-ABI detour can abort.
+
+Residual risk: if a page-protection restore fails after a swap, the function
+reports the error but the process continues. This predates the change and is
+kept because aborting a running client at startup is worse than the reported
+state.
+
+## OWASP Top 10:2025 and ASVS 5
+
+The Top 10 and ASVS 5 are review guides here, not a compliance claim for a
+local preload library. Findings fixed in this pass:
+
+- **A03/A08, integrity.** The launcher refuses a missing, unreadable or
+  non-ELF loader, so it cannot start without hooks. The package refuses a
+  non-ELF app or loader, clears set-ID bits and removes group/other write
+  permission from the staged tree.
+- **A05/A06, input handling.** The settings CLI rejects writes to a section
+  instead of replacing it with a string, and it resolves a known key through
+  the defaults when a valid sparse file omits that section.
+- **A04/A07, sessions.** The launcher counts only processes whose
+  `/proc/<pid>/exe` is the app binary, so its own script name no longer
+  imitates a running client. This keeps the idle-only cleanup and Performance
+  setup correct.
+- **A08/A09, integrity and failure.** The launcher replaces a seed whose
+  content differs instead of comparing mtimes. The settings CLI and the
+  in-app writer share a sibling `quiet.json.lock` from read to rename.
+  Device preferences and their backup are set to `0600` even when no update
+  is needed.
+- **A09/A10, logs and errors.** A malformed `quiet.json` no longer blocks the
+  Performance setup, while the cache migration is skipped when the tag
+  setting is unknown. A relative `SLEEPY_LOG_PATH` is rejected by the
+  launcher. The loader no longer adds a second `discord-phoenix` component to
+  `LIBDISCORD_DATA_DIR`.
+- **A01/A02, configuration.** The rootless installer writes desktop entries
+  under the effective `XDG_DATA_HOME` and leaves existing directory modes
+  alone.
+
+Residual: the launcher accepts an absolute data path whose ancestors another
+local account could control; the loader's file checks cover the leaf, not
+every ancestor. The system seed is root-owned and is copied by the launcher
+into the user cache. Install only a trusted package. There is no listener,
+webview, JavaScript runtime or second host.
+
+## Unused and duplicate code
+
+- `tagfield.rs` and `TAG_FIELDS` are removed. The locator cache version is 11,
+  so old cached tag-field results are ignored.
+- Every dependency is read by a crate: `iced-x86` and `memchr` by the hook,
+  `object` by the file parsers, `flub` by signature helpers, `misstep` by
+  `sigscan`, and `libc`, `log`, `serde` and `serde_json` by the loader.
+- No duplicate helper was found. The gateway, HTTP, Div and cache tag layers
+  cover different inputs and stay. The new `tag_badges` module owns the
+  exact-build patch table; the expiry and va-scaler patches stay separate
+  because their validation and semantics differ.
+- `cargo fmt --check` is not a project gate and would reformat the existing
+  3-space house style. The workspace has no rustfmt configuration; do not run
+  it across the tree without a separate formatting change.
+
+## Startup, memory and VRAM
+
+The benchmark runs the packaged 2334 binary in `bwrap` with no network or
+display, separate profiles and the same allocator settings as the launcher.
+The tag stage costs about 164 µs for two page writes.
+
+| Measure | Previous loader | Final loader |
+| --- | ---: | ---: |
+| Stripped size | 1,304,216 bytes | 1,293,080 bytes |
+| Warm prepare, median | 3.66 ms | 3.55 ms |
+| Peak RSS, headless | 70,652 KiB | 67,656 KiB |
+| Full scan, no seed | — | 1.14 s |
+| First seeded start | — | 182 ms (cold font cache) |
+
+The live logged-in client at 22:02 reported 501 MiB RSS and 412 MiB PSS
+(131 MiB anonymous, 281 MiB file-backed, 5 KiB shared), no swap, 182 MiB
+VRAM and 30 MiB shared VRAM. The loader accounts for about 1.3 MiB of
+file-backed mapping and allocates nothing that scales with the session. The
+GPU allocations belong to Discord's renderer; the loader has no setting that
+changes them. Do not add `MADV_DONTNEED` over live mappings, a trim thread or
+a swap policy to chase RSS; Linux owns reclaim.
+
+## Sunbird
+
+Upstream `main` is `23fb3af`, one commit past the earlier review; the newest
+tag is still `v0.5.0` at `a501a6b`. The new Android icon-alias change is not
+portable. The suite used by Sunbird's pull requests is Clippy on the whole
+workspace, workspace tests, and a separate locator job on a real Linux
+fixture; the aggregate required check does not include the locator job. This
+tree runs the equivalent workspace gates and `check-fixture.sh`, which
+requires the Linux fixture and its five known misses instead of accepting a
+skipped lane.
+
+Sunbird declares EUPL-1.2 and this workspace declares MIT. No source is
+copied; the useful ideas are independently implemented. PR #314 (native MP4
+and HTTPS video) is worth tracking if clip playback regresses. PR #310 (WASM
+plugin host) is a second host and stays out.
+
+## Validation
+
+```sh
+cargo test --locked --workspace --all-features
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --release -p phoenix-hook -p phoenix-sigs
+cargo clippy --locked --release --workspace --all-targets --all-features -- -D warnings
+discord/desktop/source/check-fixture.sh discord/build/desktop-current/root/usr/bin/discord-phoenix
+python3 -I -m unittest discover -s discord/desktop/tests
+```
+
+The fixture prints `ok` for every locator except Wayland frame, settings
+label, message body, message context menu and native text fields. The
+settings tests pass 7 cases, including section rejection, sparse defaults,
+lock permissions, malformed settings and tightened preference modes.

@@ -51,10 +51,12 @@ gateway payloads are filtered. `GUILD_TAGS` features are stripped, the tag
 element ids are set to `display: none`, and the first start after this build
 removes old tag fields from each profile's `cache.sqlite` and writes a
 `.server-tags-v3` marker in that profile's store directory. Compressed
-streamed `/users` bodies never reach the body filter; the loader instead
-renames the shared `primary_guild` and `guild_tag` decoder field names in the
-main executable, so the typed decoders treat the tag as absent. The rename
-runs once at startup and keeps the field length.
+streamed `/users` bodies never reach the body filter, and the Friends and
+Direct Messages rows build the badge from those objects. The loader takes the
+client's own no-badge branch in both row builders, so the name, avatar and
+status stay stock and the badge is never created. The patch checks the exact
+Phoenix 0.1.0.2334 build, the branch bytes and its destination, and applies
+once at startup.
 
 The loader also removes the Alpha build-expiry killswitch. It finds the state
 function by its channel check, its 14- and 7-day constants and its own zero
@@ -77,8 +79,8 @@ binary; a cold fontconfig cache adds about 170 ms. The loader still
 revalidates every hit before using it.
 
 The loader is Linux x86_64 only. Windows and macOS host paths are not part of
-this repository; the offline `sigscan` and `patcher` parsers retain PE and
-Mach-O behind their own feature gate.
+this repository; the offline `sigscan` parsers retain PE and Mach-O behind
+their own feature gate.
 Linux manages page reclaim and swap after that. The
 loader no longer forces periodic pageout or drops live file mappings: the
 working set faulted back in, and the mapping checks could not prove that a
@@ -109,11 +111,9 @@ write; they are required for chat cache, settings and single-instance login.
 The loader drops the hidden mana-html scrollbar declaration in memory so menus
 keep their default visibility; `SLEEPY_NO_SCROLLBAR_PATCH=1` opts out.
 
-The launcher reads `quiet.json` at launch for `excludeH265`. When it is
-true, the launcher exports `LIBDISCORD_VIDEO_DENY_CODECS=H265` so senders
-negotiate H.264; this is an opt-in experiment for H.265 keyframes that omit
-VPS/SPS/PPS, and it costs quality and bandwidth. It takes effect on the next
-launch. Set it with
+**H.265 fallback** (off by default) asks senders to negotiate H.264. It
+helps with H.265 keyframes that omit VPS, SPS or PPS, and it costs quality and
+bandwidth. It applies on the next launch. Turn it on with
 `discord-phoenix-quiet set excludeH265 on`; see
 [`reference/desktop-camera-2026-11-28.md`](../reference/desktop-camera-2026-11-28.md).
 
@@ -129,11 +129,12 @@ discord/desktop/source/build.sh
 ```
 
 Regenerate `native/quiet-locators.json` when the sigs sources or a
-loader-local scan change: bump `locs::VERSION`, delete
-`~/.local/share/discord-phoenix/cache/discord-phoenix/quiet-locators.json`,
-move the installed seed aside, run the launcher once, copy the regenerated
-cache into `native/quiet-locators.json`, and reinstall. The loader revalidates
-every seed hit before use.
+loader-local scan change: bump `locs::VERSION`, delete both the user cache at
+`~/.local/share/discord-phoenix/cache/discord-phoenix/quiet-locators.json`
+and `native/quiet-locators.json`, run the new loader once under `bwrap` with
+no network or display, copy the regenerated cache into
+`native/quiet-locators.json`, and reinstall. The loader revalidates every seed
+hit before use, and the launcher replaces a seed copy whose content differs.
 
 Build and install the system package from the extracted tree:
 

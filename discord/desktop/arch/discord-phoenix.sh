@@ -31,10 +31,15 @@ if [ ! -x "$root/usr/bin/discord-phoenix" ]; then
   echo "discord-phoenix: missing $root/usr/bin/discord-phoenix" >&2
   exit 1
 fi
-if [ ! -f "$libdir/libphoenix.so" ]; then
-  echo "discord-phoenix: missing $libdir/libphoenix.so" >&2
+if [ ! -r "$libdir/libphoenix.so" ] ||
+   [ "$(od -An -tx1 -N4 -- "$libdir/libphoenix.so" 2>/dev/null | tr -d ' \n')" != 7f454c46 ]; then
+  echo "discord-phoenix: $libdir/libphoenix.so is missing or not an ELF loader" >&2
   exit 1
 fi
+case "${SLEEPY_LOG_PATH:-}" in
+  ""|/*) ;;
+  *) echo "discord-phoenix: SLEEPY_LOG_PATH must be absolute" >&2; exit 1 ;;
+esac
 
 umask 077
 mkdir -p -- "$base" "$base/cache" || exit 1
@@ -44,7 +49,7 @@ data="$base/discord-phoenix"
 # Copy it to the user cache when it is newer than the cache copy.
 seed_src="$libdir/quiet-locators.json"
 seed_dst="$base/cache/discord-phoenix/quiet-locators.json"
-if [ -f "$seed_src" ] && { [ ! -e "$seed_dst" ] || [ "$seed_src" -nt "$seed_dst" ]; }; then
+if [ -f "$seed_src" ] && ! cmp -s -- "$seed_src" "$seed_dst" 2>/dev/null; then
   mkdir -p -- "${seed_dst%/*}" 2>/dev/null || true
   install -m600 -- "$seed_src" "$seed_dst" 2>/dev/null || true
 fi
@@ -58,15 +63,23 @@ if [ -d "$data/store" ]; then
     [ -e "$profile/.server-tags-v3" ] || { migration_pending=1; break; }
   done
 fi
+# Count only a running app binary. The launcher script itself also has the
+# process name `discord-phoenix`, so pgrep alone always sees one client.
+client="$root/usr/bin/discord-phoenix"
+client_running() {
+  for pid in $(pgrep -u "$(id -u)" -x discord-phoenix 2>/dev/null); do
+    [ "$pid" = "$$" ] && continue
+    [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$client" ] && return 0
+  done
+  return 1
+}
 running=1
 if command -v pgrep >/dev/null 2>&1; then
-  pgrep -u "$(id -u)" -x discord-phoenix >/dev/null 2>&1
-  if [ "$?" = 1 ]; then
+  if ! client_running; then
     running=0
   elif [ "$migration_pending" = 1 ]; then
     for _ in 1 2 3 4 5; do
-      pgrep -u "$(id -u)" -x discord-phoenix >/dev/null 2>&1
-      if [ "$?" = 1 ]; then
+      if ! client_running; then
         running=0
         break
       fi

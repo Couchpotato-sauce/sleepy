@@ -1,58 +1,65 @@
-# Desktop server and clan tags — 2026-11-30
+# Desktop server and clan tag badges — 2026-11-30
 
-The gateway and HTTP body filters remove `primary_guild`, `guild_tag` and
-`clan_tag`, but a logged-in run still left 800+ user rows with
-`primary_guild`. Those rows come from `/users` responses that use the
-streamed body variant; their chunks are compressed, so the full-body response
-filter never sees them.
+The Friends and Direct Messages rows drew a server tag beside the name even
+when the settings file left **Server tags** on. The tag objects in those rows
+come from compressed streamed `/users` bodies, which the HTTP body filter
+never sees, and the rows build a `ClanTag` badge from the object.
 
-## Decoder field rename
+An earlier attempt renamed the shared `primary_guild` and `guild_tag` decoder
+field names. It changed serialization but not deserialization, so it did not
+remove the rows and added two field-table scans. It is removed.
 
-The client's field tables and JSON helpers name each field with a shared
-static string. The tag field is one of those names, and the typed decoder
-looks the field up by that name. Renaming the literal to a key Discord never
-sends makes the decoder treat the tag as absent, without decoding or
-re-compressing the streamed body.
+## No-badge branches
 
-| Original | Replacement | 2334 literal |
-| --- | --- | --- |
-| `primary_guild` | `primary_Guild` | `0x291f56a` |
-| `guild_tag` | `guild_Tag` | `0x2a5e9fe` |
-| `clan_tag` | `clan_Tag` | not present in a field table |
-| `clan_tag_update` | `clan_Tag_update` | not present in a field table |
+Each row builder already has a branch for "the user has no tag badge". The
+loader points the optional-field check at that branch, so the badge is never
+created and the name, avatar and status stay stock.
 
-`primary_guild_id` is a different field and is left alone. The replacements
-keep the length, so the field tables, offsets and serializers stay valid.
+| Surface | Function | Branch | Original | Replacement | No-badge target |
+| --- | --- | --- | --- | --- | --- |
+| Friends | `0x0bb9_3cae` | `0x0bb9_5c46` | `0f 84 8f 00 00 00` | `90 e9 8f 00 00 00` | `0x0bb9_5cdb` |
+| Direct Messages | `0x0a81_b0fd` | `0x0a81_e1cd` | `74 4e` | `eb 4e` | `0x0a81_e21d` |
 
-`phoenix_sigs::desktop::tag_fields` finds each occurrence and scans writable
-data for the matching `(pointer, length)` field-table entry. That exact-length
-check is what separates the tag field from `primary_guild_id` and from longer
-packed strings. `locs::tag_fields` caches the result in the locator seed and
-revalidates it against the known original and replacement pairs; `sigscan
-check` runs the locator offline.
+The Friends target copies the existing `0x68`-byte row label with `rep movsb`
+and skips the badge builder. The Direct Messages target sets the optional
+child to null and jumps to the standard row assembly at `0x0a81_e5c9`.
+
+`phoenix_sigs::desktop::server_tag_badges` refuses any build other than the
+Phoenix 2334 build ID `cbe4ba16fbcb47d4653b5a666f7dd6f65bfccbb825`. It also
+checks the owning function, the compare bytes before each branch, the exact
+destination, the instruction bytes at that destination, and the executable
+mapping bounds. A mismatch leaves the client unchanged.
 
 ## Layers
 
-- The gateway and HTTP filters still remove the tag fields and `GUILD_TAGS*`
+- The gateway and HTTP filters still remove tag fields and `GUILD_TAGS*`
   features from every body they can parse.
-- The `Div::id` hook still hides the tag element families.
-- The decoder rename covers the compressed streamed bodies that never reach
-  the body filter.
+- The `Div::id` hook still hides tag element families on profiles and other
+  surfaces.
+- The row branch patches cover the Friends list and the Direct Messages
+  sidebar.
 - The launcher's `.server-tags-v3` migration still clears old fields from
   each profile's `cache.sqlite`.
 
 ## Validation
 
-- The locator found exactly two field tables on 2334: `primary_guild` and
-  `guild_tag`. `sigscan check` reports `server tags 2 field tables`.
-- An isolated start logged `server tags: renamed 2 decoder field names`. The
-  warm stage costs about 160 µs.
-- Turning `declutter.serverTags` off skips the rename on the next start; it
-  does not undo a rename in a running client.
+- `sigscan check` reports `server tags Friends 0x0bb9_5c46, Direct Messages
+  0x0a81_e1cd` on the 2334 image, and `check-fixture.sh` accepts the run.
+- An isolated start logged `server tags: badge skipped in Friends` and
+  `server tags: badge skipped in Direct Messages`; the tag stage takes about
+  164 µs.
+- The two new unit tests force each branch form through the disassembler and
+  reject a different condition, a short displacement or an overflow.
 
 ## Residual
 
-The logged-in render is not verified. Restart the client to apply the new
-loader, then check a profile, a member list, a message author and a DM header.
-If a tag remains, record where it appears without a screenshot or message
-content. Do not claim the tags are gone until that check passes.
+The logged-in render is not verified. The running client still maps the
+previous system package loader `db9477b7…`; the new rootless copy is
+`0a08ccf4…`. Install the rebuilt package and restart when no call is active,
+then check a Friends row and a Direct Messages row. If a badge remains, record
+where it appears without a screenshot or message content.
+
+Only these two row builders are patched. Profile headers, member lists and
+chat authors draw tags through other builders or through the tag element ids;
+the `Div::id` filter covers them. A tag outside those surfaces needs a new
+checked site, not a guessed offset.

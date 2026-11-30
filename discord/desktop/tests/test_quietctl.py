@@ -30,11 +30,48 @@ class PrepareTest(unittest.TestCase):
                 row = json.dumps({"primary_guild": {"tag": "X"}, "content": "clan_tag"})
                 conn.execute("INSERT INTO users VALUES(?, ?)", (key, row if key % 2 else row.encode()))
 
-    def cli(self, *args):
+    def invoke(self, *args):
         return subprocess.run(
-            [sys.executable, "-I", CLI, *args], check=True, capture_output=True, text=True,
+            [sys.executable, "-I", CLI, *args], capture_output=True, text=True,
             env={**os.environ, "QUIET_CONFIG": str(self.config)}, timeout=5,
-        ).stdout.strip()
+        )
+
+    def cli(self, *args):
+        result = self.invoke(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_section_writes_are_rejected(self):
+        self.config.write_text('{"fixEmbeds":{"enabled":true}}')
+        result = self.invoke("set", "fixEmbeds", "off")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(json.loads(self.config.read_text()), {"fixEmbeds": {"enabled": True}})
+
+    def test_sparse_file_reads_defaults_and_writes_sections(self):
+        self.config.write_text("{}")
+        self.assertEqual(self.cli("get", "hideCounts.friendRequests"), "true")
+        self.cli("set", "hideCounts.friendRequests", "off")
+        self.cli("toggle", "silentTyping")
+        self.assertEqual(json.loads(self.config.read_text()), {
+            "hideCounts": {"friendRequests": False}, "silentTyping": False,
+        })
+        self.assertEqual(self.config.with_name("quiet.json.lock").stat().st_mode & 0o777, 0o600)
+
+    def test_malformed_settings_still_enable_performance(self):
+        prefs = self.data / "device_prefs.json"
+        prefs.write_text("{}")
+        prefs.chmod(0o600)
+        self.config.write_text("not json")
+        self.cli("_prepare", self.data, "0")
+        self.assertIn("desktop.performance", json.loads(prefs.read_text()))
+        self.assertFalse(self.marker.exists())
+
+    def test_existing_performance_files_are_tightened(self):
+        prefs = self.data / "device_prefs.json"
+        prefs.write_text('{"desktop.performance":"{}"}')
+        prefs.chmod(0o644)
+        self.cli("_prepare", self.data, "0")
+        self.assertEqual(prefs.stat().st_mode & 0o777, 0o600)
 
     def test_enabled_migration_preserves_text_and_storage_types(self):
         self.config.write_text('{"declutter":{"clanTags":false,"serverTags":true}}')

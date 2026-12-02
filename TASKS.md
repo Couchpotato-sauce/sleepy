@@ -125,7 +125,10 @@ Updated: 2026-12-02
   the path component, the font temp file is removed on rename failure, the
   settings lock rejects a symlinked parent, `quietctl` coerces from defaults,
   the launcher checks its app/loader/helper/seed directories and the 20-byte
-  ELF header, and the log sink also covers `fopen`/`fopen64`. The loader is
+  ELF header, and the log sink also covers `fopen`/`fopen64`; plain variadic
+  `open`/`openat` remain uninterposed. The no-op REST parse and shared style
+  lookup were not applied because their benefit is unproven or the coupling
+  risk is real. The loader is
   `c646fefe…` (1,200,768 bytes); the seed is `6052ece8…`; the
   `0.1.0.2334-4` package is `0fa67cdb…` (367,942,195 bytes). Warm prepare is
   4.88 ms.

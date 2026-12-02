@@ -4,9 +4,9 @@
 
 - Phone: Pixel 10 Pro, arm64, Discord **358.2 Alpha (`versionCode 358200`)**.
 - Current build status (2026-12-02): **installed over `com.discord`** with `versionCode=358200`; startup logs show the expected filters and no crash-buffer entry.
-  - Phone-signed APK: `discord-alpha-358.2-patched-phone-signed.apk` (`34518d58…`, 278,965,680 bytes).
-  - Unsigned APK: `discord-alpha-358.2-patched-unsigned.apk` (`650466f4…`, 277,471,436 bytes).
-  - Local test-key APK: `discord-alpha-358.2-patched-aligned-signed.apk` (`b073a42d…`, 278,658,483 bytes).
+  - Phone-signed APK: `discord-alpha-358.2-patched-phone-signed.apk` (`c71fe653…`, 278,994,352 bytes).
+  - Unsigned APK: `discord-alpha-358.2-patched-unsigned.apk` (`1ca0cacd…`, 277,499,988 bytes).
+  - Local test-key APK: `discord-alpha-358.2-patched-aligned-signed.apk` (`0bfe5bfc…`, 278,683,059 bytes).
 - ADB: `$HOME/.local/opt/platform-tools/adb` (fallback `$HOME/portable-tools/android-sdk/platform-tools/adb`).
 - Signer: local Sleepy 3.15.9 (`versionCode 31519`) with `SignActivity` (`CN=sleepy`). Store builds without `SignActivity` cannot sign.
 - Discord launcher: `com.discord/com.discord.main.MainActivity`; Settings deep link: `discord://app/settings`.
@@ -54,7 +54,9 @@ Expect an AMOLED black page, Privacy/Interface cards, the **Use the system font*
 | `classes4.dex` already in APK | Stale staging tree | `03-build.sh` checks `tree_manifest.py`; clear stale `out/` |
 | No gateway filtering | Host build id mismatch | Re-run `native-sink.py` against 358.2 `liblibdiscord_wasm_host.so` |
 | System font not active | Helper hook or `classes4.dex` missing | Run `system-font.py` and `settings.py`, then rebuild |
-| Server tags still visible | Unmatched native tag id or unpatched JS chip | Check UI dump id; verify `SLEEPY_JS_ONLY` 7 tag targets |
+| Server tags still visible | Unmatched native tag id or unpatched JS chip | Check UI dump id; verify `SLEEPY_JS_ONLY` 13 tag targets |
+| Profile pop-out tag text remains after its icon hides | Tag text is treated as a row name or sits outside the pill | Open follow-up; see `android-cleanup-2026-12-02.md` |
+| Profile card still plays effects | Effect layer not matched by id/asset/anim context | Open follow-up; see `android-cleanup-2026-12-02.md` |
 | Video/PIP RenderThread abort | Android 17 DP11 HWUI `AutoBackendTextureRelease` | Capture device crash trace before adding any workaround |
 | Requests without `?` throw or `/api/` not blocked | Stale blocklist smali | Ensure `blocklist.py` has `if-ltz` and `hostOf` and passes `smali-check.sh` |
 

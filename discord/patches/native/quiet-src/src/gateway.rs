@@ -94,6 +94,7 @@ const COSMETIC_EVENTS: &[&str] = &[
     "PRESENCES_REPLACE",
     "PASSIVE_UPDATE_V1",
     "PASSIVE_UPDATE_V2",
+    "PASSIVE_UPDATE_V3",
     "THREAD_CREATE",
     "THREAD_UPDATE",
     "THREAD_LIST_SYNC",
@@ -101,6 +102,8 @@ const COSMETIC_EVENTS: &[&str] = &[
     "VOICE_STATE_UPDATE",
     "RELATIONSHIP_ADD",
     "RELATIONSHIP_UPDATE",
+    "RELATIONSHIP_SYNC",
+    "MESSAGE_REACTION_ADD",
     "CHANNEL_CREATE",
     "CHANNEL_UPDATE",
     "CHANNEL_RECIPIENT_ADD",
@@ -218,18 +221,23 @@ fn filter_message(data: &[u8], config: &Config) -> Action {
 
 const DECORATION_KEYS: &[&str] = &[
     "avatar_decoration",
+    "avatar_decoration_id",
     "avatar_decoration_data",
     "avatar_decorations",
+    "collectible",
     "collectibles",
     "nameplate",
     "nameplates",
+    "nameplate_id",
     "nameplate_sku_id",
     "profile_effect",
     "profile_effects",
+    "profile_effect_id",
     "profile_effect_sku_id",
     "theme_colors",
     "profile_frame",
     "profile_frames",
+    "profile_frame_id",
     "profile_frame_sku_id",
     "display_name_styles",
 ];
@@ -259,18 +267,12 @@ fn filter_event(data: &[u8], config: &Config) -> Action {
     let Ok(mut value) = serde_json::from_slice::<Value>(data) else {
         return Action::Pass;
     };
-    if value.as_object().is_none() {
-        return Action::Pass;
-    }
     let mut changed = false;
-    {
-        let object = value.as_object_mut().expect("checked above");
-        if config.hide_profile_decorations {
-            changed |= strip_fields(object, DECORATION_KEYS, 0);
-        }
-        if config.hide_server_tags {
-            changed |= strip_server_tag_fields(object, 0);
-        }
+    if config.hide_profile_decorations {
+        changed |= strip_fields_in_value(&mut value, DECORATION_KEYS, false, 0);
+    }
+    if config.hide_server_tags {
+        changed |= strip_fields_in_value(&mut value, SERVER_TAG_KEYS, true, 0);
     }
     if config.server_boost {
         changed |= neutralize_boost(&mut value, 0);
@@ -287,7 +289,7 @@ fn filter_event(data: &[u8], config: &Config) -> Action {
 fn may_have_cosmetics(data: &[u8]) -> bool {
     const MARKERS: &[&[u8]] = &[
         b"decoration",
-        b"collectibles",
+        b"collectible",
         b"nameplate",
         b"display_name_styles",
         b"profile_effect",
@@ -442,7 +444,7 @@ fn strip_fields_in_value(
     strip_clan: bool,
     depth: u8,
 ) -> bool {
-    if depth > 12 {
+    if depth > 16 {
         return false;
     }
     match value {
@@ -464,7 +466,7 @@ fn strip_fields_impl(
     strip_clan: bool,
     depth: u8,
 ) -> bool {
-    if depth > 12 {
+    if depth > 16 {
         return false;
     }
     let mut changed = false;
@@ -881,6 +883,28 @@ mod tests {
                 assert_eq!(value["content"], "hello");
             }
             _ => panic!("expected replacement"),
+        }
+    }
+
+    #[test]
+    fn strips_top_level_array_events_and_channel_recipients() {
+        let presences_replace = br#"[{"user":{"id":"1","avatar_decoration_data":{"asset":"x"},"primary_guild":{"tag":"DEV"}}}]"#;
+        match filter_event(presences_replace, &config()) {
+            Action::Replace(bytes) => {
+                let value: Value = serde_json::from_slice(&bytes).unwrap();
+                assert!(value[0]["user"].get("avatar_decoration_data").is_none());
+                assert!(value[0]["user"].get("primary_guild").is_none());
+            }
+            _ => panic!("expected replacement for top-level array"),
+        }
+        let dm_channel = br#"{"id":"99","type":1,"recipients":[{"id":"2","clan":{"tag":"CAT","identity_guild_id":"5"},"collectibles":{"nameplate":{"asset":"n"}}}]}"#;
+        match filter_event(dm_channel, &config()) {
+            Action::Replace(bytes) => {
+                let value: Value = serde_json::from_slice(&bytes).unwrap();
+                assert!(value["recipients"][0].get("clan").is_none());
+                assert!(value["recipients"][0].get("collectibles").is_none());
+            }
+            _ => panic!("expected replacement for DM channel recipients"),
         }
     }
 }

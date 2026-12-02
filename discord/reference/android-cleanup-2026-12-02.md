@@ -95,15 +95,18 @@ only way to separate the two for a specific event.
 The cleaned suite applies to a pristine 358.2 decode with 56 OK and 0 failed.
 On the build tree, `02-patch.sh` reports 82 applied, 52 skipped and 0 failed;
 core's final pass is 50 OK, and blocklist rebuilds 53 host and 81 API rules.
+The sink-only follow-up reports 65 applied, 26 skipped and 0 failed, and
+`03-build.sh` replaces `libplg.so` inside the existing APK.
 
 | File | Size | SHA-256 |
 | --- | ---: | --- |
-| `discord-alpha-358.2-patched-unsigned.apk` | 277,471,436 | `650466f4…` |
-| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,658,483 | `b073a42d…` |
-| `discord-alpha-358.2-patched-phone-signed.apk` | 278,965,680 | `34518d58…` |
+| `discord-alpha-358.2-patched-unsigned.apk` | 277,499,988 | `1ca0cacd…` |
+| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,683,059 | `0bfe5bfc…` |
+| `discord-alpha-358.2-patched-phone-signed.apk` | 278,994,352 | `c71fe653…` |
 
-The sink source template is `e878063d…`; `native-sink.py` fills the build id
-and registry anchor, so the APK carries `libplg.so` as `e514c586…`.
+The sink source template is `a4c867e0…` (509,720 bytes); `native-sink.py`
+fills the build id and registry anchor, so the APK carries `libplg.so` as
+`3ce4f1db…`.
 
 ## Tag and decoration follow-up
 
@@ -148,12 +151,41 @@ matcher:
 outside the NDK ABI, and editing it under the constructor's loader lock is
 unsafe. The gateway and render filters are the supported path.
 
-The sink tests grow from 24 to 33, and Clippy is clean. The rebuilt APK is
-installed; the You surface now logs `quiet: collapsed 8 promotion node(s)`
-and the startup line reports 28 cosmetic slots (up from 19). A visual
-tag/decoration check remains for the user.
+A second xhigh pass closed the remaining surfaces:
 
-Device sample after install (`dumpsys meminfo`, `dumpsys cpuinfo`,
+- Channel and chat containers no longer exempt their whole subtree, so tag
+  pills and nameplates inside DM rows, the channel list and member rows hide,
+  while message content, topics, forums, settings and composers stay
+  untouched.
+- DM and channel rows, avatars, usernames, unread states and press targets are
+  protected. Short tag text is matched only when it is attached to a badge
+  icon, so a short username next to a pill survives.
+- Hidden children are detached from safe view and scroll parents, and later
+  `ChildEdits` on those parents become a full `Children` op so the host's
+  index cache stays consistent. Hidden nodes get zero gap, margin, padding,
+  border, opacity and scale, which removes the empty space a pill left behind.
+- Decoration, nameplate, frame, effect and animation layers are matched by
+  camelCase and PascalCase ids, asset pools and Discord CDN `/assets/` media
+  in profile, banner and avatar contexts. Playback stops and the media URIs
+  are stripped. Real avatars, banners, attachments, emoji, stickers, typing
+  indicators, spinners and call streams stay.
+- The gateway filter walks top-level array payloads such as
+  `PRESENCES_REPLACE` and `SESSIONS_REPLACE`, and strips DM recipient clan
+  tags and collectibles.
+
+The sink tests grow from 24 to 37, and Clippy is clean. The rebuilt APK is
+installed. The second build logs `quiet: collapsed 49 promotion node(s)` and
+`collapsed 107` while the home and DM surfaces settle, which shows the
+matcher reaching the rows that still drew tags.
+
+The device check after this install reports that server tags are gone from
+DM rows and the channel list. Two surfaces remain: the profile pop-out still
+draws the tag word after its icon is hidden, and the profile card still plays
+decorations, animations and effects. Both are the open follow-up; the next
+sink pass and the separate desktop and Android audits wait for the AGY quota
+to refresh.
+
+Device sample after the first install (`dumpsys meminfo`, `dumpsys cpuinfo`,
 `am start -W`):
 
 | Measure | Value |
@@ -164,20 +196,52 @@ Device sample after install (`dumpsys meminfo`, `dumpsys cpuinfo`,
 | CPU | 38.7% of one core (active surface) |
 | Cold start | 244 ms (earlier idle sample) |
 
+Sample after the second install:
+
+| Measure | Value |
+| --- | ---: |
+| PSS | 404,514 kB |
+| RSS | 595,400 kB |
+| Swap | 0 kB |
+| Last ANR | none since boot |
+| Crash buffer | empty |
+
 ADB was connected after the build. `install-phone.sh` signed the latest
 unsigned file with Sleepy Signer (`CN=sleepy`), pulled
-`discord-alpha-358.2-patched-phone-signed.apk` (`34518d58…`, 278,965,680
+`discord-alpha-358.2-patched-phone-signed.apk` (`c71fe653…`, 278,994,352
 bytes) into `dist/`, and installed it over `com.discord`. `dumpsys` reports
-`versionCode=358200`; startup logs show 89 gateway events, 2 message slots,
-28 cosmetic slots, the system font and Google Sans active, and the expected
-blocklist drops. Opening the You surface logged `quiet: collapsed 8 promotion
-node(s)`. The crash buffer is empty. Pressing the in-app **Sleepy settings**
-row logged `quiet: opened Sleepy settings` and resumed
-`dev.sleepy.discord.SleepySettingsActivity`; the activity is not exported,
-so that row is the supported launch path.
+`versionCode=358200` and a fresh `lastUpdateTime`; the crash buffer is empty
+and no ANR has occurred since boot. The blocklist logs the expected
+`/skus`, `/powerups` and `/wishlist` drops. Pressing the in-app **Sleepy
+settings** row still opens `dev.sleepy.discord.SleepySettingsActivity`; the
+activity is not exported, so that row is the supported launch path.
 
 ## Still open
 
+- The profile pop-out still draws the server tag word after its icon is
+  hidden, and the profile card still plays decoration, nameplate, frame and
+  effect animations. DM rows and the channel list are clean. The next sink
+  pass and its audit wait for the AGY quota; they use Hydrogen xhigh. The
+  read-only bundle scan found the likely causes:
+  - The pop-out tag text uses the bare `TagText` id and its icon uses
+    `TagIcon`/`TagGraphic`. `matches_server_tag_id` requires a surface word
+    before `tag`, so the bare compounds miss. The text is also styled as a row
+    name (`FLEX` or `FONT_SIZE >= 14`), which clears `short_tag_text` and makes
+    `is_tag_text_leaf` reject the pill.
+  - The card effect sits under `profile-widgets`/`profileContentContainer`
+    with `profileEffectLayer`. The `widgets` token is a
+    `non_cosmetic_anim_id`, and that ancestor veto runs before the profile
+    context check, so `is_cosmetic_anim_in_context` returns false. `VectorAnim`
+    and unnamed Rive layers also miss the final gate.
+  - Candidate tests: extend `hides_unnamed_tag_pill_without_hiding_short_username`,
+    `hides_dm_and_channel_list_tags_and_collapses_gaps`,
+    `hides_profile_decorations_and_server_tags` and
+    `removes_decoration_nameplate_frame_effect_and_anim_layers_while_protecting_real_media`
+    with `TagText`, `profile-widgets`, `profileEffectLayer`, a vector
+    animation and an unnamed Rive layer.
+- The final desktop and Android audits are separate passes for performance,
+  unused code and OWASP/CWE. They run after the profile fix, with focused
+  prompts and subagents rather than one prompt per platform.
 - `verify-stubs.py` still reads the old target tables; re-derive it for 358.2
   before using it as a gate.
 - The anonymous-function guard in `patch_js` trusts the numeric function id.

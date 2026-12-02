@@ -21,7 +21,7 @@ Write entries for the reader, not for the author:
 
 - **The dropped device and call fixes are removed from the patch sources.** Their functions, options, manifest rows and build keys no longer ship, so the tree is closer to stock Discord plus the Sleepy plugins.
 - **The blocklist matches host rules on the authority and the API flag on the path.** See the [cleanup note](reference/android-cleanup-2026-12-02.md).
-- **The rebuilt 358.2 APK is installed on the phone.** Sleepy Signer signed it with the phone key (`CN=sleepy`) and `adb install -r` kept `com.discord`; the phone-signed copy is `34518d58…` (278,965,680 bytes). The local test-key build remains `b073a42d…`.
+- **The rebuilt 358.2 APK is installed on the phone.** Sleepy Signer signed it with the phone key (`CN=sleepy`) and `adb install -r` kept `com.discord`; the phone-signed copy is `c71fe653…` (278,994,352 bytes). The local test-key build is `0bfe5bfc…` (278,683,059 bytes).
 - **The 358.2 build uses the stock video surface again.** The blank-video and
   EGL workarounds are off, so video tiles and PIP use Discord's own
   `TextureView` renderer. If the Android 17 DP11 layer release returns, the
@@ -49,17 +49,18 @@ Write entries for the reader, not for the author:
 
 ### Fixed
 
-- **Server tags and profile decorations no longer draw on Android.** A bounded native UI tree hides cosmetic ids, asset URLs, unnamed tag pills and wrapper containers while protecting profile roots, avatars, banners, channel/topic/forum surfaces and message content; the gateway now strips nested-array cosmetics and clan tag objects.
-- **The installed 358.2 build starts with its native filters active.** Startup reports 89 gateway events, 2 message slots and 28 cosmetic slots hooked, the system font active, and the expected blocklist drops; the crash buffer is empty.
+- **Server tags no longer draw in DM rows or the channel list.** The native UI tree hides tag pills inside rows and detaches hidden children so the empty pill space collapses, while avatars, channel rows, message content, emoji, stickers and call streams stay. The gateway also walks top-level arrays and strips DM recipient clan tags and collectibles. Profile pop-out tag text and profile-card effects remain open.
+- **The installed 358.2 build starts with its native filters active.** Startup reports the hooked gateway events, message slots and cosmetic slots, the system font active, and the expected blocklist drops; the crash buffer is empty.
 - **Requests without a query string no longer throw in the blocklist, and API rules work again.** The response helper's branches were inverted, so `/api/` was never recognised.
 - **A tracking host named in a path or search term no longer drops an unrelated request.** Host rules read the authority, not the whole URL.
 - **The Sleepy settings save keeps `serverBoost` and other keys it does not show.** It merges the existing file instead of writing a fresh object.
 - **A new UI tree clears the Sleepy settings row binding.** A reused view id can no longer open the Sleepy settings page from a normal tap.
-- **Server tags no longer draw after message text or on the native member, DM
-  and profile tag surfaces.** The native matcher covers the `tag-after-text`,
+- **Server tags no longer draw after message text or on the native member and
+  DM tag surfaces.** The native matcher covers the `tag-after-text`,
   `profile-guild-tag`, `shell-profile-server-tag`, `guild-tag`, `clan-tag`,
   `member-*` and `dm-*` ids, and the shared user record's tag normalizer stays
-  null. See the [video and tag note](reference/android-3582-video-tags-2026-12-02.md).
+  null. The profile pop-out text remains open and is the next pass. See the
+  [video and tag note](reference/android-3582-video-tags-2026-12-02.md).
 - **Server tag chips no longer draw in the guild-tag components.** The 358.2
   GuildTagBadge, BaseGuildTagChiplet, GuildTagChiplet and
   VoiceGuildTagChiplet components return null, the two display gates return
@@ -69,10 +70,9 @@ Write entries for the reader, not for the author:
   The UI lock is reentrant, so a nested UI batch cannot deadlock the thread
   against itself, and a native filter failure forwards the frame instead of
   aborting the process. The hidden-node set is capped at 8192 ids.
-- **Profile decorations and server tags are hidden on Android member lists and
-  profiles.** The gateway filter strips the cosmetic fields from READY, guild,
-  member-list, presence, voice, relationship and channel events, not only
-  messages.
+- **Profile decorations and server tags are stripped from Android gateway
+  payloads.** The filter covers READY, guild, member-list, presence, voice,
+  relationship and channel events, not only messages.
 - **DM recipient changes clear profile decorations and server tags.** The
   gateway filter also covers `CHANNEL_RECIPIENT_ADD` and
   `CHANNEL_RECIPIENT_REMOVE`.

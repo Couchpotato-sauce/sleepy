@@ -27,39 +27,81 @@ const ACCESSIBILITY_ID: u16 = 9;
 const ACCESSIBILITY_LABEL: u16 = 11;
 const ACCESSIBILITY_TAP_LABEL: u16 = 14;
 const ACCESSIBILITY_TEXT: u16 = 15;
-const ACTIVE_HIDDEN: u16 = 39;
+const ACTIVE_GAP: u16 = 33;
+const ACTIVE_GAP_X: u16 = 34;
+const ACTIVE_GAP_Y: u16 = 35;
 const ACTIVE_HEIGHT: u16 = 38;
+const ACTIVE_HIDDEN: u16 = 39;
+const ACTIVE_MARGIN: u16 = 42;
+const ACTIVE_OPACITY: u16 = 49;
+const ACTIVE_PADDING: u16 = 50;
 const ACTIVE_WIDTH: u16 = 60;
+const ALPHA: u16 = 67;
+const ANIMATE: u16 = 71;
+const ANIMATED: u16 = 73;
 const ARTBOARD: u16 = 77;
+const AUTOPLAY: u16 = 85;
 const BACKGROUND: u16 = 90;
 const BACKGROUND_GRADIENT: u16 = 91;
+const BORDER_WIDTH: u16 = 107;
 const CACHE_KEY: u16 = 113;
+const ELLIPSIZE: u16 = 174;
+const FALLBACK: u16 = 191;
 const FLEX: u16 = 198;
 const FLEX_BASIS: u16 = 199;
+const FONT_SIZE: u16 = 207;
 const FRAME_NAME: u16 = 211;
+const GAP: u16 = 220;
+const GAP_X: u16 = 221;
+const GAP_Y: u16 = 222;
+const GONE: u16 = 224;
 const HEIGHT: u16 = 235;
 const HIDDEN: u16 = 236;
+const ICON: u16 = 245;
 const ID_PROP: u16 = 246;
+const IMAGE: u16 = 249;
+const IMAGE_POOL: u16 = 250;
+const LOOP: u16 = 284;
+const LOOPING: u16 = 285;
 const MARGIN: u16 = 287;
 const MAX_HEIGHT: u16 = 292;
 const MAX_WIDTH: u16 = 296;
 const MIN_HEIGHT: u16 = 299;
 const MIN_WIDTH: u16 = 301;
+const MUTED: u16 = 312;
 const ON: u16 = 320;
+const OPACITY: u16 = 322;
 const PADDING: u16 = 332;
 const PARITY_EXPLICIT_LABEL: u16 = 342;
 const PARITY_LABEL: u16 = 343;
+const PAUSED: u16 = 348;
+const PLAY: u16 = 359;
+const PLAYING: u16 = 361;
+const POOL: u16 = 366;
 const POSTER: u16 = 372;
+const RADIUS: u16 = 388;
 const REFERENCED_ASSETS: u16 = 396;
 const ROLE: u16 = 414;
+const ROW_ACCESSIBILITY_ACTIONS: u16 = 421;
+const ROW_ACTIONS: u16 = 422;
+const SCALE: u16 = 428;
+const SCALE_X: u16 = 430;
+const SCALE_Y: u16 = 431;
+const SHRINK: u16 = 460;
 const SRC: u16 = 471;
 const STATE_MACHINE: u16 = 478;
+const STREAM_ID: u16 = 486;
 const TEXT: u16 = 499;
 const URI: u16 = 542;
+const VIEW_MODEL_INSTANCE: u16 = 549;
 const VISIBLE: u16 = 550;
 const WIDTH: u16 = 553;
 const ACCESSIBILITY_ROLE_DESC: u16 = 695;
+const ANIMS: u16 = 706;
 const NATIVE_ID: u16 = 721;
+const ROW_ACTIONS_TARGET: u16 = 726;
+const LEADING_ICON: u16 = 748;
+const ACCESSIBILITY_GRID: u16 = 823;
 
 // Haptic props from the 855-entry UI table. They may appear on a press or a
 // scroll, so removing them before the host sees the batch is what makes the
@@ -951,15 +993,20 @@ fn encode_ops(ops: &[Op]) -> Vec<u8> {
 /// because the dispatch sink reads it while a UI batch is being filtered.
 static SLEEPY_ROW: AtomicI32 = AtomicI32::new(-1);
 
-/// Maximum tracked UI nodes before clearing to avoid unbounded growth if a
-/// Delete is missed; a new Root clears the tree anyway.
+/// Maximum tracked UI nodes before pruning non-detached entries; a new Root
+/// clears the entire tree anyway.
 const MAX_TRACKED_NODES: usize = 16_384;
+const MAX_DETACHED_PARENTS: usize = 2_048;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum NodeKind {
     View,
+    Scroll,
+    List,
     Image,
-    Anim,
+    LottieRive,
+    MediaAnim,
+    VectorAnim,
     Text,
     #[default]
     Other,
@@ -969,24 +1016,55 @@ impl NodeKind {
     fn from_wire(kind: &str) -> Self {
         match kind {
             "view" | "stack" | "flow" => Self::View,
+            "scroll" | "hscroll" | "banner" => Self::Scroll,
+            "list" | "navigator" => Self::List,
             "image" => Self::Image,
-            "lottie" | "rive" | "player" | "video" | "vector_anim" | "swipeFill" => Self::Anim,
+            "lottie" | "rive" => Self::LottieRive,
+            "player" | "video" => Self::MediaAnim,
+            "vector_anim" | "swipeFill" => Self::VectorAnim,
             "text" => Self::Text,
             _ => Self::Other,
         }
+    }
+
+    fn is_anim(self) -> bool {
+        matches!(self, Self::LottieRive | Self::MediaAnim | Self::VectorAnim)
+    }
+
+    fn is_rich_anim(self) -> bool {
+        matches!(self, Self::LottieRive | Self::MediaAnim)
+    }
+
+    fn is_anim_or_image(self) -> bool {
+        matches!(self, Self::Image) || self.is_anim()
+    }
+
+    fn is_detach_container(self) -> bool {
+        matches!(self, Self::View | Self::Scroll)
     }
 }
 
 #[derive(Clone, Default)]
 struct NodeInfo {
     kind: NodeKind,
+    excluded_subtree: bool,
     excluded_surface: bool,
     protected: bool,
     banner_container: bool,
+    profile_surface: bool,
+    non_cosmetic_anim_id: bool,
+    has_row_actions: bool,
+    has_stream_id: bool,
+    has_non_cosmetic_media: bool,
+    has_cdn_assets_anim: bool,
+    has_anim_layer_props: bool,
     has_visual_bg: bool,
+    has_pill_style: bool,
     is_avatar: bool,
     is_banner: bool,
     short_tag_text: bool,
+    is_row_name_text: bool,
+    is_small_spacer: bool,
     non_cosmetic_leaf: bool,
     id_deco: bool,
     asset_deco: bool,
@@ -997,6 +1075,7 @@ struct NodeInfo {
     is_promo: bool,
     is_pending: bool,
     has_non_cosmetic_id: bool,
+    cosmetic_hidden: bool,
     parent: Option<i32>,
     children: Vec<i32>,
 }
@@ -1018,6 +1097,7 @@ impl NodeInfo {
 struct UiTree {
     nodes: HashMap<i32, NodeInfo>,
     hidden: HashSet<i32>,
+    detached_parents: HashSet<i32>,
 }
 
 static UI_TREE: LazyLock<Mutex<UiTree>> = LazyLock::new(Mutex::default);
@@ -1419,18 +1499,73 @@ fn has_token_seq(tokens: &[String], seq: &[&str], plural_last: bool) -> bool {
     })
 }
 
-/// Excludes ordinary chat, channel, topic, forum, settings and unsaved
-/// surfaces so decoration and server-tag rules cannot hide real navigation or
-/// editing UI.
-fn is_excluded_cosmetic_surface(tokens: &[String]) -> bool {
+/// Subtree-wide exclusions: user-authored message content, forum/topic tags,
+/// settings screens, tag pickers and composers. Everything inside these subtrees
+/// is kept untouched so real content and settings previews never disappear.
+fn is_excluded_subtree_tokens(tokens: &[String]) -> bool {
     tokens.iter().any(|t| {
         matches!(
             t.as_str(),
-            "channel" | "topic" | "forum" | "chat" | "settings" | "unsaved"
+            "topic" | "forum" | "settings" | "unsaved" | "composer" | "picker"
         )
-    }) || has_token_seq(tokens, &["message", "content"], false)
+    }) || has_token_seq(tokens, &["chat", "input"], false)
+        || has_token_seq(tokens, &["message", "content"], false)
         || has_token_seq(tokens, &["message", "body"], false)
         || has_token_seq(tokens, &["message", "text"], false)
+}
+
+fn has_explicit_cosmetic_compound(tokens: &[String]) -> bool {
+    has_token_seq(tokens, &["server", "tag"], true)
+        || has_token_seq(tokens, &["guild", "tag"], true)
+        || has_token_seq(tokens, &["clan", "tag"], true)
+        || has_token_seq(tokens, &["clan", "badge"], true)
+        || has_token_seq(tokens, &["clan", "icon"], true)
+        || has_token_seq(tokens, &["primary", "guild"], false)
+        || has_token_seq(tokens, &["tag", "after", "text"], false)
+        || has_token_seq(tokens, &["message", "header", "tag"], true)
+        || has_token_seq(tokens, &["guild", "chiplet"], true)
+        || has_token_seq(tokens, &["clan", "chiplet"], true)
+        || has_token_seq(tokens, &["server", "chiplet"], true)
+        || has_token_seq(tokens, &["tag", "chiplet"], true)
+        || has_token_seq(tokens, &["avatar", "decoration"], true)
+        || has_token_seq(tokens, &["profile", "decoration"], true)
+        || has_token_seq(tokens, &["profile", "frame"], true)
+        || has_token_seq(tokens, &["profile", "effect"], true)
+        || has_token_seq(tokens, &["member", "nameplate"], true)
+        || has_token_seq(tokens, &["dm", "nameplate"], true)
+        || has_token_seq(tokens, &["participant", "nameplate"], true)
+}
+
+/// Excludes a node's own id when it names a non-cosmetic surface (ordinary
+/// channel/chat rows, topics, forums, settings, message content or unsaved
+/// warnings). Channel/chat containers do not exclude their entire subtree, so
+/// nested server tag pills and nameplates inside DM/channel lists still hide.
+fn is_excluded_cosmetic_surface(tokens: &[String]) -> bool {
+    if is_excluded_subtree_tokens(tokens) {
+        return true;
+    }
+    let has_channel_or_chat = tokens
+        .iter()
+        .any(|t| matches!(t.as_str(), "channel" | "chat"));
+    if !has_channel_or_chat {
+        return false;
+    }
+    if has_explicit_cosmetic_compound(tokens) {
+        return false;
+    }
+    let has_user_surface = tokens.iter().any(|t| {
+        matches!(
+            t.as_str(),
+            "member" | "dm" | "author" | "you" | "user" | "participant" | "recipient"
+        )
+    });
+    let has_cosmetic_word = tokens.iter().any(|t| {
+        matches!(
+            t.as_str(),
+            "tag" | "tags" | "decoration" | "decorations" | "effect" | "effects" | "frame" | "frames" | "collectible" | "collectibles"
+        )
+    });
+    !(has_user_surface && has_cosmetic_word)
 }
 
 fn id_props(props: &[(u16, Value)]) -> impl Iterator<Item = &str> {
@@ -1445,11 +1580,73 @@ fn is_excluded_id(aid: &str) -> bool {
     is_excluded_cosmetic_surface(&tokens)
 }
 
+fn is_excluded_subtree_id(aid: &str) -> bool {
+    let tokens = tokenize_id(aid);
+    is_excluded_subtree_tokens(&tokens)
+}
+
 fn is_banner_container_id(aid: &str) -> bool {
     starts_with_ignore_ascii_case(aid, "you-banner-")
         || starts_with_ignore_ascii_case(aid, "profile-banner-")
         || starts_with_ignore_ascii_case(aid, "you_banner_")
         || starts_with_ignore_ascii_case(aid, "profile_banner_")
+}
+
+fn is_non_cosmetic_anim_id(aid: &str) -> bool {
+    let tokens = tokenize_id(aid);
+    tokens.iter().any(|t| {
+        matches!(
+            t.as_str(),
+            "typing"
+                | "spinner"
+                | "loader"
+                | "loading"
+                | "status"
+                | "call"
+                | "stage"
+                | "stream"
+                | "activity"
+                | "activities"
+                | "widget"
+                | "widgets"
+                | "game"
+                | "games"
+                | "spotify"
+                | "reaction"
+                | "reactions"
+                | "sticker"
+                | "stickers"
+                | "emoji"
+                | "emojis"
+                | "attachment"
+                | "attachments"
+        )
+    })
+}
+
+fn is_profile_or_row_surface_id(aid: &str) -> bool {
+    if is_banner_container_id(aid) {
+        return true;
+    }
+    let tokens = tokenize_id(aid);
+    if is_excluded_subtree_tokens(&tokens) || is_non_cosmetic_anim_id(aid) {
+        return false;
+    }
+    if has_token_seq(&tokens, &["voice", "participant"], true)
+        || has_token_seq(&tokens, &["voice", "user"], true)
+        || has_token_seq(&tokens, &["dm", "row"], false)
+        || has_token_seq(&tokens, &["member", "row"], false)
+        || has_token_seq(&tokens, &["user", "row"], false)
+        || has_token_seq(&tokens, &["private", "channel"], true)
+    {
+        return true;
+    }
+    tokens.iter().any(|t| {
+        matches!(
+            t.as_str(),
+            "profile" | "you" | "avatar" | "participant"
+        )
+    })
 }
 
 fn is_protected_container_id(aid: &str) -> bool {
@@ -1474,6 +1671,17 @@ fn is_protected_container_id(aid: &str) -> bool {
     .any(|exact| aid.eq_ignore_ascii_case(exact))
         || starts_with_ignore_ascii_case(aid, "you.status_")
         || starts_with_ignore_ascii_case(aid, "dm-row")
+        || starts_with_ignore_ascii_case(aid, "dm.row")
+        || starts_with_ignore_ascii_case(aid, "private-channel")
+        || starts_with_ignore_ascii_case(aid, "private_channel")
+        || starts_with_ignore_ascii_case(aid, "channel-row")
+        || starts_with_ignore_ascii_case(aid, "channel.row")
+        || starts_with_ignore_ascii_case(aid, "channel-list")
+        || starts_with_ignore_ascii_case(aid, "channels-list")
+        || starts_with_ignore_ascii_case(aid, "dm-list")
+        || starts_with_ignore_ascii_case(aid, "voice-channel")
+        || starts_with_ignore_ascii_case(aid, "stage-channel")
+        || starts_with_ignore_ascii_case(aid, "thread-row")
         || starts_with_ignore_ascii_case(aid, "navigation.")
         || starts_with_ignore_ascii_case(aid, "guild.")
         || starts_with_ignore_ascii_case(aid, "member-row")
@@ -1548,30 +1756,79 @@ fn is_discord_or_local_asset(value: &str) -> bool {
         || contains_ignore_ascii_case(value, "discord.media")
 }
 
+fn is_discord_cdn_assets_uri(value: &str) -> bool {
+    if value.is_empty() || is_non_cosmetic_media_uri(value) || !is_discord_or_local_asset(value) {
+        return false;
+    }
+    let path = value.split('?').next().unwrap_or(value);
+    (contains_ignore_ascii_case(value, "://") && contains_ignore_ascii_case(value, "/assets/"))
+        || ends_with_ignore_ascii_case(path, ".riv")
+        || ends_with_ignore_ascii_case(path, ".lottie")
+}
+
 fn matches_decoration_asset_str(value: &str) -> bool {
     if value.is_empty() || is_non_cosmetic_media_uri(value) || !is_discord_or_local_asset(value) {
         return false;
     }
-    [
+    if [
         "avatar-decoration-presets",
         "avatar-decorations",
         "avatar_decorations",
         "avatar-decoration",
         "avatar_decoration",
+        "avatardecoration",
+        "avatar decoration",
         "profile_effects",
         "profile-effects",
         "profile_effect",
         "profile-effect",
+        "profileeffect",
+        "profile effect",
         "profile_frames",
         "profile-frames",
         "profile_frame",
         "profile-frame",
+        "profileframe",
+        "profile frame",
+        "effect_layer",
+        "effect-layer",
+        "effectlayer",
+        "frame_layer",
+        "frame-layer",
+        "framelayer",
+        "decoration_layer",
+        "decoration-layer",
+        "decorationlayer",
         "nameplate",
         "/assets/collectibles/",
         "/collectibles/",
+        "collectible",
+        "display_name_style",
+        "display-name-style",
+        "displaynamestyle",
+        "orb_profile_badge",
+        "orb-profile-badge",
     ]
     .iter()
     .any(|needle| contains_ignore_ascii_case(value, needle))
+    {
+        return true;
+    }
+    if !value.contains("://") {
+        let tokens = tokenize_id(value);
+        return has_token_seq(&tokens, &["avatar", "decoration"], true)
+            || has_token_seq(&tokens, &["profile", "effect"], true)
+            || has_token_seq(&tokens, &["profile", "frame"], true)
+            || has_token_seq(&tokens, &["effect", "layer"], true)
+            || has_token_seq(&tokens, &["frame", "layer"], true)
+            || has_token_seq(&tokens, &["decoration", "layer"], true)
+            || tokens.iter().any(|t| {
+                eq_or_plural(t, "nameplate")
+                    || eq_or_plural(t, "collectible")
+                    || eq_or_plural(t, "decoration")
+            });
+    }
+    false
 }
 
 fn matches_server_tag_asset_str(value: &str) -> bool {
@@ -1583,8 +1840,15 @@ fn matches_server_tag_asset_str(value: &str) -> bool {
         "/clan_badges/",
         "clan-badge",
         "clan_badge",
+        "clanbadge",
         "/guild-tag-badges/",
         "/guild_tag_badges/",
+        "guild-tag-badge",
+        "guild_tag_badge",
+        "guildtagbadge",
+        "server-tag-badge",
+        "server_tag_badge",
+        "servertagbadge",
         "/guild-tags/",
         "/guild_tags/",
         "/server-tags/",
@@ -1593,10 +1857,18 @@ fn matches_server_tag_asset_str(value: &str) -> bool {
         "/clan_tags/",
         "guild_tag",
         "guild-tag",
+        "guildtag",
         "server_tag",
         "server-tag",
+        "servertag",
         "clan_tag",
         "clan-tag",
+        "clantag",
+        "primary_guild",
+        "primary-guild",
+        "primaryguild",
+        "tag_chiplet",
+        "tag-chiplet",
     ]
     .iter()
     .any(|needle| contains_ignore_ascii_case(value, needle))
@@ -1621,7 +1893,7 @@ fn visit_value_strings(value: &Value, depth: u8, pred: fn(&str) -> bool) -> bool
     }
 }
 
-const ASSET_KEYS: [u16; 8] = [
+const ASSET_KEYS: [u16; 16] = [
     URI,
     SRC,
     POSTER,
@@ -1630,6 +1902,23 @@ const ASSET_KEYS: [u16; 8] = [
     STATE_MACHINE,
     FRAME_NAME,
     REFERENCED_ASSETS,
+    ICON,
+    IMAGE,
+    IMAGE_POOL,
+    FALLBACK,
+    LEADING_ICON,
+    POOL,
+    VIEW_MODEL_INSTANCE,
+    ANIMS,
+];
+
+const ANIM_LAYER_KEYS: [u16; 6] = [
+    ARTBOARD,
+    STATE_MACHINE,
+    FRAME_NAME,
+    REFERENCED_ASSETS,
+    VIEW_MODEL_INSTANCE,
+    ANIMS,
 ];
 
 fn props_match_asset(props: &[(u16, Value)], pred: fn(&str) -> bool) -> bool {
@@ -1640,12 +1929,41 @@ fn props_match_asset(props: &[(u16, Value)], pred: fn(&str) -> bool) -> bool {
 
 fn has_media_uri_prop(props: &[(u16, Value)]) -> bool {
     props.iter().any(|(key, val)| {
-        matches!(*key, URI | SRC | POSTER) && matches!(val, Value::Str(s) if !s.is_empty())
+        matches!(*key, URI | SRC | POSTER | ICON | IMAGE)
+            && matches!(val, Value::Str(s) if !s.is_empty())
     })
 }
 
 fn is_non_zero_visual_prop(val: &Value) -> bool {
     !matches!(val, Value::Null | Value::Bool(false) | Value::I32(0) | Value::I64(0))
+}
+
+fn prop_num_val(props: &[(u16, Value)], key: u16) -> Option<f64> {
+    props.iter().find_map(|(k, v)| {
+        if *k == key {
+            match v {
+                Value::F64(n) => Some(*n),
+                Value::I32(n) => Some(f64::from(*n)),
+                Value::I64(n) => Some(*n as f64),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    })
+}
+
+fn prop_bool_val(props: &[(u16, Value)], key: u16) -> Option<bool> {
+    props.iter().find_map(|(k, v)| {
+        if *k == key {
+            match v {
+                Value::Bool(b) => Some(*b),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    })
 }
 
 fn matches_label_phrase(raw: &str, phrase: &str) -> bool {
@@ -1677,14 +1995,20 @@ fn matches_label_phrase(raw: &str, phrase: &str) -> bool {
     }
     let after_prefix = s.len() > phrase.len()
         && starts_with_ignore_ascii_case(s, phrase)
-        && matches!(s.as_bytes()[phrase.len()], b':' | b',' | b' ' | b'-');
+        && matches!(
+            s.as_bytes()[phrase.len()],
+            b':' | b',' | b' ' | b'-' | b'(' | b'[' | b')' | b']'
+        );
     let before_suffix = s.len() > phrase.len() + 1
         && ends_with_ignore_ascii_case(s, phrase)
         && matches!(
             s.as_bytes()[s.len() - phrase.len() - 1],
-            b' ' | b':' | b',' | b'-'
+            b' ' | b':' | b',' | b'-' | b'(' | b'['
         );
-    after_prefix || before_suffix
+    let wrapped_suffix = s.len() > phrase.len() + 2
+        && (ends_with_ignore_ascii_case(s, &format!("({phrase})"))
+            || ends_with_ignore_ascii_case(s, &format!("[{phrase}]")));
+    after_prefix || before_suffix || wrapped_suffix
 }
 
 fn matches_cosmetic_hint(props: &[(u16, Value)], phrases: &[&str], strict_nameplate: bool) -> bool {
@@ -1715,7 +2039,8 @@ fn matches_cosmetic_hint(props: &[(u16, Value)], phrases: &[&str], strict_namepl
                 trimmed.len() <= 48
                     && (starts_with_ignore_ascii_case(trimmed, "nameplate:")
                         || ends_with_ignore_ascii_case(trimmed, ", nameplate")
-                        || ends_with_ignore_ascii_case(trimmed, ": nameplate"))
+                        || ends_with_ignore_ascii_case(trimmed, ": nameplate")
+                        || starts_with_ignore_ascii_case(trimmed, "nameplate preview"))
             } else {
                 matches_label_phrase(s, p)
             }
@@ -1726,9 +2051,15 @@ fn matches_cosmetic_hint(props: &[(u16, Value)], phrases: &[&str], strict_namepl
 fn matches_decoration_hint(props: &[(u16, Value)]) -> bool {
     const PHRASES: &[&str] = &[
         "avatar decoration",
+        "avatar decorations",
+        "avatar frame",
+        "avatar effect",
         "profile decoration",
+        "profile decorations",
         "profile effect",
+        "profile effects",
         "profile frame",
+        "profile frames",
         "nameplate",
     ];
     matches_cosmetic_hint(props, PHRASES, true)
@@ -1741,9 +2072,18 @@ fn matches_server_tag_hint(props: &[(u16, Value)]) -> bool {
 
 fn matches_decoration_id(aid: &str) -> bool {
     if aid.is_empty()
-        || !["decoration", "nameplate", "frame", "effect", "collectible"]
-            .iter()
-            .any(|hint| contains_ignore_ascii_case(aid, hint))
+        || ![
+            "decoration",
+            "nameplate",
+            "frame",
+            "effect",
+            "collectible",
+            "rive",
+            "lottie",
+            "style",
+        ]
+        .iter()
+        .any(|hint| contains_ignore_ascii_case(aid, hint))
     {
         return false;
     }
@@ -1757,8 +2097,15 @@ fn matches_decoration_id(aid: &str) -> bool {
         || has_token_seq(&tokens, &["you", "decoration"], true)
         || has_token_seq(&tokens, &["member", "decoration"], true)
         || has_token_seq(&tokens, &["user", "decoration"], true)
+        || has_token_seq(&tokens, &["dm", "decoration"], true)
+        || has_token_seq(&tokens, &["participant", "decoration"], true)
         || has_token_seq(&tokens, &["banner", "decoration"], true)
         || has_token_seq(&tokens, &["collectible", "decoration"], true)
+        || has_token_seq(&tokens, &["decoration", "layer"], true)
+        || has_token_seq(&tokens, &["decoration", "overlay"], true)
+        || has_token_seq(&tokens, &["decoration", "container"], true)
+        || has_token_seq(&tokens, &["decoration", "preview"], true)
+        || has_token_seq(&tokens, &["decoration", "preset"], true)
         || has_token_seq(&tokens, &["profile", "frame"], true)
         || has_token_seq(&tokens, &["profile", "preview", "frame"], true)
         || has_token_seq(&tokens, &["preview", "profile", "frame"], true)
@@ -1766,22 +2113,42 @@ fn matches_decoration_id(aid: &str) -> bool {
         || has_token_seq(&tokens, &["banner", "frame"], true)
         || has_token_seq(&tokens, &["avatar", "frame"], true)
         || has_token_seq(&tokens, &["collectible", "frame"], true)
+        || has_token_seq(&tokens, &["frame", "layer"], true)
         || has_token_seq(&tokens, &["profile", "effect"], true)
         || has_token_seq(&tokens, &["profile", "preview", "effect"], true)
         || has_token_seq(&tokens, &["preview", "profile", "effect"], true)
         || has_token_seq(&tokens, &["you", "effect"], true)
         || has_token_seq(&tokens, &["banner", "effect"], true)
         || has_token_seq(&tokens, &["avatar", "effect"], true)
+        || has_token_seq(&tokens, &["member", "effect"], true)
+        || has_token_seq(&tokens, &["dm", "effect"], true)
         || has_token_seq(&tokens, &["collectible", "effect"], true)
+        || has_token_seq(&tokens, &["wrapped", "profile", "effect"], true)
+        || has_token_seq(&tokens, &["effect", "layer"], true)
         || has_token_seq(&tokens, &["profile", "collectible"], true)
         || has_token_seq(&tokens, &["you", "collectible"], true)
+        || has_token_seq(&tokens, &["member", "collectible"], true)
+        || has_token_seq(&tokens, &["collectible", "layer"], true)
+        || has_token_seq(&tokens, &["collectible", "container"], true)
+        || has_token_seq(&tokens, &["collectible", "preview"], true)
+        || has_token_seq(&tokens, &["premium", "rive"], false)
+        || has_token_seq(&tokens, &["profile", "rive"], false)
+        || has_token_seq(&tokens, &["effect", "rive"], false)
+        || has_token_seq(&tokens, &["frame", "rive"], false)
+        || has_token_seq(&tokens, &["decoration", "rive"], false)
+        || has_token_seq(&tokens, &["profile", "lottie"], false)
+        || has_token_seq(&tokens, &["effect", "lottie"], false)
+        || has_token_seq(&tokens, &["frame", "lottie"], false)
+        || has_token_seq(&tokens, &["decoration", "lottie"], false)
+        || has_token_seq(&tokens, &["display", "name", "style"], true)
 }
 
 fn matches_server_tag_id(aid: &str) -> bool {
     if aid.is_empty()
         || (!contains_ignore_ascii_case(aid, "tag")
             && !contains_ignore_ascii_case(aid, "primary")
-            && !contains_ignore_ascii_case(aid, "clan"))
+            && !contains_ignore_ascii_case(aid, "clan")
+            && !contains_ignore_ascii_case(aid, "chiplet"))
     {
         return false;
     }
@@ -1793,17 +2160,33 @@ fn matches_server_tag_id(aid: &str) -> bool {
         || has_token_seq(&tokens, &["guild", "tag"], true)
         || has_token_seq(&tokens, &["clan", "tag"], true)
         || has_token_seq(&tokens, &["clan", "badge"], true)
+        || has_token_seq(&tokens, &["clan", "icon"], true)
         || has_token_seq(&tokens, &["primary", "guild"], false)
         || has_token_seq(&tokens, &["tag", "after", "text"], false)
         || has_token_seq(&tokens, &["message", "header", "tag"], true)
+        || has_token_seq(&tokens, &["guild", "chiplet"], true)
+        || has_token_seq(&tokens, &["clan", "chiplet"], true)
+        || has_token_seq(&tokens, &["server", "chiplet"], true)
+        || has_token_seq(&tokens, &["tag", "chiplet"], true)
     {
         return true;
     }
-    // Any profile, member, DM, author, you or user container carrying a `-tag` segment.
+    // Any profile, member, DM, author, participant, recipient, you or user container carrying a `-tag` segment.
     let surface_idx = tokens.iter().position(|t| {
         matches!(
             t.as_str(),
-            "profile" | "member" | "dm" | "author" | "you" | "user" | "username" | "identity"
+            "profile"
+                | "member"
+                | "dm"
+                | "author"
+                | "you"
+                | "user"
+                | "username"
+                | "identity"
+                | "participant"
+                | "recipient"
+                | "caller"
+                | "speaker"
         )
     });
     surface_idx.is_some_and(|idx| tokens[idx + 1..].iter().any(|t| eq_or_plural(t, "tag")))
@@ -1939,6 +2322,7 @@ fn hide_props() -> Vec<(u16, Value)> {
     vec![
         (HIDDEN, Value::Bool(true)),
         (VISIBLE, Value::Bool(false)),
+        (GONE, Value::Bool(true)),
         (ACCESSIBILITY_HIDDEN, Value::Bool(true)),
         (ACTIVE_HIDDEN, Value::Bool(true)),
         (WIDTH, Value::F64(0.0)),
@@ -1951,18 +2335,94 @@ fn hide_props() -> Vec<(u16, Value)> {
         (MIN_HEIGHT, Value::F64(0.0)),
         (MAX_WIDTH, Value::F64(0.0)),
         (MAX_HEIGHT, Value::F64(0.0)),
+        (GAP, Value::F64(0.0)),
+        (GAP_X, Value::F64(0.0)),
+        (GAP_Y, Value::F64(0.0)),
+        (ACTIVE_GAP, Value::F64(0.0)),
+        (ACTIVE_GAP_X, Value::F64(0.0)),
+        (ACTIVE_GAP_Y, Value::F64(0.0)),
+        (BORDER_WIDTH, Value::F64(0.0)),
+        (OPACITY, Value::F64(0.0)),
+        (ALPHA, Value::F64(0.0)),
+        (ACTIVE_OPACITY, Value::F64(0.0)),
+        (SCALE, Value::F64(0.0)),
+        (SCALE_X, Value::F64(0.0)),
+        (SCALE_Y, Value::F64(0.0)),
         (MARGIN, Value::Rect([0.0; 4])),
         (PADDING, Value::Rect([0.0; 4])),
+        (ACTIVE_MARGIN, Value::Rect([0.0; 4])),
+        (ACTIVE_PADDING, Value::Rect([0.0; 4])),
         (ON, Value::Arr(Vec::new())),
     ]
 }
 
-fn apply_hide(props: &mut Vec<(u16, Value)>) {
+const ANIM_STOP_PROPS: [(u16, bool); 9] = [
+    (AUTOPLAY, false),
+    (PLAYING, false),
+    (PLAY, false),
+    (PAUSED, true),
+    (LOOP, false),
+    (LOOPING, false),
+    (ANIMATE, false),
+    (ANIMATED, false),
+    (MUTED, true),
+];
+
+const STRIP_MEDIA_PROPS: [u16; 18] = [
+    URI,
+    SRC,
+    POSTER,
+    ICON,
+    IMAGE,
+    IMAGE_POOL,
+    FALLBACK,
+    LEADING_ICON,
+    POOL,
+    CACHE_KEY,
+    ARTBOARD,
+    STATE_MACHINE,
+    FRAME_NAME,
+    REFERENCED_ASSETS,
+    VIEW_MODEL_INSTANCE,
+    ANIMS,
+    BACKGROUND,
+    BACKGROUND_GRADIENT,
+];
+
+fn set_prop(props: &mut Vec<(u16, Value)>, key: u16, value: Value) {
+    if let Some(slot) = props.iter_mut().find(|(k, _)| *k == key) {
+        slot.1 = value;
+    } else {
+        props.push((key, value));
+    }
+}
+
+fn hide_props_for_node(info: Option<&NodeInfo>) -> Vec<(u16, Value)> {
+    let mut props = hide_props();
+    if info.is_some_and(|n| n.kind.is_anim()) {
+        for (k, v) in ANIM_STOP_PROPS {
+            props.push((k, Value::Bool(v)));
+        }
+    }
+    props
+}
+
+fn apply_hide(props: &mut Vec<(u16, Value)>, strip_media: bool, stop_anim: bool) {
+    let had_anim_prop = props.iter().any(|(k, _)| {
+        matches!(
+            *k,
+            AUTOPLAY | PLAYING | PLAY | PAUSED | LOOP | LOOPING | ANIMATE | ANIMATED
+        ) || ANIM_LAYER_KEYS.contains(k)
+    });
+    if strip_media {
+        props.retain(|(k, _)| !STRIP_MEDIA_PROPS.contains(k));
+    }
     for (key, value) in hide_props() {
-        if let Some(slot) = props.iter_mut().find(|(k, _)| *k == key) {
-            slot.1 = value;
-        } else {
-            props.push((key, value));
+        set_prop(props, key, value);
+    }
+    if stop_anim || had_anim_prop {
+        for (key, flag) in ANIM_STOP_PROPS {
+            set_prop(props, key, Value::Bool(flag));
         }
     }
 }
@@ -1971,6 +2431,42 @@ impl UiTree {
     fn clear(&mut self) {
         self.nodes.clear();
         self.hidden.clear();
+        self.detached_parents.clear();
+    }
+
+    fn prune_if_needed(&mut self) {
+        if self.nodes.len() <= MAX_TRACKED_NODES && self.hidden.len() <= 8192 {
+            return;
+        }
+        if self.detached_parents.is_empty() {
+            self.clear();
+            return;
+        }
+        let mut keep_nodes = HashSet::new();
+        let mut keep_hidden = HashSet::new();
+        for &p in &self.detached_parents {
+            keep_nodes.insert(p);
+            if let Some(info) = self.nodes.get(&p) {
+                for &c in &info.children {
+                    if self.hidden.contains(&c) {
+                        keep_hidden.insert(c);
+                    }
+                }
+            }
+        }
+        self.nodes.retain(|id, _| keep_nodes.contains(id));
+        self.hidden = keep_hidden;
+    }
+
+    fn can_detach_children(&self, parent_id: i32) -> bool {
+        let Some(info) = self.nodes.get(&parent_id) else {
+            return false;
+        };
+        if !info.kind.is_detach_container() || info.has_row_actions {
+            return false;
+        }
+        self.detached_parents.contains(&parent_id)
+            || self.detached_parents.len() < MAX_DETACHED_PARENTS
     }
 
     fn upsert_props(
@@ -1999,20 +2495,52 @@ impl UiTree {
         if matches_pending_count(props) {
             info.is_pending = true;
         }
+        if has_prop(props, ROW_ACTIONS)
+            || has_prop(props, ROW_ACCESSIBILITY_ACTIONS)
+            || has_prop(props, ROW_ACTIONS_TARGET)
+            || has_prop(props, ACCESSIBILITY_GRID)
+        {
+            info.has_row_actions = true;
+        }
+        if has_prop(props, STREAM_ID) {
+            info.has_stream_id = true;
+        }
+        if props.iter().any(|(k, _)| ANIM_LAYER_KEYS.contains(k)) {
+            info.has_anim_layer_props = true;
+        }
+        if has_prop(props, ELLIPSIZE)
+            || prop_num_val(props, FLEX).is_some_and(|v| v > 0.0)
+            || prop_bool_val(props, SHRINK) == Some(true)
+            || prop_num_val(props, FONT_SIZE).is_some_and(|v| v >= 14.0)
+        {
+            info.is_row_name_text = true;
+            info.short_tag_text = false;
+            info.non_cosmetic_leaf = true;
+        }
         let has_id = id_props(props).next().is_some();
         if has_id {
-            info.excluded_surface = id_props(props).any(|a| {
-                is_excluded_id(a)
-                    || starts_with_ignore_ascii_case(a, "message.content")
-                    || contains_ignore_ascii_case(a, "message.content")
-            });
-            info.id_deco = !info.excluded_surface && id_props(props).any(matches_decoration_id);
-            info.id_tag = !info.excluded_surface && id_props(props).any(matches_server_tag_id);
-            info.banner_container = !info.excluded_surface
+            let id_deco = id_props(props).any(matches_decoration_id);
+            let id_tag = id_props(props).any(matches_server_tag_id);
+            let excl_subtree = id_props(props).any(is_excluded_subtree_id);
+            let excl_surface = !id_deco
+                && !id_tag
+                && (excl_subtree
+                    || id_props(props).any(|a| {
+                        is_excluded_id(a)
+                            || starts_with_ignore_ascii_case(a, "message.content")
+                            || contains_ignore_ascii_case(a, "message.content")
+                    }));
+            info.excluded_subtree |= excl_subtree;
+            info.excluded_surface = excl_surface;
+            info.id_deco |= !excl_subtree && id_deco;
+            info.id_tag |= !excl_subtree && id_tag;
+            info.banner_container |= !excl_subtree
                 && !info.id_deco
                 && !info.id_tag
                 && id_props(props).any(is_banner_container_id);
-            info.protected = !info.id_deco
+            info.profile_surface |= !excl_subtree && id_props(props).any(is_profile_or_row_surface_id);
+            info.non_cosmetic_anim_id |= id_props(props).any(is_non_cosmetic_anim_id);
+            info.protected |= !info.id_deco
                 && !info.id_tag
                 && !info.is_promo
                 && !info.is_pending
@@ -2020,10 +2548,23 @@ impl UiTree {
             if id_props(props).any(is_avatar_id) {
                 info.is_avatar = true;
             }
-            info.has_non_cosmetic_id = id_props(props).any(|a| {
-                !["tag", "decorat", "nameplate", "frame", "effect", "collectible", "clan", "guild", "badge", "chiplet"]
-                    .iter()
-                    .any(|h| contains_ignore_ascii_case(a, h))
+            info.has_non_cosmetic_id |= id_props(props).any(|a| {
+                ![
+                    "tag",
+                    "decorat",
+                    "nameplate",
+                    "frame",
+                    "effect",
+                    "collectible",
+                    "clan",
+                    "guild",
+                    "badge",
+                    "chiplet",
+                    "rive",
+                    "lottie",
+                ]
+                .iter()
+                .any(|h| contains_ignore_ascii_case(a, h))
             });
             if info.excluded_surface {
                 info.asset_deco = false;
@@ -2039,19 +2580,28 @@ impl UiTree {
             if props_match_asset(props, is_banner_media_uri) {
                 info.is_banner = true;
             }
-            info.asset_deco =
-                !info.excluded_surface && props_match_asset(props, matches_decoration_asset_str);
-            info.asset_tag =
-                !info.excluded_surface && props_match_asset(props, matches_server_tag_asset_str);
-            if matches!(info.kind, NodeKind::Image | NodeKind::Anim) && has_media_uri_prop(props)
-            {
-                info.non_cosmetic_leaf =
-                    !info.asset_deco && !info.asset_tag && !info.id_deco && !info.id_tag;
+            if props_match_asset(props, is_non_cosmetic_media_uri) {
+                info.has_non_cosmetic_media = true;
+            }
+            if props_match_asset(props, is_discord_cdn_assets_uri) {
+                info.has_cdn_assets_anim = true;
+            }
+            if !info.excluded_surface {
+                info.asset_deco |= props_match_asset(props, matches_decoration_asset_str);
+                info.asset_tag |= props_match_asset(props, matches_server_tag_asset_str);
+            }
+            if info.kind.is_anim_or_image() && has_media_uri_prop(props) {
+                info.non_cosmetic_leaf = !info.asset_deco
+                    && !info.asset_tag
+                    && !info.id_deco
+                    && !info.id_tag
+                    && !info.has_cdn_assets_anim;
             }
         }
         if let Some(text) = prop_str(props, TEXT) {
             let trimmed = text.trim();
-            if !trimmed.is_empty()
+            if !info.is_row_name_text
+                && !trimmed.is_empty()
                 && trimmed.chars().count() <= 6
                 && !trimmed.chars().any(char::is_whitespace)
             {
@@ -2066,6 +2616,26 @@ impl UiTree {
             info.has_visual_bg = props.iter().any(|(k, v)| {
                 (*k == BACKGROUND || *k == BACKGROUND_GRADIENT) && is_non_zero_visual_prop(v)
             });
+        }
+        if info.has_visual_bg
+            || prop_num_val(props, BORDER_WIDTH).is_some_and(|v| v > 0.0)
+            || prop_num_val(props, RADIUS).is_some_and(|v| v > 0.0)
+            || info.direct_tag()
+        {
+            info.has_pill_style = true;
+        }
+        if info.kind == NodeKind::View
+            && !has_id
+            && !info.has_visual_bg
+            && !is_pressable
+            && !has_prop(props, ON)
+            && prop_num_val(props, FLEX).is_none_or(|v| v <= 0.0)
+            && prop_num_val(props, WIDTH).is_none_or(|v| (0.0..=24.0).contains(&v))
+            && prop_num_val(props, HEIGHT).is_none_or(|v| (0.0..=24.0).contains(&v))
+        {
+            info.is_small_spacer = true;
+        } else if has_id || info.has_visual_bg || is_pressable || has_prop(props, ON) {
+            info.is_small_spacer = false;
         }
         if [
             ACCESSIBILITY_HINT,
@@ -2083,8 +2653,8 @@ impl UiTree {
                 && !info.protected
                 && !info.banner_container
                 && !info.has_non_cosmetic_id;
-            info.hint_deco = allow_hint && matches_decoration_hint(props);
-            info.hint_tag = allow_hint && matches_server_tag_hint(props);
+            info.hint_deco |= allow_hint && matches_decoration_hint(props);
+            info.hint_tag |= allow_hint && matches_server_tag_hint(props);
         }
     }
 
@@ -2127,12 +2697,10 @@ impl UiTree {
 
     fn remove(&mut self, id: i32) {
         self.hidden.remove(&id);
+        self.detached_parents.remove(&id);
+        // Do not mutate parent.children on Delete: Java's delete op does not
+        // alter q3[parent], and subsequent ChildEdits indices rely on the raw list.
         if let Some(removed) = self.nodes.remove(&id) {
-            if let Some(parent_id) = removed.parent {
-                if let Some(parent) = self.nodes.get_mut(&parent_id) {
-                    parent.children.retain(|&c| c != id);
-                }
-            }
             for child in removed.children {
                 if let Some(node) = self.nodes.get_mut(&child) {
                     if node.parent == Some(id) {
@@ -2152,12 +2720,83 @@ impl UiTree {
             let Some(info) = self.nodes.get(&node_id) else {
                 break;
             };
-            if info.excluded_surface {
+            if info.excluded_subtree {
                 return true;
             }
             cur = info.parent;
         }
         false
+    }
+
+    fn is_cosmetic_anim_in_context(&self, id: i32) -> bool {
+        let Some(info) = self.nodes.get(&id) else {
+            return false;
+        };
+        if !info.kind.is_rich_anim()
+            || info.excluded_surface
+            || info.excluded_subtree
+            || info.protected
+            || info.is_avatar
+            || info.is_banner
+            || info.has_stream_id
+            || info.has_non_cosmetic_media
+            || info.non_cosmetic_anim_id
+            || self.is_in_excluded_context(id)
+        {
+            return false;
+        }
+        let mut in_banner = false;
+        let mut in_avatar_stack = false;
+        let mut in_profile_or_row = false;
+        let mut cur = info.parent;
+        for depth in 0..10 {
+            let Some(anc_id) = cur else {
+                break;
+            };
+            let Some(anc) = self.nodes.get(&anc_id) else {
+                break;
+            };
+            if anc.excluded_subtree || anc.non_cosmetic_anim_id {
+                return false;
+            }
+            if anc.banner_container || anc.is_banner {
+                in_banner = true;
+            }
+            if anc.profile_surface {
+                in_profile_or_row = true;
+            }
+            if depth < 2 {
+                if anc.children.iter().any(|&sib| {
+                    sib != id
+                        && self
+                            .nodes
+                            .get(&sib)
+                            .is_some_and(|s| s.is_banner)
+                }) {
+                    in_banner = true;
+                }
+                if anc.children.iter().any(|&sib| {
+                    sib != id
+                        && self
+                            .nodes
+                            .get(&sib)
+                            .is_some_and(|s| s.is_avatar)
+                }) {
+                    in_avatar_stack = true;
+                }
+            }
+            cur = anc.parent;
+        }
+        if (in_banner || in_avatar_stack)
+            && (info.kind == NodeKind::LottieRive
+                || info.has_cdn_assets_anim
+                || info.has_anim_layer_props)
+        {
+            return true;
+        }
+        in_profile_or_row
+            && (info.has_cdn_assets_anim
+                || (info.kind == NodeKind::LottieRive && info.has_anim_layer_props))
     }
 
     fn subtree_has_protected_or_real_content(
@@ -2180,13 +2819,25 @@ impl UiTree {
             let Some(info) = tree.nodes.get(&id) else {
                 return false;
             };
-            if info.protected || info.is_avatar || info.is_banner || info.excluded_surface {
+            if info.protected
+                || info.is_avatar
+                || info.is_banner
+                || info.excluded_subtree
+                || info.has_stream_id
+                || info.has_non_cosmetic_media
+            {
                 return true;
             }
             let unhidden = !tree.hidden.contains(&id);
-            let cosmetic = info.direct_decoration() || info.direct_tag();
+            let cosmetic = info.direct_decoration() || info.direct_tag() || info.cosmetic_hidden;
             if !is_root {
-                if (info.has_visual_bg || info.banner_container) && !cosmetic && unhidden {
+                if info.is_row_name_text && unhidden {
+                    return true;
+                }
+                if (info.has_visual_bg || info.banner_container || info.excluded_surface)
+                    && !cosmetic
+                    && unhidden
+                {
                     return true;
                 }
                 if info.non_cosmetic_leaf && !cosmetic && unhidden {
@@ -2228,7 +2879,7 @@ impl UiTree {
                 return false;
             };
             if !is_root
-                && ((decorations && info.direct_decoration())
+                && ((decorations && (info.direct_decoration() || info.cosmetic_hidden))
                     || (server_tags && info.direct_tag()))
             {
                 return true;
@@ -2259,33 +2910,67 @@ impl UiTree {
         if (decorations && info.direct_decoration()) || (server_tags && info.direct_tag()) {
             return true;
         }
+        if info.cosmetic_hidden && (decorations || server_tags) {
+            return true;
+        }
         info.kind == NodeKind::View
             && !info.protected
             && !info.banner_container
-            && info.children.len() == 1
-            && self.has_shallow_cosmetic_descendant(id, decorations, server_tags, 4)
+            && self.has_shallow_cosmetic_descendant(id, decorations, server_tags, 6)
     }
 
-    fn is_leaf_tag_icon(&self, id: i32) -> bool {
+    fn is_leaf_tag_icon(&self, id: i32, depth: u8) -> bool {
         let Some(info) = self.nodes.get(&id) else {
             return false;
         };
-        if matches!(info.kind, NodeKind::Image | NodeKind::Anim) {
+        if info.kind.is_anim_or_image() {
             return info.direct_tag() && info.children.is_empty();
         }
-        if info.kind == NodeKind::View
+        if depth < 2
+            && info.kind == NodeKind::View
             && !info.protected
             && !info.banner_container
+            && !info.has_pill_style
             && info.children.len() == 1
         {
-            let child_id = info.children[0];
-            return self.nodes.get(&child_id).is_some_and(|c| {
-                matches!(c.kind, NodeKind::Image | NodeKind::Anim)
-                    && (c.direct_tag() || info.direct_tag())
-                    && c.children.is_empty()
-            });
+            return self.is_leaf_tag_icon(info.children[0], depth + 1);
         }
         false
+    }
+
+    fn is_tag_text_leaf(&self, id: i32, depth: u8) -> bool {
+        let Some(child) = self.nodes.get(&id) else {
+            return false;
+        };
+        if child.kind == NodeKind::Text
+            && child.short_tag_text
+            && !child.is_row_name_text
+            && child.children.is_empty()
+            && !child.protected
+        {
+            return true;
+        }
+        if depth < 2
+            && child.kind == NodeKind::View
+            && !child.protected
+            && !child.banner_container
+            && !child.has_visual_bg
+            && child.children.len() == 1
+        {
+            return self.is_tag_text_leaf(child.children[0], depth + 1);
+        }
+        false
+    }
+
+    fn is_empty_spacer(&self, id: i32) -> bool {
+        self.nodes.get(&id).is_some_and(|child| {
+            child.kind == NodeKind::View
+                && child.children.is_empty()
+                && !child.has_visual_bg
+                && !child.protected
+                && !child.non_cosmetic_leaf
+                && !child.is_row_name_text
+        })
     }
 
     fn is_tag_pill_container(&self, id: i32) -> bool {
@@ -2295,8 +2980,9 @@ impl UiTree {
         if info.kind != NodeKind::View
             || info.protected
             || info.banner_container
+            || info.excluded_surface
             || self.is_in_excluded_context(id)
-            || !(1..=3).contains(&info.children.len())
+            || !(1..=4).contains(&info.children.len())
             || self.subtree_has_protected_or_real_content(id, true)
         {
             return false;
@@ -2304,25 +2990,11 @@ impl UiTree {
         let mut icon_count = 0usize;
         let mut text_count = 0usize;
         for &child_id in &info.children {
-            if self.is_leaf_tag_icon(child_id) {
+            if self.is_leaf_tag_icon(child_id, 0) {
                 icon_count += 1;
-                continue;
-            }
-            let Some(child) = self.nodes.get(&child_id) else {
-                return false;
-            };
-            if child.kind == NodeKind::Text
-                && child.short_tag_text
-                && child.children.is_empty()
-                && !child.protected
-            {
+            } else if self.is_tag_text_leaf(child_id, 0) {
                 text_count += 1;
-            } else if child.kind == NodeKind::View
-                && child.children.is_empty()
-                && !child.has_visual_bg
-                && !child.protected
-                && !child.non_cosmetic_leaf
-            {
+            } else if self.is_empty_spacer(child_id) {
                 continue;
             } else {
                 return false;
@@ -2331,12 +3003,44 @@ impl UiTree {
         icon_count >= 1 && text_count <= 1
     }
 
+    fn collect_descendants_hidden(&mut self, root: i32, depth: u8, newly_hidden: &mut HashSet<i32>) {
+        if depth == 0 {
+            return;
+        }
+        let children = self
+            .nodes
+            .get(&root)
+            .map(|n| n.children.clone())
+            .unwrap_or_default();
+        for child_id in children {
+            let can_hide = self.nodes.get(&child_id).is_some_and(|c| {
+                !c.protected
+                    && !c.is_avatar
+                    && !c.is_banner
+                    && !c.excluded_subtree
+                    && !c.has_stream_id
+                    && !c.has_non_cosmetic_media
+                    && !c.is_row_name_text
+            });
+            if !can_hide {
+                continue;
+            }
+            if let Some(c) = self.nodes.get_mut(&child_id) {
+                c.cosmetic_hidden = true;
+            }
+            if self.hidden.insert(child_id) {
+                newly_hidden.insert(child_id);
+            }
+            self.collect_descendants_hidden(child_id, depth - 1, newly_hidden);
+        }
+    }
+
     fn resolve_hidden(&mut self, touched: &[i32], flags: FilterFlags) -> HashSet<i32> {
         let mut candidates = Vec::new();
         let mut seen = HashSet::new();
         for &id in touched {
             let mut cur = Some(id);
-            for _ in 0..4 {
+            for _ in 0..8 {
                 let Some(node_id) = cur else {
                     break;
                 };
@@ -2345,37 +3049,120 @@ impl UiTree {
                 }
                 cur = self.nodes.get(&node_id).and_then(|n| n.parent);
             }
+            // Shallow downward scan so pre-built wrappers attached in a later
+            // batch are re-evaluated under their new ancestor surface.
+            let mut stack = vec![(id, 0u8)];
+            while let Some((node_id, depth)) = stack.pop() {
+                if depth >= 4 {
+                    continue;
+                }
+                if let Some(children) = self.nodes.get(&node_id).map(|n| n.children.clone()) {
+                    for c in children {
+                        if seen.insert(c) {
+                            candidates.push(c);
+                        }
+                        stack.push((c, depth + 1));
+                    }
+                }
+            }
         }
 
         let mut newly_hidden = HashSet::new();
-        let mut mark_hidden = |hidden: &mut HashSet<i32>, id: i32| {
-            if hidden.insert(id) {
-                newly_hidden.insert(id);
-            }
-        };
+        let mark_hidden =
+            |tree: &mut UiTree, newly: &mut HashSet<i32>, id: i32, cosmetic: bool| -> bool {
+                if cosmetic {
+                    if let Some(n) = tree.nodes.get_mut(&id) {
+                        n.cosmetic_hidden = true;
+                    }
+                }
+                if tree.hidden.insert(id) {
+                    newly.insert(id);
+                    true
+                } else {
+                    false
+                }
+            };
 
         for &id in &candidates {
-            let Some(info) = self.nodes.get(&id) else {
+            let excluded = self.is_in_excluded_context(id);
+            let anim_ctx = flags.decorations && self.is_cosmetic_anim_in_context(id);
+            let Some(info) = self.nodes.get(&id).cloned() else {
                 continue;
             };
             let allow_deco = info.id_deco
                 || info.asset_deco
+                || anim_ctx
                 || (info.hint_deco && !self.subtree_has_protected_or_real_content(id, false));
             let allow_tag = info.id_tag
                 || info.asset_tag
                 || (info.hint_tag && !self.subtree_has_protected_or_real_content(id, true));
-            let matched = (flags.declutter && info.is_promo)
-                || (flags.pending && info.is_pending)
-                || (!self.is_in_excluded_context(id)
-                    && ((flags.decorations && allow_deco)
-                        || (flags.server_tags && allow_tag)));
-            if matched {
-                mark_hidden(&mut self.hidden, id);
+            let deco_hit = !excluded && flags.decorations && allow_deco;
+            let tag_hit = !excluded && flags.server_tags && allow_tag;
+            let non_cosmetic_hit =
+                (flags.declutter && info.is_promo) || (flags.pending && info.is_pending);
+            if deco_hit || tag_hit || non_cosmetic_hit {
+                mark_hidden(self, &mut newly_hidden, id, deco_hit || tag_hit);
+                if deco_hit || tag_hit {
+                    self.collect_descendants_hidden(id, 6, &mut newly_hidden);
+                }
             }
         }
 
-        for _ in 0..3 {
+        for _ in 0..6 {
             let mut changed_round = false;
+
+            if flags.server_tags {
+                for &id in &candidates {
+                    if self.hidden.contains(&id) || !self.is_tag_pill_container(id) {
+                        continue;
+                    }
+                    changed_round |= mark_hidden(self, &mut newly_hidden, id, true);
+                    self.collect_descendants_hidden(id, 4, &mut newly_hidden);
+                }
+            }
+
+            for &id in &candidates {
+                if self.hidden.contains(&id) || self.is_in_excluded_context(id) {
+                    continue;
+                }
+                let Some(info) = self.nodes.get(&id).cloned() else {
+                    continue;
+                };
+                if info.kind == NodeKind::View
+                    && !info.protected
+                    && !info.banner_container
+                    && !info.excluded_surface
+                    && !info.is_avatar
+                    && !info.is_banner
+                    && !info.children.is_empty()
+                    && !self.subtree_has_protected_or_real_content(id, false)
+                    && self.has_shallow_cosmetic_descendant(
+                        id,
+                        flags.decorations,
+                        flags.server_tags,
+                        6,
+                    )
+                {
+                    let mut any_cosmetic = false;
+                    let all_cosmetic_or_spacer = info.children.iter().all(|&c| {
+                        if self.is_cosmetic_hidden(c, flags.decorations, flags.server_tags) {
+                            any_cosmetic = true;
+                            true
+                        } else {
+                            self.is_empty_spacer(c)
+                        }
+                    });
+                    if any_cosmetic && all_cosmetic_or_spacer {
+                        changed_round |= mark_hidden(self, &mut newly_hidden, id, true);
+                        for c in info.children {
+                            if self.is_empty_spacer(c) {
+                                changed_round |= mark_hidden(self, &mut newly_hidden, c, true);
+                            }
+                        }
+                    }
+                }
+            }
+
             for &id in &candidates {
                 if self.hidden.contains(&id) || self.is_in_excluded_context(id) {
                     continue;
@@ -2383,69 +3170,68 @@ impl UiTree {
                 let Some(info) = self.nodes.get(&id) else {
                     continue;
                 };
-                if info.kind == NodeKind::View
-                    && !info.protected
-                    && !info.banner_container
+                if info.banner_container
                     && !info.has_visual_bg
-                    && info.children.len() == 1
-                    && self.is_cosmetic_hidden(
-                        info.children[0],
+                    && !self.subtree_has_protected_or_real_content(id, false)
+                    && self.has_shallow_cosmetic_descendant(
+                        id,
                         flags.decorations,
                         flags.server_tags,
+                        4,
                     )
-                    && !self.subtree_has_protected_or_real_content(id, false)
                 {
-                    mark_hidden(&mut self.hidden, id);
-                    changed_round = true;
+                    changed_round |= mark_hidden(self, &mut newly_hidden, id, true);
                 }
             }
-            if !changed_round {
-                break;
-            }
-        }
 
-        if flags.server_tags {
             for &id in &candidates {
-                if !self.is_tag_pill_container(id) {
+                if self.is_in_excluded_context(id) {
                     continue;
                 }
-                let children = self
-                    .nodes
-                    .get(&id)
-                    .map(|n| n.children.clone())
-                    .unwrap_or_default();
-                mark_hidden(&mut self.hidden, id);
-                for child in children {
-                    mark_hidden(&mut self.hidden, child);
-                    if let Some(grandchildren) =
-                        self.nodes.get(&child).map(|n| n.children.clone())
+                let Some(children) = self.nodes.get(&id).map(|n| n.children.clone()) else {
+                    continue;
+                };
+                if children.len() < 2 {
+                    continue;
+                }
+                // Collapse a trailing small fixed spacer right before detached cosmetic nodes.
+                let mut idx = children.len();
+                while idx > 0 {
+                    idx -= 1;
+                    let c = children[idx];
+                    if self.is_cosmetic_hidden(c, flags.decorations, flags.server_tags) {
+                        continue;
+                    }
+                    if self.nodes.get(&c).is_some_and(|n| {
+                        n.is_small_spacer && n.children.is_empty() && !n.protected
+                    }) && idx + 1 < children.len()
+                        && self.is_cosmetic_hidden(
+                            children[idx + 1],
+                            flags.decorations,
+                            flags.server_tags,
+                        )
                     {
-                        for gc in grandchildren {
-                            mark_hidden(&mut self.hidden, gc);
-                        }
+                        changed_round |= mark_hidden(self, &mut newly_hidden, c, true);
+                        continue;
+                    }
+                    break;
+                }
+            }
+
+            for &id in &candidates {
+                if self.nodes.get(&id).is_some_and(|n| n.cosmetic_hidden)
+                    && self.hidden.contains(&id)
+                {
+                    let before = newly_hidden.len();
+                    self.collect_descendants_hidden(id, 6, &mut newly_hidden);
+                    if newly_hidden.len() != before {
+                        changed_round = true;
                     }
                 }
             }
-        }
 
-        for &id in &candidates {
-            if self.hidden.contains(&id) || self.is_in_excluded_context(id) {
-                continue;
-            }
-            let Some(info) = self.nodes.get(&id) else {
-                continue;
-            };
-            if info.banner_container
-                && !info.has_visual_bg
-                && !self.subtree_has_protected_or_real_content(id, false)
-                && self.has_shallow_cosmetic_descendant(
-                    id,
-                    flags.decorations,
-                    flags.server_tags,
-                    3,
-                )
-            {
-                mark_hidden(&mut self.hidden, id);
+            if !changed_round {
+                break;
             }
         }
 
@@ -2472,8 +3258,9 @@ fn filter_segment(
     let mut created_or_updated = HashSet::new();
     let mut deleted = HashSet::new();
     let mut touched = Vec::new();
+    let mut op_snaps: Vec<Option<(i32, Vec<i32>)>> = vec![None; segment.len()];
 
-    for op in segment.iter_mut() {
+    for (idx, op) in segment.iter_mut().enumerate() {
         match op {
             Op::Create { id, kind, props } => {
                 created_or_updated.insert(*id);
@@ -2493,11 +3280,18 @@ fn filter_segment(
             }
             Op::Children { id, ids } => {
                 tree.set_children(*id, ids);
+                op_snaps[idx] = Some((*id, ids.clone()));
                 touched.push(*id);
                 touched.extend(ids.iter().copied());
             }
             Op::ChildEdits { id, edits } => {
                 tree.apply_child_edits(*id, edits);
+                let snap = tree
+                    .nodes
+                    .get(id)
+                    .map(|n| n.children.clone())
+                    .unwrap_or_default();
+                op_snaps[idx] = Some((*id, snap));
                 touched.push(*id);
                 for (_, _, ins) in edits {
                     touched.extend(ins.iter().copied());
@@ -2520,34 +3314,105 @@ fn filter_segment(
     }
 
     let newly_hidden = tree.resolve_hidden(&touched, flags);
+    let mut rewritten_parents = HashSet::new();
 
-    for op in segment.iter_mut() {
-        if let Op::Create { id, props, .. } | Op::Update { id, props } = op {
-            if tree.hidden.contains(id) {
-                apply_hide(props);
-                *collapsed += 1;
-                *changed = true;
+    for (idx, op) in segment.iter_mut().enumerate() {
+        match op {
+            Op::Create { id, props, .. } | Op::Update { id, props } => {
+                if tree.hidden.contains(id) {
+                    let info = tree.nodes.get(id);
+                    let strip_media =
+                        info.is_some_and(|n| n.cosmetic_hidden || n.kind.is_anim_or_image());
+                    let stop_anim = info.is_some_and(|n| n.kind.is_anim());
+                    apply_hide(props, strip_media, stop_anim);
+                    *collapsed += 1;
+                    *changed = true;
+                }
             }
+            Op::Children { .. } | Op::ChildEdits { .. } => {
+                if let Some((parent_id, snap)) = op_snaps[idx].take() {
+                    let can_detach = tree.can_detach_children(parent_id);
+                    let was_detached = tree.detached_parents.contains(&parent_id);
+                    let has_hidden_child = can_detach && snap.iter().any(|c| tree.hidden.contains(c));
+                    if was_detached || has_hidden_child {
+                        let filtered: Vec<i32> = if can_detach {
+                            snap.iter()
+                                .copied()
+                                .filter(|c| !tree.hidden.contains(c))
+                                .collect()
+                        } else {
+                            snap.clone()
+                        };
+                        let still_detached = filtered.len() < snap.len();
+                        if matches!(op, Op::ChildEdits { .. }) || still_detached || was_detached {
+                            *op = Op::Children {
+                                id: parent_id,
+                                ids: filtered,
+                            };
+                            if still_detached {
+                                tree.detached_parents.insert(parent_id);
+                            } else {
+                                tree.detached_parents.remove(&parent_id);
+                            }
+                            rewritten_parents.insert(parent_id);
+                            *changed = true;
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
-    let mut extra_updates = Vec::new();
-    let mut synthetic_ids: Vec<i32> = newly_hidden
-        .into_iter()
-        .filter(|id| {
-            !created_or_updated.contains(id)
-                && !deleted.contains(id)
-                && tree.nodes.contains_key(id)
-        })
-        .collect();
+    let mut extra_ops = Vec::new();
+    let mut parents_to_resync = HashSet::new();
+    let mut synthetic_ids = Vec::new();
+    for &id in &newly_hidden {
+        if let Some(parent_id) = tree.nodes.get(&id).and_then(|n| n.parent) {
+            if !rewritten_parents.contains(&parent_id)
+                && !deleted.contains(&parent_id)
+                && tree.nodes.contains_key(&parent_id)
+                && tree.can_detach_children(parent_id)
+            {
+                parents_to_resync.insert(parent_id);
+            }
+        }
+        if !created_or_updated.contains(&id)
+            && !deleted.contains(&id)
+            && tree.nodes.contains_key(&id)
+        {
+            synthetic_ids.push(id);
+        }
+    }
     synthetic_ids.sort_unstable();
     for id in synthetic_ids {
-        extra_updates.push(Op::Update {
+        let info = tree.nodes.get(&id);
+        extra_ops.push(Op::Update {
             id,
-            props: hide_props(),
+            props: hide_props_for_node(info),
         });
         *collapsed += 1;
         *changed = true;
+    }
+
+    let mut resync_ids: Vec<i32> = parents_to_resync.into_iter().collect();
+    resync_ids.sort_unstable();
+    for parent_id in resync_ids {
+        if let Some(raw) = tree.nodes.get(&parent_id).map(|n| n.children.clone()) {
+            let filtered: Vec<i32> = raw
+                .iter()
+                .copied()
+                .filter(|c| !tree.hidden.contains(c))
+                .collect();
+            if filtered.len() < raw.len() {
+                tree.detached_parents.insert(parent_id);
+                extra_ops.push(Op::Children {
+                    id: parent_id,
+                    ids: filtered,
+                });
+                *changed = true;
+            }
+        }
     }
 
     if SLEEPY_ROW.load(Ordering::Acquire) != -1 {
@@ -2558,7 +3423,7 @@ fn filter_segment(
         }
     }
 
-    extra_updates
+    extra_ops
 }
 
 fn process_node_props(
@@ -2642,11 +3507,7 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
         }
     }
 
-    // A missed Delete must not let the tracked tree grow without bound; a new
-    // root clears it anyway.
-    if tree.nodes.len() > MAX_TRACKED_NODES || tree.hidden.len() > 8192 {
-        tree.clear();
-    }
+    tree.prune_if_needed();
 
     if !changed {
         Action::Pass
@@ -3866,5 +4727,563 @@ mod tests {
             },
         ]);
         assert!(matches!(super::filter_ops(&row_with_avatar), Action::Pass));
+    }
+
+    fn children_of(ops: &[Op], target_id: i32) -> Option<Vec<i32>> {
+        ops.iter().rev().find_map(|op| match op {
+            Op::Children { id, ids } if *id == target_id => Some(ids.clone()),
+            _ => None,
+        })
+    }
+
+    fn node_props(ops: &[Op], target_id: i32) -> Option<&[(u16, Value)]> {
+        ops.iter().rev().find_map(|op| match op {
+            Op::Create { id, props, .. } | Op::Update { id, props } if *id == target_id => {
+                Some(props.as_slice())
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn hides_dm_and_channel_list_tags_and_collapses_gaps() {
+        let with_id = |id: &str| vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
+        for id in [
+            "dm-row-tag",
+            "dm-channel-server-tag",
+            "channel-list-guild-tag",
+            "voice-channel-guild-tag",
+            "voice-guild-tag-chiplet",
+            "guild-tag-chiplet",
+            "base-guild-tag-chiplet",
+            "channel-member-tag",
+            "voice-participant-tag",
+        ] {
+            assert!(matches_server_tag(&with_id(id)), "tag id missed: {id}");
+        }
+        for id in [
+            "profileEffectLayer",
+            "profile-frame-layer-preload-mobile",
+            "premiumRiveContainer",
+            "wrappedProfileEffect",
+            "decoration-layer",
+            "effect-layer",
+            "frame-layer",
+            "channel-member-nameplate",
+            "dm-channel-avatar-decoration",
+        ] {
+            assert!(matches_decoration(&with_id(id)), "deco id missed: {id}");
+        }
+
+        // DM list inside private-channels + channel list with voice participant & real channel.
+        let dm_and_channels = batch(&[
+            Op::Create {
+                id: 1,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("private-channels".to_owned()))],
+            },
+            Op::Create {
+                id: 2,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("dm-row:111".to_owned())),
+                    (ACCESSIBILITY_LABEL, Value::Str("Al, Online".to_owned())),
+                    (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+                ],
+            },
+            Op::Create {
+                id: 3,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/avatars/111/a.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 4,
+                kind: "view".to_owned(),
+                props: vec![(GAP, Value::F64(6.0))],
+            },
+            Op::Create {
+                id: 5,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Al".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            // Small spacer before the tag slot.
+            Op::Create {
+                id: 6,
+                kind: "view".to_owned(),
+                props: vec![(WIDTH, Value::F64(4.0))],
+            },
+            // Unnamed outer slot -> styled pill -> nested icon/text wrappers.
+            Op::Create {
+                id: 7,
+                kind: "view".to_owned(),
+                props: vec![(MARGIN, Value::Rect([6.0, 0.0, 0.0, 0.0]))],
+            },
+            Op::Create {
+                id: 8,
+                kind: "view".to_owned(),
+                props: vec![
+                    (BACKGROUND, Value::I32(0x22ffffff)),
+                    (RADIUS, Value::F64(4.0)),
+                    (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+                ],
+            },
+            Op::Create {
+                id: 9,
+                kind: "view".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 10,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/clan-badges/99/b.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 11,
+                kind: "view".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 12,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("CAT".to_owned()))],
+            },
+            Op::Create {
+                id: 13,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("unread-badge".to_owned()))],
+            },
+            Op::Create {
+                id: 14,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("2".to_owned()))],
+            },
+            // Channel list container with a real channel row AND a voice participant with a tag.
+            Op::Create {
+                id: 20,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("channel-list".to_owned()))],
+            },
+            Op::Create {
+                id: 21,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("navigation.channel:21".to_owned())),
+                    (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+                ],
+            },
+            Op::Create {
+                id: 22,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("general".to_owned()))],
+            },
+            Op::Create {
+                id: 23,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("channel-unread".to_owned()))],
+            },
+            Op::Create {
+                id: 24,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("voice-participant:24".to_owned())),
+                    (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+                ],
+            },
+            Op::Create {
+                id: 25,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/avatars/24/v.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 26,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Bob".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                ],
+            },
+            Op::Create {
+                id: 27,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("voice-guild-tag-chiplet".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 28,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/guild-tag-badges/5/g.webp".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 29,
+                kind: "image".to_owned(),
+                props: vec![(URI, Value::Str("res://ic_muted".to_owned()))],
+            },
+            Op::Children { id: 9, ids: vec![10] },
+            Op::Children { id: 11, ids: vec![12] },
+            Op::Children { id: 8, ids: vec![9, 11] },
+            Op::Children { id: 7, ids: vec![8] },
+            Op::Children { id: 4, ids: vec![5, 6, 7] },
+            Op::Children { id: 13, ids: vec![14] },
+            Op::Children { id: 2, ids: vec![3, 4, 13] },
+            Op::Children { id: 1, ids: vec![2] },
+            Op::Children { id: 21, ids: vec![22, 23] },
+            Op::Children { id: 27, ids: vec![28] },
+            Op::Children { id: 24, ids: vec![25, 26, 27, 29] },
+            Op::Children { id: 20, ids: vec![21, 24] },
+        ]);
+
+        let Action::Replace(out) = filter_ops(&dm_and_channels) else {
+            panic!("expected DM and channel-list tags to be filtered");
+        };
+        let ops = decode_ops(&out).unwrap();
+
+        // Tag pill, nested wrappers, badge, text and trailing spacer are hidden.
+        for id in [6, 7, 8, 9, 10, 11, 12, 27, 28] {
+            assert!(is_node_hidden(&ops, id), "expected node {id} hidden");
+        }
+        // DM row, channel row, avatars, names, unread badge and mute icon stay visible.
+        for id in [1, 2, 3, 4, 5, 13, 14, 20, 21, 22, 23, 24, 25, 26, 29] {
+            assert!(!is_node_hidden(&ops, id), "node {id} must not be hidden");
+        }
+        // Layout gap collapsed via parent Children detachment.
+        assert_eq!(children_of(&ops, 4), Some(vec![5]));
+        assert_eq!(children_of(&ops, 24), Some(vec![25, 26, 29]));
+        // Parent rows retain their press handler.
+        let dm_props = node_props(&ops, 2).unwrap();
+        assert!(pressable(dm_props));
+        let ch_props = node_props(&ops, 21).unwrap();
+        assert!(pressable(ch_props));
+
+        // Short username next to a badge-only pill must stay visible.
+        let badge_only = batch(&[
+            Op::Create {
+                id: 50,
+                kind: "view".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 51,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Al".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 52,
+                kind: "view".to_owned(),
+                props: vec![(BACKGROUND, Value::I32(0x22ffffff))],
+            },
+            Op::Create {
+                id: 53,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/clan-badges/9/x.png".to_owned()),
+                )],
+            },
+            Op::Children { id: 52, ids: vec![53] },
+            Op::Children { id: 50, ids: vec![51, 52] },
+        ]);
+        let Action::Replace(out2) = filter_ops(&badge_only) else {
+            panic!("expected badge-only pill to filter");
+        };
+        let ops2 = decode_ops(&out2).unwrap();
+        assert!(is_node_hidden(&ops2, 52));
+        assert!(is_node_hidden(&ops2, 53));
+        assert!(!is_node_hidden(&ops2, 50));
+        assert!(!is_node_hidden(&ops2, 51));
+        assert_eq!(children_of(&ops2, 50), Some(vec![51]));
+    }
+
+    #[test]
+    fn collapses_gap_across_late_updates_and_translates_child_edits() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+
+        // Batch 1: name row [name, tag_pill([img, "CAT"])] before badge URI arrives.
+        let b1 = batch(&[
+            Op::Create { id: 1, kind: "view".to_owned(), props: vec![(GAP, Value::F64(8.0))] },
+            Op::Create { id: 2, kind: "text".to_owned(), props: vec![(TEXT, Value::Str("Bob".to_owned()))] },
+            Op::Create { id: 3, kind: "view".to_owned(), props: vec![] },
+            Op::Create { id: 4, kind: "image".to_owned(), props: vec![] },
+            Op::Create { id: 5, kind: "text".to_owned(), props: vec![(TEXT, Value::Str("CAT".to_owned()))] },
+            Op::Children { id: 3, ids: vec![4, 5] },
+            Op::Children { id: 1, ids: vec![2, 3] },
+        ]);
+        assert!(matches!(super::filter_ops(&b1), Action::Pass));
+
+        // Batch 2: late URI update reveals node 4 is a clan badge -> hides 3/4/5 and detaches 3 from 1.
+        let b2 = batch(&[Op::Update {
+            id: 4,
+            props: vec![(
+                URI,
+                Value::Str("https://cdn.discordapp.com/clan-badges/1/z.png".to_owned()),
+            )],
+        }]);
+        let Action::Replace(out2) = super::filter_ops(&b2) else {
+            panic!("expected synthetic parent Children op on late tag update");
+        };
+        let ops2 = decode_ops(&out2).unwrap();
+        assert!(is_node_hidden(&ops2, 3));
+        assert!(is_node_hidden(&ops2, 4));
+        assert!(is_node_hidden(&ops2, 5));
+        assert_eq!(children_of(&ops2, 1), Some(vec![2]));
+        assert_eq!(prop_bool(node_props(&ops2, 3).unwrap(), GONE), Some(true));
+
+        // Batch 3: Rust sends ChildEdits with keep=2 (its unfiltered count) to append node 6.
+        let b3 = batch(&[
+            Op::Create { id: 6, kind: "view".to_owned(), props: vec![(ACCESSIBILITY_ID, Value::Str("unread".to_owned()))] },
+            Op::ChildEdits { id: 1, edits: vec![(2, 0, vec![6])] },
+        ]);
+        let Action::Replace(out3) = super::filter_ops(&b3) else {
+            panic!("expected ChildEdits on detached parent to be translated to Children");
+        };
+        let ops3 = decode_ops(&out3).unwrap();
+        assert!(!ops3.iter().any(|op| matches!(op, Op::ChildEdits { .. })));
+        assert_eq!(children_of(&ops3, 1), Some(vec![2, 6]));
+
+        // List parent keeps all children (preserving row indices) while collapsing the promo row with GONE=true.
+        UI_TREE.lock().unwrap().clear();
+        let list_batch = batch(&[
+            Op::Create { id: 10, kind: "list".to_owned(), props: vec![] },
+            Op::Create { id: 11, kind: "view".to_owned(), props: vec![(ACCESSIBILITY_ID, Value::Str("dm-row:1".to_owned()))] },
+            Op::Create { id: 12, kind: "view".to_owned(), props: vec![(ACCESSIBILITY_ID, Value::Str("dm-quests".to_owned())), (HEIGHT, Value::F64(44.0))] },
+            Op::Children { id: 10, ids: vec![11, 12] },
+        ]);
+        let Action::Replace(out_list) = super::filter_ops(&list_batch) else {
+            panic!("expected quest row in list to collapse");
+        };
+        let ops_list = decode_ops(&out_list).unwrap();
+        assert_eq!(children_of(&ops_list, 10), Some(vec![11, 12]));
+        assert!(is_node_hidden(&ops_list, 12));
+        assert_eq!(prop_bool(node_props(&ops_list, 12).unwrap(), GONE), Some(true));
+        assert_eq!(prop_f64(node_props(&ops_list, 12).unwrap(), HEIGHT), Some(0.0));
+    }
+
+    #[test]
+    fn removes_decoration_nameplate_frame_effect_and_anim_layers_while_protecting_real_media() {
+        // CamelCase Rive/Lottie layer metadata props match without accessibilityId.
+        for props in [
+            vec![(ARTBOARD, Value::Str("ProfileEffect".to_owned()))],
+            vec![(STATE_MACHINE, Value::Str("AvatarDecorationSM".to_owned()))],
+            vec![(FRAME_NAME, Value::Str("ProfileFrameLoop".to_owned()))],
+            vec![(
+                VIEW_MODEL_INSTANCE,
+                Value::Str("NameplatePreview".to_owned()),
+            )],
+        ] {
+            assert!(matches_decoration(&props), "decoration prop missed: {props:?}");
+        }
+
+        let batch_data = batch(&[
+            // Profile scroll + banner zoom with real animated banner + unnamed Rive frame + Lottie effect wrapper.
+            Op::Create {
+                id: 1,
+                kind: "scroll".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-scroll".to_owned()))],
+            },
+            Op::Create {
+                id: 2,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-banner-zoom".to_owned()))],
+            },
+            Op::Create {
+                id: 3,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/banners/1/a_real.gif".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 4,
+                kind: "rive".to_owned(),
+                props: vec![
+                    (URI, Value::Str("https://cdn.discordapp.com/assets/abcdef12.riv".to_owned())),
+                    (ARTBOARD, Value::Str("Main".to_owned())),
+                    (STATE_MACHINE, Value::Str("State Machine 1".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                    (LOOP, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 5,
+                kind: "view".to_owned(),
+                props: vec![(BACKGROUND_GRADIENT, Value::I32(0x112233))],
+            },
+            Op::Create {
+                id: 6,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (URI, Value::Str("https://cdn.discordapp.com/assets/987654.json".to_owned())),
+                    (FRAME_NAME, Value::Str("fx".to_owned())),
+                    (PLAYING, Value::Bool(true)),
+                ],
+            },
+            // Avatar stack with real avatar + unnamed Lottie decoration.
+            Op::Create {
+                id: 7,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-avatar".to_owned()))],
+            },
+            Op::Create {
+                id: 8,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/avatars/1/a.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 9,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (URI, Value::Str("https://cdn.discordapp.com/assets/deco123.json".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            // Hidden cosmetic container propagates downward to nested unnamed Lottie.
+            Op::Create {
+                id: 10,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profileEffectLayer".to_owned()))],
+            },
+            Op::Create {
+                id: 11,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (URI, Value::Str("res://sparkle".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            // DM row with nameplate video inside a styled gradient wrapper + typing lottie + real avatar/name.
+            Op::Create {
+                id: 12,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("dm-row:55".to_owned())),
+                    (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+                ],
+            },
+            Op::Create {
+                id: 13,
+                kind: "view".to_owned(),
+                props: vec![(BACKGROUND, Value::I32(0x334455))],
+            },
+            Op::Create {
+                id: 14,
+                kind: "video".to_owned(),
+                props: vec![
+                    (SRC, Value::Str("https://cdn.discordapp.com/assets/nameplate1.webm".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                    (LOOPING, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 15,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("typing-dots".to_owned())),
+                    (URI, Value::Str("res://typing".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 16,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("Alice".to_owned()))],
+            },
+            // Real call video tile (streamId) and chat attachment video must stay untouched.
+            Op::Create {
+                id: 17,
+                kind: "video".to_owned(),
+                props: vec![
+                    (STREAM_ID, Value::Str("stream-1".to_owned())),
+                    (SRC, Value::Str("https://cdn.discordapp.com/assets/call.webm".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 18,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("message.content:99".to_owned()))],
+            },
+            Op::Create {
+                id: 19,
+                kind: "video".to_owned(),
+                props: vec![(
+                    SRC,
+                    Value::Str("https://cdn.discordapp.com/attachments/1/2/clip.mp4".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 20,
+                kind: "swipeFill".to_owned(),
+                props: vec![(URI, Value::Str("res://ic_reply".to_owned()))],
+            },
+            Op::Children { id: 5, ids: vec![6] },
+            Op::Children { id: 2, ids: vec![3, 4, 5] },
+            Op::Children { id: 7, ids: vec![8, 9] },
+            Op::Children { id: 10, ids: vec![11] },
+            Op::Children { id: 13, ids: vec![14] },
+            Op::Children { id: 12, ids: vec![13, 15, 16, 20] },
+            Op::Children { id: 18, ids: vec![19] },
+            Op::Children { id: 1, ids: vec![2, 7, 10, 12, 17, 18] },
+        ]);
+
+        let Action::Replace(out) = filter_ops(&batch_data) else {
+            panic!("expected cosmetic anim/effect/nameplate layers to be removed");
+        };
+        let ops = decode_ops(&out).unwrap();
+
+        for id in [4, 5, 6, 9, 10, 11, 13, 14] {
+            assert!(is_node_hidden(&ops, id), "expected cosmetic node {id} hidden");
+        }
+        for id in [1, 2, 3, 7, 8, 12, 15, 16, 17, 18, 19, 20] {
+            assert!(!is_node_hidden(&ops, id), "real node {id} must stay visible");
+        }
+
+        // Detached from profile-banner-zoom, avatar stack, dm-row, and profile-scroll.
+        assert_eq!(children_of(&ops, 2), Some(vec![3]));
+        assert_eq!(children_of(&ops, 7), Some(vec![8]));
+        assert_eq!(children_of(&ops, 12), Some(vec![15, 16, 20]));
+        assert_eq!(children_of(&ops, 1), Some(vec![2, 7, 12, 17, 18]));
+
+        // Playback stopped and asset/background props stripped on hidden animation layers.
+        for anim_id in [4, 6, 9, 11, 14] {
+            let props = node_props(&ops, anim_id).unwrap();
+            assert_eq!(prop_bool(props, AUTOPLAY), Some(false));
+            assert_eq!(prop_bool(props, PLAYING), Some(false));
+            assert_eq!(prop_bool(props, PLAY), Some(false));
+            assert_eq!(prop_bool(props, PAUSED), Some(true));
+            assert_eq!(prop_bool(props, LOOP), Some(false));
+            assert_eq!(prop_bool(props, LOOPING), Some(false));
+            assert_eq!(prop_bool(props, GONE), Some(true));
+            assert!(!has_prop(props, URI));
+            assert!(!has_prop(props, SRC));
+            assert!(!has_prop(props, ARTBOARD));
+            assert!(!has_prop(props, STATE_MACHINE));
+            assert!(!has_prop(props, FRAME_NAME));
+        }
+        assert!(!has_prop(node_props(&ops, 5).unwrap(), BACKGROUND_GRADIENT));
+        assert!(!has_prop(node_props(&ops, 13).unwrap(), BACKGROUND));
     }
 }

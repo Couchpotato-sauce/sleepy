@@ -1,9 +1,19 @@
 # Android — task board
 
-Updated: 2026-12-02 13:40 CET
+Updated: 2026-12-02 15:55 CET
 
 ## Current requests
 
+- [x] **Hide tags in DM rows and the channel list and collapse the pill gap.**
+  The device check confirms DM and channel-list tags are gone. The sink has
+  37 tests, the APK is rebuilt, phone-signed as `c71fe653…` and installed.
+  See the [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
+- [ ] **Hide the profile pop-out tag text and the profile-card effects.** The
+  profile pop-out still shows the tag word after its icon is hidden, and the
+  profile card still plays decorations, animations and effects. The DM and
+  channel-list surfaces are already clean. Waiting for the AGY quota to
+  refresh; the fix and the separate desktop/Android audits use Hydrogen xhigh
+  only.
 - [x] **Rebuild 358.2 with stock video and broader tag hiding.** The tree's
   blank-video workaround was still applied even though the option was off; it
   is replaced with the stock `VideoStreamViewManager`, so video and PIP use
@@ -35,6 +45,21 @@ Updated: 2026-12-02 13:40 CET
 
 ## Delivered
 
+- **DM and channel-list tags hidden, December 2 (second pass).** Channel and
+  chat containers no longer exempt their DM and channel-list subtrees, so tag
+  pills and nameplates inside rows hide while message content, topics,
+  forums, settings and composers stay. Hidden children are detached from safe
+  view and scroll parents and later `ChildEdits` become a full `Children` op,
+  so the empty pill space collapses without corrupting the host index cache.
+  The device check confirms both surfaces are clean. Decoration, nameplate,
+  frame, effect and animation removal is in the same build, but the profile
+  pop-out still shows the tag word and the profile card still plays effects;
+  those are the open request above. The gateway also walks top-level arrays
+  and strips DM recipient clan tags and collectibles. The sink has 37 tests,
+  Clippy is clean, the unsigned APK is `1ca0cacd…` (277,499,988 bytes), the
+  test-signed copy is `0bfe5bfc…` (278,683,059 bytes), and the phone-signed
+  copy is `c71fe653…` (278,994,352 bytes) and installed. See the
+  [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
 - **Tag and decoration matcher, December 2.** The installed build still drew
   server/clan tags and profile decorations. Original Sleepy stubs the Hermes
   decoration/tag components; Sunbird strips the gateway fields. Phoenix native
@@ -121,13 +146,15 @@ Updated: 2026-12-02 13:40 CET
 ## Delivery
 
 - APK: `discord/build/358200/out/discord-alpha-358.2-patched-unsigned.apk`
-  (`650466f4…`, 277,471,436 bytes) for phone signing,
+  (`1ca0cacd…`, 277,499,988 bytes) for phone signing,
   `discord/build/358200/out/discord-alpha-358.2-patched-aligned-signed.apk`
-  (`b073a42d…`, 278,658,483 bytes) from the local test key, and the installed
+  (`0bfe5bfc…`, 278,683,059 bytes) from the local test key, and the installed
   phone-signed `discord/dist/discord-alpha-358.2-patched-phone-signed.apk`
-  (`34518d58…`, 278,965,680 bytes).
-- The phone-signed APK is installed over `com.discord` (`versionCode=358200`);
-  it was never uninstalled.
+  (`c71fe653…`, 278,994,352 bytes). These replace the earlier
+  `650466f4…`/`b073a42d…`/`34518d58…` files.
+- The phone-signed APK is installed over `com.discord` (`versionCode=358200`,
+  `lastUpdateTime` 15:50); it was never uninstalled. The crash buffer is empty
+  and no ANR has occurred since boot.
 - Reports:
   [`discord/reference/android-cleanup-2026-12-02.md`](discord/reference/android-cleanup-2026-12-02.md),
   [`discord/reference/android-3582-video-tags-2026-12-02.md`](discord/reference/android-3582-video-tags-2026-12-02.md),
@@ -139,16 +166,18 @@ Updated: 2026-12-02 13:40 CET
 
 - December 2 cleanup pass: 82 applied, 52 skipped, 0 failed; core's final
   pass is 50 OK. The cleaned tree also applies to a pristine 358.2 decode with
-  56 OK and 0 failed. `build-quiet.sh` reports 33 sink tests and Clippy clean.
+  56 OK and 0 failed. `build-quiet.sh` reports 37 sink tests and Clippy clean.
   Blocklist rebuilds 53 host and 81 API entries, and both generated smali
   files assemble. The packaged bundle returns `null` for
   48186/48187/48188/71781/26628 and `false` for 47787/47788; the tree has no
   blank-video marker and the stock `VideoStreamViewManager`; the packaged
-  `libplg.so` template is `e878063d…`. ADB connected after the build: the
-  phone-signed APK (`34518d58…`) is installed over `com.discord`,
-  `dumpsys` reports `versionCode=358200`, and the crash buffer is empty.
-  The installed sample reports 255,597 kB PSS, 386,176 kB RSS, 78,560 kB
-  swap PSS, 8.7% CPU and a 244 ms cold start.
+  `libplg.so` template is `a4c867e0…` and the APK copy is `3ce4f1db…`.
+  The sink-only patch pass reports 65 applied, 26 skipped and 0 failed.
+  ADB connected after the build: the phone-signed APK (`c71fe653…`) is
+  installed over `com.discord`, `dumpsys` reports `versionCode=358200` and a
+  fresh `lastUpdateTime`, the crash buffer is empty and no ANR has occurred
+  since boot. The installed sample reports 404,514 kB PSS, 595,400 kB RSS and
+  0 kB swap.
 - December 1 pass: 66 applied, 38 skipped, 0 failed. Core's final pass is
   50 OK; blocklist rebuilds 54 host and 81 API entries; the Phoenix host
   patches report 8 OK.

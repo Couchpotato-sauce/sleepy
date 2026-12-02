@@ -32,7 +32,8 @@ Updated: 2026-12-02 23:35 CET
   connected. `install-phone.sh` signed `650466f4…` with Sleepy Signer
   (`CN=sleepy`) and installed it over `com.discord`; `dumpsys` reports
   `versionCode=358200` and `versionName=358.0 - Alpha`. The phone-signed copy
-  is `34518d58…` (278,965,680 bytes) in `dist/`.
+  at that pass was `34518d58…`; the current installed build is `c71fe653…` and
+  the security-fix unsigned APK is `352b9aee…`.
 - [x] **Verify the Sleepy settings activity on device.** The activity is
   `exported="false"`, so `adb shell am start` is denied. Pressing the in-app
   **Sleepy settings** row logged `quiet: opened Sleepy settings` and resumed
@@ -78,9 +79,8 @@ Updated: 2026-12-02 23:35 CET
   pop-out still shows the tag word and the profile card still plays effects;
   those are the open request above. The gateway also walks top-level arrays
   and strips DM recipient clan tags and collectibles. The sink has 43 tests,
-  Clippy is clean, the unsigned APK is `1ca0cacd…` (277,499,988 bytes), the
-  test-signed copy is `0bfe5bfc…` (278,683,059 bytes), and the phone-signed
-  copy is `c71fe653…` (278,994,352 bytes) and installed. See the
+  Clippy is clean, and this pass was superseded by the security-fix build
+  `352b9aee…`/`05b1cd08…`; the installed phone copy is `c71fe653…`. See the
   [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
 - **Tag and decoration matcher, December 2.** The installed build still drew
   server/clan tags and profile decorations. Original Sleepy stubs the Hermes
@@ -92,8 +92,8 @@ Updated: 2026-12-02 23:35 CET
   through nested arrays and strips the `clan` tag object. The sink has 33
   tests, the APK is rebuilt (`650466f4…` unsigned, `b073a42d…` signed),
   phone-signed as `34518d58…`, and installed; startup reports 28 cosmetic
-  slots and the You surface logs `collapsed 8`. A visual confirmation of
-  tags/decorations is up to the user. See the
+  slots and the You surface logs `collapsed 8`. This pass was superseded by the
+  later builds; a visual confirmation of tags/decorations is up to the user. See the
   [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
 - **Device install, December 2.** ADB connected to the Pixel 10 Pro.
   `install-phone.sh` pushed the unsigned APK, signed it with Sleepy Signer
@@ -190,8 +190,8 @@ Updated: 2026-12-02 23:35 CET
 - December 2 cleanup pass: 82 applied, 52 skipped, 0 failed; core's final
   pass is 49 OK. The cleaned tree also applies to a pristine 358.2 decode with
   56 OK and 0 failed. `build-quiet.sh` reports 43 sink tests and Clippy clean.
-  Blocklist rebuilds 53 host and 81 API entries, and both generated smali
-  files assemble. The packaged bundle returns `null` for
+  Blocklist rebuilds 49 host + 1 path + 81 API entries, and both generated
+  smali files assemble. The packaged bundle returns `null` for
   48186/48187/48188/71781/26628 and `false` for 47787/47788; the tree has no
   blank-video marker and the stock `VideoStreamViewManager`; the packaged
   `libplg.so` template is `4171f9b5…` and the APK copy is `7f1ff49c…`.
@@ -201,8 +201,9 @@ Updated: 2026-12-02 23:35 CET
   The installed phone-signed APK is `c71fe653…` over `com.discord`,
   `dumpsys` reports `versionCode=358200` and a fresh `lastUpdateTime`, the
   crash buffer is empty and no ANR has occurred since boot. The installed
-  sample reports 404,514 kB PSS, 595,400 kB RSS and 0 kB swap. The third-pass
-  APK (`e75a1a8d…`) is built but not installed while ADB is offline.
+  sample reports 404,514 kB PSS, 595,400 kB RSS and 0 kB swap. The current
+  security-fix APK (`352b9aee…`) is built but not installed while ADB is
+  offline.
 - December 1 pass: 66 applied, 38 skipped, 0 failed. Core's final pass is
   50 OK; blocklist rebuilds 54 host and 81 API entries; the Phoenix host
   patches report 8 OK.

@@ -1227,12 +1227,18 @@ def patch_js(base):
         "50614": "Nameplate",
         # modules/collectibles/profile_frames/native/ProfileFrame.tsx
         "50658": "ProfileFrame",
+        # modules/collectibles/profile_effects/native/ProfileEffect.tsx
+        "50601": "WrappedProfileEffect",
         # modules/guild_tag/native/GuildTag.tsx - default (GuildTagChiplet),
         # GuildTagBadge and BaseGuildTagChiplet. All three are rendered as
         # chips next to names. 357.6 ids resolved from the module factory.
         "48188": "GuildTagChiplet",
         "48186": "GuildTagBadge",
         "48187": "BaseGuildTagChiplet",
+        # modules/guild_tag/native/GuildTag.tsx - the default chip wrapper.
+        "51141": "GuildTag",
+        # modules/guild_tag/GuildTagBadges.tsx - the badge row.
+        "70477": "GuildTagBadges",
         # modules/guild_tag/native/VoiceGuildTag.tsx - only the chiplet draws.
         "71781": "VoiceGuildTagChiplet",
         # modules/guild_tag/GuildTagUtils - the shared user record's tag

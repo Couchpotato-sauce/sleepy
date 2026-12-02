@@ -98,57 +98,81 @@ core's final pass is 50 OK, and blocklist rebuilds 53 host and 81 API rules.
 
 | File | Size | SHA-256 |
 | --- | ---: | --- |
-| `discord-alpha-358.2-patched-unsigned.apk` | 277,434,172 | `40dd68c3…` |
-| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,617,523 | `23c8b5cf…` |
-| `discord-alpha-358.2-patched-phone-signed.apk` | 278,928,816 | `3c75346e…` |
+| `discord-alpha-358.2-patched-unsigned.apk` | 277,471,436 | `650466f4…` |
+| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,658,483 | `b073a42d…` |
+| `discord-alpha-358.2-patched-phone-signed.apk` | 278,965,680 | `34518d58…` |
 
-The sink source template is `03947dc4…`; `native-sink.py` fills the build id
-and registry anchor, so the APK carries `libplg.so` as `7e1b601d…`.
+The sink source template is `e878063d…`; `native-sink.py` fills the build id
+and registry anchor, so the APK carries `libplg.so` as `e514c586…`.
 
 ## Tag and decoration follow-up
 
 The first installed build still drew server/clan tags and profile decorations.
-AGY Hydrogen replaced the prefix-only matchers with token-normalized matching:
+The underlying approaches in the other mods:
 
-- `matches_decoration` tokenizes ids on hyphen, underscore, camelCase and
-  letter-digit boundaries and matches `avatar decoration(s)`,
-  `profile decoration(s)`, `profile frame(s)`, `profile preview frame` and
-  `profile effect(s)`, including `nameplate`, `nameplateContainer`,
-  `nameplateStripe`, `nameplateText`, `avatar-decorationsContainer`,
-  `avatar-decoration-presets`, `profile-frames` and `profileEffectLayer`.
-- `matches_server_tag` matches `server tag(s)`, `guild tag(s)`,
-  `clan tag(s)`, `primary guild`, `tag after text`, `message header tag` and
-  any profile/member/DM/author container with a `tag` segment.
-- Ordinary `channel`, `topic`, `forum`, `chat`, `settings`, `unsaved`,
-  message-content/body/text and Settings-row surfaces are excluded.
-- `gateway.rs` also strips `avatar_decorations`, `nameplates`,
-  `nameplate_sku_id`, `profile_effects`, `profile_effect_sku_id`,
-  `profile_frames`, `profile_frame_sku_id` and `server_tag`, and its marker
-  pre-check includes `server_tag`.
+- Original Sleepy (React Native) stubs the Hermes functions
+  `parseAvatarDecorationData`, `Nameplate`, `ProfileFrame`,
+  `WrappedProfileEffect`, `GuildTagBadge`, `BaseGuildTagChiplet` and
+  `GuildTagChiplet`, plus the two display gates.
+- Sunbird's native plugin strips `avatar_decoration_data`, `collectibles`,
+  `nameplate`, `profile_effect`, `theme_colors`, `profile_frame`,
+  `display_name_styles`, `primary_guild`, `guild_tag` and `clan_tag` from
+  gateway events.
+- Phoenix native draws its own screens, so Hermes stubs alone do not remove
+  the visuals. The native sink already strips gateway fields, but cached
+  records and unnamed native containers remained.
 
-The sink tests grow from 24 to 25, and Clippy is clean. The rebuilt APK is
-installed; opening the own profile now logs `quiet: collapsed 5 promotion
-node(s)` (up from 3). A visual tag/decoration check remains for the user.
+AGY Hydrogen xhigh replaced the prefix-only sink matcher with a structural
+matcher:
+
+- A bounded `UiTree` follows parents, children, deletes and roots, and
+  inherits protected-surface state.
+- Cosmetic ids are matched through `accessibilityId`, `nativeId` and `id`;
+  asset props (`uri`, `src`, `poster`, `cacheKey`, `artboard`,
+  `stateMachine`, `frameName`, `referencedAssets`) are matched for avatar
+  decoration, nameplate, profile effect/frame, collectible, clan badge and
+  guild/server tag URLs.
+- Accessibility hints and labels match structured phrases, never `text`.
+- Single-child wrappers and unnamed tag pill containers are hidden; banner
+  containers are hidden only when a shallow descendant carries a cosmetic
+  marker and the banner has no real avatar/banner content.
+- The profile roots, avatar, banner, stage, username, tabs, dock frames and
+  message content are protected.
+- `gateway.rs` now recurses through nested arrays (for `READY_SUPPLEMENTAL`),
+  strips the `clan` tag object, adds `avatar_decoration`, and covers
+  `USER_PROFILE_UPDATE`, `GUILD_MEMBER_PROFILE_UPDATE`, the passive updates,
+  thread events, call/stage events and `SESSIONS_REPLACE`.
+
+`cache.sqlite` was not edited in the sink: it has no SQLite crate dependency,
+`phx.Db` is read-only and needs the started host, system `libsqlite.so` is
+outside the NDK ABI, and editing it under the constructor's loader lock is
+unsafe. The gateway and render filters are the supported path.
+
+The sink tests grow from 24 to 33, and Clippy is clean. The rebuilt APK is
+installed; the You surface now logs `quiet: collapsed 8 promotion node(s)`
+and the startup line reports 28 cosmetic slots (up from 19). A visual
+tag/decoration check remains for the user.
 
 Device sample after install (`dumpsys meminfo`, `dumpsys cpuinfo`,
 `am start -W`):
 
 | Measure | Value |
 | --- | ---: |
-| PSS | 255,597 kB |
-| RSS | 386,176 kB |
-| Swap PSS | 78,560 kB |
-| CPU | 8.7% (one sample) |
-| Cold start | 244 ms |
+| PSS | 452,121 kB (active main/chat) |
+| RSS | 631,208 kB |
+| Swap | 0 kB |
+| CPU | 38.7% of one core (active surface) |
+| Cold start | 244 ms (earlier idle sample) |
 
 ADB was connected after the build. `install-phone.sh` signed the latest
 unsigned file with Sleepy Signer (`CN=sleepy`), pulled
-`discord-alpha-358.2-patched-phone-signed.apk` (`3c75346e…`, 278,928,816
+`discord-alpha-358.2-patched-phone-signed.apk` (`34518d58…`, 278,965,680
 bytes) into `dist/`, and installed it over `com.discord`. `dumpsys` reports
 `versionCode=358200`; startup logs show 89 gateway events, 2 message slots,
-19 cosmetic slots, the system font and Google Sans active, and the expected
-blocklist drops. The crash buffer is empty. Pressing the in-app **Sleepy
-settings** row logged `quiet: opened Sleepy settings` and resumed
+28 cosmetic slots, the system font and Google Sans active, and the expected
+blocklist drops. Opening the You surface logged `quiet: collapsed 8 promotion
+node(s)`. The crash buffer is empty. Pressing the in-app **Sleepy settings**
+row logged `quiet: opened Sleepy settings` and resumed
 `dev.sleepy.discord.SleepySettingsActivity`; the activity is not exported,
 so that row is the supported launch path.
 

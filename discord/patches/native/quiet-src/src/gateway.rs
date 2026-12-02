@@ -89,8 +89,14 @@ const COSMETIC_EVENTS: &[&str] = &[
     "GUILD_MEMBER_UPDATE",
     "GUILD_MEMBERS_CHUNK",
     "GUILD_MEMBER_LIST_UPDATE",
+    "GUILD_MEMBER_PROFILE_UPDATE",
     "PRESENCE_UPDATE",
     "PRESENCES_REPLACE",
+    "PASSIVE_UPDATE_V1",
+    "PASSIVE_UPDATE_V2",
+    "THREAD_CREATE",
+    "THREAD_UPDATE",
+    "THREAD_LIST_SYNC",
     "THREAD_MEMBERS_UPDATE",
     "VOICE_STATE_UPDATE",
     "RELATIONSHIP_ADD",
@@ -99,7 +105,13 @@ const COSMETIC_EVENTS: &[&str] = &[
     "CHANNEL_UPDATE",
     "CHANNEL_RECIPIENT_ADD",
     "CHANNEL_RECIPIENT_REMOVE",
+    "CALL_CREATE",
+    "CALL_UPDATE",
+    "STAGE_INSTANCE_CREATE",
+    "STAGE_INSTANCE_UPDATE",
+    "SESSIONS_REPLACE",
     "USER_UPDATE",
+    "USER_PROFILE_UPDATE",
 ];
 
 struct Filters {
@@ -152,7 +164,7 @@ fn filter_message(data: &[u8], config: &Config) -> Action {
             changed |= strip_fields(object, DECORATION_KEYS, 0);
         }
         if config.hide_server_tags {
-            changed |= strip_fields(object, SERVER_TAG_KEYS, 0);
+            changed |= strip_server_tag_fields(object, 0);
         }
         if config.clear_urls {
             if let Some(Value::String(content)) = object.get_mut("content") {
@@ -205,6 +217,7 @@ fn filter_message(data: &[u8], config: &Config) -> Action {
 }
 
 const DECORATION_KEYS: &[&str] = &[
+    "avatar_decoration",
     "avatar_decoration_data",
     "avatar_decorations",
     "collectibles",
@@ -256,7 +269,7 @@ fn filter_event(data: &[u8], config: &Config) -> Action {
             changed |= strip_fields(object, DECORATION_KEYS, 0);
         }
         if config.hide_server_tags {
-            changed |= strip_fields(object, SERVER_TAG_KEYS, 0);
+            changed |= strip_server_tag_fields(object, 0);
         }
     }
     if config.server_boost {
@@ -284,6 +297,7 @@ fn may_have_cosmetics(data: &[u8]) -> bool {
         b"server_tag",
         b"guild_tag",
         b"clan_tag",
+        b"\"clan\"",
         b"premium_",
         b"GUILD_BOOST",
         b"TIERLESS_BOOST",
@@ -408,28 +422,70 @@ const BOOST_FEATURES: &[&str] = &[
     "GUILD_BOOSTS",
 ];
 
-fn strip_fields(object: &mut serde_json::Map<String, Value>, keys: &[&str], depth: u8) -> bool {
-    if depth > 6 {
+fn is_clan_tag_value(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Object(obj) => {
+            obj.is_empty()
+                || obj.contains_key("tag")
+                || obj.contains_key("identity_guild_id")
+                || obj.contains_key("identity_enabled")
+                || obj.contains_key("badge")
+        }
+        _ => false,
+    }
+}
+
+fn strip_fields_in_value(
+    value: &mut Value,
+    keys: &[&str],
+    strip_clan: bool,
+    depth: u8,
+) -> bool {
+    if depth > 12 {
+        return false;
+    }
+    match value {
+        Value::Object(object) => strip_fields_impl(object, keys, strip_clan, depth),
+        Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                changed |= strip_fields_in_value(item, keys, strip_clan, depth + 1);
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+fn strip_fields_impl(
+    object: &mut serde_json::Map<String, Value>,
+    keys: &[&str],
+    strip_clan: bool,
+    depth: u8,
+) -> bool {
+    if depth > 12 {
         return false;
     }
     let mut changed = false;
     for key in keys {
         changed |= object.remove(*key).is_some();
     }
+    if strip_clan && object.get("clan").is_some_and(is_clan_tag_value) {
+        changed |= object.remove("clan").is_some();
+    }
     for value in object.values_mut() {
-        match value {
-            Value::Object(child) => changed |= strip_fields(child, keys, depth + 1),
-            Value::Array(items) => {
-                for item in items {
-                    if let Value::Object(child) = item {
-                        changed |= strip_fields(child, keys, depth + 1);
-                    }
-                }
-            }
-            _ => {}
-        }
+        changed |= strip_fields_in_value(value, keys, strip_clan, depth + 1);
     }
     changed
+}
+
+fn strip_fields(object: &mut serde_json::Map<String, Value>, keys: &[&str], depth: u8) -> bool {
+    strip_fields_impl(object, keys, false, depth)
+}
+
+fn strip_server_tag_fields(object: &mut serde_json::Map<String, Value>, depth: u8) -> bool {
+    strip_fields_impl(object, SERVER_TAG_KEYS, true, depth)
 }
 
 /// Cleans every `url`-shaped string in an embed object, including the nested
@@ -695,6 +751,36 @@ mod tests {
     }
 
     #[test]
+    fn strips_nested_ready_supplemental_and_clan_tags() {
+        let ready_supp = br#"{
+            "merged_members": [[
+                {"user":{"id":"1","avatar_decoration_data":{"asset":"x"},"primary_guild":{"tag":"CAT"}}},
+                {"user":{"id":"2","clan":{"identity_guild_id":"9","tag":"DEV","badge":"abc"}}}
+            ]],
+            "merged_presences": {
+                "guilds": [[
+                    {"user":{"id":"3","collectibles":{"nameplate":{"asset":"n"}}}}
+                ]]
+            },
+            "keep": {"clan": "unrelated-string"}
+        }"#;
+        match filter_event(ready_supp, &config()) {
+            Action::Replace(bytes) => {
+                let value: Value = serde_json::from_slice(&bytes).unwrap();
+                let u1 = &value["merged_members"][0][0]["user"];
+                let u2 = &value["merged_members"][0][1]["user"];
+                let u3 = &value["merged_presences"]["guilds"][0][0]["user"];
+                assert!(u1.get("avatar_decoration_data").is_none());
+                assert!(u1.get("primary_guild").is_none());
+                assert!(u2.get("clan").is_none());
+                assert!(u3.get("collectibles").is_none());
+                assert_eq!(value["keep"]["clan"], "unrelated-string");
+            }
+            _ => panic!("expected replacement for READY_SUPPLEMENTAL"),
+        }
+    }
+
+    #[test]
     fn neutralizes_guild_boost_data() {
         let data = br#"{"premium_tier":2,"premium_subscription_count":7,"premium_progress_bar_enabled":true,"premium_guild_since":"x","premium_guild_badge":{},"boost_goal":{"a":1},"features":["GUILD_BOOSTING","COMMUNITY"]}"#;
         match filter_event(data, &config()) {
@@ -782,5 +868,19 @@ mod tests {
             filter_message(b"not json", &config()),
             Action::Pass
         ));
+    }
+
+    #[test]
+    fn strips_clan_and_avatar_decoration_from_messages() {
+        let message = br#"{"author":{"id":"1","avatar_decoration":{"asset":"x"},"clan":{"tag":"CAT","identity_guild_id":"2"}},"content":"hello"}"#;
+        match filter_message(message, &config()) {
+            Action::Replace(bytes) => {
+                let value: Value = serde_json::from_slice(&bytes).unwrap();
+                assert!(value["author"].get("avatar_decoration").is_none());
+                assert!(value["author"].get("clan").is_none());
+                assert_eq!(value["content"], "hello");
+            }
+            _ => panic!("expected replacement"),
+        }
     }
 }

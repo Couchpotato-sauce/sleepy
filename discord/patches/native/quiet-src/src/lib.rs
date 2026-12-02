@@ -11,7 +11,7 @@
 mod gateway;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{
         LazyLock, Mutex, OnceLock, PoisonError,
         atomic::{AtomicI32, Ordering},
@@ -22,15 +22,24 @@ use hook::{info, registry::Action, warn};
 
 // UI-op prop ids from plugin/ui/uiops.js (855-entry table).
 const ACCESSIBILITY_HIDDEN: u16 = 7;
+const ACCESSIBILITY_HINT: u16 = 8;
 const ACCESSIBILITY_ID: u16 = 9;
 const ACCESSIBILITY_LABEL: u16 = 11;
+const ACCESSIBILITY_TAP_LABEL: u16 = 14;
+const ACCESSIBILITY_TEXT: u16 = 15;
 const ACTIVE_HIDDEN: u16 = 39;
 const ACTIVE_HEIGHT: u16 = 38;
 const ACTIVE_WIDTH: u16 = 60;
+const ARTBOARD: u16 = 77;
+const BACKGROUND: u16 = 90;
+const BACKGROUND_GRADIENT: u16 = 91;
+const CACHE_KEY: u16 = 113;
 const FLEX: u16 = 198;
 const FLEX_BASIS: u16 = 199;
+const FRAME_NAME: u16 = 211;
 const HEIGHT: u16 = 235;
 const HIDDEN: u16 = 236;
+const ID_PROP: u16 = 246;
 const MARGIN: u16 = 287;
 const MAX_HEIGHT: u16 = 292;
 const MAX_WIDTH: u16 = 296;
@@ -38,11 +47,19 @@ const MIN_HEIGHT: u16 = 299;
 const MIN_WIDTH: u16 = 301;
 const ON: u16 = 320;
 const PADDING: u16 = 332;
+const PARITY_EXPLICIT_LABEL: u16 = 342;
+const PARITY_LABEL: u16 = 343;
+const POSTER: u16 = 372;
+const REFERENCED_ASSETS: u16 = 396;
 const ROLE: u16 = 414;
+const SRC: u16 = 471;
+const STATE_MACHINE: u16 = 478;
 const TEXT: u16 = 499;
 const URI: u16 = 542;
 const VISIBLE: u16 = 550;
 const WIDTH: u16 = 553;
+const ACCESSIBILITY_ROLE_DESC: u16 = 695;
+const NATIVE_ID: u16 = 721;
 
 // Haptic props from the 855-entry UI table. They may appear on a press or a
 // scroll, so removing them before the host sees the batch is what makes the
@@ -172,12 +189,30 @@ fn load_config() -> Config {
 static INIT: extern "C" fn() = init;
 
 extern "C" fn init() {
+    // Note on cache.sqlite: this sink cannot safely clean persisted rows at
+    // startup because quiet depends only on hook/serde/sigs (no sqlite3 crate),
+    // phx.Db is read-only and requires GUEST_HOST after Phoenix's store starts,
+    // system libsqlite.so is private outside the NDK ABI, and calling Java's
+    // SQLiteDatabase inside .init_array runs under Bionic's dlopen lock with no
+    // schema/WAL/serde guarantees. Instead, gateway.rs strips incoming events
+    // (including nested arrays) and filter_ops hides rendered cosmetic nodes by
+    // id, asset URI/props, accessibility hints and container structure.
     let _ = CONFIG.set(load_config());
     hook::jni::attach();
     hook::jni::listen(hook::jni::OPS, 1);
     hook::jni::listen(hook::jni::INVOKE, 1);
     hook::jni::set_sink(sink);
     gateway::install();
+    if let Some(config) = CONFIG.get() {
+        info!(
+            "quiet: config declutter={} tags={} decorations={} pending={} haptics={}",
+            config.declutter_ui,
+            config.hide_server_tags,
+            config.hide_profile_decorations,
+            config.hide_pending_counts,
+            config.no_haptics
+        );
+    }
     info!("quiet: native UI, host-call and gateway filters installed");
 }
 
@@ -916,10 +951,76 @@ fn encode_ops(ops: &[Op]) -> Vec<u8> {
 /// because the dispatch sink reads it while a UI batch is being filtered.
 static SLEEPY_ROW: AtomicI32 = AtomicI32::new(-1);
 
-/// Nodes that were already collapsed. A promo node is usually created in one
-/// batch and updated in later ones with only a few props, so the matcher must
-/// remember the decision or the node becomes visible again.
-static HIDDEN_NODES: LazyLock<Mutex<HashSet<i32>>> = LazyLock::new(Mutex::default);
+/// Maximum tracked UI nodes before clearing to avoid unbounded growth if a
+/// Delete is missed; a new Root clears the tree anyway.
+const MAX_TRACKED_NODES: usize = 16_384;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum NodeKind {
+    View,
+    Image,
+    Anim,
+    Text,
+    #[default]
+    Other,
+}
+
+impl NodeKind {
+    fn from_wire(kind: &str) -> Self {
+        match kind {
+            "view" | "stack" | "flow" => Self::View,
+            "image" => Self::Image,
+            "lottie" | "rive" | "player" | "video" | "vector_anim" | "swipeFill" => Self::Anim,
+            "text" => Self::Text,
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct NodeInfo {
+    kind: NodeKind,
+    excluded_surface: bool,
+    protected: bool,
+    banner_container: bool,
+    has_visual_bg: bool,
+    is_avatar: bool,
+    is_banner: bool,
+    short_tag_text: bool,
+    non_cosmetic_leaf: bool,
+    id_deco: bool,
+    asset_deco: bool,
+    hint_deco: bool,
+    id_tag: bool,
+    asset_tag: bool,
+    hint_tag: bool,
+    is_promo: bool,
+    is_pending: bool,
+    has_non_cosmetic_id: bool,
+    parent: Option<i32>,
+    children: Vec<i32>,
+}
+
+impl NodeInfo {
+    fn direct_decoration(&self) -> bool {
+        self.id_deco || self.asset_deco || self.hint_deco
+    }
+
+    fn direct_tag(&self) -> bool {
+        self.id_tag || self.asset_tag || self.hint_tag
+    }
+}
+
+/// Process-wide mirror of the active UI-op tree and collapsed node set. A promo
+/// or cosmetic node can be created in one batch and updated or parented in a
+/// later one, so decisions persist until Delete or Root.
+#[derive(Default)]
+struct UiTree {
+    nodes: HashMap<i32, NodeInfo>,
+    hidden: HashSet<i32>,
+}
+
+static UI_TREE: LazyLock<Mutex<UiTree>> = LazyLock::new(Mutex::default);
 
 fn prop_str(props: &[(u16, Value)], key: u16) -> Option<&str> {
     props
@@ -929,6 +1030,10 @@ fn prop_str(props: &[(u16, Value)], key: u16) -> Option<&str> {
             Value::Str(s) => Some(s.as_str()),
             _ => None,
         })
+}
+
+fn has_prop(props: &[(u16, Value)], key: u16) -> bool {
+    props.iter().any(|(k, _)| *k == key)
 }
 
 fn pressable(props: &[(u16, Value)]) -> bool {
@@ -963,6 +1068,11 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 fn starts_with_ignore_ascii_case(value: &str, prefix: &str) -> bool {
     value.len() >= prefix.len()
         && value.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+fn ends_with_ignore_ascii_case(value: &str, suffix: &str) -> bool {
+    value.len() >= suffix.len()
+        && value.as_bytes()[value.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
 }
 
 fn promo_strings(props: &[(u16, Value)]) -> (&str, &str, &str, &str) {
@@ -1323,12 +1433,315 @@ fn is_excluded_cosmetic_surface(tokens: &[String]) -> bool {
         || has_token_seq(tokens, &["message", "text"], false)
 }
 
-/// Profile decoration surfaces (avatar decorations, nameplates, frames and
-/// effects) across profile, guild-profile, preview and participant views.
-fn matches_decoration(props: &[(u16, Value)]) -> bool {
-    let aid = prop_str(props, ACCESSIBILITY_ID).unwrap_or_default();
+fn id_props(props: &[(u16, Value)]) -> impl Iterator<Item = &str> {
+    [ACCESSIBILITY_ID, NATIVE_ID, ID_PROP]
+        .into_iter()
+        .filter_map(|key| prop_str(props, key))
+        .filter(|s| !s.is_empty())
+}
+
+fn is_excluded_id(aid: &str) -> bool {
+    let tokens = tokenize_id(aid);
+    is_excluded_cosmetic_surface(&tokens)
+}
+
+fn is_banner_container_id(aid: &str) -> bool {
+    starts_with_ignore_ascii_case(aid, "you-banner-")
+        || starts_with_ignore_ascii_case(aid, "profile-banner-")
+        || starts_with_ignore_ascii_case(aid, "you_banner_")
+        || starts_with_ignore_ascii_case(aid, "profile_banner_")
+}
+
+fn is_protected_container_id(aid: &str) -> bool {
+    if [
+        "you-root",
+        "you-scroll",
+        "you-tab-pages",
+        "you-bar",
+        "you-nav",
+        "you_tab_settings_button",
+        "profile-scroll",
+        "profile-tab-pages",
+        "profile-name",
+        "profile-avatar",
+        "profile-stage",
+        "profile-header",
+        "profile-body",
+        "main-tabs-dock-frame",
+        "composer-controls-frame",
+    ]
+    .iter()
+    .any(|exact| aid.eq_ignore_ascii_case(exact))
+        || starts_with_ignore_ascii_case(aid, "you.status_")
+        || starts_with_ignore_ascii_case(aid, "dm-row")
+        || starts_with_ignore_ascii_case(aid, "navigation.")
+        || starts_with_ignore_ascii_case(aid, "guild.")
+        || starts_with_ignore_ascii_case(aid, "member-row")
+        || starts_with_ignore_ascii_case(aid, "user-row")
+        || starts_with_ignore_ascii_case(aid, "message.")
+    {
+        return true;
+    }
+    let tokens = tokenize_id(aid);
+    tokens.iter().any(|t| {
+        matches!(
+            t.as_str(),
+            "avatar"
+                | "root"
+                | "scroll"
+                | "tab"
+                | "tabs"
+                | "nav"
+                | "dock"
+                | "composer"
+                | "input"
+                | "sheet"
+                | "modal"
+                | "stage"
+                | "status"
+        )
+    })
+}
+
+fn is_avatar_id(aid: &str) -> bool {
+    starts_with_ignore_ascii_case(aid, "you.status_")
+        || (contains_ignore_ascii_case(aid, "avatar") && !matches_decoration_id(aid))
+}
+
+fn is_non_cosmetic_media_uri(value: &str) -> bool {
+    [
+        "/attachments/",
+        "/ephemeral-attachments/",
+        "/external/",
+        "/emojis/",
+        "/stickers/",
+        "/avatars/",
+        "/embed/avatars/",
+        "/banners/",
+        "/icons/",
+        "/splashes/",
+        "/discovery-splashes/",
+        "/app-icons/",
+        "/app-assets/",
+    ]
+    .iter()
+    .any(|seg| contains_ignore_ascii_case(value, seg))
+}
+
+fn is_avatar_media_uri(value: &str) -> bool {
+    contains_ignore_ascii_case(value, "/avatars/")
+        || contains_ignore_ascii_case(value, "/embed/avatars/")
+}
+
+fn is_banner_media_uri(value: &str) -> bool {
+    contains_ignore_ascii_case(value, "/banners/")
+}
+
+fn is_discord_or_local_asset(value: &str) -> bool {
+    !value.contains("://")
+        || starts_with_ignore_ascii_case(value, "res://")
+        || starts_with_ignore_ascii_case(value, "asset://")
+        || starts_with_ignore_ascii_case(value, "file://")
+        || contains_ignore_ascii_case(value, "discordapp.com")
+        || contains_ignore_ascii_case(value, "discordapp.net")
+        || contains_ignore_ascii_case(value, "discord.com")
+        || contains_ignore_ascii_case(value, "discord.media")
+}
+
+fn matches_decoration_asset_str(value: &str) -> bool {
+    if value.is_empty() || is_non_cosmetic_media_uri(value) || !is_discord_or_local_asset(value) {
+        return false;
+    }
+    [
+        "avatar-decoration-presets",
+        "avatar-decorations",
+        "avatar_decorations",
+        "avatar-decoration",
+        "avatar_decoration",
+        "profile_effects",
+        "profile-effects",
+        "profile_effect",
+        "profile-effect",
+        "profile_frames",
+        "profile-frames",
+        "profile_frame",
+        "profile-frame",
+        "nameplate",
+        "/assets/collectibles/",
+        "/collectibles/",
+    ]
+    .iter()
+    .any(|needle| contains_ignore_ascii_case(value, needle))
+}
+
+fn matches_server_tag_asset_str(value: &str) -> bool {
+    if value.is_empty() || is_non_cosmetic_media_uri(value) || !is_discord_or_local_asset(value) {
+        return false;
+    }
+    [
+        "/clan-badges/",
+        "/clan_badges/",
+        "clan-badge",
+        "clan_badge",
+        "/guild-tag-badges/",
+        "/guild_tag_badges/",
+        "/guild-tags/",
+        "/guild_tags/",
+        "/server-tags/",
+        "/server_tags/",
+        "/clan-tags/",
+        "/clan_tags/",
+        "guild_tag",
+        "guild-tag",
+        "server_tag",
+        "server-tag",
+        "clan_tag",
+        "clan-tag",
+    ]
+    .iter()
+    .any(|needle| contains_ignore_ascii_case(value, needle))
+}
+
+fn visit_value_strings(value: &Value, depth: u8, pred: fn(&str) -> bool) -> bool {
+    if depth > 4 {
+        return false;
+    }
+    match value {
+        Value::Str(s) => pred(s),
+        Value::Arr(items) => items
+            .iter()
+            .any(|item| visit_value_strings(item, depth + 1, pred)),
+        Value::Obj(entries) => entries
+            .iter()
+            .any(|(_, val)| visit_value_strings(val, depth + 1, pred)),
+        Value::Map(entries) => entries
+            .iter()
+            .any(|(k, val)| pred(k) || visit_value_strings(val, depth + 1, pred)),
+        _ => false,
+    }
+}
+
+const ASSET_KEYS: [u16; 8] = [
+    URI,
+    SRC,
+    POSTER,
+    CACHE_KEY,
+    ARTBOARD,
+    STATE_MACHINE,
+    FRAME_NAME,
+    REFERENCED_ASSETS,
+];
+
+fn props_match_asset(props: &[(u16, Value)], pred: fn(&str) -> bool) -> bool {
+    props.iter().any(|(key, val)| {
+        ASSET_KEYS.contains(key) && visit_value_strings(val, 0, pred)
+    })
+}
+
+fn has_media_uri_prop(props: &[(u16, Value)]) -> bool {
+    props.iter().any(|(key, val)| {
+        matches!(*key, URI | SRC | POSTER) && matches!(val, Value::Str(s) if !s.is_empty())
+    })
+}
+
+fn is_non_zero_visual_prop(val: &Value) -> bool {
+    !matches!(val, Value::Null | Value::Bool(false) | Value::I32(0) | Value::I64(0))
+}
+
+fn matches_label_phrase(raw: &str, phrase: &str) -> bool {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 48 {
+        return false;
+    }
+    if [
+        "channel",
+        "unread",
+        "mentions",
+        "settings",
+        "message",
+        ", online",
+        ", offline",
+        ", idle",
+        ", do not disturb",
+        ", dnd",
+        ", streaming",
+        ", typing",
+    ]
+    .iter()
+    .any(|excl| contains_ignore_ascii_case(s, excl))
+    {
+        return false;
+    }
+    if s.eq_ignore_ascii_case(phrase) {
+        return true;
+    }
+    let after_prefix = s.len() > phrase.len()
+        && starts_with_ignore_ascii_case(s, phrase)
+        && matches!(s.as_bytes()[phrase.len()], b':' | b',' | b' ' | b'-');
+    let before_suffix = s.len() > phrase.len() + 1
+        && ends_with_ignore_ascii_case(s, phrase)
+        && matches!(
+            s.as_bytes()[s.len() - phrase.len() - 1],
+            b' ' | b':' | b',' | b'-'
+        );
+    after_prefix || before_suffix
+}
+
+fn matches_cosmetic_hint(props: &[(u16, Value)], phrases: &[&str], strict_nameplate: bool) -> bool {
+    let hint_hit = [ACCESSIBILITY_HINT, ACCESSIBILITY_ROLE_DESC, ACCESSIBILITY_TAP_LABEL]
+        .into_iter()
+        .filter_map(|k| prop_str(props, k))
+        .any(|s| {
+            !contains_ignore_ascii_case(s, "message")
+                && !contains_ignore_ascii_case(s, "settings")
+                && !contains_ignore_ascii_case(s, "channel")
+                && phrases.iter().any(|p| contains_ignore_ascii_case(s, p))
+        });
+    if hint_hit {
+        return true;
+    }
+    [
+        ACCESSIBILITY_LABEL,
+        PARITY_LABEL,
+        PARITY_EXPLICIT_LABEL,
+        ACCESSIBILITY_TEXT,
+    ]
+    .into_iter()
+    .filter_map(|k| prop_str(props, k))
+    .any(|s| {
+        phrases.iter().any(|p| {
+            if strict_nameplate && *p == "nameplate" {
+                let trimmed = s.trim();
+                trimmed.len() <= 48
+                    && (starts_with_ignore_ascii_case(trimmed, "nameplate:")
+                        || ends_with_ignore_ascii_case(trimmed, ", nameplate")
+                        || ends_with_ignore_ascii_case(trimmed, ": nameplate"))
+            } else {
+                matches_label_phrase(s, p)
+            }
+        })
+    })
+}
+
+fn matches_decoration_hint(props: &[(u16, Value)]) -> bool {
+    const PHRASES: &[&str] = &[
+        "avatar decoration",
+        "profile decoration",
+        "profile effect",
+        "profile frame",
+        "nameplate",
+    ];
+    matches_cosmetic_hint(props, PHRASES, true)
+}
+
+fn matches_server_tag_hint(props: &[(u16, Value)]) -> bool {
+    const PHRASES: &[&str] = &["server tag", "guild tag", "clan tag"];
+    matches_cosmetic_hint(props, PHRASES, false)
+}
+
+fn matches_decoration_id(aid: &str) -> bool {
     if aid.is_empty()
-        || !["decoration", "nameplate", "frame", "effect"]
+        || !["decoration", "nameplate", "frame", "effect", "collectible"]
             .iter()
             .any(|hint| contains_ignore_ascii_case(aid, hint))
     {
@@ -1341,21 +1754,34 @@ fn matches_decoration(props: &[(u16, Value)]) -> bool {
     tokens.iter().any(|t| eq_or_plural(t, "nameplate"))
         || has_token_seq(&tokens, &["avatar", "decoration"], true)
         || has_token_seq(&tokens, &["profile", "decoration"], true)
+        || has_token_seq(&tokens, &["you", "decoration"], true)
+        || has_token_seq(&tokens, &["member", "decoration"], true)
+        || has_token_seq(&tokens, &["user", "decoration"], true)
+        || has_token_seq(&tokens, &["banner", "decoration"], true)
+        || has_token_seq(&tokens, &["collectible", "decoration"], true)
         || has_token_seq(&tokens, &["profile", "frame"], true)
         || has_token_seq(&tokens, &["profile", "preview", "frame"], true)
         || has_token_seq(&tokens, &["preview", "profile", "frame"], true)
+        || has_token_seq(&tokens, &["you", "frame"], true)
+        || has_token_seq(&tokens, &["banner", "frame"], true)
+        || has_token_seq(&tokens, &["avatar", "frame"], true)
+        || has_token_seq(&tokens, &["collectible", "frame"], true)
         || has_token_seq(&tokens, &["profile", "effect"], true)
         || has_token_seq(&tokens, &["profile", "preview", "effect"], true)
         || has_token_seq(&tokens, &["preview", "profile", "effect"], true)
+        || has_token_seq(&tokens, &["you", "effect"], true)
+        || has_token_seq(&tokens, &["banner", "effect"], true)
+        || has_token_seq(&tokens, &["avatar", "effect"], true)
+        || has_token_seq(&tokens, &["collectible", "effect"], true)
+        || has_token_seq(&tokens, &["profile", "collectible"], true)
+        || has_token_seq(&tokens, &["you", "collectible"], true)
 }
 
-/// Server/guild/clan tag surfaces across profile, member, DM and
-/// message-author views.
-fn matches_server_tag(props: &[(u16, Value)]) -> bool {
-    let aid = prop_str(props, ACCESSIBILITY_ID).unwrap_or_default();
+fn matches_server_tag_id(aid: &str) -> bool {
     if aid.is_empty()
         || (!contains_ignore_ascii_case(aid, "tag")
-            && !contains_ignore_ascii_case(aid, "primary"))
+            && !contains_ignore_ascii_case(aid, "primary")
+            && !contains_ignore_ascii_case(aid, "clan"))
     {
         return false;
     }
@@ -1366,17 +1792,43 @@ fn matches_server_tag(props: &[(u16, Value)]) -> bool {
     if has_token_seq(&tokens, &["server", "tag"], true)
         || has_token_seq(&tokens, &["guild", "tag"], true)
         || has_token_seq(&tokens, &["clan", "tag"], true)
+        || has_token_seq(&tokens, &["clan", "badge"], true)
         || has_token_seq(&tokens, &["primary", "guild"], false)
         || has_token_seq(&tokens, &["tag", "after", "text"], false)
         || has_token_seq(&tokens, &["message", "header", "tag"], true)
     {
         return true;
     }
-    // Any profile, member, DM or author container carrying a `-tag` segment.
-    let surface_idx = tokens
-        .iter()
-        .position(|t| matches!(t.as_str(), "profile" | "member" | "dm" | "author"));
+    // Any profile, member, DM, author, you or user container carrying a `-tag` segment.
+    let surface_idx = tokens.iter().position(|t| {
+        matches!(
+            t.as_str(),
+            "profile" | "member" | "dm" | "author" | "you" | "user" | "username" | "identity"
+        )
+    });
     surface_idx.is_some_and(|idx| tokens[idx + 1..].iter().any(|t| eq_or_plural(t, "tag")))
+}
+
+/// Profile decoration surfaces (avatar decorations, nameplates, frames and
+/// effects) across profile, guild-profile, preview and participant views.
+#[cfg(test)]
+fn matches_decoration(props: &[(u16, Value)]) -> bool {
+    let mut tree = UiTree::default();
+    tree.upsert_props(0, Some(NodeKind::View), props, false);
+    tree.nodes
+        .get(&0)
+        .is_some_and(|info| !info.excluded_surface && info.direct_decoration())
+}
+
+/// Server/guild/clan tag surfaces across profile, member, DM and
+/// message-author views.
+#[cfg(test)]
+fn matches_server_tag(props: &[(u16, Value)]) -> bool {
+    let mut tree = UiTree::default();
+    tree.upsert_props(0, Some(NodeKind::View), props, false);
+    tree.nodes
+        .get(&0)
+        .is_some_and(|info| !info.excluded_surface && info.direct_tag())
 }
 
 /// Exact accessibility ids of the pending-request badges. The request rows and
@@ -1515,19 +1967,632 @@ fn apply_hide(props: &mut Vec<(u16, Value)>) {
     }
 }
 
-fn filter_ops(batch: &[u8]) -> Action {
-    let cfg = CONFIG.get();
-    let declutter = cfg.is_none_or(|config| config.declutter_ui);
-    let pending = cfg.is_some_and(|config| config.hide_pending_counts);
-    let haptics = cfg.is_some_and(|config| config.no_haptics);
-    let decorations = cfg.is_none_or(|config| config.hide_profile_decorations);
-    let server_tags = cfg.is_none_or(|config| config.hide_server_tags);
+impl UiTree {
+    fn clear(&mut self) {
+        self.nodes.clear();
+        self.hidden.clear();
+    }
+
+    fn upsert_props(
+        &mut self,
+        id: i32,
+        kind: Option<NodeKind>,
+        props: &[(u16, Value)],
+        is_pressable: bool,
+    ) {
+        if let Some(node_kind) = kind {
+            let prev_parent = self.nodes.get(&id).and_then(|n| n.parent);
+            let mut info = NodeInfo {
+                kind: node_kind,
+                parent: prev_parent,
+                ..NodeInfo::default()
+            };
+            if node_kind == NodeKind::Other {
+                info.non_cosmetic_leaf = true;
+            }
+            self.nodes.insert(id, info);
+        }
+        let info = self.nodes.entry(id).or_default();
+        if matches_promo(props, is_pressable) {
+            info.is_promo = true;
+        }
+        if matches_pending_count(props) {
+            info.is_pending = true;
+        }
+        let has_id = id_props(props).next().is_some();
+        if has_id {
+            info.excluded_surface = id_props(props).any(|a| {
+                is_excluded_id(a)
+                    || starts_with_ignore_ascii_case(a, "message.content")
+                    || contains_ignore_ascii_case(a, "message.content")
+            });
+            info.id_deco = !info.excluded_surface && id_props(props).any(matches_decoration_id);
+            info.id_tag = !info.excluded_surface && id_props(props).any(matches_server_tag_id);
+            info.banner_container = !info.excluded_surface
+                && !info.id_deco
+                && !info.id_tag
+                && id_props(props).any(is_banner_container_id);
+            info.protected = !info.id_deco
+                && !info.id_tag
+                && !info.is_promo
+                && !info.is_pending
+                && id_props(props).any(is_protected_container_id);
+            if id_props(props).any(is_avatar_id) {
+                info.is_avatar = true;
+            }
+            info.has_non_cosmetic_id = id_props(props).any(|a| {
+                !["tag", "decorat", "nameplate", "frame", "effect", "collectible", "clan", "guild", "badge", "chiplet"]
+                    .iter()
+                    .any(|h| contains_ignore_ascii_case(a, h))
+            });
+            if info.excluded_surface {
+                info.asset_deco = false;
+                info.asset_tag = false;
+                info.hint_deco = false;
+                info.hint_tag = false;
+            }
+        }
+        if props.iter().any(|(k, _)| ASSET_KEYS.contains(k)) {
+            if props_match_asset(props, is_avatar_media_uri) {
+                info.is_avatar = true;
+            }
+            if props_match_asset(props, is_banner_media_uri) {
+                info.is_banner = true;
+            }
+            info.asset_deco =
+                !info.excluded_surface && props_match_asset(props, matches_decoration_asset_str);
+            info.asset_tag =
+                !info.excluded_surface && props_match_asset(props, matches_server_tag_asset_str);
+            if matches!(info.kind, NodeKind::Image | NodeKind::Anim) && has_media_uri_prop(props)
+            {
+                info.non_cosmetic_leaf =
+                    !info.asset_deco && !info.asset_tag && !info.id_deco && !info.id_tag;
+            }
+        }
+        if let Some(text) = prop_str(props, TEXT) {
+            let trimmed = text.trim();
+            if !trimmed.is_empty()
+                && trimmed.chars().count() <= 6
+                && !trimmed.chars().any(char::is_whitespace)
+            {
+                info.short_tag_text = true;
+                info.non_cosmetic_leaf = false;
+            } else {
+                info.short_tag_text = false;
+                info.non_cosmetic_leaf = true;
+            }
+        }
+        if has_prop(props, BACKGROUND) || has_prop(props, BACKGROUND_GRADIENT) {
+            info.has_visual_bg = props.iter().any(|(k, v)| {
+                (*k == BACKGROUND || *k == BACKGROUND_GRADIENT) && is_non_zero_visual_prop(v)
+            });
+        }
+        if [
+            ACCESSIBILITY_HINT,
+            ACCESSIBILITY_ROLE_DESC,
+            ACCESSIBILITY_TAP_LABEL,
+            ACCESSIBILITY_LABEL,
+            PARITY_LABEL,
+            PARITY_EXPLICIT_LABEL,
+            ACCESSIBILITY_TEXT,
+        ]
+        .into_iter()
+        .any(|k| has_prop(props, k))
+        {
+            let allow_hint = !info.excluded_surface
+                && !info.protected
+                && !info.banner_container
+                && !info.has_non_cosmetic_id;
+            info.hint_deco = allow_hint && matches_decoration_hint(props);
+            info.hint_tag = allow_hint && matches_server_tag_hint(props);
+        }
+    }
+
+    fn set_children(&mut self, parent_id: i32, ids: &[i32]) {
+        if let Some(old) = self.nodes.get(&parent_id).map(|n| n.children.clone()) {
+            for child in old {
+                if let Some(node) = self.nodes.get_mut(&child) {
+                    if node.parent == Some(parent_id) {
+                        node.parent = None;
+                    }
+                }
+            }
+        }
+        for &child in ids {
+            self.nodes.entry(child).or_default().parent = Some(parent_id);
+        }
+        self.nodes.entry(parent_id).or_default().children = ids.to_vec();
+    }
+
+    fn apply_child_edits(&mut self, parent_id: i32, edits: &[(i32, i32, Vec<i32>)]) {
+        let old = self
+            .nodes
+            .get(&parent_id)
+            .map(|n| n.children.clone())
+            .unwrap_or_default();
+        let mut new_list = Vec::with_capacity(old.len());
+        let mut cur = 0usize;
+        for (keep, del, ins) in edits {
+            let keep = ((*keep).max(0) as usize).min(old.len().saturating_sub(cur));
+            new_list.extend_from_slice(&old[cur..cur + keep]);
+            let del = ((*del).max(0) as usize).min(old.len().saturating_sub(cur + keep));
+            cur += keep + del;
+            new_list.extend_from_slice(ins);
+        }
+        if cur < old.len() {
+            new_list.extend_from_slice(&old[cur..]);
+        }
+        self.set_children(parent_id, &new_list);
+    }
+
+    fn remove(&mut self, id: i32) {
+        self.hidden.remove(&id);
+        if let Some(removed) = self.nodes.remove(&id) {
+            if let Some(parent_id) = removed.parent {
+                if let Some(parent) = self.nodes.get_mut(&parent_id) {
+                    parent.children.retain(|&c| c != id);
+                }
+            }
+            for child in removed.children {
+                if let Some(node) = self.nodes.get_mut(&child) {
+                    if node.parent == Some(id) {
+                        node.parent = None;
+                    }
+                }
+            }
+        }
+    }
+
+    fn is_in_excluded_context(&self, id: i32) -> bool {
+        let mut cur = Some(id);
+        for _ in 0..16 {
+            let Some(node_id) = cur else {
+                break;
+            };
+            let Some(info) = self.nodes.get(&node_id) else {
+                break;
+            };
+            if info.excluded_surface {
+                return true;
+            }
+            cur = info.parent;
+        }
+        false
+    }
+
+    fn subtree_has_protected_or_real_content(
+        &self,
+        root: i32,
+        ignore_short_tag_text: bool,
+    ) -> bool {
+        fn walk(
+            tree: &UiTree,
+            id: i32,
+            is_root: bool,
+            ignore_short_tag_text: bool,
+            depth: u8,
+            seen: &mut Vec<i32>,
+        ) -> bool {
+            if depth > 8 || seen.contains(&id) {
+                return false;
+            }
+            seen.push(id);
+            let Some(info) = tree.nodes.get(&id) else {
+                return false;
+            };
+            if info.protected || info.is_avatar || info.is_banner || info.excluded_surface {
+                return true;
+            }
+            let unhidden = !tree.hidden.contains(&id);
+            let cosmetic = info.direct_decoration() || info.direct_tag();
+            if !is_root {
+                if (info.has_visual_bg || info.banner_container) && !cosmetic && unhidden {
+                    return true;
+                }
+                if info.non_cosmetic_leaf && !cosmetic && unhidden {
+                    return true;
+                }
+                if info.short_tag_text && !ignore_short_tag_text && unhidden {
+                    return true;
+                }
+            }
+            info.children
+                .iter()
+                .any(|&c| walk(tree, c, false, ignore_short_tag_text, depth + 1, seen))
+        }
+        let mut seen = Vec::new();
+        walk(self, root, true, ignore_short_tag_text, 0, &mut seen)
+    }
+
+    fn has_shallow_cosmetic_descendant(
+        &self,
+        root: i32,
+        decorations: bool,
+        server_tags: bool,
+        max_depth: u8,
+    ) -> bool {
+        fn walk(
+            tree: &UiTree,
+            id: i32,
+            is_root: bool,
+            decorations: bool,
+            server_tags: bool,
+            depth: u8,
+            seen: &mut Vec<i32>,
+        ) -> bool {
+            if depth == 0 || seen.contains(&id) {
+                return false;
+            }
+            seen.push(id);
+            let Some(info) = tree.nodes.get(&id) else {
+                return false;
+            };
+            if !is_root
+                && ((decorations && info.direct_decoration())
+                    || (server_tags && info.direct_tag()))
+            {
+                return true;
+            }
+            info.children.iter().any(|&c| {
+                walk(
+                    tree,
+                    c,
+                    false,
+                    decorations,
+                    server_tags,
+                    depth - 1,
+                    seen,
+                )
+            })
+        }
+        let mut seen = Vec::new();
+        walk(self, root, true, decorations, server_tags, max_depth, &mut seen)
+    }
+
+    fn is_cosmetic_hidden(&self, id: i32, decorations: bool, server_tags: bool) -> bool {
+        if !self.hidden.contains(&id) {
+            return false;
+        }
+        let Some(info) = self.nodes.get(&id) else {
+            return false;
+        };
+        if (decorations && info.direct_decoration()) || (server_tags && info.direct_tag()) {
+            return true;
+        }
+        info.kind == NodeKind::View
+            && !info.protected
+            && !info.banner_container
+            && info.children.len() == 1
+            && self.has_shallow_cosmetic_descendant(id, decorations, server_tags, 4)
+    }
+
+    fn is_leaf_tag_icon(&self, id: i32) -> bool {
+        let Some(info) = self.nodes.get(&id) else {
+            return false;
+        };
+        if matches!(info.kind, NodeKind::Image | NodeKind::Anim) {
+            return info.direct_tag() && info.children.is_empty();
+        }
+        if info.kind == NodeKind::View
+            && !info.protected
+            && !info.banner_container
+            && info.children.len() == 1
+        {
+            let child_id = info.children[0];
+            return self.nodes.get(&child_id).is_some_and(|c| {
+                matches!(c.kind, NodeKind::Image | NodeKind::Anim)
+                    && (c.direct_tag() || info.direct_tag())
+                    && c.children.is_empty()
+            });
+        }
+        false
+    }
+
+    fn is_tag_pill_container(&self, id: i32) -> bool {
+        let Some(info) = self.nodes.get(&id) else {
+            return false;
+        };
+        if info.kind != NodeKind::View
+            || info.protected
+            || info.banner_container
+            || self.is_in_excluded_context(id)
+            || !(1..=3).contains(&info.children.len())
+            || self.subtree_has_protected_or_real_content(id, true)
+        {
+            return false;
+        }
+        let mut icon_count = 0usize;
+        let mut text_count = 0usize;
+        for &child_id in &info.children {
+            if self.is_leaf_tag_icon(child_id) {
+                icon_count += 1;
+                continue;
+            }
+            let Some(child) = self.nodes.get(&child_id) else {
+                return false;
+            };
+            if child.kind == NodeKind::Text
+                && child.short_tag_text
+                && child.children.is_empty()
+                && !child.protected
+            {
+                text_count += 1;
+            } else if child.kind == NodeKind::View
+                && child.children.is_empty()
+                && !child.has_visual_bg
+                && !child.protected
+                && !child.non_cosmetic_leaf
+            {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        icon_count >= 1 && text_count <= 1
+    }
+
+    fn resolve_hidden(&mut self, touched: &[i32], flags: FilterFlags) -> HashSet<i32> {
+        let mut candidates = Vec::new();
+        let mut seen = HashSet::new();
+        for &id in touched {
+            let mut cur = Some(id);
+            for _ in 0..4 {
+                let Some(node_id) = cur else {
+                    break;
+                };
+                if seen.insert(node_id) {
+                    candidates.push(node_id);
+                }
+                cur = self.nodes.get(&node_id).and_then(|n| n.parent);
+            }
+        }
+
+        let mut newly_hidden = HashSet::new();
+        let mut mark_hidden = |hidden: &mut HashSet<i32>, id: i32| {
+            if hidden.insert(id) {
+                newly_hidden.insert(id);
+            }
+        };
+
+        for &id in &candidates {
+            let Some(info) = self.nodes.get(&id) else {
+                continue;
+            };
+            let allow_deco = info.id_deco
+                || info.asset_deco
+                || (info.hint_deco && !self.subtree_has_protected_or_real_content(id, false));
+            let allow_tag = info.id_tag
+                || info.asset_tag
+                || (info.hint_tag && !self.subtree_has_protected_or_real_content(id, true));
+            let matched = (flags.declutter && info.is_promo)
+                || (flags.pending && info.is_pending)
+                || (!self.is_in_excluded_context(id)
+                    && ((flags.decorations && allow_deco)
+                        || (flags.server_tags && allow_tag)));
+            if matched {
+                mark_hidden(&mut self.hidden, id);
+            }
+        }
+
+        for _ in 0..3 {
+            let mut changed_round = false;
+            for &id in &candidates {
+                if self.hidden.contains(&id) || self.is_in_excluded_context(id) {
+                    continue;
+                }
+                let Some(info) = self.nodes.get(&id) else {
+                    continue;
+                };
+                if info.kind == NodeKind::View
+                    && !info.protected
+                    && !info.banner_container
+                    && !info.has_visual_bg
+                    && info.children.len() == 1
+                    && self.is_cosmetic_hidden(
+                        info.children[0],
+                        flags.decorations,
+                        flags.server_tags,
+                    )
+                    && !self.subtree_has_protected_or_real_content(id, false)
+                {
+                    mark_hidden(&mut self.hidden, id);
+                    changed_round = true;
+                }
+            }
+            if !changed_round {
+                break;
+            }
+        }
+
+        if flags.server_tags {
+            for &id in &candidates {
+                if !self.is_tag_pill_container(id) {
+                    continue;
+                }
+                let children = self
+                    .nodes
+                    .get(&id)
+                    .map(|n| n.children.clone())
+                    .unwrap_or_default();
+                mark_hidden(&mut self.hidden, id);
+                for child in children {
+                    mark_hidden(&mut self.hidden, child);
+                    if let Some(grandchildren) =
+                        self.nodes.get(&child).map(|n| n.children.clone())
+                    {
+                        for gc in grandchildren {
+                            mark_hidden(&mut self.hidden, gc);
+                        }
+                    }
+                }
+            }
+        }
+
+        for &id in &candidates {
+            if self.hidden.contains(&id) || self.is_in_excluded_context(id) {
+                continue;
+            }
+            let Some(info) = self.nodes.get(&id) else {
+                continue;
+            };
+            if info.banner_container
+                && !info.has_visual_bg
+                && !self.subtree_has_protected_or_real_content(id, false)
+                && self.has_shallow_cosmetic_descendant(
+                    id,
+                    flags.decorations,
+                    flags.server_tags,
+                    3,
+                )
+            {
+                mark_hidden(&mut self.hidden, id);
+            }
+        }
+
+        newly_hidden
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FilterFlags {
+    declutter: bool,
+    pending: bool,
+    haptics: bool,
+    decorations: bool,
+    server_tags: bool,
+}
+
+fn filter_segment(
+    segment: &mut [Op],
+    tree: &mut UiTree,
+    flags: FilterFlags,
+    changed: &mut bool,
+    collapsed: &mut usize,
+) -> Vec<Op> {
+    let mut created_or_updated = HashSet::new();
+    let mut deleted = HashSet::new();
+    let mut touched = Vec::new();
+
+    for op in segment.iter_mut() {
+        match op {
+            Op::Create { id, kind, props } => {
+                created_or_updated.insert(*id);
+                deleted.remove(id);
+                let is_pressable = pressable(props);
+                tree.upsert_props(*id, Some(NodeKind::from_wire(kind)), props, is_pressable);
+                touched.push(*id);
+                process_node_props(*id, props, is_pressable, flags.haptics, changed);
+            }
+            Op::Update { id, props } => {
+                created_or_updated.insert(*id);
+                deleted.remove(id);
+                let is_pressable = pressable(props);
+                tree.upsert_props(*id, None, props, is_pressable);
+                touched.push(*id);
+                process_node_props(*id, props, is_pressable, flags.haptics, changed);
+            }
+            Op::Children { id, ids } => {
+                tree.set_children(*id, ids);
+                touched.push(*id);
+                touched.extend(ids.iter().copied());
+            }
+            Op::ChildEdits { id, edits } => {
+                tree.apply_child_edits(*id, edits);
+                touched.push(*id);
+                for (_, _, ins) in edits {
+                    touched.extend(ins.iter().copied());
+                }
+            }
+            Op::Delete { ids } => {
+                for id in ids {
+                    if SLEEPY_ROW
+                        .compare_exchange(*id, -1, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                    {
+                        hook::jni::listen(hook::jni::DISPATCH, -1);
+                    }
+                    tree.remove(*id);
+                    deleted.insert(*id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let newly_hidden = tree.resolve_hidden(&touched, flags);
+
+    for op in segment.iter_mut() {
+        if let Op::Create { id, props, .. } | Op::Update { id, props } = op {
+            if tree.hidden.contains(id) {
+                apply_hide(props);
+                *collapsed += 1;
+                *changed = true;
+            }
+        }
+    }
+
+    let mut extra_updates = Vec::new();
+    let mut synthetic_ids: Vec<i32> = newly_hidden
+        .into_iter()
+        .filter(|id| {
+            !created_or_updated.contains(id)
+                && !deleted.contains(id)
+                && tree.nodes.contains_key(id)
+        })
+        .collect();
+    synthetic_ids.sort_unstable();
+    for id in synthetic_ids {
+        extra_updates.push(Op::Update {
+            id,
+            props: hide_props(),
+        });
+        *collapsed += 1;
+        *changed = true;
+    }
+
+    if SLEEPY_ROW.load(Ordering::Acquire) != -1 {
+        for op in segment.iter_mut() {
+            if let Op::Create { props, .. } | Op::Update { props, .. } = op {
+                *changed |= rename_sleepy_text(props);
+            }
+        }
+    }
+
+    extra_updates
+}
+
+fn process_node_props(
+    id: i32,
+    props: &mut Vec<(u16, Value)>,
+    is_pressable: bool,
+    haptics: bool,
+    changed: &mut bool,
+) {
+    if haptics {
+        *changed |= strip_haptics(props);
+    }
+    if SLEEPY_ROW.load(Ordering::Acquire) == -1
+        && matches_sleepy_row(props, is_pressable)
+        && SLEEPY_ROW
+            .compare_exchange(-1, id, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    {
+        // Only parse dispatch frames while the settings row is in the tree;
+        // outside it every press would pay for a lookup.
+        hook::jni::listen(hook::jni::DISPATCH, 1);
+    }
+    if SLEEPY_ROW.load(Ordering::Acquire) == id {
+        *changed |= rewrite_sleepy_row(props);
+    }
+}
+
+fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
     let sleepy_row = SLEEPY_ROW.load(Ordering::Acquire);
-    if !declutter
-        && !pending
-        && !haptics
-        && !decorations
-        && !server_tags
+    if !flags.declutter
+        && !flags.pending
+        && !flags.haptics
+        && !flags.decorations
+        && !flags.server_tags
         && sleepy_row == -1
         && !has(batch, b"Phoenix")
         && !has(batch, b"phoenix")
@@ -1543,77 +2608,44 @@ fn filter_ops(batch: &[u8]) -> Action {
     };
     let mut changed = false;
     let mut collapsed = 0usize;
-    let mut hidden = HIDDEN_NODES.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut tree = UI_TREE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut out_ops = Vec::with_capacity(ops.len());
+    let mut start = 0usize;
 
-    for op in &mut ops {
-        match op {
-            Op::Create { id, props, .. } | Op::Update { id, props } => {
-                let is_pressable = pressable(props);
-                let matched = (declutter && matches_promo(props, is_pressable))
-                    || (pending && matches_pending_count(props))
-                    || (decorations && matches_decoration(props))
-                    || (server_tags && matches_server_tag(props));
-                if matched {
-                    hidden.insert(*id);
-                }
-                // A later batch may update only a subset of the props; keep a
-                // previously collapsed node collapsed.
-                if hidden.contains(id) {
-                    apply_hide(props);
-                    collapsed += 1;
-                    changed = true;
-                }
-                if haptics {
-                    changed |= strip_haptics(props);
-                }
-                if sleepy_row == -1
-                    && matches_sleepy_row(props, is_pressable)
-                    && SLEEPY_ROW
-                        .compare_exchange(-1, *id, Ordering::AcqRel, Ordering::Acquire)
-                        .is_ok()
-                {
-                    // Only parse dispatch frames while the settings row is in
-                    // the tree; outside it every press would pay for a lookup.
-                    hook::jni::listen(hook::jni::DISPATCH, 1);
-                }
-                if SLEEPY_ROW.load(Ordering::Acquire) == *id {
-                    changed |= rewrite_sleepy_row(props);
-                }
+    while start < ops.len() {
+        let root_at = ops[start..]
+            .iter()
+            .position(|op| matches!(op, Op::Root { .. }))
+            .map(|offset| start + offset);
+        let end = root_at.unwrap_or(ops.len());
+        if end > start {
+            let extra = filter_segment(
+                &mut ops[start..end],
+                &mut tree,
+                flags,
+                &mut changed,
+                &mut collapsed,
+            );
+            out_ops.extend(ops[start..end].iter().cloned());
+            out_ops.extend(extra);
+        }
+        if let Some(at) = root_at {
+            // A new tree can reuse ids; stale tree and collapse decisions must go.
+            tree.clear();
+            if SLEEPY_ROW.swap(-1, Ordering::AcqRel) != -1 {
+                hook::jni::listen(hook::jni::DISPATCH, -1);
             }
-            Op::Delete { ids } => {
-                for id in ids {
-                    if SLEEPY_ROW
-                        .compare_exchange(*id, -1, Ordering::AcqRel, Ordering::Acquire)
-                        .is_ok()
-                    {
-                        hook::jni::listen(hook::jni::DISPATCH, -1);
-                    }
-                    hidden.remove(id);
-                }
-            }
-            Op::Root { .. } => {
-                // A new tree can reuse ids; stale collapse decisions must go.
-                hidden.clear();
-                if SLEEPY_ROW.swap(-1, Ordering::AcqRel) != -1 {
-                    hook::jni::listen(hook::jni::DISPATCH, -1);
-                }
-            }
-            _ => {}
+            out_ops.push(ops[at].clone());
+            start = at + 1;
+        } else {
+            break;
         }
     }
 
-    if SLEEPY_ROW.load(Ordering::Acquire) != -1 {
-        for op in &mut ops {
-            if let Op::Create { props, .. } | Op::Update { props, .. } = op {
-                changed |= rename_sleepy_text(props);
-            }
-        }
-    }
-
-    // A missed Delete must not let the set grow without bound; a new root
-    // clears it anyway.
-    if hidden.len() > 8192 {
-        hidden.clear();
+    // A missed Delete must not let the tracked tree grow without bound; a new
+    // root clears it anyway.
+    if tree.nodes.len() > MAX_TRACKED_NODES || tree.hidden.len() > 8192 {
+        tree.clear();
     }
 
     if !changed {
@@ -1622,8 +2654,20 @@ fn filter_ops(batch: &[u8]) -> Action {
         if collapsed > 0 {
             info!("quiet: collapsed {collapsed} promotion node(s)");
         }
-        Action::Replace(encode_ops(&ops))
+        Action::Replace(encode_ops(&out_ops))
     }
+}
+
+fn filter_ops(batch: &[u8]) -> Action {
+    let cfg = CONFIG.get();
+    let flags = FilterFlags {
+        declutter: cfg.is_none_or(|config| config.declutter_ui),
+        pending: cfg.is_some_and(|config| config.hide_pending_counts),
+        haptics: cfg.is_some_and(|config| config.no_haptics),
+        decorations: cfg.is_none_or(|config| config.hide_profile_decorations),
+        server_tags: cfg.is_none_or(|config| config.hide_server_tags),
+    };
+    filter_ops_with_flags(batch, flags)
 }
 
 /// The node id a view-event frame presses, if it is a press.
@@ -1838,7 +2882,7 @@ mod tests {
     /// production feature, not shared test state.
     fn filter_ops(batch: &[u8]) -> Action {
         let _g = serial();
-        HIDDEN_NODES.lock().unwrap().clear();
+        UI_TREE.lock().unwrap().clear();
         super::filter_ops(batch)
     }
 
@@ -1913,7 +2957,7 @@ mod tests {
     #[test]
     fn keeps_a_collapsed_node_hidden_across_partial_updates() {
         let _g = serial();
-        HIDDEN_NODES.lock().unwrap().clear();
+        UI_TREE.lock().unwrap().clear();
         let quest = Op::Create {
             id: 2,
             kind: "view".to_owned(),
@@ -1951,7 +2995,7 @@ mod tests {
     #[test]
     fn keeps_cosmetic_parent_containers_hidden_across_partial_updates() {
         let _g = serial();
-        HIDDEN_NODES.lock().unwrap().clear();
+        UI_TREE.lock().unwrap().clear();
         let deco = Op::Create {
             id: 10,
             kind: "view".to_owned(),
@@ -2331,5 +3375,496 @@ mod tests {
         let mut other = frame.clone();
         other[10..12].copy_from_slice(&(PRESS_EVENT + 1).to_le_bytes());
         assert_eq!(press_node(&other), None);
+    }
+
+    fn is_node_hidden(ops: &[Op], target_id: i32) -> bool {
+        ops.iter().rev().any(|op| match op {
+            Op::Create { id, props, .. } | Op::Update { id, props } if *id == target_id => {
+                prop_bool(props, HIDDEN) == Some(true)
+                    && prop_bool(props, VISIBLE) == Some(false)
+            }
+            _ => false,
+        })
+    }
+
+    #[test]
+    fn matches_cosmetic_assets_and_hints_without_accessibility_id() {
+        let img = |uri: &str| vec![(URI, Value::Str(uri.to_owned()))];
+        for uri in [
+            "https://cdn.discordapp.com/avatar-decoration-presets/a_1234.png?size=160",
+            "https://cdn.discordapp.com/avatar-decorations/123/abc.png",
+            "https://cdn.discordapp.com/assets/profile_effects/effects/2024/sakura.json",
+            "https://cdn.discordapp.com/assets/collectibles/nameplates/nameplates/abc/static.png",
+            "https://cdn.discordapp.com/assets/collectibles/profile_frames/abc/frame.png",
+            "https://media.discordapp.net/avatar-decoration-presets/a_555.png",
+            "res://avatar_decoration_preview",
+        ] {
+            assert!(matches_decoration(&img(uri)), "decoration uri missed: {uri}");
+        }
+        assert!(matches_decoration(&vec![(
+            SRC,
+            Value::Str(
+                "https://cdn.discordapp.com/assets/collectibles/nameplates/nameplates/1/asset.webm"
+                    .to_owned()
+            )
+        )]));
+        assert!(matches_decoration(&vec![(
+            ARTBOARD,
+            Value::Str("profile_frame_1".to_owned())
+        )]));
+        assert!(matches_decoration(&vec![(
+            REFERENCED_ASSETS,
+            Value::Map(vec![(
+                "fx".to_owned(),
+                Value::Str("https://cdn.discordapp.com/assets/profile_effects/a.png".to_owned())
+            )])
+        )]));
+        for uri in [
+            "https://cdn.discordapp.com/clan-badges/987654321/abcdef.png",
+            "https://cdn.discordapp.com/guild-tag-badges/987654321/abcdef.webp",
+            "res://guild_tag_badge_icon",
+        ] {
+            assert!(matches_server_tag(&img(uri)), "tag uri missed: {uri}");
+        }
+        assert!(matches_server_tag(&vec![(
+            ACCESSIBILITY_LABEL,
+            Value::Str("Server Tag: CAT".to_owned())
+        )]));
+        assert!(matches_server_tag(&vec![(
+            ACCESSIBILITY_HINT,
+            Value::Str("Tap to inspect guild tag".to_owned())
+        )]));
+        assert!(matches_decoration(&vec![(
+            ACCESSIBILITY_LABEL,
+            Value::Str("Avatar decoration: Sakura".to_owned())
+        )]));
+
+        // Negative cases: avatars, banners, icons, chat attachments, third-party URLs, dock/composer frames.
+        for uri in [
+            "https://cdn.discordapp.com/avatars/123/abc.png",
+            "https://cdn.discordapp.com/guilds/1/users/2/avatars/3.png",
+            "https://cdn.discordapp.com/embed/avatars/0.png",
+            "https://cdn.discordapp.com/banners/123/banner.gif",
+            "https://cdn.discordapp.com/icons/123/icon.png",
+            "https://cdn.discordapp.com/attachments/1/2/avatar-decoration-presets.png",
+            "https://cdn.discordapp.com/attachments/1/2/clan-badges.png",
+            "https://images-ext-1.discordapp.net/external/xyz/https/example.com/nameplate.png",
+            "https://example.com/assets/profile_effects/demo.png",
+        ] {
+            assert!(!matches_decoration(&img(uri)), "decoration false hit: {uri}");
+            assert!(!matches_server_tag(&img(uri)), "tag false hit: {uri}");
+        }
+        for id in [
+            "main-tabs-dock-frame",
+            "composer-controls-frame",
+            "you-root",
+            "you-scroll",
+            "you-banner-zoom",
+            "you-banner-color",
+            "you.status_small_circle",
+            "you.status_large_circle",
+            "you-tab-pages",
+            "you-bar",
+            "you-nav",
+            "you_tab_settings_button",
+            "profile-scroll",
+            "profile-banner-color",
+            "profile-banner-zoom",
+            "profile-tab-pages",
+        ] {
+            let props = vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
+            assert!(!matches_decoration(&props), "decoration hit native id: {id}");
+            assert!(!matches_server_tag(&props), "tag hit native id: {id}");
+        }
+        // Plain chat text or DM presence labels must never match.
+        assert!(!matches_server_tag(&vec![(
+            TEXT,
+            Value::Str("Server Tag: CAT".to_owned())
+        )]));
+        assert!(!matches_decoration(&vec![(
+            ACCESSIBILITY_LABEL,
+            Value::Str("Nameplate, Online".to_owned())
+        )]));
+    }
+
+    #[test]
+    fn hides_unnamed_tag_pill_without_hiding_short_username() {
+        let data = batch(&[
+            Op::Create {
+                id: 100,
+                kind: "view".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 101,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("Al".to_owned()))],
+            },
+            Op::Create {
+                id: 200,
+                kind: "view".to_owned(),
+                props: vec![
+                    (BACKGROUND, Value::I32(0x22ffffff)),
+                    (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+                ],
+            },
+            Op::Create {
+                id: 201,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/clan-badges/999/hash.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 202,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("CAT".to_owned()))],
+            },
+            Op::Children {
+                id: 200,
+                ids: vec![201, 202],
+            },
+            Op::Children {
+                id: 100,
+                ids: vec![101, 200],
+            },
+        ]);
+        let Action::Replace(out) = filter_ops(&data) else {
+            panic!("expected tag pill to be replaced");
+        };
+        let ops = decode_ops(&out).unwrap();
+        assert!(is_node_hidden(&ops, 200));
+        assert!(is_node_hidden(&ops, 201));
+        assert!(is_node_hidden(&ops, 202));
+        assert!(!is_node_hidden(&ops, 100));
+        assert!(!is_node_hidden(&ops, 101));
+    }
+
+    #[test]
+    fn hides_you_and_profile_cosmetics_while_preserving_profile_banner_and_avatar() {
+        let clean_profile = batch(&[
+            Op::Create {
+                id: 1,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("you-root".to_owned()))],
+            },
+            Op::Create {
+                id: 2,
+                kind: "scroll".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("you-scroll".to_owned()))],
+            },
+            Op::Create {
+                id: 3,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("you-banner-zoom".to_owned()))],
+            },
+            Op::Create {
+                id: 4,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("you-banner-color".to_owned())),
+                    (BACKGROUND, Value::I32(0x123456)),
+                ],
+            },
+            Op::Create {
+                id: 5,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/banners/1/banner.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 6,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/avatars/1/avatar.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 7,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("you.status_small_circle".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 8,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("main-tabs-dock-frame".to_owned()),
+                )],
+            },
+            Op::Children {
+                id: 3,
+                ids: vec![4, 5],
+            },
+            Op::Children {
+                id: 2,
+                ids: vec![3, 6, 7],
+            },
+            Op::Children {
+                id: 1,
+                ids: vec![2, 8],
+            },
+        ]);
+        assert!(
+            matches!(filter_ops(&clean_profile), Action::Pass),
+            "clean You/profile surface must not be modified"
+        );
+
+        // Now add an avatar decoration and a profile effect inside you-banner-zoom (with real banner).
+        let with_cosmetics = batch(&[
+            Op::Create {
+                id: 10,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-scroll".to_owned()))],
+            },
+            Op::Create {
+                id: 11,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("profile-banner-zoom".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 12,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/banners/1/real.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 13,
+                kind: "lottie".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str(
+                        "https://cdn.discordapp.com/assets/profile_effects/effects/1.json"
+                            .to_owned(),
+                    ),
+                )],
+            },
+            Op::Create {
+                id: 14,
+                kind: "view".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 15,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/avatars/1/avatar.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 16,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str(
+                        "https://cdn.discordapp.com/avatar-decoration-presets/a_deco.png"
+                            .to_owned(),
+                    ),
+                )],
+            },
+            Op::Children {
+                id: 11,
+                ids: vec![12, 13],
+            },
+            Op::Children {
+                id: 14,
+                ids: vec![15, 16],
+            },
+            Op::Children {
+                id: 10,
+                ids: vec![11, 14],
+            },
+        ]);
+        let Action::Replace(out) = filter_ops(&with_cosmetics) else {
+            panic!("expected cosmetic children to be hidden");
+        };
+        let ops = decode_ops(&out).unwrap();
+        assert!(is_node_hidden(&ops, 13));
+        assert!(is_node_hidden(&ops, 16));
+        assert!(!is_node_hidden(&ops, 10));
+        assert!(!is_node_hidden(&ops, 11));
+        assert!(!is_node_hidden(&ops, 12));
+        assert!(!is_node_hidden(&ops, 14));
+        assert!(!is_node_hidden(&ops, 15));
+    }
+
+    #[test]
+    fn hides_banner_container_only_when_it_only_holds_cosmetics_across_batches() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+
+        let b1 = batch(&[Op::Create {
+            id: 50,
+            kind: "view".to_owned(),
+            props: vec![(
+                ACCESSIBILITY_ID,
+                Value::Str("profile-banner-zoom".to_owned()),
+            )],
+        }]);
+        assert!(matches!(super::filter_ops(&b1), Action::Pass));
+
+        let b2 = batch(&[
+            Op::Create {
+                id: 51,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str(
+                        "https://cdn.discordapp.com/assets/collectibles/profile_frames/1/f.png"
+                            .to_owned(),
+                    ),
+                )],
+            },
+            Op::Children {
+                id: 50,
+                ids: vec![51],
+            },
+        ]);
+        let Action::Replace(out) = super::filter_ops(&b2) else {
+            panic!("expected child and banner container to be hidden");
+        };
+        let ops = decode_ops(&out).unwrap();
+        assert!(is_node_hidden(&ops, 51));
+        assert!(is_node_hidden(&ops, 50));
+    }
+
+    #[test]
+    fn protects_cosmetic_urls_inside_message_content_and_respects_config_flags() {
+        let in_msg = batch(&[
+            Op::Create {
+                id: 70,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("message.content:123456".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 71,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str(
+                        "https://cdn.discordapp.com/avatar-decoration-presets/a_demo.png"
+                            .to_owned(),
+                    ),
+                )],
+            },
+            Op::Children {
+                id: 70,
+                ids: vec![71],
+            },
+        ]);
+        assert!(
+            matches!(filter_ops(&in_msg), Action::Pass),
+            "assets inside message.content must not be hidden"
+        );
+
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        let deco_only = batch(&[Op::Create {
+            id: 80,
+            kind: "image".to_owned(),
+            props: vec![(
+                URI,
+                Value::Str(
+                    "https://cdn.discordapp.com/avatar-decoration-presets/a_demo.png".to_owned(),
+                ),
+            )],
+        }]);
+        let tags_only_flags = FilterFlags {
+            declutter: false,
+            pending: false,
+            haptics: false,
+            decorations: false,
+            server_tags: true,
+        };
+        assert!(matches!(
+            filter_ops_with_flags(&deco_only, tags_only_flags),
+            Action::Pass
+        ));
+    }
+
+    #[test]
+    fn hides_pill_when_badge_uri_arrives_on_later_update_and_guards_hint_with_avatar() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+
+        let b1 = batch(&[
+            Op::Create {
+                id: 300,
+                kind: "view".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 301,
+                kind: "image".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 302,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("DEV".to_owned()))],
+            },
+            Op::Children {
+                id: 300,
+                ids: vec![301, 302],
+            },
+        ]);
+        assert!(matches!(super::filter_ops(&b1), Action::Pass));
+
+        let b2 = batch(&[Op::Update {
+            id: 301,
+            props: vec![(
+                URI,
+                Value::Str("https://cdn.discordapp.com/clan-badges/123/abc.png".to_owned()),
+            )],
+        }]);
+        let Action::Replace(out) = super::filter_ops(&b2) else {
+            panic!("expected pill container and children to hide on late URI update");
+        };
+        let ops = decode_ops(&out).unwrap();
+        assert!(is_node_hidden(&ops, 300));
+        assert!(is_node_hidden(&ops, 301));
+        assert!(is_node_hidden(&ops, 302));
+
+        // A node with an avatar descendant must not be hidden by hint label alone.
+        UI_TREE.lock().unwrap().clear();
+        let row_with_avatar = batch(&[
+            Op::Create {
+                id: 400,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_LABEL,
+                    Value::Str("Server Tag: CAT".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 401,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/avatars/1/a.png".to_owned()),
+                )],
+            },
+            Op::Children {
+                id: 400,
+                ids: vec![401],
+            },
+        ]);
+        assert!(matches!(super::filter_ops(&row_with_avatar), Action::Pass));
     }
 }

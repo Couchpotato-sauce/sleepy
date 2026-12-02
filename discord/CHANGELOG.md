@@ -21,7 +21,7 @@ Write entries for the reader, not for the author:
 
 - **The dropped device and call fixes are removed from the patch sources.** Their functions, options, manifest rows and build keys no longer ship, so the tree is closer to stock Discord plus the Sleepy plugins.
 - **The blocklist matches host rules on the authority and the API flag on the path.** See the [cleanup note](reference/android-cleanup-2026-12-02.md).
-- **The rebuilt 358.2 APK is installed on the phone.** Sleepy Signer signed it with the phone key (`CN=sleepy`) and `adb install -r` kept `com.discord`; the phone-signed copy is `3c75346e…` (278,928,816 bytes). The local test-key build remains `23c8b5cf…`.
+- **The rebuilt 358.2 APK is installed on the phone.** Sleepy Signer signed it with the phone key (`CN=sleepy`) and `adb install -r` kept `com.discord`; the phone-signed copy is `34518d58…` (278,965,680 bytes). The local test-key build remains `b073a42d…`.
 - **The 358.2 build uses the stock video surface again.** The blank-video and
   EGL workarounds are off, so video tiles and PIP use Discord's own
   `TextureView` renderer. If the Android 17 DP11 layer release returns, the
@@ -49,8 +49,8 @@ Write entries for the reader, not for the author:
 
 ### Fixed
 
-- **Server tags and profile decorations no longer draw on Android.** Cosmetic ids are matched by normalized tokens across avatar decorations, nameplates, frames, effects and server/guild/clan tag containers, while channel, topic, forum and settings surfaces are excluded.
-- **The installed 358.2 build starts with its native filters active.** Startup reports 89 gateway events, 2 message slots and 19 cosmetic slots hooked, the system font active, and the expected blocklist drops; the crash buffer is empty.
+- **Server tags and profile decorations no longer draw on Android.** A bounded native UI tree hides cosmetic ids, asset URLs, unnamed tag pills and wrapper containers while protecting profile roots, avatars, banners, channel/topic/forum surfaces and message content; the gateway now strips nested-array cosmetics and clan tag objects.
+- **The installed 358.2 build starts with its native filters active.** Startup reports 89 gateway events, 2 message slots and 28 cosmetic slots hooked, the system font active, and the expected blocklist drops; the crash buffer is empty.
 - **Requests without a query string no longer throw in the blocklist, and API rules work again.** The response helper's branches were inverted, so `/api/` was never recognised.
 - **A tracking host named in a path or search term no longer drops an unrelated request.** Host rules read the authority, not the whole URL.
 - **The Sleepy settings save keeps `serverBoost` and other keys it does not show.** It merges the existing file instead of writing a fresh object.

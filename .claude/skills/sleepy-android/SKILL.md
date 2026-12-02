@@ -20,15 +20,15 @@ Builds and verifies Sleepy's patched Discord **358.2 Alpha (`358200`)** arm64 AP
 
 - Target: **358.2 Alpha (`358200`)**.
 - Current built APKs:
-  - Unsigned: `discord-alpha-358.2-patched-unsigned.apk` — **277,434,172 bytes**, SHA-256 `40dd68c3…`
-  - Aligned-signed (test key): `discord-alpha-358.2-patched-aligned-signed.apk` — **278,617,523 bytes**, SHA-256 `23c8b5cf…`
-- **Installed on the phone** with Sleepy Signer (`CN=sleepy`) over `com.discord`; `dumpsys` reports `versionCode=358200`. The phone-signed copy is `3c75346e…` (278,928,816 bytes).
+  - Unsigned: `discord-alpha-358.2-patched-unsigned.apk` — **277,471,436 bytes**, SHA-256 `650466f4…`
+  - Aligned-signed (test key): `discord-alpha-358.2-patched-aligned-signed.apk` — **278,658,483 bytes**, SHA-256 `b073a42d…`
+- **Installed on the phone** with Sleepy Signer (`CN=sleepy`) over `com.discord`; `dumpsys` reports `versionCode=358200`. The phone-signed copy is `34518d58…` (278,965,680 bytes).
 
 ## Build checklist
 
 ```text
 Android progress:
-- [ ] 1. Build libplg-arm64.so and helper dex (25 sink tests + clippy + cargo audit)
+- [ ] 1. Build libplg-arm64.so and helper dex (33 sink tests + clippy + cargo audit)
 - [ ] 2. Patch 358.2 tree (blocklist if-ltz/hostOf, 7 SLEEPY_JS_ONLY tag targets)
 - [ ] 3. Build APK and run smali-check.sh / check-no-js.sh / apksigner verify
 - [ ] 4. Sign with Sleepy Signer (CN=sleepy) and adb install -r when phone is connected
@@ -44,9 +44,9 @@ discord/tools/build-quiet.sh
 (cd discord/tools/phoenix-unlock/plugin && cargo audit)   # 31 locked crates
 ```
 
-`build-quiet.sh` syncs `discord/patches/native/quiet-src`, applies `patches/native/hook-open-settings.patch`, builds `phx.Sleepy` (`patches/native/helper/Sleepy.java`), runs **25 tests** (`cargo test -p quiet`) and `cargo clippy -p quiet --no-deps -- -D warnings`, compiles `aarch64-linux-android`, and writes `discord/patches/native/libplg-arm64.so`.
+`build-quiet.sh` syncs `discord/patches/native/quiet-src`, applies `patches/native/hook-open-settings.patch`, builds `phx.Sleepy` (`patches/native/helper/Sleepy.java`), runs **33 tests** (`cargo test -p quiet`) and `cargo clippy -p quiet --no-deps -- -D warnings`, compiles `aarch64-linux-android`, and writes `discord/patches/native/libplg-arm64.so`.
 
-Sink hardening in place: `Reader::need` checked addition, length-prefixed allocations bounded by `remaining()`, strict UTF-8 validation, `Op::Root` resets `SLEEPY_ROW` and `hidden`, reentrant UI lock, `catch_unwind` guard, 8192 hidden-node cap, `gateway::filter_event` checks all four UI flags before early return, `clean_urls` depth limit, `rename_sleepy_text` excludes `guild` ids, `quiet.json` capped at 1 MiB. Cosmetic ids are token-normalized so avatar decorations, nameplates, frames, effects and server/guild/clan tag containers are hidden while channel/topic/forum/settings surfaces are excluded; `gateway.rs` strips the matching cosmetic keys.
+Sink hardening in place: `Reader::need` checked addition, length-prefixed allocations bounded by `remaining()`, strict UTF-8 validation, `Op::Root` resets `SLEEPY_ROW` and `hidden`, reentrant UI lock, `catch_unwind` guard, 8192 hidden-node cap, `gateway::filter_event` checks all four UI flags before early return, `clean_urls` depth limit, `rename_sleepy_text` excludes `guild` ids, `quiet.json` capped at 1 MiB. A bounded `UiTree` structurally hides cosmetic ids, asset URLs, hints, unnamed tag pills and wrappers while protecting profile roots, avatars, banners, channel/topic/forum/settings surfaces and message content; `gateway.rs` strips nested-array cosmetics and clan tag objects.
 
 ### 2. Patch the 358.2 tree
 
@@ -115,7 +115,7 @@ Expect `versionCode=358200`, `quiet: system font active`, `quiet: collapsed N pr
 ## Finish
 
 1. Update `TASKS.md` and `discord/CHANGELOG.md` (Keep a Changelog headings, one line per change, sentence case, second person; see `discord/reference/google-style.md`).
-2. Confirm all validation gates pass (`cargo test -p quiet` [25 tests], `cargo clippy -p quiet --no-deps -- -D warnings`, `cargo audit`, `smali-check.sh`, `check-no-js.sh`, `apksigner verify`), and state clearly if ADB/phone signing is still pending.
+2. Confirm all validation gates pass (`cargo test -p quiet` [33 tests], `cargo clippy -p quiet --no-deps -- -D warnings`, `cargo audit`, `smali-check.sh`, `check-no-js.sh`, `apksigner verify`), and state clearly if ADB/phone signing is still pending.
 3. When requested, run a final AGY audit (OWASP, CWE, RustSec, sink bounds/UTF-8/root-reset, smali branches, and doc-claim accuracy).
 4. Publish to Couchpotato using the provided PAT without echoing it; remove any temporary credential helper and keep no token in the tree.
 

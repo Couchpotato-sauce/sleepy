@@ -4,9 +4,9 @@
 
 - Phone: Pixel 10 Pro, arm64, Discord **358.2 Alpha (`versionCode 358200`)**.
 - Current build status (2026-12-02): **installed over `com.discord`** with `versionCode=358200`; startup logs show the expected filters and no crash-buffer entry.
-  - Phone-signed APK: `discord-alpha-358.2-patched-phone-signed.apk` (`3c75346e…`, 278,928,816 bytes).
-  - Unsigned APK: `discord-alpha-358.2-patched-unsigned.apk` (`40dd68c3…`, 277,434,172 bytes).
-  - Local test-key APK: `discord-alpha-358.2-patched-aligned-signed.apk` (`23c8b5cf…`, 278,617,523 bytes).
+  - Phone-signed APK: `discord-alpha-358.2-patched-phone-signed.apk` (`34518d58…`, 278,965,680 bytes).
+  - Unsigned APK: `discord-alpha-358.2-patched-unsigned.apk` (`650466f4…`, 277,471,436 bytes).
+  - Local test-key APK: `discord-alpha-358.2-patched-aligned-signed.apk` (`b073a42d…`, 278,658,483 bytes).
 - ADB: `$HOME/.local/opt/platform-tools/adb` (fallback `$HOME/portable-tools/android-sdk/platform-tools/adb`).
 - Signer: local Sleepy 3.15.9 (`versionCode 31519`) with `SignActivity` (`CN=sleepy`). Store builds without `SignActivity` cannot sign.
 - Discord launcher: `com.discord/com.discord.main.MainActivity`; Settings deep link: `discord://app/settings`.

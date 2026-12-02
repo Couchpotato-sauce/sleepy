@@ -12,10 +12,10 @@ Updated: 2026-12-02 13:40 CET
   reentrant UI lock, panic guard and hidden-node cap. See the
   [video and tag note](discord/reference/android-3582-video-tags-2026-12-02.md).
 - [x] **Sign and install the rebuilt 358.2 APK on the phone.** ADB is now
-  connected. `install-phone.sh` signed `40dd68c3…` with Sleepy Signer
+  connected. `install-phone.sh` signed `650466f4…` with Sleepy Signer
   (`CN=sleepy`) and installed it over `com.discord`; `dumpsys` reports
   `versionCode=358200` and `versionName=358.0 - Alpha`. The phone-signed copy
-  is `3c75346e…` (278,928,816 bytes) in `dist/`.
+  is `34518d58…` (278,965,680 bytes) in `dist/`.
 - [x] **Verify the Sleepy settings activity on device.** The activity is
   `exported="false"`, so `adb shell am start` is denied. Pressing the in-app
   **Sleepy settings** row logged `quiet: opened Sleepy settings` and resumed
@@ -36,20 +36,23 @@ Updated: 2026-12-02 13:40 CET
 ## Delivered
 
 - **Tag and decoration matcher, December 2.** The installed build still drew
-  server/clan tags and profile decorations. AGY Hydrogen replaced the
-  prefix-only matchers with token-normalized matching for avatar decorations,
-  nameplates, frames, effects and server/guild/clan tag containers, with
-  channel/topic/forum/settings exclusions. The gateway also strips the
-  matching cosmetic keys. The sink has 25 tests, the APK is rebuilt
-  (`40dd68c3…` unsigned, `23c8b5cf…` signed), phone-signed as `3c75346e…`,
-  and installed; the own profile now logs `collapsed 5` instead of `3`. A
-  visual confirmation of tags/decorations is up to the user. See the
+  server/clan tags and profile decorations. Original Sleepy stubs the Hermes
+  decoration/tag components; Sunbird strips the gateway fields. Phoenix native
+  ignores the JS stubs, so AGY Hydrogen xhigh added a bounded `UiTree` and
+  structural native matcher: cosmetic ids/native ids, asset URLs, accessibility
+  hints, unnamed tag pills and single-child wrappers, with profile roots,
+  avatars, banners and message content protected. The gateway now recurses
+  through nested arrays and strips the `clan` tag object. The sink has 33
+  tests, the APK is rebuilt (`650466f4…` unsigned, `b073a42d…` signed),
+  phone-signed as `34518d58…`, and installed; startup reports 28 cosmetic
+  slots and the You surface logs `collapsed 8`. A visual confirmation of
+  tags/decorations is up to the user. See the
   [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
 - **Device install, December 2.** ADB connected to the Pixel 10 Pro.
   `install-phone.sh` pushed the unsigned APK, signed it with Sleepy Signer
-  (`CN=sleepy`), pulled `3c75346e…` (278,928,816 bytes) into `dist/`, and
+  (`CN=sleepy`), pulled `34518d58…` (278,965,680 bytes) into `dist/`, and
   installed it over `com.discord`. `dumpsys` reports `versionCode=358200`.
-  Startup logs show 89 gateway events, 2 message slots, 19 cosmetic slots,
+  Startup logs show 89 gateway events, 2 message slots, 28 cosmetic slots,
   the system font and Google Sans active, and the blocklist dropping the
   expected paths. The crash buffer is empty. The Sleepy settings row opened
   `dev.sleepy.discord.SleepySettingsActivity` and logged
@@ -68,7 +71,7 @@ Updated: 2026-12-02 13:40 CET
   the API rules work again; the masked-link warning is stock; the native sink
   bounds frame allocations, resets the Sleepy row on a new root, caps
   `quiet.json`, and the settings save keeps `serverBoost`. The rebuilt APK is
-  `40dd68c3…` (277,434,172 bytes unsigned) and `23c8b5cf…` (278,617,523
+  `650466f4…` (277,471,436 bytes unsigned) and `b073a42d…` (278,658,483
   bytes aligned-signed). The `android` branch and the mirror `android` branch
   are current. See the [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
 - **Tag and video follow-up, December 2.** The installed 358.2 bundle was
@@ -79,7 +82,7 @@ Updated: 2026-12-02 13:40 CET
   `member-server-tag`, `dm-guild-tag` and `tag-after-text`. The 358.2 tree's
   leftover blank-video patch is removed and the stock
   `VideoStreamViewManager` is restored, so PIP uses the client's own video
-  surface. The native sink was rebuilt with NDK r28c (25 tests, Clippy clean)
+  surface. The native sink was rebuilt with NDK r28c (33 tests, Clippy clean)
   and carries the reentrant UI lock, panic guard and 8192-id cap. The unsigned
   APK is `1c5d8823…` (277,579,304 bytes) and the aligned-signed copy is
   `a3ef492b…` (278,764,979 bytes); the bundled bundle is `58b2f8f3…` and
@@ -118,11 +121,11 @@ Updated: 2026-12-02 13:40 CET
 ## Delivery
 
 - APK: `discord/build/358200/out/discord-alpha-358.2-patched-unsigned.apk`
-  (`40dd68c3…`, 277,434,172 bytes) for phone signing,
+  (`650466f4…`, 277,471,436 bytes) for phone signing,
   `discord/build/358200/out/discord-alpha-358.2-patched-aligned-signed.apk`
-  (`23c8b5cf…`, 278,617,523 bytes) from the local test key, and the installed
+  (`b073a42d…`, 278,658,483 bytes) from the local test key, and the installed
   phone-signed `discord/dist/discord-alpha-358.2-patched-phone-signed.apk`
-  (`3c75346e…`, 278,928,816 bytes).
+  (`34518d58…`, 278,965,680 bytes).
 - The phone-signed APK is installed over `com.discord` (`versionCode=358200`);
   it was never uninstalled.
 - Reports:
@@ -136,13 +139,13 @@ Updated: 2026-12-02 13:40 CET
 
 - December 2 cleanup pass: 82 applied, 52 skipped, 0 failed; core's final
   pass is 50 OK. The cleaned tree also applies to a pristine 358.2 decode with
-  56 OK and 0 failed. `build-quiet.sh` reports 25 sink tests and Clippy clean.
+  56 OK and 0 failed. `build-quiet.sh` reports 33 sink tests and Clippy clean.
   Blocklist rebuilds 53 host and 81 API entries, and both generated smali
   files assemble. The packaged bundle returns `null` for
   48186/48187/48188/71781/26628 and `false` for 47787/47788; the tree has no
   blank-video marker and the stock `VideoStreamViewManager`; the packaged
-  `libplg.so` template is `03947dc4…`. ADB connected after the build: the
-  phone-signed APK (`3c75346e…`) is installed over `com.discord`,
+  `libplg.so` template is `e878063d…`. ADB connected after the build: the
+  phone-signed APK (`34518d58…`) is installed over `com.discord`,
   `dumpsys` reports `versionCode=358200`, and the crash buffer is empty.
   The installed sample reports 255,597 kB PSS, 386,176 kB RSS, 78,560 kB
   swap PSS, 8.7% CPU and a 244 ms cold start.

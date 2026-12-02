@@ -1,0 +1,70 @@
+# Session request verification — 2026-12-02
+
+This checklist covers every request in the session. **Done** means the work
+is in the trees and verified by a command or test. **Done with caveat** means
+the source is finished but a device or upstream condition prevents the final
+confirmation.
+
+| # | Request | Status | Evidence |
+| --- | --- | --- | --- |
+| 1 | Update desktop to Phoenix 2383 and drop the emoji fix | Done with caveat | The GPUI child-push, string-element and settings-compare shapes are implemented and pass on 2334. The 2383 binary is not on the public mirror, so a 2383 start is still a cold scan. The emoji host-font exemption is limited to the 2334 build id. See the [2383 note](desktop-2383-2026-12-02.md). |
+| 2 | Enable and tweak every Performance toggle | Done | `quietctl.py` fills missing keys in an existing `desktop.performance` object; the launcher enables the six switches once and keeps `device_prefs.json` at `0600`. Ten settings and launcher tests pass. |
+| 3 | Make the desktop loader smaller, faster and lighter | Done | Loader `89f9e1fc…` is 1,195,848 bytes, 133,152 bytes (10.0%) below the 2383 pass and 24.6% below the original 1,586,272. The seed is 22,884 bytes with 26 results. Warm prepare is 4.11–4.19 ms against 4.12–5.27 ms for the previous loader in the same session. |
+| 4 | Remove unneeded desktop fixes, especially the scrollbar patch | Done | The 2334 binary has no `::-webkit-scrollbar` or `scrollbar-color:transparent` rule, so the patch and its two scans were removed. The seed and locator version were regenerated. |
+| 5 | Check whether the loader changes can improve VRAM or memory | Done with caveat | The loader makes no GPU allocation, so it cannot change VRAM; the wins are the smaller mapping, fewer startup allocations and one-pass filters. A live PSS/VRAM sample needs a client restart, which was not forced during a call. |
+| 6 | Audits last, with AGY | Done | Opus and Hydrogen reviewed the earlier changes; the final Hydrogen audit reviewed the formatter, fix necessity, unsafe code, OWASP, CWE and size. Its findings are in the [2383 note](desktop-2383-2026-12-02.md#post-audit-hardening). |
+| 7 | Hide server tags on Android | Done with caveat | The native matcher covers `tag-after-text`, profile, member, DM, guild and clan tag ids, and `ensureUserPrimaryGuild` stays null. The six JS stubs were already present. The rebuilt APK is not installed because no ADB device is connected. |
+| 8 | Fix the Android PIP black screen during calls | Done with caveat | The black screen was caused by the leftover blank-video patch, which replaced the video view with a plain `View`. The stock `VideoStreamViewManager` is restored, so PIP uses the client's surface. A device check is pending the phone install. |
+| 9 | Fix the Android channel-list freeze or crash during calls | Done with caveat | The sink keeps the reentrant UI lock, the panic guard, the 8192-id cap, bounded frame allocations and the `Op::Root` row reset. Stock Discord on Android 17 still has a GC and buffer-queue ANR; a crash trace is the remaining way to separate the causes. |
+| 10 | Use the phone sudo and no ADB | Done | The package rebuild used the supplied sudo credential. No ADB command was run, and the APK is left for phone signing. |
+| 11 | Crawl the Sunbird build domain with another DNS and check commits and PR #378 | Done | Cloudflare and Google DoH were used. The mirror still serves only 2334/2229/2233, and `update.sunbird.tools` reports desktop 2334. PR #378 is a plugin-only declutter UI change, not a build. See the [2383 note](desktop-2383-2026-12-02.md#availability-check). |
+| 12 | Try Discord's own auto-update to obtain 2383 | Done with caveat | A copied AppImage ran with the live store and session and logged `updater on=true phoenix=true`, but made no check or download in 120 seconds. The tester manifest is behind Cloudflare Access; the remaining trigger is the in-app action or a longer schedule. |
+| 13 | Audit the Android build and remove unneeded code and fixes | Done | The dropped device and call fixes, their options, manifest rows, `options.json` keys, unreferenced `.hasm` files, `core.py.bak`, `rightedge` and `verify-asks.py` are deleted. `core.py` drops from 6,195 to 4,207 lines. See the [cleanup note](https://github.com/Couchpotato-sauce/sleepy/blob/android/discord/reference/android-cleanup-2026-12-02.md). |
+| 14 | Check whether the Android crash and black screen come from Sleepy or Phoenix | Done | PIP black screen: Sleepy's blank-video patch. Channel freeze: Sleepy's known UI-lock causes are fixed; the stock Android 17 renderer and GC causes remain and need a device trace. |
+| 15 | Improve loader, hooks, caching and memory efficiency | Done | The custom formatter, `sigscan`-only builder searches, `matches_at`, `dladdr` seed lookup, batched writes, one-pass declutter check and early science drop are in the loader. Remaining items are recorded rather than hidden: iced `instr_info`, runtime instruction text and per-batch `/proc/self/maps`. |
+| 16 | Follow OWASP, CWE, RustSec and the Google style guide | Done | `cargo audit` reports no vulnerabilities in the 23 desktop crates or the 31 sink crates. The audit fixed the encoded-path bypass, the response fail-open, the spawn interposer and the directory and temp-file paths. Changelog entries are one line each in sentence case. |
+| 17 | Push to Couchpotato with the earlier PAT | Done | Desktop `desktop` and Android `android` are at `3d0f6b3` and `c1db899` on the mirror. The temporary credential helper was deleted; no token is stored in either tree. |
+| 18 | Do the open size work | Done | The open iced-formatter item is closed: the loader no longer links the Intel formatter, and the 2383 builder search is `sigscan`-only. |
+| 19 | Check the `sunhook-lru` branch for anything useful | Done | The branch is a one-line `Cargo.lock` bump to `sunhook` `cddec7b`, a macOS-only shadowhook mark-cache change. It evicts the least recently used image marks, skips images without an `LC_UUID`, and takes its lock through `sh_safe`. It does not touch Linux or the loader. The eviction and unique-key lessons match the fixes already made here (oldest in-flight response evicted, locator cache keyed by build id), so nothing was ported. |
+| 20 | Verify this session's requests in a markdown file and audit the changes | Done | This file is the verification. The final audit and its result are recorded at the end. |
+
+## Why `bugsnag.com` was removed
+
+It was not removed from the blocker. `HOST_BLOCKLIST` contained
+`"bugsnag.com"` twice, once in the crash-reporter host list and once again at
+the end. The duplicate was deleted. The list still carries one
+`bugsnag.com` entry, so Bugsnag traffic remains blocked:
+
+```text
+host entries 53 bugsnag count 1
+```
+
+The audit flagged duplicate rules as size and scan-time waste; deleting the
+second copy does not change which hosts are blocked.
+
+## Final artifacts
+
+| Item | Value |
+| --- | --- |
+| Desktop loader | `89f9e1fc…`, 1,195,848 bytes |
+| Desktop seed | `086e843c…`, 22,884 bytes, 26 results, key `18:77bd0482…` |
+| Desktop package | `df6a8256…`, 367,939,213 bytes |
+| Android unsigned APK | `f7822e04…`, 277,481,072 bytes |
+| Android aligned-signed APK | `4b88b91c…`, 278,670,771 bytes |
+| Android sink template | `2761351d…` (the APK carries the patched `c3301639…`) |
+
+## Final audit
+
+The final changes in this pass are documentation plus the `sunhook-lru` review.
+AGY Hydrogen audited this file, the cleanup inventory and the final tree.
+
+**VERDICT: PASS.** No false claims were found. It independently matched all
+three desktop artifact sizes and hashes, the seed's 26 results and key, both
+APK sizes and hashes, the 53-host blocklist with one `bugsnag.com`, the
+`if-ltz`/`hostOf` fix, and the sink's checked reader, UTF-8 validation,
+`Op::Root` reset and 8,192-node cap. It marked these as unverifiable from the
+copy, not false: the external `sunhook-lru` branch, the sink source template
+hash (the APK's patched `libplg.so` is `c3301639…`), the Android `cargo audit`
+lockfile, the git mirror commit ids, and the historical timing and network
+results. It flagged one stale `patch_blocking_ota_recovery` docstring mention
+and the `core.py` line count; both are corrected here (4,207 lines).

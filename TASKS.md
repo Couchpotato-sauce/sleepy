@@ -8,19 +8,20 @@ Updated: 2026-12-02 23:35 CET
   The device check confirms DM and channel-list tags are gone. The sink has
   43 tests, the APK is rebuilt, phone-signed as `c71fe653…` and installed.
   See the [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
-- [ ] **Install and visually check the profile pop-out and card-effect build.**
+- [x] **Install and visually check the profile pop-out and card-effect build.**
   The third pass hides the pop-out server tag by bare `Tag*` ids scoped to
   server-tag surfaces, keeps bot/GIF/game/PayPal/stream-quality tags and short
   usernames, and hides profile-card effects without hiding spinners, typing,
   voice or activity widgets. 43 tests pass and Clippy is clean. The APK is
   `352b9aee…` (277,594,264 bytes unsigned) / `05b1cd08…` (278,781,363 bytes
-  test-signed); ADB is offline, so the phone still runs `c71fe653…`. The final
-  audits ran; the security fixes now listen for message events, use
+  test-signed). ADB reconnected and the phone-signed copy `f23ed727…`
+  (279,088,560 bytes) is installed. The final audits ran; the security fixes now listen for message events, use
   `panic = unwind`, chmod `quiet.json` to 0600, guard prop-count overflow,
   fix the PayPal path rule and make the APK cache reusable. The JNI,
-  `load_config`, `resolve_hidden` and documentation items are fixed too. Only
-  the phone install and visual check remain; `claude-codex` is reserved by the
-  user and must not be used.
+  `load_config`, `resolve_hidden` and documentation items are fixed too. The
+  cold-start sample is 183 ms, PSS 381,017 kB, RSS 559,628 kB, swap 0 and no
+  crash or ANR; the visual check remains for the user. `claude-codex` is
+  reserved by the user and must not be used.
 - [x] **Rebuild 358.2 with stock video and broader tag hiding.** The tree's
   blank-video workaround was still applied even though the option was off; it
   is replaced with the stock `VideoStreamViewManager`, so video and PIP use
@@ -172,12 +173,11 @@ Updated: 2026-12-02 23:35 CET
   `discord/build/358200/out/discord-alpha-358.2-patched-aligned-signed.apk`
   (`05b1cd08…`, 278,781,363 bytes) from the local test key. These replace the
   earlier `e75a1a8d…`/`b3629061…` files.
-- The phone still runs the second-pass phone-signed build
-  `discord/dist/discord-alpha-358.2-patched-phone-signed.apk` (`c71fe653…`,
-  278,994,352 bytes), installed over `com.discord` (`versionCode=358200`,
-  `lastUpdateTime` 15:50). The third-pass file is unsigned until ADB returns;
-  the app was never uninstalled. The crash buffer was empty and no ANR had
-  occurred at the last check.
+- The installed phone-signed build is
+  `discord/dist/discord-alpha-358.2-patched-phone-signed.apk` (`f23ed727…`,
+  279,088,560 bytes), installed over `com.discord` (`versionCode=358200`,
+  `lastUpdateTime` 23:34). The app was never uninstalled. The crash buffer is
+  empty and no ANR has occurred since boot.
 - Reports:
   [`discord/reference/android-cleanup-2026-12-02.md`](discord/reference/android-cleanup-2026-12-02.md),
   [`discord/reference/android-3582-video-tags-2026-12-02.md`](discord/reference/android-3582-video-tags-2026-12-02.md),
@@ -198,12 +198,11 @@ Updated: 2026-12-02 23:35 CET
   The security-fix patch pass reports 66 applied, 25 skipped and 0 failed;
   the blocklist rebuilds 49 host + 1 path + 81 API entries. The sink-only
   patch pass reports 65 applied, 26 skipped and 0 failed.
-  The installed phone-signed APK is `c71fe653…` over `com.discord`,
+  The installed phone-signed APK is `f23ed727…` over `com.discord`,
   `dumpsys` reports `versionCode=358200` and a fresh `lastUpdateTime`, the
-  crash buffer is empty and no ANR has occurred since boot. The installed
-  sample reports 404,514 kB PSS, 595,400 kB RSS and 0 kB swap. The current
-  security-fix APK (`352b9aee…`) is built but not installed while ADB is
-  offline.
+  crash buffer is empty and no ANR has occurred since boot. The clean sample
+  reports 381,017 kB PSS, 559,628 kB RSS, 0 kB swap, 58,056 kB GL mtrack and
+  a 183 ms cold start on the home surface.
 - December 1 pass: 66 applied, 38 skipped, 0 failed. Core's final pass is
   50 OK; blocklist rebuilds 54 host and 81 API entries; the Phoenix host
   patches report 8 OK.

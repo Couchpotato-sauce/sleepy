@@ -214,6 +214,22 @@ Device sample after the first install (`dumpsys meminfo`, `dumpsys cpuinfo`,
 | CPU | 38.7% of one core (active surface) |
 | Cold start | 244 ms (earlier idle sample) |
 
+Sample after the security-fix install (`f23ed727…`, 279,088,560 bytes,
+`versionCode=358200`), home surface, logged in, 23:35 CET:
+
+| Measure | Value |
+| --- | ---: |
+| Cold start | 183 ms |
+| PSS | 381,017 kB |
+| RSS | 559,628 kB |
+| Swap | 0 kB |
+| GL mtrack | 58,056 kB |
+| EGL mtrack | 53,284 kB |
+| Graphics total | 111,340 kB |
+| CPU after settling | 0% of one core |
+| Startup | 89 gateway events, 2 message slots, 29 cosmetic slots |
+| Crash / ANR | empty / none since boot |
+
 Sample after the second install:
 
 | Measure | Value |

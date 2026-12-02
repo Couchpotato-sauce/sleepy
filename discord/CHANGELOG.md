@@ -49,7 +49,9 @@ Write entries for the reader, not for the author:
 
 ### Fixed
 
-- **Server tags no longer draw in DM rows or the channel list.** The native UI tree hides tag pills inside rows and detaches hidden children so the empty pill space collapses, while avatars, channel rows, message content, emoji, stickers and call streams stay. The gateway also walks top-level arrays and strips DM recipient clan tags and collectibles. Profile pop-out tag text and profile-card effects remain open.
+- **Server tags no longer draw in DM rows or the channel list.** The native UI tree hides tag pills inside rows and detaches hidden children so the empty pill space collapses, while avatars, channel rows, message content, emoji, stickers and call streams stay. The gateway also walks top-level arrays and strips DM recipient clan tags and collectibles.
+- **Profile pop-out server tags no longer draw.** The bare `TagText`, `TagIcon`, `TagGraphic` and `TagContainer` ids are matched only inside server-tag surfaces. Bot, GIF, game, PayPal and stream-quality tags stay visible, as do short usernames beside a tag icon.
+- **Profile-card decorations, frames, effects and animations no longer play.** Decoration containers, banner and avatar stacks, the `profile-widgets` effect chain and card effect assets are matched. Spinners, typing and voice animations, named game/activity widgets and opaque widgets stay.
 - **The installed 358.2 build starts with its native filters active.** Startup reports the hooked gateway events, message slots and cosmetic slots, the system font active, and the expected blocklist drops; the crash buffer is empty.
 - **Requests without a query string no longer throw in the blocklist, and API rules work again.** The response helper's branches were inverted, so `/api/` was never recognised.
 - **A tracking host named in a path or search term no longer drops an unrelated request.** Host rules read the authority, not the whole URL.

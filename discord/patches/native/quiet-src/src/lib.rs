@@ -1004,7 +1004,8 @@ enum NodeKind {
     Scroll,
     List,
     Image,
-    LottieRive,
+    Lottie,
+    Rive,
     MediaAnim,
     VectorAnim,
     Text,
@@ -1019,7 +1020,8 @@ impl NodeKind {
             "scroll" | "hscroll" | "banner" => Self::Scroll,
             "list" | "navigator" => Self::List,
             "image" => Self::Image,
-            "lottie" | "rive" => Self::LottieRive,
+            "lottie" => Self::Lottie,
+            "rive" => Self::Rive,
             "player" | "video" => Self::MediaAnim,
             "vector_anim" | "swipeFill" => Self::VectorAnim,
             "text" => Self::Text,
@@ -1028,11 +1030,14 @@ impl NodeKind {
     }
 
     fn is_anim(self) -> bool {
-        matches!(self, Self::LottieRive | Self::MediaAnim | Self::VectorAnim)
+        matches!(
+            self,
+            Self::Lottie | Self::Rive | Self::MediaAnim | Self::VectorAnim
+        )
     }
 
-    fn is_rich_anim(self) -> bool {
-        matches!(self, Self::LottieRive | Self::MediaAnim)
+    fn is_lottie_or_rive(self) -> bool {
+        matches!(self, Self::Lottie | Self::Rive)
     }
 
     fn is_anim_or_image(self) -> bool {
@@ -1052,12 +1057,19 @@ struct NodeInfo {
     protected: bool,
     banner_container: bool,
     profile_surface: bool,
+    profile_card_surface: bool,
+    row_nameplate_surface: bool,
     non_cosmetic_anim_id: bool,
     has_row_actions: bool,
     has_stream_id: bool,
     has_non_cosmetic_media: bool,
+    has_non_cosmetic_anim_props: bool,
+    has_widget_anim_props: bool,
+    has_profile_card_effect_props: bool,
+    has_profile_card_frame_artboard: bool,
     has_cdn_assets_anim: bool,
     has_anim_layer_props: bool,
+    has_src_or_uri: bool,
     has_visual_bg: bool,
     has_pill_style: bool,
     is_avatar: bool,
@@ -1070,6 +1082,10 @@ struct NodeInfo {
     asset_deco: bool,
     hint_deco: bool,
     id_tag: bool,
+    bare_tag_id: bool,
+    is_tag_icon_id: bool,
+    server_tag_surface: bool,
+    non_server_tag_surface: bool,
     asset_tag: bool,
     hint_tag: bool,
     is_promo: bool,
@@ -1083,10 +1099,6 @@ struct NodeInfo {
 impl NodeInfo {
     fn direct_decoration(&self) -> bool {
         self.id_deco || self.asset_deco || self.hint_deco
-    }
-
-    fn direct_tag(&self) -> bool {
-        self.id_tag || self.asset_tag || self.hint_tag
     }
 }
 
@@ -1592,11 +1604,27 @@ fn is_banner_container_id(aid: &str) -> bool {
         || starts_with_ignore_ascii_case(aid, "profile_banner_")
 }
 
-fn is_non_cosmetic_anim_id(aid: &str) -> bool {
-    let tokens = tokenize_id(aid);
+fn is_voice_row_tokens(tokens: &[String]) -> bool {
+    has_token_seq(tokens, &["voice", "participant"], true)
+        || has_token_seq(tokens, &["voice", "user"], true)
+}
+
+fn has_non_cosmetic_anim_token(
+    tokens: &[String],
+    allow_widget: bool,
+    allow_voice_row: bool,
+) -> bool {
+    let voice_row = allow_voice_row && is_voice_row_tokens(tokens);
     tokens.iter().any(|t| {
+        let s = t.as_str();
+        if allow_widget && matches!(s, "widget" | "widgets") {
+            return false;
+        }
+        if voice_row && s == "voice" {
+            return false;
+        }
         matches!(
-            t.as_str(),
+            s,
             "typing"
                 | "spinner"
                 | "loader"
@@ -1605,6 +1633,9 @@ fn is_non_cosmetic_anim_id(aid: &str) -> bool {
                 | "call"
                 | "stage"
                 | "stream"
+                | "voice"
+                | "speaking"
+                | "waveform"
                 | "activity"
                 | "activities"
                 | "widget"
@@ -1624,29 +1655,78 @@ fn is_non_cosmetic_anim_id(aid: &str) -> bool {
     })
 }
 
+fn is_non_cosmetic_anim_id(aid: &str) -> bool {
+    let tokens = tokenize_id(aid);
+    has_non_cosmetic_anim_token(&tokens, false, true)
+}
+
+fn is_profile_card_surface_tokens(tokens: &[String]) -> bool {
+    if is_excluded_subtree_tokens(tokens)
+        || is_voice_row_tokens(tokens)
+        || has_token_seq(tokens, &["dm", "row"], false)
+        || has_token_seq(tokens, &["member", "row"], false)
+        || has_token_seq(tokens, &["user", "row"], false)
+        || has_token_seq(tokens, &["private", "channel"], true)
+    {
+        return false;
+    }
+    let is_profile_widget = has_token_seq(tokens, &["profile", "widget"], true);
+    if has_non_cosmetic_anim_token(tokens, is_profile_widget, false) {
+        return false;
+    }
+    is_profile_widget
+        || has_token_seq(tokens, &["profile", "content"], false)
+        || has_token_seq(tokens, &["profile", "effect"], true)
+        || tokens.iter().any(|t| matches!(t.as_str(), "profile" | "you"))
+}
+
+fn is_profile_card_surface_id(aid: &str) -> bool {
+    if is_banner_container_id(aid) {
+        return true;
+    }
+    let tokens = tokenize_id(aid);
+    is_profile_card_surface_tokens(&tokens)
+}
+
+fn is_row_nameplate_surface_id(aid: &str) -> bool {
+    if aid.is_empty() {
+        return false;
+    }
+    let tokens = tokenize_id(aid);
+    if is_excluded_subtree_tokens(&tokens)
+        || is_voice_row_tokens(&tokens)
+        || has_non_cosmetic_anim_token(&tokens, false, false)
+    {
+        return false;
+    }
+    has_token_seq(&tokens, &["dm", "row"], false)
+        || has_token_seq(&tokens, &["member", "row"], false)
+        || has_token_seq(&tokens, &["user", "row"], false)
+        || has_token_seq(&tokens, &["private", "channel"], true)
+}
+
 fn is_profile_or_row_surface_id(aid: &str) -> bool {
     if is_banner_container_id(aid) {
         return true;
     }
     let tokens = tokenize_id(aid);
-    if is_excluded_subtree_tokens(&tokens) || is_non_cosmetic_anim_id(aid) {
+    if is_excluded_subtree_tokens(&tokens) {
         return false;
     }
-    if has_token_seq(&tokens, &["voice", "participant"], true)
-        || has_token_seq(&tokens, &["voice", "user"], true)
+    if is_profile_card_surface_tokens(&tokens) {
+        return true;
+    }
+    if has_non_cosmetic_anim_token(&tokens, false, true) {
+        return false;
+    }
+    is_voice_row_tokens(&tokens)
         || has_token_seq(&tokens, &["dm", "row"], false)
         || has_token_seq(&tokens, &["member", "row"], false)
         || has_token_seq(&tokens, &["user", "row"], false)
         || has_token_seq(&tokens, &["private", "channel"], true)
-    {
-        return true;
-    }
-    tokens.iter().any(|t| {
-        matches!(
-            t.as_str(),
-            "profile" | "you" | "avatar" | "participant"
-        )
-    })
+        || tokens
+            .iter()
+            .any(|t| matches!(t.as_str(), "avatar" | "participant"))
 }
 
 fn is_protected_container_id(aid: &str) -> bool {
@@ -1705,6 +1785,7 @@ fn is_protected_container_id(aid: &str) -> bool {
                 | "input"
                 | "sheet"
                 | "modal"
+                | "popout"
                 | "stage"
                 | "status"
         )
@@ -1734,6 +1815,76 @@ fn is_non_cosmetic_media_uri(value: &str) -> bool {
     ]
     .iter()
     .any(|seg| contains_ignore_ascii_case(value, seg))
+}
+
+fn is_cosmetic_or_empty_str(value: &str) -> bool {
+    value.is_empty()
+        || matches_decoration_id(value)
+        || matches_decoration_asset_str(value)
+        || matches_server_tag_asset_str(value)
+}
+
+fn is_non_cosmetic_anim_str(value: &str) -> bool {
+    if is_cosmetic_or_empty_str(value) {
+        return false;
+    }
+    tokenize_id(value).iter().any(|t| {
+        matches!(
+            t.as_str(),
+            "typing"
+                | "spinner"
+                | "loader"
+                | "loading"
+                | "voice"
+                | "speaking"
+                | "waveform"
+                | "emoji"
+                | "emojis"
+                | "sticker"
+                | "stickers"
+                | "attachment"
+                | "attachments"
+        )
+    })
+}
+
+fn is_non_cosmetic_local_anim_uri(value: &str) -> bool {
+    is_discord_or_local_asset(value) && is_non_cosmetic_anim_str(value)
+}
+
+fn has_non_cosmetic_media_uri_prop(props: &[(u16, Value)]) -> bool {
+    props.iter().any(|(key, val)| {
+        matches!(*key, URI | SRC | POSTER | ICON | IMAGE)
+            && visit_value_strings(val, 0, is_non_cosmetic_local_anim_uri)
+    })
+}
+
+fn is_widget_anim_str(value: &str) -> bool {
+    !is_cosmetic_or_empty_str(value)
+        && ["spotify", "widget", "activity", "activities", "game"]
+            .iter()
+            .any(|needle| contains_ignore_ascii_case(value, needle))
+}
+
+fn is_profile_card_effect_str(value: &str) -> bool {
+    if value.is_empty()
+        || is_non_cosmetic_media_uri(value)
+        || !is_discord_or_local_asset(value)
+        || is_non_cosmetic_anim_str(value)
+        || is_widget_anim_str(value)
+    {
+        return false;
+    }
+    let tokens = tokenize_id(value);
+    has_token_seq(&tokens, &["card", "effect"], true)
+        || has_token_seq(&tokens, &["card", "layer"], true)
+        || has_token_seq(&tokens, &["card", "frame"], true)
+        || has_token_seq(&tokens, &["effect", "bg"], false)
+        || has_token_seq(&tokens, &["profile", "effect"], true)
+        || has_token_seq(&tokens, &["profile", "frame"], true)
+        || has_token_seq(&tokens, &["effect", "layer"], true)
+        || has_token_seq(&tokens, &["frame", "layer"], true)
+        || has_token_seq(&tokens, &["decoration", "layer"], true)
 }
 
 fn is_avatar_media_uri(value: &str) -> bool {
@@ -1912,6 +2063,16 @@ const ASSET_KEYS: [u16; 16] = [
     ANIMS,
 ];
 
+const HINT_AND_LABEL_KEYS: [u16; 7] = [
+    ACCESSIBILITY_HINT,
+    ACCESSIBILITY_ROLE_DESC,
+    ACCESSIBILITY_TAP_LABEL,
+    ACCESSIBILITY_LABEL,
+    PARITY_LABEL,
+    PARITY_EXPLICIT_LABEL,
+    ACCESSIBILITY_TEXT,
+];
+
 const ANIM_LAYER_KEYS: [u16; 6] = [
     ARTBOARD,
     STATE_MACHINE,
@@ -1932,6 +2093,29 @@ fn has_media_uri_prop(props: &[(u16, Value)]) -> bool {
         matches!(*key, URI | SRC | POSTER | ICON | IMAGE)
             && matches!(val, Value::Str(s) if !s.is_empty())
     })
+}
+
+fn has_non_empty_value_str(value: &Value, depth: u8) -> bool {
+    if depth > 4 {
+        return false;
+    }
+    match value {
+        Value::Str(s) => !s.trim().is_empty(),
+        Value::Arr(items) => items.iter().any(|item| has_non_empty_value_str(item, depth + 1)),
+        Value::Obj(entries) => entries
+            .iter()
+            .any(|(_, val)| has_non_empty_value_str(val, depth + 1)),
+        Value::Map(entries) => entries
+            .iter()
+            .any(|(_, val)| has_non_empty_value_str(val, depth + 1)),
+        _ => false,
+    }
+}
+
+fn has_src_or_uri_prop(props: &[(u16, Value)]) -> bool {
+    props
+        .iter()
+        .any(|(key, val)| matches!(*key, SRC | URI) && has_non_empty_value_str(val, 0))
 }
 
 fn is_non_zero_visual_prop(val: &Value) -> bool {
@@ -2143,6 +2327,110 @@ fn matches_decoration_id(aid: &str) -> bool {
         || has_token_seq(&tokens, &["display", "name", "style"], true)
 }
 
+fn has_non_server_tag_tokens(tokens: &[String], include_loose_stream: bool) -> bool {
+    tokens.iter().any(|t| {
+        matches!(
+            t.as_str(),
+            "bot"
+                | "bots"
+                | "gif"
+                | "gifs"
+                | "game"
+                | "games"
+                | "paypal"
+                | "verified"
+                | "streamquality"
+                | "resolution"
+                | "resolutions"
+                | "bitrate"
+                | "bitrates"
+                | "fps"
+                | "codec"
+                | "codecs"
+                | "hd"
+                | "uhd"
+                | "fhd"
+                | "4k"
+                | "8k"
+                | "hdr"
+                | "sdr"
+                | "1080p"
+                | "720p"
+                | "1440p"
+        ) || (include_loose_stream && matches!(t.as_str(), "quality" | "stream" | "streams"))
+            || (t.ends_with("fps")
+                && t.len() > 3
+                && t[..t.len() - 3].bytes().all(|b| b.is_ascii_digit()))
+    }) || has_token_seq(tokens, &["pay", "pal"], false)
+        || has_token_seq(tokens, &["stream", "quality"], false)
+        || has_token_seq(tokens, &["4", "k"], false)
+        || has_token_seq(tokens, &["8", "k"], false)
+        || has_token_seq(tokens, &["1080", "p"], false)
+        || has_token_seq(tokens, &["720", "p"], false)
+        || has_token_seq(tokens, &["1440", "p"], false)
+}
+
+fn is_non_server_tag_tokens(tokens: &[String]) -> bool {
+    has_non_server_tag_tokens(tokens, true)
+}
+
+fn is_non_server_tag_label_str(value: &str) -> bool {
+    !value.is_empty() && has_non_server_tag_tokens(&tokenize_id(value), false)
+}
+
+fn is_non_server_tag_wrapper_tokens(tokens: &[String]) -> bool {
+    is_non_server_tag_tokens(tokens)
+        || tokens
+            .iter()
+            .any(|t| matches!(t.as_str(), "widget" | "widgets" | "activity" | "activities"))
+}
+
+fn is_server_tag_surface_id(aid: &str) -> bool {
+    if aid.is_empty() {
+        return false;
+    }
+    let tokens = tokenize_id(aid);
+    if is_excluded_subtree_tokens(&tokens) || is_non_server_tag_wrapper_tokens(&tokens) {
+        return false;
+    }
+    is_voice_row_tokens(&tokens)
+        || has_token_seq(&tokens, &["profile", "popout"], false)
+        || has_token_seq(&tokens, &["profile", "header"], false)
+        || has_token_seq(&tokens, &["profile", "name"], false)
+        || has_token_seq(&tokens, &["profile", "identity"], false)
+        || has_token_seq(&tokens, &["profile", "card"], false)
+        || has_token_seq(&tokens, &["profile", "sheet"], false)
+        || (tokens.len() == 2 && tokens[0] == "user" && tokens[1] == "profile")
+        || has_token_seq(&tokens, &["you", "header"], false)
+        || has_token_seq(&tokens, &["you", "profile"], false)
+        || has_token_seq(&tokens, &["member", "row"], false)
+        || has_token_seq(&tokens, &["member", "header"], false)
+        || has_token_seq(&tokens, &["member", "profile"], false)
+        || has_token_seq(&tokens, &["guild", "member"], false)
+        || has_token_seq(&tokens, &["channel", "member"], false)
+        || has_token_seq(&tokens, &["dm", "row"], false)
+        || has_token_seq(&tokens, &["dm", "header"], false)
+        || has_token_seq(&tokens, &["private", "channel"], false)
+        || has_token_seq(&tokens, &["message", "author"], false)
+}
+
+fn is_bare_tag_compound_id(aid: &str) -> bool {
+    if aid.is_empty() || !contains_ignore_ascii_case(aid, "tag") {
+        return false;
+    }
+    let tokens = tokenize_id(aid);
+    if is_excluded_cosmetic_surface(&tokens) || is_non_server_tag_wrapper_tokens(&tokens) {
+        return false;
+    }
+    tokens.first().map(String::as_str) == Some("tag")
+        && tokens.get(1).is_some_and(|t| {
+            t == "text"
+                || eq_or_plural(t, "icon")
+                || eq_or_plural(t, "graphic")
+                || eq_or_plural(t, "container")
+        })
+}
+
 fn matches_server_tag_id(aid: &str) -> bool {
     if aid.is_empty()
         || (!contains_ignore_ascii_case(aid, "tag")
@@ -2153,7 +2441,7 @@ fn matches_server_tag_id(aid: &str) -> bool {
         return false;
     }
     let tokens = tokenize_id(aid);
-    if is_excluded_cosmetic_surface(&tokens) {
+    if is_excluded_cosmetic_surface(&tokens) || is_non_server_tag_tokens(&tokens) {
         return false;
     }
     if has_token_seq(&tokens, &["server", "tag"], true)
@@ -2162,6 +2450,7 @@ fn matches_server_tag_id(aid: &str) -> bool {
         || has_token_seq(&tokens, &["clan", "badge"], true)
         || has_token_seq(&tokens, &["clan", "icon"], true)
         || has_token_seq(&tokens, &["primary", "guild"], false)
+        || has_token_seq(&tokens, &["primary", "tag"], true)
         || has_token_seq(&tokens, &["tag", "after", "text"], false)
         || has_token_seq(&tokens, &["message", "header", "tag"], true)
         || has_token_seq(&tokens, &["guild", "chiplet"], true)
@@ -2192,6 +2481,16 @@ fn matches_server_tag_id(aid: &str) -> bool {
     surface_idx.is_some_and(|idx| tokens[idx + 1..].iter().any(|t| eq_or_plural(t, "tag")))
 }
 
+fn is_tag_icon_id(aid: &str) -> bool {
+    let tokens = tokenize_id(aid);
+    !tokens
+        .iter()
+        .any(|t| matches!(t.as_str(), "container" | "chiplet" | "pill" | "text"))
+        && tokens.iter().any(|t| {
+            eq_or_plural(t, "icon") || eq_or_plural(t, "graphic") || eq_or_plural(t, "badge")
+        })
+}
+
 /// Profile decoration surfaces (avatar decorations, nameplates, frames and
 /// effects) across profile, guild-profile, preview and participant views.
 #[cfg(test)]
@@ -2209,9 +2508,7 @@ fn matches_decoration(props: &[(u16, Value)]) -> bool {
 fn matches_server_tag(props: &[(u16, Value)]) -> bool {
     let mut tree = UiTree::default();
     tree.upsert_props(0, Some(NodeKind::View), props, false);
-    tree.nodes
-        .get(&0)
-        .is_some_and(|info| !info.excluded_surface && info.direct_tag())
+    tree.is_node_direct_tag(0)
 }
 
 /// Exact accessibility ids of the pending-request badges. The request rows and
@@ -2514,13 +2811,13 @@ impl UiTree {
             || prop_num_val(props, FONT_SIZE).is_some_and(|v| v >= 14.0)
         {
             info.is_row_name_text = true;
-            info.short_tag_text = false;
             info.non_cosmetic_leaf = true;
         }
         let has_id = id_props(props).next().is_some();
         if has_id {
             let id_deco = id_props(props).any(matches_decoration_id);
             let id_tag = id_props(props).any(matches_server_tag_id);
+            let bare_tag = id_props(props).any(is_bare_tag_compound_id);
             let excl_subtree = id_props(props).any(is_excluded_subtree_id);
             let excl_surface = !id_deco
                 && !id_tag
@@ -2534,11 +2831,21 @@ impl UiTree {
             info.excluded_surface = excl_surface;
             info.id_deco |= !excl_subtree && id_deco;
             info.id_tag |= !excl_subtree && id_tag;
+            info.bare_tag_id |= !excl_subtree && !id_tag && bare_tag;
+            info.is_tag_icon_id |=
+                !excl_subtree && (id_tag || bare_tag) && id_props(props).any(is_tag_icon_id);
+            info.server_tag_surface |= !excl_subtree && id_props(props).any(is_server_tag_surface_id);
+            info.non_server_tag_surface |= !id_tag
+                && id_props(props).any(|a| is_non_server_tag_wrapper_tokens(&tokenize_id(a)));
             info.banner_container |= !excl_subtree
                 && !info.id_deco
                 && !info.id_tag
                 && id_props(props).any(is_banner_container_id);
             info.profile_surface |= !excl_subtree && id_props(props).any(is_profile_or_row_surface_id);
+            info.profile_card_surface |=
+                !excl_subtree && id_props(props).any(is_profile_card_surface_id);
+            info.row_nameplate_surface |=
+                !excl_subtree && id_props(props).any(is_row_nameplate_surface_id);
             info.non_cosmetic_anim_id |= id_props(props).any(is_non_cosmetic_anim_id);
             info.protected |= !info.id_deco
                 && !info.id_tag
@@ -2574,14 +2881,20 @@ impl UiTree {
             }
         }
         if props.iter().any(|(k, _)| ASSET_KEYS.contains(k)) {
+            info.has_src_or_uri |= has_src_or_uri_prop(props);
             if props_match_asset(props, is_avatar_media_uri) {
                 info.is_avatar = true;
             }
             if props_match_asset(props, is_banner_media_uri) {
                 info.is_banner = true;
             }
-            if props_match_asset(props, is_non_cosmetic_media_uri) {
+            if props_match_asset(props, is_non_cosmetic_media_uri)
+                || has_non_cosmetic_media_uri_prop(props)
+            {
                 info.has_non_cosmetic_media = true;
+            }
+            if props_match_asset(props, is_non_cosmetic_anim_str) {
+                info.has_non_cosmetic_anim_props = true;
             }
             if props_match_asset(props, is_discord_cdn_assets_uri) {
                 info.has_cdn_assets_anim = true;
@@ -2589,6 +2902,14 @@ impl UiTree {
             if !info.excluded_surface {
                 info.asset_deco |= props_match_asset(props, matches_decoration_asset_str);
                 info.asset_tag |= props_match_asset(props, matches_server_tag_asset_str);
+            }
+            if !info.direct_decoration() {
+                if props_match_asset(props, is_profile_card_effect_str) {
+                    info.has_profile_card_effect_props = true;
+                }
+                if prop_str(props, ARTBOARD).is_some_and(|s| s.eq_ignore_ascii_case("frame")) {
+                    info.has_profile_card_frame_artboard = true;
+                }
             }
             if info.kind.is_anim_or_image() && has_media_uri_prop(props) {
                 info.non_cosmetic_leaf = !info.asset_deco
@@ -2600,13 +2921,12 @@ impl UiTree {
         }
         if let Some(text) = prop_str(props, TEXT) {
             let trimmed = text.trim();
-            if !info.is_row_name_text
-                && !trimmed.is_empty()
+            if !trimmed.is_empty()
                 && trimmed.chars().count() <= 6
                 && !trimmed.chars().any(char::is_whitespace)
             {
                 info.short_tag_text = true;
-                info.non_cosmetic_leaf = false;
+                info.non_cosmetic_leaf = info.is_row_name_text;
             } else {
                 info.short_tag_text = false;
                 info.non_cosmetic_leaf = true;
@@ -2620,7 +2940,8 @@ impl UiTree {
         if info.has_visual_bg
             || prop_num_val(props, BORDER_WIDTH).is_some_and(|v| v > 0.0)
             || prop_num_val(props, RADIUS).is_some_and(|v| v > 0.0)
-            || info.direct_tag()
+            || info.id_tag
+            || info.asset_tag
         {
             info.has_pill_style = true;
         }
@@ -2637,24 +2958,33 @@ impl UiTree {
         } else if has_id || info.has_visual_bg || is_pressable || has_prop(props, ON) {
             info.is_small_spacer = false;
         }
-        if [
-            ACCESSIBILITY_HINT,
-            ACCESSIBILITY_ROLE_DESC,
-            ACCESSIBILITY_TAP_LABEL,
-            ACCESSIBILITY_LABEL,
-            PARITY_LABEL,
-            PARITY_EXPLICIT_LABEL,
-            ACCESSIBILITY_TEXT,
-        ]
-        .into_iter()
-        .any(|k| has_prop(props, k))
+        if !info.id_tag
+            && !info.asset_tag
+            && props.iter().any(|(k, v)| {
+                (HINT_AND_LABEL_KEYS.contains(k) || *k == TEXT)
+                    && visit_value_strings(v, 0, is_non_server_tag_label_str)
+            })
         {
+            info.non_server_tag_surface = true;
+        }
+        if HINT_AND_LABEL_KEYS.into_iter().any(|k| has_prop(props, k)) {
             let allow_hint = !info.excluded_surface
                 && !info.protected
                 && !info.banner_container
                 && !info.has_non_cosmetic_id;
             info.hint_deco |= allow_hint && matches_decoration_hint(props);
-            info.hint_tag |= allow_hint && matches_server_tag_hint(props);
+            info.hint_tag |=
+                allow_hint && !info.non_server_tag_surface && matches_server_tag_hint(props);
+        }
+        if info.direct_decoration() {
+            info.has_widget_anim_props = false;
+        } else if !matches_decoration_hint(props)
+            && props.iter().any(|(k, v)| {
+                !matches!(*k, ACCESSIBILITY_ID | NATIVE_ID | ID_PROP)
+                    && visit_value_strings(v, 0, is_widget_anim_str)
+            })
+        {
+            info.has_widget_anim_props = true;
         }
     }
 
@@ -2711,6 +3041,107 @@ impl UiTree {
         }
     }
 
+    fn is_in_non_server_tag_context(&self, id: i32) -> bool {
+        let mut cur = Some(id);
+        for _ in 0..12 {
+            let Some(node_id) = cur else {
+                break;
+            };
+            let Some(info) = self.nodes.get(&node_id) else {
+                break;
+            };
+            if info.non_server_tag_surface {
+                return true;
+            }
+            if info.id_tag || info.asset_tag {
+                return false;
+            }
+            cur = info.parent;
+        }
+        false
+    }
+
+    fn has_non_server_tag_descendant(&self, root: i32, max_depth: u8) -> bool {
+        fn walk(tree: &UiTree, id: i32, is_root: bool, depth: u8, seen: &mut Vec<i32>) -> bool {
+            if depth == 0 || seen.contains(&id) {
+                return false;
+            }
+            seen.push(id);
+            let Some(info) = tree.nodes.get(&id) else {
+                return false;
+            };
+            if !is_root && info.non_server_tag_surface {
+                return true;
+            }
+            if !is_root && (info.id_tag || info.asset_tag) {
+                return false;
+            }
+            info.children
+                .iter()
+                .any(|&c| walk(tree, c, false, depth - 1, seen))
+        }
+        let mut seen = Vec::new();
+        walk(self, root, true, max_depth, &mut seen)
+    }
+
+    fn is_bare_tag_in_server_context(&self, id: i32) -> bool {
+        let Some(info) = self.nodes.get(&id) else {
+            return false;
+        };
+        if !info.bare_tag_id
+            || info.excluded_surface
+            || info.excluded_subtree
+            || info.non_server_tag_surface
+            || info.has_stream_id
+            || self.has_non_server_tag_descendant(id, 4)
+        {
+            return false;
+        }
+        let mut cur = info.parent;
+        for _ in 0..12 {
+            let Some(anc_id) = cur else {
+                return false;
+            };
+            let Some(anc) = self.nodes.get(&anc_id) else {
+                return false;
+            };
+            if anc.excluded_subtree
+                || anc.non_server_tag_surface
+                || anc.has_stream_id
+                || (anc.bare_tag_id && self.has_non_server_tag_descendant(anc_id, 4))
+            {
+                return false;
+            }
+            if anc.id_tag || anc.asset_tag || anc.server_tag_surface {
+                return true;
+            }
+            if anc.excluded_surface {
+                return false;
+            }
+            cur = anc.parent;
+        }
+        false
+    }
+
+    fn is_node_id_tag(&self, id: i32) -> bool {
+        self.nodes.get(&id).is_some_and(|info| {
+            !info.excluded_surface
+                && !info.excluded_subtree
+                && (info.id_tag || (info.bare_tag_id && self.is_bare_tag_in_server_context(id)))
+        })
+    }
+
+    fn is_node_direct_tag(&self, id: i32) -> bool {
+        self.nodes.get(&id).is_some_and(|info| {
+            !info.excluded_surface
+                && !info.excluded_subtree
+                && (info.id_tag
+                    || info.asset_tag
+                    || (info.hint_tag && !info.non_server_tag_surface)
+                    || (info.bare_tag_id && self.is_bare_tag_in_server_context(id)))
+        })
+    }
+
     fn is_in_excluded_context(&self, id: i32) -> bool {
         let mut cur = Some(id);
         for _ in 0..16 {
@@ -2732,7 +3163,7 @@ impl UiTree {
         let Some(info) = self.nodes.get(&id) else {
             return false;
         };
-        if !info.kind.is_rich_anim()
+        if !info.kind.is_anim()
             || info.excluded_surface
             || info.excluded_subtree
             || info.protected
@@ -2740,14 +3171,22 @@ impl UiTree {
             || info.is_banner
             || info.has_stream_id
             || info.has_non_cosmetic_media
+            || info.has_non_cosmetic_anim_props
+            || info.has_widget_anim_props
             || info.non_cosmetic_anim_id
             || self.is_in_excluded_context(id)
         {
             return false;
         }
+        let mut in_deco_context = false;
         let mut in_banner = false;
         let mut in_avatar_stack = false;
-        let mut in_profile_or_row = false;
+        let mut in_row_nameplate = false;
+        let mut in_profile_card = false;
+        let mut has_profile_widget_anc = false;
+        let mut in_clean_surface = false;
+        let mut widget_surface_closest = false;
+        let mut all_unnamed_views_below = true;
         let mut cur = info.parent;
         for depth in 0..10 {
             let Some(anc_id) = cur else {
@@ -2756,47 +3195,102 @@ impl UiTree {
             let Some(anc) = self.nodes.get(&anc_id) else {
                 break;
             };
-            if anc.excluded_subtree || anc.non_cosmetic_anim_id {
+            if anc.excluded_subtree {
                 return false;
+            }
+            if (anc.non_cosmetic_anim_id
+                || anc.has_widget_anim_props
+                || anc.has_non_cosmetic_anim_props)
+                && !anc.profile_surface
+                && !anc.direct_decoration()
+            {
+                return false;
+            }
+            if anc.id_deco || anc.asset_deco || anc.hint_deco {
+                in_deco_context = true;
             }
             if anc.banner_container || anc.is_banner {
                 in_banner = true;
+                in_clean_surface = true;
+            }
+            if anc.is_avatar && !anc.non_cosmetic_anim_id {
+                in_avatar_stack = true;
+                in_clean_surface = true;
+            }
+            if anc.row_nameplate_surface {
+                in_row_nameplate = true;
             }
             if anc.profile_surface {
-                in_profile_or_row = true;
+                if !anc.non_cosmetic_anim_id {
+                    in_clean_surface = true;
+                } else {
+                    has_profile_widget_anc = true;
+                    if !in_clean_surface && all_unnamed_views_below {
+                        widget_surface_closest = true;
+                    }
+                }
             }
-            if depth < 2 {
+            if anc.profile_card_surface {
+                in_profile_card = true;
+            }
+            let has_text_or_row_sibling = anc.children.iter().any(|&sib| {
+                sib != id
+                    && self
+                        .nodes
+                        .get(&sib)
+                        .is_some_and(|s| s.kind == NodeKind::Text || s.is_row_name_text)
+            });
+            let unnamed_wrapper = anc.kind == NodeKind::View
+                && !anc.profile_surface
+                && !anc.excluded_surface
+                && !anc.has_row_actions
+                && !anc.has_non_cosmetic_id
+                && !anc.non_cosmetic_anim_id;
+            if depth < 2 && all_unnamed_views_below && unnamed_wrapper {
                 if anc.children.iter().any(|&sib| {
-                    sib != id
-                        && self
-                            .nodes
-                            .get(&sib)
-                            .is_some_and(|s| s.is_banner)
+                    sib != id && self.nodes.get(&sib).is_some_and(|s| s.is_banner)
                 }) {
                     in_banner = true;
+                    in_clean_surface = true;
                 }
-                if anc.children.iter().any(|&sib| {
-                    sib != id
-                        && self
-                            .nodes
-                            .get(&sib)
-                            .is_some_and(|s| s.is_avatar)
-                }) {
+                if !has_text_or_row_sibling
+                    && anc.children.iter().any(|&sib| {
+                        sib != id && self.nodes.get(&sib).is_some_and(|s| s.is_avatar)
+                    })
+                {
                     in_avatar_stack = true;
+                    in_clean_surface = true;
                 }
+            }
+            if !unnamed_wrapper || has_text_or_row_sibling {
+                all_unnamed_views_below = false;
             }
             cur = anc.parent;
         }
-        if (in_banner || in_avatar_stack)
-            && (info.kind == NodeKind::LottieRive
+        if in_deco_context {
+            return true;
+        }
+        if in_banner || in_avatar_stack {
+            return info.kind.is_lottie_or_rive()
                 || info.has_cdn_assets_anim
-                || info.has_anim_layer_props)
+                || info.has_anim_layer_props;
+        }
+        if widget_surface_closest {
+            if info.kind == NodeKind::Rive {
+                return info.has_profile_card_effect_props || !info.has_src_or_uri;
+            }
+            return info.has_anim_layer_props
+                || (info.kind == NodeKind::VectorAnim && info.has_cdn_assets_anim);
+        }
+        if in_row_nameplate
+            && info.has_cdn_assets_anim
+            && matches!(info.kind, NodeKind::MediaAnim | NodeKind::Lottie)
         {
             return true;
         }
-        in_profile_or_row
-            && (info.has_cdn_assets_anim
-                || (info.kind == NodeKind::LottieRive && info.has_anim_layer_props))
+        in_profile_card
+            && (info.has_profile_card_effect_props
+                || (has_profile_widget_anc && info.has_profile_card_frame_artboard))
     }
 
     fn subtree_has_protected_or_real_content(
@@ -2829,9 +3323,14 @@ impl UiTree {
                 return true;
             }
             let unhidden = !tree.hidden.contains(&id);
-            let cosmetic = info.direct_decoration() || info.direct_tag() || info.cosmetic_hidden;
+            let cosmetic =
+                info.direct_decoration() || tree.is_node_direct_tag(id) || info.cosmetic_hidden;
+            let tag_text_leaf = ignore_short_tag_text
+                && info.kind == NodeKind::Text
+                && info.short_tag_text
+                && tree.is_tag_text_leaf(id, 0);
             if !is_root {
-                if info.is_row_name_text && unhidden {
+                if info.is_row_name_text && unhidden && !tag_text_leaf {
                     return true;
                 }
                 if (info.has_visual_bg || info.banner_container || info.excluded_surface)
@@ -2840,7 +3339,13 @@ impl UiTree {
                 {
                     return true;
                 }
-                if info.non_cosmetic_leaf && !cosmetic && unhidden {
+                if (info.non_cosmetic_leaf
+                    || info.has_widget_anim_props
+                    || info.has_non_cosmetic_anim_props)
+                    && !cosmetic
+                    && unhidden
+                    && !tag_text_leaf
+                {
                     return true;
                 }
                 if info.short_tag_text && !ignore_short_tag_text && unhidden {
@@ -2880,7 +3385,7 @@ impl UiTree {
             };
             if !is_root
                 && ((decorations && (info.direct_decoration() || info.cosmetic_hidden))
-                    || (server_tags && info.direct_tag()))
+                    || (server_tags && tree.is_node_direct_tag(id)))
             {
                 return true;
             }
@@ -2907,7 +3412,7 @@ impl UiTree {
         let Some(info) = self.nodes.get(&id) else {
             return false;
         };
-        if (decorations && info.direct_decoration()) || (server_tags && info.direct_tag()) {
+        if (decorations && info.direct_decoration()) || (server_tags && self.is_node_direct_tag(id)) {
             return true;
         }
         if info.cosmetic_hidden && (decorations || server_tags) {
@@ -2924,7 +3429,23 @@ impl UiTree {
             return false;
         };
         if info.kind.is_anim_or_image() {
-            return info.direct_tag() && info.children.is_empty();
+            return self.is_node_direct_tag(id) && info.children.is_empty();
+        }
+        if info.is_tag_icon_id && self.is_node_id_tag(id) && !info.has_visual_bg {
+            if info.children.is_empty() {
+                return true;
+            }
+            if info.children.len() == 1 {
+                return self.nodes.get(&info.children[0]).is_some_and(|c| {
+                    c.kind.is_anim_or_image()
+                        && c.children.is_empty()
+                        && !c.protected
+                        && !c.is_avatar
+                        && !c.is_banner
+                        && !c.has_stream_id
+                        && !c.has_non_cosmetic_media
+                });
+            }
         }
         if depth < 2
             && info.kind == NodeKind::View
@@ -2938,21 +3459,53 @@ impl UiTree {
         false
     }
 
+    fn is_styled_tag_text_in_pill(&self, text_id: i32) -> bool {
+        let mut cur_parent = self.nodes.get(&text_id).and_then(|n| n.parent);
+        for hops in 0..3 {
+            let Some(parent_id) = cur_parent else {
+                return false;
+            };
+            let Some(parent) = self.nodes.get(&parent_id) else {
+                return false;
+            };
+            if parent.kind != NodeKind::View
+                || parent.protected
+                || parent.profile_surface
+                || parent.banner_container
+                || parent.excluded_surface
+                || parent.non_server_tag_surface
+                || self.is_in_excluded_context(parent_id)
+            {
+                return false;
+            }
+            if self.is_node_id_tag(parent_id) || parent.asset_tag {
+                return true;
+            }
+            if hops < 2 && !parent.has_visual_bg {
+                cur_parent = parent.parent;
+                continue;
+            }
+            return false;
+        }
+        false
+    }
+
     fn is_tag_text_leaf(&self, id: i32, depth: u8) -> bool {
         let Some(child) = self.nodes.get(&id) else {
             return false;
         };
         if child.kind == NodeKind::Text
             && child.short_tag_text
-            && !child.is_row_name_text
             && child.children.is_empty()
             && !child.protected
+            && !child.non_server_tag_surface
         {
-            return true;
+            return !child.is_row_name_text || self.is_styled_tag_text_in_pill(id);
         }
         if depth < 2
             && child.kind == NodeKind::View
             && !child.protected
+            && !child.profile_surface
             && !child.banner_container
             && !child.has_visual_bg
             && child.children.len() == 1
@@ -2979,9 +3532,13 @@ impl UiTree {
         };
         if info.kind != NodeKind::View
             || info.protected
+            || info.profile_surface
             || info.banner_container
             || info.excluded_surface
+            || info.non_server_tag_surface
             || self.is_in_excluded_context(id)
+            || self.is_in_non_server_tag_context(id)
+            || self.has_non_server_tag_descendant(id, 4)
             || !(1..=4).contains(&info.children.len())
             || self.subtree_has_protected_or_real_content(id, true)
         {
@@ -3020,7 +3577,9 @@ impl UiTree {
                     && !c.excluded_subtree
                     && !c.has_stream_id
                     && !c.has_non_cosmetic_media
-                    && !c.is_row_name_text
+                    && (!c.is_row_name_text
+                        || self.is_node_direct_tag(child_id)
+                        || self.is_tag_text_leaf(child_id, 0))
             });
             if !can_hide {
                 continue;
@@ -3053,7 +3612,7 @@ impl UiTree {
             // batch are re-evaluated under their new ancestor surface.
             let mut stack = vec![(id, 0u8)];
             while let Some((node_id, depth)) = stack.pop() {
-                if depth >= 4 {
+                if depth >= 6 {
                     continue;
                 }
                 if let Some(children) = self.nodes.get(&node_id).map(|n| n.children.clone()) {
@@ -3093,9 +3652,11 @@ impl UiTree {
                 || info.asset_deco
                 || anim_ctx
                 || (info.hint_deco && !self.subtree_has_protected_or_real_content(id, false));
-            let allow_tag = info.id_tag
+            let allow_tag = self.is_node_id_tag(id)
                 || info.asset_tag
-                || (info.hint_tag && !self.subtree_has_protected_or_real_content(id, true));
+                || (info.hint_tag
+                    && !info.non_server_tag_surface
+                    && !self.subtree_has_protected_or_real_content(id, true));
             let deco_hit = !excluded && flags.decorations && allow_deco;
             let tag_hit = !excluded && flags.server_tags && allow_tag;
             let non_cosmetic_hit =
@@ -3698,26 +4259,69 @@ mod tests {
             "messageAuthorServerTag",
             "tag-after-text",
             "tagAfterText",
+            "serverTagText",
+            "guildTagIcon",
+            "clanTagGraphic",
+            "primaryGuildTagContainer",
+            "primaryTagText",
+            "profile-popout-tag-text",
+            "profile-header-tag-icon",
+            "member-row-tag-graphic",
+            "dm-tag-container",
         ] {
             assert!(matches_server_tag(&with_id(id)), "server tag missed: {id}");
         }
         for id in [
+            "TagText",
+            "TagIcon",
+            "TagGraphic",
+            "TagContainer",
+            "tag-text",
+            "tag_icon",
+            "tag-graphic",
+            "tag_container",
+            "BotTag",
+            "BotTagText",
+            "BotTagContainer",
+            "GifTag",
+            "GifTagContainer",
+            "GameTag",
+            "GameTagIcon",
+            "PayPalVerifiedTag",
+            "PayPalVerifiedTagText",
+            "StreamQualityTag",
+            "StreamQualityTagText",
             "channel-row",
             "channel-topic-tag",
             "channel-topic-tags",
+            "channel-topic-tag-text",
             "topic-tag",
+            "topic-tag-container",
             "forum-tag",
             "forum-tags",
             "forum-post-tag",
+            "forum-tag-text",
+            "forum-tag-graphic",
             "pillTagsContainer",
             "chat-input",
+            "chat-input-tag-text",
             "chat-message-nameplate",
             "channel-nameplate",
+            "channel-tag-container",
             "settings.profile",
             "settings-profile-effects",
             "settings-tag-row",
+            "settings-tag-text",
+            "settings-tag-container",
+            "composer-tag-icon",
+            "tag-picker-container",
             "message-content-1",
             "message-content-server-tag",
+            "message-content-tag-text",
+            "message-text-tag-icon",
+            "message-body-tag-container",
+            "user-profile-popout",
+            "profile-widgets",
             "profile-name",
             "profile-avatar",
             "profile-stage",
@@ -4400,6 +5004,120 @@ mod tests {
         assert!(is_node_hidden(&ops, 202));
         assert!(!is_node_hidden(&ops, 100));
         assert!(!is_node_hidden(&ops, 101));
+
+        // Short tag word with row-name styling inside a scoped TagContainer hides,
+        // while a short username with the same styling stays visible.
+        let styled_pill = batch(&[
+            Op::Create {
+                id: 300,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-header".to_owned()))],
+            },
+            Op::Create {
+                id: 301,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Al".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                    (FLEX, Value::F64(1.0)),
+                    (SHRINK, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 302,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned())),
+                    (BACKGROUND, Value::I32(0x22ffffff)),
+                    (RADIUS, Value::F64(4.0)),
+                ],
+            },
+            Op::Create {
+                id: 303,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Create {
+                id: 304,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("CAT".to_owned())),
+                    (FONT_SIZE, Value::F64(14.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                    (FLEX, Value::F64(1.0)),
+                    (SHRINK, Value::Bool(true)),
+                ],
+            },
+            Op::Children {
+                id: 302,
+                ids: vec![303, 304],
+            },
+            Op::Children {
+                id: 300,
+                ids: vec![301, 302],
+            },
+        ]);
+        let Action::Replace(out_styled) = filter_ops(&styled_pill) else {
+            panic!("expected styled unnamed pill to be replaced");
+        };
+        let ops_styled = decode_ops(&out_styled).unwrap();
+        assert!(is_node_hidden(&ops_styled, 302));
+        assert!(is_node_hidden(&ops_styled, 303));
+        assert!(is_node_hidden(&ops_styled, 304));
+        assert!(!is_node_hidden(&ops_styled, 300));
+        assert!(!is_node_hidden(&ops_styled, 301));
+        assert_eq!(children_of(&ops_styled, 300), Some(vec![301]));
+
+        // A standalone short text node without tag context must never hide.
+        let standalone_short = batch(&[Op::Create {
+            id: 400,
+            kind: "text".to_owned(),
+            props: vec![(TEXT, Value::Str("CAT".to_owned()))],
+        }]);
+        assert!(matches!(filter_ops(&standalone_short), Action::Pass));
+
+        // Bare Tag* compounds inside excluded subtrees stay untouched.
+        for excl in [
+            "message.content:1",
+            "channel-topic-header",
+            "forum-post-list",
+            "settings-screen",
+            "message-composer",
+            "server-tag-picker",
+        ] {
+            let inside_excluded = batch(&[
+                Op::Create {
+                    id: 500,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str(excl.to_owned()))],
+                },
+                Op::Create {
+                    id: 501,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+                },
+                Op::Create {
+                    id: 502,
+                    kind: "image".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                },
+                Op::Create {
+                    id: 503,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                        (TEXT, Value::Str("CAT".to_owned())),
+                    ],
+                },
+                Op::Children { id: 501, ids: vec![502, 503] },
+                Op::Children { id: 500, ids: vec![501] },
+            ]);
+            assert!(
+                matches!(filter_ops(&inside_excluded), Action::Pass),
+                "Tag* inside {excl} must stay visible"
+            );
+        }
     }
 
     #[test]
@@ -4536,6 +5254,148 @@ mod tests {
                     ),
                 )],
             },
+            // Discord 358.2 profile card effect chain inside profile-widgets + real media guards.
+            Op::Create {
+                id: 17,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+            },
+            Op::Create {
+                id: 18,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("profileContentContainer".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 19,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("About".to_owned()))],
+            },
+            Op::Create {
+                id: 20,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("profileEffectPreviewContainer".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 21,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profileEffectLayer".to_owned()))],
+            },
+            Op::Create {
+                id: 22,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (FRAME_NAME, Value::Str("CardEffect".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                    (LOOP, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 23,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (ARTBOARD, Value::Str("Frame".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 24,
+                kind: "rive".to_owned(),
+                props: vec![
+                    (SRC, Value::Str("res://card_effect".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                    (LOOP, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 25,
+                kind: "rive".to_owned(),
+                props: vec![(AUTOPLAY, Value::Bool(true))],
+            },
+            Op::Create {
+                id: 26,
+                kind: "video".to_owned(),
+                props: vec![
+                    (STREAM_ID, Value::Str("call-stream-1".to_owned())),
+                    (
+                        SRC,
+                        Value::Str("https://cdn.discordapp.com/assets/call.webm".to_owned()),
+                    ),
+                ],
+            },
+            Op::Create {
+                id: 27,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/attachments/1/2/photo.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 28,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (
+                        URI,
+                        Value::Str("https://cdn.discordapp.com/emojis/111.lottie".to_owned()),
+                    ),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 29,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (
+                        URI,
+                        Value::Str("https://cdn.discordapp.com/stickers/222.json".to_owned()),
+                    ),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 30,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("typing-indicator".to_owned())),
+                    (URI, Value::Str("res://typing".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 31,
+                kind: "spinner".to_owned(),
+                props: vec![(ANIMATED, Value::Bool(true))],
+            },
+            Op::Create {
+                id: 32,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("loading-spinner".to_owned())),
+                    (URI, Value::Str("res://spinner".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 33,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("voice-participant:33".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 34,
+                kind: "rive".to_owned(),
+                props: vec![
+                    (SRC, Value::Str("res://speaking".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
             Op::Children {
                 id: 11,
                 ids: vec![12, 13],
@@ -4545,21 +5405,47 @@ mod tests {
                 ids: vec![15, 16],
             },
             Op::Children {
+                id: 21,
+                ids: vec![22],
+            },
+            Op::Children {
+                id: 20,
+                ids: vec![21],
+            },
+            Op::Children {
+                id: 18,
+                ids: vec![19, 20, 23, 24, 27, 28, 29, 30, 31, 32],
+            },
+            Op::Children {
+                id: 17,
+                ids: vec![18, 25],
+            },
+            Op::Children {
+                id: 33,
+                ids: vec![34],
+            },
+            Op::Children {
                 id: 10,
-                ids: vec![11, 14],
+                ids: vec![11, 14, 17, 26, 33],
             },
         ]);
         let Action::Replace(out) = filter_ops(&with_cosmetics) else {
             panic!("expected cosmetic children to be hidden");
         };
         let ops = decode_ops(&out).unwrap();
-        assert!(is_node_hidden(&ops, 13));
-        assert!(is_node_hidden(&ops, 16));
-        assert!(!is_node_hidden(&ops, 10));
-        assert!(!is_node_hidden(&ops, 11));
-        assert!(!is_node_hidden(&ops, 12));
-        assert!(!is_node_hidden(&ops, 14));
-        assert!(!is_node_hidden(&ops, 15));
+        for id in [13, 16, 20, 21, 22, 23, 24, 25] {
+            assert!(is_node_hidden(&ops, id), "expected cosmetic node {id} hidden");
+        }
+        for id in [
+            10, 11, 12, 14, 15, 17, 18, 19, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+        ] {
+            assert!(!is_node_hidden(&ops, id), "real node {id} must stay visible");
+        }
+        assert_eq!(
+            children_of(&ops, 18),
+            Some(vec![19, 27, 28, 29, 30, 31, 32])
+        );
+        assert_eq!(children_of(&ops, 17), Some(vec![18]));
     }
 
     #[test]
@@ -4758,6 +5644,11 @@ mod tests {
             "base-guild-tag-chiplet",
             "channel-member-tag",
             "voice-participant-tag",
+            "dm-tag-text",
+            "dm-tag-icon",
+            "dm-tag-graphic",
+            "dm-tag-container",
+            "voice-participant-tag-container",
         ] {
             assert!(matches_server_tag(&with_id(id)), "tag id missed: {id}");
         }
@@ -4855,7 +5746,10 @@ mod tests {
             Op::Create {
                 id: 12,
                 kind: "text".to_owned(),
-                props: vec![(TEXT, Value::Str("CAT".to_owned()))],
+                props: vec![
+                    (TEXT, Value::Str("CAT".to_owned())),
+                    (FONT_SIZE, Value::F64(12.0)),
+                ],
             },
             Op::Create {
                 id: 13,
@@ -5013,6 +5907,113 @@ mod tests {
         assert!(!is_node_hidden(&ops2, 50));
         assert!(!is_node_hidden(&ops2, 51));
         assert_eq!(children_of(&ops2, 50), Some(vec![51]));
+
+        // Channel list participant using TagContainer + TagGraphic + TagText collapses cleanly.
+        let bare_tag_in_list = batch(&[
+            Op::Create {
+                id: 60,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("channel-list".to_owned()))],
+            },
+            Op::Create {
+                id: 61,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("voice-participant:61".to_owned()))],
+            },
+            Op::Create {
+                id: 62,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Ed".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 63,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+            },
+            Op::Create {
+                id: 64,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagGraphic".to_owned()))],
+            },
+            Op::Create {
+                id: 65,
+                kind: "text".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                    (TEXT, Value::Str("DEV".to_owned())),
+                    (FONT_SIZE, Value::F64(14.0)),
+                ],
+            },
+            Op::Children { id: 63, ids: vec![64, 65] },
+            Op::Children { id: 61, ids: vec![62, 63] },
+            Op::Children { id: 60, ids: vec![61] },
+        ]);
+        let Action::Replace(out3) = filter_ops(&bare_tag_in_list) else {
+            panic!("expected TagContainer inside channel list to filter");
+        };
+        let ops3 = decode_ops(&out3).unwrap();
+        for id in [63, 64, 65] {
+            assert!(is_node_hidden(&ops3, id), "expected node {id} hidden");
+        }
+        for id in [60, 61, 62] {
+            assert!(!is_node_hidden(&ops3, id), "node {id} must stay visible");
+        }
+        assert_eq!(children_of(&ops3, 61), Some(vec![62]));
+
+        // DM row using TagContainer + TagIcon + styled TagText collapses cleanly.
+        let dm_bare_tag = batch(&[
+            Op::Create {
+                id: 70,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("dm-row:70".to_owned()))],
+            },
+            Op::Create {
+                id: 71,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Bo".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 72,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+            },
+            Op::Create {
+                id: 73,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Create {
+                id: 74,
+                kind: "text".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                    (TEXT, Value::Str("OWL".to_owned())),
+                    (FONT_SIZE, Value::F64(14.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                    (SHRINK, Value::Bool(true)),
+                ],
+            },
+            Op::Children { id: 72, ids: vec![73, 74] },
+            Op::Children { id: 70, ids: vec![71, 72] },
+        ]);
+        let Action::Replace(out4) = filter_ops(&dm_bare_tag) else {
+            panic!("expected TagContainer inside DM row to filter");
+        };
+        let ops4 = decode_ops(&out4).unwrap();
+        for id in [72, 73, 74] {
+            assert!(is_node_hidden(&ops4, id), "expected DM tag node {id} hidden");
+        }
+        assert!(!is_node_hidden(&ops4, 70));
+        assert!(!is_node_hidden(&ops4, 71));
+        assert_eq!(children_of(&ops4, 70), Some(vec![71]));
     }
 
     #[test]
@@ -5239,6 +6240,176 @@ mod tests {
                 kind: "swipeFill".to_owned(),
                 props: vec![(URI, Value::Str("res://ic_reply".to_owned()))],
             },
+            // Profile card effect chain under profile-widgets with vector_anim, unnamed Rive, and real-media guards.
+            Op::Create {
+                id: 21,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+            },
+            Op::Create {
+                id: 22,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("profileContentContainer".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 23,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("Profile Card".to_owned()))],
+            },
+            Op::Create {
+                id: 24,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("profileEffectPreviewContainer".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 25,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profileEffectLayer".to_owned()))],
+            },
+            Op::Create {
+                id: 26,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (ANIMS, Value::Arr(vec![Value::Str("effect".to_owned())])),
+                    (FRAME_NAME, Value::Str("SparkleLoop".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                    (LOOP, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 27,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (FRAME_NAME, Value::Str("CardFrame".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                    (LOOPING, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 28,
+                kind: "rive".to_owned(),
+                props: vec![
+                    (SRC, Value::Str("res://card_layer".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                    (PLAYING, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 29,
+                kind: "rive".to_owned(),
+                props: vec![
+                    (AUTOPLAY, Value::Bool(true)),
+                    (LOOP, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 30,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (
+                        URI,
+                        Value::Str("https://cdn.discordapp.com/emojis/999.lottie".to_owned()),
+                    ),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 31,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (
+                        URI,
+                        Value::Str("https://cdn.discordapp.com/stickers/888.json".to_owned()),
+                    ),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 32,
+                kind: "rive".to_owned(),
+                props: vec![
+                    (URI, Value::Str("res://spinner".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 33,
+                kind: "rive".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("typing-indicator".to_owned())),
+                    (SRC, Value::Str("res://typing".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 34,
+                kind: "video".to_owned(),
+                props: vec![(
+                    SRC,
+                    Value::Str("https://cdn.discordapp.com/attachments/1/2/demo.mp4".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 35,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/avatars/55/a.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 36,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/banners/55/b.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 37,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("voice-channel:7".to_owned()))],
+            },
+            Op::Create {
+                id: 38,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (
+                        URI,
+                        Value::Str("https://cdn.discordapp.com/assets/voice_wave.json".to_owned()),
+                    ),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 39,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("voice-participant:8".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 40,
+                kind: "lottie".to_owned(),
+                props: vec![
+                    (
+                        ACCESSIBILITY_ID,
+                        Value::Str("voice-speaking-ring".to_owned()),
+                    ),
+                    (
+                        URI,
+                        Value::Str("https://cdn.discordapp.com/assets/ring.json".to_owned()),
+                    ),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
             Op::Children { id: 5, ids: vec![6] },
             Op::Children { id: 2, ids: vec![3, 4, 5] },
             Op::Children { id: 7, ids: vec![8, 9] },
@@ -5246,7 +6417,22 @@ mod tests {
             Op::Children { id: 13, ids: vec![14] },
             Op::Children { id: 12, ids: vec![13, 15, 16, 20] },
             Op::Children { id: 18, ids: vec![19] },
-            Op::Children { id: 1, ids: vec![2, 7, 10, 12, 17, 18] },
+            Op::Children { id: 25, ids: vec![26] },
+            Op::Children { id: 24, ids: vec![25] },
+            Op::Children {
+                id: 22,
+                ids: vec![23, 24, 28, 30, 31, 32, 33, 34, 35, 36],
+            },
+            Op::Children {
+                id: 21,
+                ids: vec![22, 27, 29],
+            },
+            Op::Children { id: 37, ids: vec![38] },
+            Op::Children { id: 39, ids: vec![40] },
+            Op::Children {
+                id: 1,
+                ids: vec![2, 7, 10, 12, 17, 18, 21, 37, 39],
+            },
         ]);
 
         let Action::Replace(out) = filter_ops(&batch_data) else {
@@ -5254,21 +6440,32 @@ mod tests {
         };
         let ops = decode_ops(&out).unwrap();
 
-        for id in [4, 5, 6, 9, 10, 11, 13, 14] {
+        for id in [4, 5, 6, 9, 10, 11, 13, 14, 24, 25, 26, 27, 28, 29] {
             assert!(is_node_hidden(&ops, id), "expected cosmetic node {id} hidden");
         }
-        for id in [1, 2, 3, 7, 8, 12, 15, 16, 17, 18, 19, 20] {
+        for id in [
+            1, 2, 3, 7, 8, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 30, 31, 32, 33, 34, 35, 36,
+            37, 38, 39, 40,
+        ] {
             assert!(!is_node_hidden(&ops, id), "real node {id} must stay visible");
         }
 
-        // Detached from profile-banner-zoom, avatar stack, dm-row, and profile-scroll.
+        // Detached from profile-banner-zoom, avatar stack, dm-row, profileContentContainer, profile-widgets, and profile-scroll.
         assert_eq!(children_of(&ops, 2), Some(vec![3]));
         assert_eq!(children_of(&ops, 7), Some(vec![8]));
         assert_eq!(children_of(&ops, 12), Some(vec![15, 16, 20]));
-        assert_eq!(children_of(&ops, 1), Some(vec![2, 7, 12, 17, 18]));
+        assert_eq!(
+            children_of(&ops, 22),
+            Some(vec![23, 30, 31, 32, 33, 34, 35, 36])
+        );
+        assert_eq!(children_of(&ops, 21), Some(vec![22]));
+        assert_eq!(
+            children_of(&ops, 1),
+            Some(vec![2, 7, 12, 17, 18, 21, 37, 39])
+        );
 
         // Playback stopped and asset/background props stripped on hidden animation layers.
-        for anim_id in [4, 6, 9, 11, 14] {
+        for anim_id in [4, 6, 9, 11, 14, 26, 27, 28, 29] {
             let props = node_props(&ops, anim_id).unwrap();
             assert_eq!(prop_bool(props, AUTOPLAY), Some(false));
             assert_eq!(prop_bool(props, PLAYING), Some(false));
@@ -5282,8 +6479,1828 @@ mod tests {
             assert!(!has_prop(props, ARTBOARD));
             assert!(!has_prop(props, STATE_MACHINE));
             assert!(!has_prop(props, FRAME_NAME));
+            assert!(!has_prop(props, ANIMS));
         }
         assert!(!has_prop(node_props(&ops, 5).unwrap(), BACKGROUND_GRADIENT));
         assert!(!has_prop(node_props(&ops, 13).unwrap(), BACKGROUND));
+    }
+
+    #[test]
+    fn hides_profile_popout_server_tag_while_keeping_username_and_widgets() {
+        let popout = batch(&[
+            Op::Create {
+                id: 1,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("user-profile-popout".to_owned())),
+                    (BACKGROUND, Value::I32(0x111214)),
+                ],
+            },
+            Op::Create {
+                id: 2,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-header".to_owned()))],
+            },
+            Op::Create {
+                id: 3,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/avatars/1/a.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 4,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Al".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 5,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned())),
+                    (BACKGROUND, Value::I32(0x22ffffff)),
+                    (RADIUS, Value::F64(4.0)),
+                ],
+            },
+            Op::Create {
+                id: 6,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Create {
+                id: 7,
+                kind: "text".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                    (TEXT, Value::Str("CAT".to_owned())),
+                    (FONT_SIZE, Value::F64(14.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                    (SHRINK, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 8,
+                kind: "view".to_owned(),
+                props: vec![
+                    (BACKGROUND, Value::I32(0x22ffffff)),
+                    (RADIUS, Value::F64(4.0)),
+                ],
+            },
+            Op::Create {
+                id: 9,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagGraphic".to_owned()))],
+            },
+            Op::Create {
+                id: 10,
+                kind: "image".to_owned(),
+                props: vec![(URI, Value::Str("res://tag_graphic".to_owned()))],
+            },
+            Op::Create {
+                id: 11,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("DEV".to_owned())),
+                    (FONT_SIZE, Value::F64(12.0)),
+                ],
+            },
+            Op::Create {
+                id: 12,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+            },
+            Op::Create {
+                id: 13,
+                kind: "lottie".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/assets/game_widget.json".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 14,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("PS5".to_owned()))],
+            },
+            Op::Create {
+                id: 15,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+            },
+            Op::Create {
+                id: 16,
+                kind: "view".to_owned(),
+                props: vec![(GAP, Value::F64(4.0))],
+            },
+            Op::Create {
+                id: 17,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Create {
+                id: 18,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("OWL".to_owned())),
+                    (FONT_SIZE, Value::F64(14.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Children { id: 5, ids: vec![6, 7] },
+            Op::Children { id: 9, ids: vec![10] },
+            Op::Children { id: 8, ids: vec![9, 11] },
+            Op::Children { id: 16, ids: vec![17, 18] },
+            Op::Children { id: 15, ids: vec![16] },
+            Op::Children { id: 2, ids: vec![3, 4, 5, 8, 15] },
+            Op::Children { id: 12, ids: vec![13, 14] },
+            Op::Children { id: 1, ids: vec![2, 12] },
+        ]);
+        let Action::Replace(out) = filter_ops(&popout) else {
+            panic!("expected profile pop-out tags to be hidden");
+        };
+        let ops = decode_ops(&out).unwrap();
+        for id in [5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18] {
+            assert!(is_node_hidden(&ops, id), "expected tag node {id} hidden");
+        }
+        for id in [1, 2, 3, 4, 12, 13, 14] {
+            assert!(!is_node_hidden(&ops, id), "node {id} must stay visible");
+        }
+        assert_eq!(children_of(&ops, 2), Some(vec![3, 4]));
+    }
+
+    #[test]
+    fn keeps_short_username_next_to_tag_icon_in_profile_header() {
+        // Shape 1: profile-header directly holding short styled username + TagIcon.
+        // Shape 2: user-profile-popout directly holding short styled username + TagGraphic.
+        // Shape 3: unnamed header row inside user-profile-popout holding short styled username + TagIcon.
+        let header_shapes = batch(&[
+            Op::Create {
+                id: 1,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-header".to_owned()))],
+            },
+            Op::Create {
+                id: 2,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Al".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                    (FLEX, Value::F64(1.0)),
+                    (SHRINK, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 3,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Create {
+                id: 10,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("user-profile-popout".to_owned())),
+                    (BACKGROUND, Value::I32(0x111214)),
+                ],
+            },
+            Op::Create {
+                id: 11,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Bo".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 12,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagGraphic".to_owned()))],
+            },
+            Op::Create {
+                id: 20,
+                kind: "view".to_owned(),
+                props: vec![(GAP, Value::F64(6.0))],
+            },
+            Op::Create {
+                id: 21,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Ed".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                    (FLEX, Value::F64(1.0)),
+                ],
+            },
+            Op::Create {
+                id: 22,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Create {
+                id: 30,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+            },
+            Op::Children { id: 1, ids: vec![2, 3] },
+            Op::Children { id: 20, ids: vec![21, 22] },
+            Op::Children { id: 10, ids: vec![1, 11, 12, 20, 30] },
+        ]);
+        let Action::Replace(out) = filter_ops(&header_shapes) else {
+            panic!("expected tag icons to hide while keeping profile header usernames");
+        };
+        let ops = decode_ops(&out).unwrap();
+        for id in [3, 12, 22] {
+            assert!(is_node_hidden(&ops, id), "expected tag icon {id} hidden");
+        }
+        for id in [1, 2, 10, 11, 20, 21, 30] {
+            assert!(!is_node_hidden(&ops, id), "username/header node {id} must stay visible");
+        }
+        assert_eq!(children_of(&ops, 1), Some(vec![2]));
+        assert_eq!(children_of(&ops, 20), Some(vec![21]));
+        assert_eq!(children_of(&ops, 10), Some(vec![1, 11, 20, 30]));
+
+        // Standalone unnamed header row (no server-tag surface) keeps bare TagIcon visible too.
+        let standalone_header = batch(&[
+            Op::Create {
+                id: 40,
+                kind: "view".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 41,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Jo".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 42,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Children { id: 40, ids: vec![41, 42] },
+        ]);
+        assert!(
+            matches!(filter_ops(&standalone_header), Action::Pass),
+            "bare TagIcon outside known server-tag surface must stay visible"
+        );
+    }
+
+    #[test]
+    fn hides_profile_card_effects_across_batches_and_protects_real_media_surfaces() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+
+        // Batch 1: pre-built profile-widgets -> profileContentContainer -> profileEffectPreviewContainer -> profileEffectLayer -> vector_anim + unnamed rive.
+        let b1 = batch(&[
+            Op::Create {
+                id: 1,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+            },
+            Op::Create {
+                id: 2,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("profileContentContainer".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 3,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("Display Name".to_owned()))],
+            },
+            Op::Create {
+                id: 4,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("profileEffectPreviewContainer".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 5,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profileEffectLayer".to_owned()))],
+            },
+            Op::Create {
+                id: 6,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (FRAME_NAME, Value::Str("CardEffect".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 7,
+                kind: "rive".to_owned(),
+                props: vec![
+                    (SRC, Value::Str("res://effect_bg".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Children { id: 5, ids: vec![6] },
+            Op::Children { id: 4, ids: vec![5] },
+            Op::Children { id: 2, ids: vec![3, 4, 7] },
+            Op::Children { id: 1, ids: vec![2] },
+        ]);
+        let Action::Replace(out1) = super::filter_ops(&b1) else {
+            panic!("expected profile card effect chain to filter");
+        };
+        let ops1 = decode_ops(&out1).unwrap();
+        for id in [4, 5, 6, 7] {
+            assert!(is_node_hidden(&ops1, id), "expected cosmetic {id} hidden");
+        }
+        for id in [1, 2, 3] {
+            assert!(!is_node_hidden(&ops1, id), "card node {id} must stay visible");
+        }
+        assert_eq!(children_of(&ops1, 2), Some(vec![3]));
+
+        // Batch 2: late attachment of a pre-built unnamed vector_anim wrapper into profile-widgets.
+        let b2 = batch(&[
+            Op::Create {
+                id: 8,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (VIEW_MODEL_INSTANCE, Value::Str("FrameVM".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Children {
+                id: 1,
+                ids: vec![2, 8],
+            },
+        ]);
+        let Action::Replace(out2) = super::filter_ops(&b2) else {
+            panic!("expected late-attached vector_anim inside profile-widgets to hide");
+        };
+        let ops2 = decode_ops(&out2).unwrap();
+        assert!(is_node_hidden(&ops2, 8));
+        assert_eq!(children_of(&ops2, 1), Some(vec![2]));
+
+        // Negative cases in isolation: each real-media/non-cosmetic category stays untouched (Action::Pass).
+        let negative_cases = [
+            // STREAM_ID call stream inside profile-scroll
+            vec![
+                Op::Create {
+                    id: 100,
+                    kind: "scroll".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-scroll".to_owned()))],
+                },
+                Op::Create {
+                    id: 101,
+                    kind: "video".to_owned(),
+                    props: vec![
+                        (STREAM_ID, Value::Str("stream-42".to_owned())),
+                        (SRC, Value::Str("https://cdn.discordapp.com/assets/call.webm".to_owned())),
+                    ],
+                },
+                Op::Children { id: 100, ids: vec![101] },
+            ],
+            // /avatars/ inside profile-widgets
+            vec![
+                Op::Create {
+                    id: 110,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+                },
+                Op::Create {
+                    id: 111,
+                    kind: "rive".to_owned(),
+                    props: vec![(
+                        URI,
+                        Value::Str("https://cdn.discordapp.com/avatars/1/a.png".to_owned()),
+                    )],
+                },
+                Op::Children { id: 110, ids: vec![111] },
+            ],
+            // /banners/ inside profile-banner-zoom
+            vec![
+                Op::Create {
+                    id: 120,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-banner-zoom".to_owned()))],
+                },
+                Op::Create {
+                    id: 121,
+                    kind: "image".to_owned(),
+                    props: vec![(
+                        URI,
+                        Value::Str("https://cdn.discordapp.com/banners/1/b.gif".to_owned()),
+                    )],
+                },
+                Op::Children { id: 120, ids: vec![121] },
+            ],
+            // /attachments/ inside profileContentContainer
+            vec![
+                Op::Create {
+                    id: 130,
+                    kind: "view".to_owned(),
+                    props: vec![(
+                        ACCESSIBILITY_ID,
+                        Value::Str("profileContentContainer".to_owned()),
+                    )],
+                },
+                Op::Create {
+                    id: 131,
+                    kind: "video".to_owned(),
+                    props: vec![(
+                        SRC,
+                        Value::Str("https://cdn.discordapp.com/attachments/1/2/v.mp4".to_owned()),
+                    )],
+                },
+                Op::Children { id: 130, ids: vec![131] },
+            ],
+            // /emojis/ inside profileContentContainer
+            vec![
+                Op::Create {
+                    id: 140,
+                    kind: "view".to_owned(),
+                    props: vec![(
+                        ACCESSIBILITY_ID,
+                        Value::Str("profileContentContainer".to_owned()),
+                    )],
+                },
+                Op::Create {
+                    id: 141,
+                    kind: "lottie".to_owned(),
+                    props: vec![
+                        (URI, Value::Str("https://cdn.discordapp.com/emojis/1.lottie".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children { id: 140, ids: vec![141] },
+            ],
+            // /stickers/ inside profileContentContainer
+            vec![
+                Op::Create {
+                    id: 150,
+                    kind: "view".to_owned(),
+                    props: vec![(
+                        ACCESSIBILITY_ID,
+                        Value::Str("profileContentContainer".to_owned()),
+                    )],
+                },
+                Op::Create {
+                    id: 151,
+                    kind: "lottie".to_owned(),
+                    props: vec![
+                        (URI, Value::Str("https://cdn.discordapp.com/stickers/1.json".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children { id: 150, ids: vec![151] },
+            ],
+            // typing indicator inside dm-row
+            vec![
+                Op::Create {
+                    id: 160,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("dm-row:160".to_owned()))],
+                },
+                Op::Create {
+                    id: 161,
+                    kind: "lottie".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("typing-dots".to_owned())),
+                        (URI, Value::Str("res://typing".to_owned())),
+                    ],
+                },
+                Op::Children { id: 160, ids: vec![161] },
+            ],
+            // spinner inside profile-scroll (non-cosmetic container + unnamed spinner)
+            vec![
+                Op::Create {
+                    id: 170,
+                    kind: "scroll".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-scroll".to_owned()))],
+                },
+                Op::Create {
+                    id: 171,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-spinner".to_owned()))],
+                },
+                Op::Create {
+                    id: 172,
+                    kind: "vector_anim".to_owned(),
+                    props: vec![
+                        (FRAME_NAME, Value::Str("Spinner".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children { id: 171, ids: vec![172] },
+                Op::Children { id: 170, ids: vec![171] },
+            ],
+            // voice surfaces (voice-channel + voice-participant with speaking wave)
+            vec![
+                Op::Create {
+                    id: 180,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("voice-channel:180".to_owned()))],
+                },
+                Op::Create {
+                    id: 181,
+                    kind: "lottie".to_owned(),
+                    props: vec![(
+                        URI,
+                        Value::Str("https://cdn.discordapp.com/assets/voice_eq.json".to_owned()),
+                    )],
+                },
+                Op::Create {
+                    id: 182,
+                    kind: "view".to_owned(),
+                    props: vec![(
+                        ACCESSIBILITY_ID,
+                        Value::Str("voice-participant:182".to_owned()),
+                    )],
+                },
+                Op::Create {
+                    id: 183,
+                    kind: "rive".to_owned(),
+                    props: vec![
+                        (SRC, Value::Str("res://speaking".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children { id: 180, ids: vec![181] },
+                Op::Children { id: 182, ids: vec![183] },
+            ],
+        ];
+        for (idx, ops) in negative_cases.iter().enumerate() {
+            UI_TREE.lock().unwrap().clear();
+            assert!(
+                matches!(super::filter_ops(&batch(ops)), Action::Pass),
+                "negative case {idx} must pass untouched"
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_profile_content_vectors_rive_widgets_and_real_anim_media_visible() {
+        let pass_cases = [
+            // Id-less vector_anim with FRAME_NAME/AUTOPLAY directly under profileContentContainer.
+            vec![
+                Op::Create {
+                    id: 1,
+                    kind: "view".to_owned(),
+                    props: vec![(
+                        ACCESSIBILITY_ID,
+                        Value::Str("profileContentContainer".to_owned()),
+                    )],
+                },
+                Op::Create {
+                    id: 2,
+                    kind: "vector_anim".to_owned(),
+                    props: vec![
+                        (FRAME_NAME, Value::Str("Pulse".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children { id: 1, ids: vec![2] },
+            ],
+            // Id-less vector_anim with ARTBOARD/STATE_MACHINE/ANIMS directly under profileContentContainer inside profile-widgets.
+            vec![
+                Op::Create {
+                    id: 10,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+                },
+                Op::Create {
+                    id: 11,
+                    kind: "view".to_owned(),
+                    props: vec![(
+                        ACCESSIBILITY_ID,
+                        Value::Str("profileContentContainer".to_owned()),
+                    )],
+                },
+                Op::Create {
+                    id: 12,
+                    kind: "vector_anim".to_owned(),
+                    props: vec![
+                        (ARTBOARD, Value::Str("Main".to_owned())),
+                        (STATE_MACHINE, Value::Str("State Machine 1".to_owned())),
+                        (ANIMS, Value::Arr(vec![Value::Str("idle".to_owned())])),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children { id: 11, ids: vec![12] },
+                Op::Children { id: 10, ids: vec![11] },
+            ],
+            // Rive game widget with only SRC and no game/activity id inside profileContentContainer.
+            vec![
+                Op::Create {
+                    id: 20,
+                    kind: "view".to_owned(),
+                    props: vec![(
+                        ACCESSIBILITY_ID,
+                        Value::Str("profileContentContainer".to_owned()),
+                    )],
+                },
+                Op::Create {
+                    id: 21,
+                    kind: "rive".to_owned(),
+                    props: vec![(SRC, Value::Str("res://chess".to_owned()))],
+                },
+                Op::Children { id: 20, ids: vec![21] },
+            ],
+            // Rive widgets naming game/activity/spotify/widget stay visible even under profile-widgets.
+            vec![
+                Op::Create {
+                    id: 30,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+                },
+                Op::Create {
+                    id: 31,
+                    kind: "rive".to_owned(),
+                    props: vec![(SRC, Value::Str("res://game_board".to_owned()))],
+                },
+                Op::Create {
+                    id: 32,
+                    kind: "rive".to_owned(),
+                    props: vec![(
+                        URI,
+                        Value::Str("https://cdn.discordapp.com/assets/spotify_eq.riv".to_owned()),
+                    )],
+                },
+                Op::Create {
+                    id: 33,
+                    kind: "rive".to_owned(),
+                    props: vec![
+                        (ARTBOARD, Value::Str("ActivityWidget".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children {
+                    id: 30,
+                    ids: vec![31, 32, 33],
+                },
+            ],
+            // Opaque Rive with SRC res://opaque.riv and accessibility label "Game" directly under profile-widgets stays visible,
+            // as do opaque Rives with generic artboards or widget-labeled wrappers.
+            vec![
+                Op::Create {
+                    id: 80,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+                },
+                Op::Create {
+                    id: 81,
+                    kind: "rive".to_owned(),
+                    props: vec![
+                        (SRC, Value::Str("res://opaque.riv".to_owned())),
+                        (ACCESSIBILITY_LABEL, Value::Str("Game".to_owned())),
+                    ],
+                },
+                Op::Create {
+                    id: 82,
+                    kind: "rive".to_owned(),
+                    props: vec![
+                        (SRC, Value::Str("res://opaque.riv".to_owned())),
+                        (ARTBOARD, Value::Str("Main".to_owned())),
+                        (STATE_MACHINE, Value::Str("State Machine 1".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Create {
+                    id: 83,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_LABEL, Value::Str("Spotify".to_owned()))],
+                },
+                Op::Create {
+                    id: 84,
+                    kind: "rive".to_owned(),
+                    props: vec![(AUTOPLAY, Value::Bool(true))],
+                },
+                Op::Create {
+                    id: 85,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_HINT, Value::Str("Open activity widget".to_owned()))],
+                },
+                Op::Create {
+                    id: 86,
+                    kind: "vector_anim".to_owned(),
+                    props: vec![
+                        (FRAME_NAME, Value::Str("Pulse".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children { id: 83, ids: vec![84] },
+                Op::Children { id: 85, ids: vec![86] },
+                Op::Children {
+                    id: 80,
+                    ids: vec![81, 82, 83, 85],
+                },
+            ],
+            // Id-less typing/spinner/voice vectors and animations under profile, you, DM, member, and participant surfaces.
+            vec![
+                Op::Create {
+                    id: 40,
+                    kind: "scroll".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-scroll".to_owned()))],
+                },
+                Op::Create {
+                    id: 41,
+                    kind: "vector_anim".to_owned(),
+                    props: vec![
+                        (FRAME_NAME, Value::Str("Spinner".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Create {
+                    id: 42,
+                    kind: "vector_anim".to_owned(),
+                    props: vec![
+                        (ARTBOARD, Value::Str("Main".to_owned())),
+                        (STATE_MACHINE, Value::Str("State Machine 1".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Create {
+                    id: 43,
+                    kind: "lottie".to_owned(),
+                    props: vec![
+                        (
+                            URI,
+                            Value::Str("https://cdn.discordapp.com/assets/typing_dots.json".to_owned()),
+                        ),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children {
+                    id: 40,
+                    ids: vec![41, 42, 43],
+                },
+            ],
+            vec![
+                Op::Create {
+                    id: 50,
+                    kind: "scroll".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("you-scroll".to_owned()))],
+                },
+                Op::Create {
+                    id: 51,
+                    kind: "vector_anim".to_owned(),
+                    props: vec![
+                        (ANIMS, Value::Arr(vec![Value::Str("pulse".to_owned())])),
+                        (FRAME_NAME, Value::Str("TypingDots".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children { id: 50, ids: vec![51] },
+            ],
+            vec![
+                Op::Create {
+                    id: 60,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("dm-row:60".to_owned()))],
+                },
+                Op::Create {
+                    id: 61,
+                    kind: "image".to_owned(),
+                    props: vec![(
+                        URI,
+                        Value::Str("https://cdn.discordapp.com/avatars/60/a.png".to_owned()),
+                    )],
+                },
+                Op::Create {
+                    id: 62,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (TEXT, Value::Str("Alice".to_owned())),
+                        (FONT_SIZE, Value::F64(16.0)),
+                        (ELLIPSIZE, Value::Str("tail".to_owned())),
+                    ],
+                },
+                Op::Create {
+                    id: 63,
+                    kind: "vector_anim".to_owned(),
+                    props: vec![
+                        (FRAME_NAME, Value::Str("Dots".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children {
+                    id: 60,
+                    ids: vec![61, 62, 63],
+                },
+            ],
+            vec![
+                Op::Create {
+                    id: 70,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("member-row:70".to_owned()))],
+                },
+                Op::Create {
+                    id: 71,
+                    kind: "vector_anim".to_owned(),
+                    props: vec![
+                        (STATE_MACHINE, Value::Str("Loader".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Create {
+                    id: 72,
+                    kind: "view".to_owned(),
+                    props: vec![(
+                        ACCESSIBILITY_ID,
+                        Value::Str("voice-participant:72".to_owned()),
+                    )],
+                },
+                Op::Create {
+                    id: 73,
+                    kind: "vector_anim".to_owned(),
+                    props: vec![
+                        (FRAME_NAME, Value::Str("Ring".to_owned())),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Create {
+                    id: 74,
+                    kind: "lottie".to_owned(),
+                    props: vec![
+                        (
+                            URI,
+                            Value::Str("https://cdn.discordapp.com/assets/voice_wave.json".to_owned()),
+                        ),
+                        (AUTOPLAY, Value::Bool(true)),
+                    ],
+                },
+                Op::Children { id: 70, ids: vec![71] },
+                Op::Children {
+                    id: 72,
+                    ids: vec![73, 74],
+                },
+            ],
+        ];
+        for (idx, ops) in pass_cases.iter().enumerate() {
+            assert!(
+                matches!(filter_ops(&batch(ops)), Action::Pass),
+                "negative profile/widget case {idx} must pass untouched"
+            );
+        }
+
+        // Mixed card: profileEffectLayer chain hides while sibling vector_anim + Rive widget in profileContentContainer stay visible.
+        let mixed_card = batch(&[
+            Op::Create {
+                id: 100,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+            },
+            Op::Create {
+                id: 101,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("profileContentContainer".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 102,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("profileEffectPreviewContainer".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 103,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profileEffectLayer".to_owned()))],
+            },
+            Op::Create {
+                id: 104,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (FRAME_NAME, Value::Str("CardEffect".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 105,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (FRAME_NAME, Value::Str("Pulse".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 106,
+                kind: "rive".to_owned(),
+                props: vec![(
+                    SRC,
+                    Value::Str("https://cdn.discordapp.com/assets/chess.riv".to_owned()),
+                )],
+            },
+            Op::Children { id: 103, ids: vec![104] },
+            Op::Children { id: 102, ids: vec![103] },
+            Op::Children {
+                id: 101,
+                ids: vec![102, 105, 106],
+            },
+            Op::Children { id: 100, ids: vec![101] },
+        ]);
+        let Action::Replace(out_mixed) = filter_ops(&mixed_card) else {
+            panic!("expected profileEffectLayer chain in mixed card to hide");
+        };
+        let ops_mixed = decode_ops(&out_mixed).unwrap();
+        for hidden_id in [102, 103, 104] {
+            assert!(is_node_hidden(&ops_mixed, hidden_id));
+        }
+        for keep_id in [100, 101, 105, 106] {
+            assert!(!is_node_hidden(&ops_mixed, keep_id));
+        }
+        assert_eq!(children_of(&ops_mixed, 101), Some(vec![105, 106]));
+
+        // Avatar stack vector_anim decoration still hides, and late-attached unnamed vector wrapper under profile-widgets still hides.
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        let b1 = batch(&[
+            Op::Create {
+                id: 200,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+            },
+            Op::Create {
+                id: 201,
+                kind: "view".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 202,
+                kind: "image".to_owned(),
+                props: vec![(
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/avatars/1/a.png".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 203,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (FRAME_NAME, Value::Str("AvatarRing".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Children {
+                id: 201,
+                ids: vec![202, 203],
+            },
+        ]);
+        let Action::Replace(out_avatar) = super::filter_ops(&b1) else {
+            panic!("expected avatar stack vector_anim decoration to hide");
+        };
+        let ops_avatar = decode_ops(&out_avatar).unwrap();
+        assert!(is_node_hidden(&ops_avatar, 203));
+        assert!(!is_node_hidden(&ops_avatar, 201));
+        assert!(!is_node_hidden(&ops_avatar, 202));
+        assert_eq!(children_of(&ops_avatar, 201), Some(vec![202]));
+
+        let b2 = batch(&[
+            Op::Create {
+                id: 204,
+                kind: "view".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 205,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (VIEW_MODEL_INSTANCE, Value::Str("FrameVM".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Children {
+                id: 204,
+                ids: vec![205],
+            },
+            Op::Children {
+                id: 200,
+                ids: vec![204],
+            },
+        ]);
+        let Action::Replace(out_late) = super::filter_ops(&b2) else {
+            panic!("expected late-attached vector wrapper under profile-widgets to hide");
+        };
+        let ops_late = decode_ops(&out_late).unwrap();
+        assert!(is_node_hidden(&ops_late, 204));
+        assert!(is_node_hidden(&ops_late, 205));
+        assert_eq!(children_of(&ops_late, 200), Some(vec![]));
+
+        // Positive case directly under profile-widgets: unnamed vector effect, unnamed Rive effect (no SRC/URI),
+        // and effect-evidenced Rive still hide while sibling opaque "Game" Rive stays visible.
+        UI_TREE.lock().unwrap().clear();
+        let direct_effects_and_opaque_game = batch(&[
+            Op::Create {
+                id: 300,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+            },
+            Op::Create {
+                id: 301,
+                kind: "rive".to_owned(),
+                props: vec![
+                    (SRC, Value::Str("res://opaque.riv".to_owned())),
+                    (ACCESSIBILITY_LABEL, Value::Str("Game".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 302,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (FRAME_NAME, Value::Str("CardFrame".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 303,
+                kind: "rive".to_owned(),
+                props: vec![(AUTOPLAY, Value::Bool(true)), (LOOP, Value::Bool(true))],
+            },
+            Op::Create {
+                id: 304,
+                kind: "rive".to_owned(),
+                props: vec![
+                    (SRC, Value::Str("res://card_effect.riv".to_owned())),
+                    (ARTBOARD, Value::Str("Main".to_owned())),
+                ],
+            },
+            Op::Children {
+                id: 300,
+                ids: vec![301, 302, 303, 304],
+            },
+        ]);
+        let Action::Replace(out_direct_fx) = super::filter_ops(&direct_effects_and_opaque_game)
+        else {
+            panic!("expected direct effects under profile-widgets to hide");
+        };
+        let ops_direct_fx = decode_ops(&out_direct_fx).unwrap();
+        for hidden_id in [302, 303, 304] {
+            assert!(
+                is_node_hidden(&ops_direct_fx, hidden_id),
+                "expected direct profile-widgets effect {hidden_id} hidden"
+            );
+        }
+        assert!(!is_node_hidden(&ops_direct_fx, 300));
+        assert!(!is_node_hidden(&ops_direct_fx, 301));
+        assert_eq!(children_of(&ops_direct_fx, 300), Some(vec![301]));
+    }
+
+    #[test]
+    fn keeps_short_username_in_unnamed_pill_styled_header_row_while_hiding_tag_icon() {
+        let header_rows = batch(&[
+            // Unnamed pill-styled header row (background + border + radius) inside user-profile-popout.
+            Op::Create {
+                id: 1,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("user-profile-popout".to_owned()))],
+            },
+            Op::Create {
+                id: 2,
+                kind: "view".to_owned(),
+                props: vec![
+                    (BACKGROUND, Value::I32(0x22ffffff)),
+                    (BORDER_WIDTH, Value::F64(1.0)),
+                    (RADIUS, Value::F64(6.0)),
+                ],
+            },
+            Op::Create {
+                id: 3,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Max".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                    (FLEX, Value::F64(1.0)),
+                    (SHRINK, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 4,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            // Border + radius only unnamed pill-styled header row inside member-row with 6-char username.
+            Op::Create {
+                id: 10,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("member-row:10".to_owned()))],
+            },
+            Op::Create {
+                id: 11,
+                kind: "view".to_owned(),
+                props: vec![
+                    (BORDER_WIDTH, Value::F64(1.0)),
+                    (RADIUS, Value::F64(8.0)),
+                ],
+            },
+            Op::Create {
+                id: 12,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Sophie".to_owned())),
+                    (FONT_SIZE, Value::F64(14.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                    (SHRINK, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 13,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            // Unnamed pill-styled header row wrapping the short username in a View + direct TagIcon.
+            Op::Create {
+                id: 20,
+                kind: "view".to_owned(),
+                props: vec![
+                    (BACKGROUND, Value::I32(0x11ffffff)),
+                    (RADIUS, Value::F64(4.0)),
+                ],
+            },
+            Op::Create {
+                id: 21,
+                kind: "view".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 22,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Bo".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 23,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Children { id: 2, ids: vec![3, 4] },
+            Op::Children { id: 21, ids: vec![22] },
+            Op::Children { id: 20, ids: vec![21, 23] },
+            Op::Children { id: 1, ids: vec![2, 20] },
+            Op::Children { id: 11, ids: vec![12, 13] },
+            Op::Children { id: 10, ids: vec![11] },
+        ]);
+
+        let Action::Replace(out) = filter_ops(&header_rows) else {
+            panic!("expected direct TagIcon inside unnamed pill-styled header rows to hide");
+        };
+        let ops = decode_ops(&out).unwrap();
+        for icon_id in [4, 13, 23] {
+            assert!(is_node_hidden(&ops, icon_id), "expected TagIcon {icon_id} hidden");
+        }
+        for keep_id in [1, 2, 3, 10, 11, 12, 20, 21, 22] {
+            assert!(!is_node_hidden(&ops, keep_id), "expected username/row {keep_id} visible");
+        }
+        assert_eq!(children_of(&ops, 2), Some(vec![3]));
+        assert_eq!(children_of(&ops, 11), Some(vec![12]));
+        assert_eq!(children_of(&ops, 20), Some(vec![21]));
+    }
+
+    #[test]
+    fn keeps_non_server_tag_group_ids_visible_while_hiding_profile_popout_tags() {
+        let with_id = |id: &str| vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
+        for id in [
+            "BotTag",
+            "BotTagText",
+            "BotTagIcon",
+            "BotTagGraphic",
+            "BotTagContainer",
+            "bot-tag",
+            "GifTag",
+            "GifTagText",
+            "GifTagIcon",
+            "GifTagGraphic",
+            "GifTagContainer",
+            "gif-tag",
+            "GameTag",
+            "GameTagText",
+            "GameTagIcon",
+            "GameTagGraphic",
+            "GameTagContainer",
+            "game-tag",
+            "PayPalVerifiedTag",
+            "PayPalVerifiedTagText",
+            "PayPalVerifiedTagIcon",
+            "PayPalVerifiedTagGraphic",
+            "PayPalVerifiedTagContainer",
+            "paypal-verified-tag",
+            "StreamQualityTag",
+            "StreamQualityTagText",
+            "StreamQualityTagIcon",
+            "StreamQualityTagGraphic",
+            "StreamQualityTagContainer",
+            "stream-quality-tag",
+            "video-quality-tag-text",
+            "quality-tag-container",
+            "hd-tag-text",
+            "TagText",
+            "TagIcon",
+            "TagGraphic",
+            "TagContainer",
+        ] {
+            assert!(!matches_server_tag(&with_id(id)), "non-server tag id matched: {id}");
+        }
+
+        // Negative tree cases: BotTag, GifTag, GameTag, PayPalVerifiedTag, stream-quality tags
+        // (both direct ids and wrapping TagContainer/TagIcon/TagGraphic/TagText) remain visible,
+        // even inside profile/member/DM/voice surfaces or standalone.
+        let negative_trees = [
+            // BotTag inside profile-header + member-row wrapping TagGroup
+            vec![
+                Op::Create {
+                    id: 1,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("user-profile-popout".to_owned()))],
+                },
+                Op::Create {
+                    id: 2,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-header".to_owned()))],
+                },
+                Op::Create {
+                    id: 3,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("BotTag".to_owned()))],
+                },
+                Op::Create {
+                    id: 4,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+                },
+                Op::Create {
+                    id: 5,
+                    kind: "image".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                },
+                Op::Create {
+                    id: 6,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                        (TEXT, Value::Str("APP".to_owned())),
+                    ],
+                },
+                Op::Create {
+                    id: 7,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("BotTagText".to_owned())),
+                        (TEXT, Value::Str("BOT".to_owned())),
+                    ],
+                },
+                Op::Children { id: 4, ids: vec![5, 6] },
+                Op::Children { id: 3, ids: vec![4] },
+                Op::Children { id: 2, ids: vec![3, 7] },
+                Op::Children { id: 1, ids: vec![2] },
+            ],
+            // GifTag standalone & wrapping TagContainer/TagText
+            vec![
+                Op::Create {
+                    id: 10,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("GifTag".to_owned()))],
+                },
+                Op::Create {
+                    id: 11,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+                },
+                Op::Create {
+                    id: 12,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                        (TEXT, Value::Str("GIF".to_owned())),
+                    ],
+                },
+                Op::Create {
+                    id: 13,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("GifTagContainer".to_owned()))],
+                },
+                Op::Children { id: 11, ids: vec![12] },
+                Op::Children { id: 10, ids: vec![11, 13] },
+            ],
+            // GameTag inside profile-widgets & standalone
+            vec![
+                Op::Create {
+                    id: 20,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("user-profile-popout".to_owned()))],
+                },
+                Op::Create {
+                    id: 21,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-widgets".to_owned()))],
+                },
+                Op::Create {
+                    id: 22,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("GameTag".to_owned()))],
+                },
+                Op::Create {
+                    id: 23,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+                },
+                Op::Create {
+                    id: 24,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagGraphic".to_owned()))],
+                },
+                Op::Create {
+                    id: 25,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                        (TEXT, Value::Str("RPG".to_owned())),
+                    ],
+                },
+                Op::Create {
+                    id: 26,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("GameTagText".to_owned())),
+                        (TEXT, Value::Str("LIVE".to_owned())),
+                    ],
+                },
+                Op::Children { id: 23, ids: vec![24, 25] },
+                Op::Children { id: 22, ids: vec![23] },
+                Op::Children { id: 21, ids: vec![22, 26] },
+                Op::Children { id: 20, ids: vec![21] },
+            ],
+            // PayPalVerifiedTag inside profile & standalone
+            vec![
+                Op::Create {
+                    id: 30,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("user-profile-popout".to_owned()))],
+                },
+                Op::Create {
+                    id: 31,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("PayPalVerifiedTag".to_owned()))],
+                },
+                Op::Create {
+                    id: 32,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+                },
+                Op::Create {
+                    id: 33,
+                    kind: "image".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                },
+                Op::Create {
+                    id: 34,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                        (TEXT, Value::Str("PayPal".to_owned())),
+                    ],
+                },
+                Op::Create {
+                    id: 35,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("PayPalVerifiedTagContainer".to_owned()))],
+                },
+                Op::Children { id: 32, ids: vec![33, 34] },
+                Op::Children { id: 31, ids: vec![32] },
+                Op::Children { id: 30, ids: vec![31, 35] },
+            ],
+            // StreamQualityTag inside voice-participant and stream tile
+            vec![
+                Op::Create {
+                    id: 40,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("voice-participant:40".to_owned()))],
+                },
+                Op::Create {
+                    id: 41,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("StreamQualityTag".to_owned()))],
+                },
+                Op::Create {
+                    id: 42,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+                },
+                Op::Create {
+                    id: 43,
+                    kind: "image".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                },
+                Op::Create {
+                    id: 44,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                        (TEXT, Value::Str("1080p".to_owned())),
+                    ],
+                },
+                Op::Create {
+                    id: 45,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("StreamQualityTagText".to_owned())),
+                        (TEXT, Value::Str("60FPS".to_owned())),
+                    ],
+                },
+                Op::Children { id: 42, ids: vec![43, 44] },
+                Op::Children { id: 41, ids: vec![42] },
+                Op::Children { id: 40, ids: vec![41, 45] },
+            ],
+            // Wrapper carrying only accessibility label "Bot" and bare TagText/TagIcon inside user-profile-popout/profile-header stays visible.
+            vec![
+                Op::Create {
+                    id: 50,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("user-profile-popout".to_owned()))],
+                },
+                Op::Create {
+                    id: 51,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-header".to_owned()))],
+                },
+                Op::Create {
+                    id: 52,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_LABEL, Value::Str("Bot".to_owned()))],
+                },
+                Op::Create {
+                    id: 53,
+                    kind: "image".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                },
+                Op::Create {
+                    id: 54,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                        (TEXT, Value::Str("APP".to_owned())),
+                    ],
+                },
+                Op::Children { id: 52, ids: vec![53, 54] },
+                Op::Children { id: 51, ids: vec![52] },
+                Op::Children { id: 50, ids: vec![51] },
+            ],
+            // TagContainer wrapping TagIcon + TagText("BOT") directly in profile-header without wrapper label stays visible.
+            vec![
+                Op::Create {
+                    id: 60,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("profile-header".to_owned()))],
+                },
+                Op::Create {
+                    id: 61,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+                },
+                Op::Create {
+                    id: 62,
+                    kind: "image".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                },
+                Op::Create {
+                    id: 63,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                        (TEXT, Value::Str("BOT".to_owned())),
+                    ],
+                },
+                Op::Children { id: 61, ids: vec![62, 63] },
+                Op::Children { id: 60, ids: vec![61] },
+            ],
+            // Label, hint, tap-label and text non-server tag vetos inside member-row, dm-row and profile-header stay visible.
+            vec![
+                Op::Create {
+                    id: 70,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("member-row:70".to_owned()))],
+                },
+                Op::Create {
+                    id: 71,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_HINT, Value::Str("PayPal Verified".to_owned()))],
+                },
+                Op::Create {
+                    id: 72,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+                },
+                Op::Create {
+                    id: 73,
+                    kind: "image".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                },
+                Op::Create {
+                    id: 74,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                        (TEXT, Value::Str("OK".to_owned())),
+                    ],
+                },
+                Op::Create {
+                    id: 75,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("dm-row:75".to_owned()))],
+                },
+                Op::Create {
+                    id: 76,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_TAP_LABEL, Value::Str("View game details".to_owned()))],
+                },
+                Op::Create {
+                    id: 77,
+                    kind: "view".to_owned(),
+                    props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+                },
+                Op::Create {
+                    id: 78,
+                    kind: "text".to_owned(),
+                    props: vec![
+                        (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                        (TEXT, Value::Str("RPG".to_owned())),
+                    ],
+                },
+                Op::Children { id: 72, ids: vec![73, 74] },
+                Op::Children { id: 71, ids: vec![72] },
+                Op::Children { id: 70, ids: vec![71] },
+                Op::Children { id: 77, ids: vec![78] },
+                Op::Children { id: 76, ids: vec![77] },
+                Op::Children { id: 75, ids: vec![76] },
+            ],
+        ];
+        for (idx, ops) in negative_trees.iter().enumerate() {
+            assert!(
+                matches!(filter_ops(&batch(ops)), Action::Pass),
+                "non-server TagGroup negative tree {idx} must pass untouched"
+            );
+        }
+
+        // Mixed profile-header: "Bot" wrapper with bare TagIcon/TagText stays visible while sibling server tag hides.
+        let mixed_popout = batch(&[
+            Op::Create {
+                id: 80,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("user-profile-popout".to_owned()))],
+            },
+            Op::Create {
+                id: 81,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-header".to_owned()))],
+            },
+            Op::Create {
+                id: 82,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_LABEL, Value::Str("Bot".to_owned()))],
+            },
+            Op::Create {
+                id: 83,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Create {
+                id: 84,
+                kind: "text".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                    (TEXT, Value::Str("APP".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 85,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+            },
+            Op::Create {
+                id: 86,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Create {
+                id: 87,
+                kind: "text".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                    (TEXT, Value::Str("CAT".to_owned())),
+                ],
+            },
+            Op::Children { id: 82, ids: vec![83, 84] },
+            Op::Children { id: 85, ids: vec![86, 87] },
+            Op::Children { id: 81, ids: vec![82, 85] },
+            Op::Children { id: 80, ids: vec![81] },
+        ]);
+        let Action::Replace(out_mixed) = filter_ops(&mixed_popout) else {
+            panic!("expected sibling server tag in profile-header to hide");
+        };
+        let ops_mixed = decode_ops(&out_mixed).unwrap();
+        for keep_id in [80, 81, 82, 83, 84] {
+            assert!(!is_node_hidden(&ops_mixed, keep_id), "expected bot tag node {keep_id} visible");
+        }
+        for hide_id in [85, 86, 87] {
+            assert!(is_node_hidden(&ops_mixed, hide_id), "expected sibling server tag {hide_id} hidden");
+        }
+        assert_eq!(children_of(&ops_mixed, 81), Some(vec![82]));
+
+        // Cover every non-server label/hint/tap-label/text veto term and ensure normal labels stay unaffected.
+        for label in [
+            "bot",
+            "gif",
+            "game",
+            "paypal",
+            "verified",
+            "stream quality",
+            "resolution",
+            "bitrate",
+            "fps",
+            "60fps",
+            "codec",
+            "HD",
+            "UHD",
+            "FHD",
+            "4K",
+            "8K",
+            "HDR",
+            "SDR",
+            "1080p",
+            "720p",
+            "1440p",
+        ] {
+            for key in [ACCESSIBILITY_LABEL, ACCESSIBILITY_HINT, ACCESSIBILITY_TAP_LABEL, TEXT] {
+                let veto_tree = batch(&[
+                    Op::Create {
+                        id: 90,
+                        kind: "view".to_owned(),
+                        props: vec![(ACCESSIBILITY_ID, Value::Str("profile-header".to_owned()))],
+                    },
+                    Op::Create {
+                        id: 91,
+                        kind: "view".to_owned(),
+                        props: vec![(key, Value::Str(label.to_owned()))],
+                    },
+                    Op::Create {
+                        id: 92,
+                        kind: "view".to_owned(),
+                        props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+                    },
+                    Op::Create {
+                        id: 93,
+                        kind: "image".to_owned(),
+                        props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                    },
+                    Op::Create {
+                        id: 94,
+                        kind: "text".to_owned(),
+                        props: vec![
+                            (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                            (TEXT, Value::Str("TAG".to_owned())),
+                        ],
+                    },
+                    Op::Children { id: 92, ids: vec![93, 94] },
+                    Op::Children { id: 91, ids: vec![92] },
+                    Op::Children { id: 90, ids: vec![91] },
+                ]);
+                assert!(
+                    matches!(filter_ops(&veto_tree), Action::Pass),
+                    "expected non-server veto for key {key} label {label:?} to keep bare Tag* visible"
+                );
+            }
+        }
+        assert!(!is_non_server_tag_label_str("Al, Online"));
+        assert!(!is_non_server_tag_label_str("Live stream"));
+        assert!(!is_non_server_tag_label_str("Shadow"));
+        assert!(!is_non_server_tag_label_str("Robot"));
+        assert!(!is_non_server_tag_label_str("Gift"));
+
+        // Positive case: profile pop-out TagText, TagIcon, TagGraphic and TagContainer still hide.
+        let popout_bare_tags = batch(&[
+            Op::Create {
+                id: 100,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("user-profile-popout".to_owned()))],
+            },
+            Op::Create {
+                id: 101,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Al".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 102,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+            },
+            Op::Create {
+                id: 103,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Create {
+                id: 104,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagGraphic".to_owned()))],
+            },
+            Op::Create {
+                id: 105,
+                kind: "image".to_owned(),
+                props: vec![(URI, Value::Str("res://clan_graphic".to_owned()))],
+            },
+            Op::Create {
+                id: 106,
+                kind: "text".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                    (TEXT, Value::Str("CAT".to_owned())),
+                    (FONT_SIZE, Value::F64(14.0)),
+                ],
+            },
+            Op::Children { id: 104, ids: vec![105] },
+            Op::Children { id: 102, ids: vec![103, 104, 106] },
+            Op::Children { id: 100, ids: vec![101, 102] },
+        ]);
+        let Action::Replace(out) = filter_ops(&popout_bare_tags) else {
+            panic!("expected profile pop-out TagContainer/TagIcon/TagGraphic/TagText to hide");
+        };
+        let ops = decode_ops(&out).unwrap();
+        for id in [102, 103, 104, 105, 106] {
+            assert!(is_node_hidden(&ops, id), "expected popout tag node {id} hidden");
+        }
+        assert!(!is_node_hidden(&ops, 100));
+        assert!(!is_node_hidden(&ops, 101));
+        assert_eq!(children_of(&ops, 100), Some(vec![101]));
+
+        // Direct TagText, TagIcon, TagGraphic and TagContainer under profile-popout also hide.
+        let popout_direct = batch(&[
+            Op::Create {
+                id: 110,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-popout".to_owned()))],
+            },
+            Op::Create {
+                id: 111,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Ada".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 112,
+                kind: "text".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("TagText".to_owned())),
+                    (TEXT, Value::Str("TAG".to_owned())),
+                ],
+            },
+            Op::Create {
+                id: 113,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+            },
+            Op::Create {
+                id: 114,
+                kind: "image".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagGraphic".to_owned()))],
+            },
+            Op::Create {
+                id: 115,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("TagContainer".to_owned()))],
+            },
+            Op::Children {
+                id: 110,
+                ids: vec![111, 112, 113, 114, 115],
+            },
+        ]);
+        let Action::Replace(out_direct) = filter_ops(&popout_direct) else {
+            panic!("expected direct profile-popout Tag* nodes to hide");
+        };
+        let ops_direct = decode_ops(&out_direct).unwrap();
+        for id in [112, 113, 114, 115] {
+            assert!(is_node_hidden(&ops_direct, id), "expected direct popout tag {id} hidden");
+        }
+        assert!(!is_node_hidden(&ops_direct, 110));
+        assert!(!is_node_hidden(&ops_direct, 111));
+        assert_eq!(children_of(&ops_direct, 110), Some(vec![111]));
     }
 }

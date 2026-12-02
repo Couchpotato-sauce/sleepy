@@ -100,13 +100,14 @@ The sink-only follow-up reports 65 applied, 26 skipped and 0 failed, and
 
 | File | Size | SHA-256 |
 | --- | ---: | --- |
-| `discord-alpha-358.2-patched-unsigned.apk` | 277,499,988 | `1ca0cacd…` |
-| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,683,059 | `0bfe5bfc…` |
-| `discord-alpha-358.2-patched-phone-signed.apk` | 278,994,352 | `c71fe653…` |
+| `discord-alpha-358.2-patched-unsigned.apk` | 277,515,668 | `e75a1a8d…` |
+| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,699,443 | `b3629061…` |
+| `discord-alpha-358.2-patched-phone-signed.apk` | 278,994,352 | `c71fe653…` (installed) |
 
-The sink source template is `a4c867e0…` (509,720 bytes); `native-sink.py`
+The sink source template is `c7f33998…` (525,400 bytes in the APK); `native-sink.py`
 fills the build id and registry anchor, so the APK carries `libplg.so` as
-`3ce4f1db…`.
+`f1cc4d7b…`. The phone-signed row is still the second-pass build; the
+third-pass file is unsigned until ADB returns.
 
 ## Tag and decoration follow-up
 
@@ -179,11 +180,28 @@ installed. The second build logs `quiet: collapsed 49 promotion node(s)` and
 matcher reaching the rows that still drew tags.
 
 The device check after this install reports that server tags are gone from
-DM rows and the channel list. Two surfaces remain: the profile pop-out still
-draws the tag word after its icon is hidden, and the profile card still plays
-decorations, animations and effects. Both are the open follow-up; the next
-sink pass and the separate desktop and Android audits wait for the AGY quota
-to refresh.
+DM rows and the channel list. Two surfaces remained: the profile pop-out drew
+the tag word after its icon was hidden, and the profile card played
+decorations, animations and effects.
+
+A third pass now covers both:
+
+- Bare `TagText`, `TagIcon`, `TagGraphic` and `TagContainer` ids are matched
+  only inside a server-tag surface (profile pop-out/header, member/DM row,
+  voice participant, message author). Bot, GIF, game, PayPal and
+  stream-quality tags are vetoed by id and by accessibility label, so they
+  stay visible.
+- Row-name-styled short tag text hides only when its parent carries a tag id
+  or tag asset; short usernames in pill-styled header rows stay.
+- Profile-card effects hide through decoration contexts (`profileEffectLayer`,
+  banner and avatar stacks, the `profile-widgets` effect chain, card
+  effect/frame assets). Id-less spinners, typing and voice animations, and
+  named game/activity widgets stay. Opaque widgets without effect evidence
+  also stay.
+
+The sink has 43 tests and Clippy is clean. The APK is built; the phone still
+runs the earlier `c71fe653…` build because ADB is offline, so the visual check
+is pending the next install.
 
 Device sample after the first install (`dumpsys meminfo`, `dumpsys cpuinfo`,
 `am start -W`):
@@ -218,30 +236,14 @@ activity is not exported, so that row is the supported launch path.
 
 ## Still open
 
-- The profile pop-out still draws the server tag word after its icon is
-  hidden, and the profile card still plays decoration, nameplate, frame and
-  effect animations. DM rows and the channel list are clean. The next sink
-  pass and its audit wait for the AGY quota; they use Hydrogen xhigh. The
-  read-only bundle scan found the likely causes:
-  - The pop-out tag text uses the bare `TagText` id and its icon uses
-    `TagIcon`/`TagGraphic`. `matches_server_tag_id` requires a surface word
-    before `tag`, so the bare compounds miss. The text is also styled as a row
-    name (`FLEX` or `FONT_SIZE >= 14`), which clears `short_tag_text` and makes
-    `is_tag_text_leaf` reject the pill.
-  - The card effect sits under `profile-widgets`/`profileContentContainer`
-    with `profileEffectLayer`. The `widgets` token is a
-    `non_cosmetic_anim_id`, and that ancestor veto runs before the profile
-    context check, so `is_cosmetic_anim_in_context` returns false. `VectorAnim`
-    and unnamed Rive layers also miss the final gate.
-  - Candidate tests: extend `hides_unnamed_tag_pill_without_hiding_short_username`,
-    `hides_dm_and_channel_list_tags_and_collapses_gaps`,
-    `hides_profile_decorations_and_server_tags` and
-    `removes_decoration_nameplate_frame_effect_and_anim_layers_while_protecting_real_media`
-    with `TagText`, `profile-widgets`, `profileEffectLayer`, a vector
-    animation and an unnamed Rive layer.
+- The third-pass APK is built (`e75a1a8d…`, 277,515,668 bytes unsigned;
+  `b3629061…`, 278,699,443 bytes test-signed) but not installed: ADB is
+  offline. The phone still runs `c71fe653…` from the second pass, so the
+  profile pop-out and profile-card visual check is pending.
 - The final desktop and Android audits are separate passes for performance,
-  unused code and OWASP/CWE. They run after the profile fix, with focused
-  prompts and subagents rather than one prompt per platform.
+  unused code and OWASP/CWE. AGY reached its quota during the residual fix, so
+  the audits run with `claude-codex` in focused, separate sessions rather than
+  one prompt per platform.
 - `verify-stubs.py` still reads the old target tables; re-derive it for 358.2
   before using it as a gate.
 - The anonymous-function guard in `patch_js` trusts the numeric function id.

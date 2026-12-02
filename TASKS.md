@@ -8,12 +8,15 @@ Updated: 2026-12-02 15:55 CET
   The device check confirms DM and channel-list tags are gone. The sink has
   37 tests, the APK is rebuilt, phone-signed as `c71fe653…` and installed.
   See the [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
-- [ ] **Hide the profile pop-out tag text and the profile-card effects.** The
-  profile pop-out still shows the tag word after its icon is hidden, and the
-  profile card still plays decorations, animations and effects. The DM and
-  channel-list surfaces are already clean. Waiting for the AGY quota to
-  refresh; the fix and the separate desktop/Android audits use Hydrogen xhigh
-  only.
+- [ ] **Install and visually check the profile pop-out and card-effect build.**
+  The third pass hides the pop-out server tag by bare `Tag*` ids scoped to
+  server-tag surfaces, keeps bot/GIF/game/PayPal/stream-quality tags and short
+  usernames, and hides profile-card effects without hiding spinners, typing,
+  voice or activity widgets. 43 tests pass and Clippy is clean. The APK is
+  `e75a1a8d…` (277,515,668 bytes unsigned) / `b3629061…` (278,699,443 bytes
+  test-signed); ADB is offline, so the phone still runs `c71fe653…`. The
+  final desktop and Android audits run with `claude-codex` because the AGY
+  quota is exhausted.
 - [x] **Rebuild 358.2 with stock video and broader tag hiding.** The tree's
   blank-video workaround was still applied even though the option was off; it
   is replaced with the stock `VideoStreamViewManager`, so video and PIP use
@@ -146,15 +149,16 @@ Updated: 2026-12-02 15:55 CET
 ## Delivery
 
 - APK: `discord/build/358200/out/discord-alpha-358.2-patched-unsigned.apk`
-  (`1ca0cacd…`, 277,499,988 bytes) for phone signing,
+  (`e75a1a8d…`, 277,515,668 bytes) for phone signing,
   `discord/build/358200/out/discord-alpha-358.2-patched-aligned-signed.apk`
-  (`0bfe5bfc…`, 278,683,059 bytes) from the local test key, and the installed
-  phone-signed `discord/dist/discord-alpha-358.2-patched-phone-signed.apk`
-  (`c71fe653…`, 278,994,352 bytes). These replace the earlier
-  `650466f4…`/`b073a42d…`/`34518d58…` files.
-- The phone-signed APK is installed over `com.discord` (`versionCode=358200`,
-  `lastUpdateTime` 15:50); it was never uninstalled. The crash buffer is empty
-  and no ANR has occurred since boot.
+  (`b3629061…`, 278,699,443 bytes) from the local test key. These replace the
+  earlier `1ca0cacd…`/`0bfe5bfc…` files.
+- The phone still runs the second-pass phone-signed build
+  `discord/dist/discord-alpha-358.2-patched-phone-signed.apk` (`c71fe653…`,
+  278,994,352 bytes), installed over `com.discord` (`versionCode=358200`,
+  `lastUpdateTime` 15:50). The third-pass file is unsigned until ADB returns;
+  the app was never uninstalled. The crash buffer was empty and no ANR had
+  occurred at the last check.
 - Reports:
   [`discord/reference/android-cleanup-2026-12-02.md`](discord/reference/android-cleanup-2026-12-02.md),
   [`discord/reference/android-3582-video-tags-2026-12-02.md`](discord/reference/android-3582-video-tags-2026-12-02.md),
@@ -166,18 +170,18 @@ Updated: 2026-12-02 15:55 CET
 
 - December 2 cleanup pass: 82 applied, 52 skipped, 0 failed; core's final
   pass is 50 OK. The cleaned tree also applies to a pristine 358.2 decode with
-  56 OK and 0 failed. `build-quiet.sh` reports 37 sink tests and Clippy clean.
+  56 OK and 0 failed. `build-quiet.sh` reports 43 sink tests and Clippy clean.
   Blocklist rebuilds 53 host and 81 API entries, and both generated smali
   files assemble. The packaged bundle returns `null` for
   48186/48187/48188/71781/26628 and `false` for 47787/47788; the tree has no
   blank-video marker and the stock `VideoStreamViewManager`; the packaged
-  `libplg.so` template is `a4c867e0…` and the APK copy is `3ce4f1db…`.
+  `libplg.so` template is `c7f33998…` and the APK copy is `f1cc4d7b…`.
   The sink-only patch pass reports 65 applied, 26 skipped and 0 failed.
-  ADB connected after the build: the phone-signed APK (`c71fe653…`) is
-  installed over `com.discord`, `dumpsys` reports `versionCode=358200` and a
-  fresh `lastUpdateTime`, the crash buffer is empty and no ANR has occurred
-  since boot. The installed sample reports 404,514 kB PSS, 595,400 kB RSS and
-  0 kB swap.
+  The installed phone-signed APK is `c71fe653…` over `com.discord`,
+  `dumpsys` reports `versionCode=358200` and a fresh `lastUpdateTime`, the
+  crash buffer is empty and no ANR has occurred since boot. The installed
+  sample reports 404,514 kB PSS, 595,400 kB RSS and 0 kB swap. The third-pass
+  APK (`e75a1a8d…`) is built but not installed while ADB is offline.
 - December 1 pass: 66 applied, 38 skipped, 0 failed. Core's final pass is
   50 OK; blocklist rebuilds 54 host and 81 API entries; the Phoenix host
   patches report 8 OK.

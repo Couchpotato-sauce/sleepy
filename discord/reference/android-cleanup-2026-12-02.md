@@ -100,14 +100,14 @@ The sink-only follow-up reports 65 applied, 26 skipped and 0 failed, and
 
 | File | Size | SHA-256 |
 | --- | ---: | --- |
-| `discord-alpha-358.2-patched-unsigned.apk` | 277,515,668 | `e75a1a8d…` |
-| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,699,443 | `b3629061…` |
+| `discord-alpha-358.2-patched-unsigned.apk` | 277,584,432 | `7990ea30…` |
+| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,773,171 | `59e9d0de…` |
 | `discord-alpha-358.2-patched-phone-signed.apk` | 278,994,352 | `c71fe653…` (installed) |
 
-The sink source template is `c7f33998…` (525,400 bytes in the APK); `native-sink.py`
+The sink source template is `dbb08b3e…` (542,464 bytes); `native-sink.py`
 fills the build id and registry anchor, so the APK carries `libplg.so` as
-`f1cc4d7b…`. The phone-signed row is still the second-pass build; the
-third-pass file is unsigned until ADB returns.
+`83246e25…`. The phone-signed row is still the second-pass build; the
+security-fix file is unsigned until ADB returns.
 
 ## Tag and decoration follow-up
 
@@ -233,6 +233,32 @@ and no ANR has occurred since boot. The blocklist logs the expected
 `/skus`, `/powerups` and `/wishlist` drops. Pressing the in-app **Sleepy
 settings** row still opens `dev.sleepy.discord.SleepySettingsActivity`; the
 activity is not exported, so that row is the supported launch path.
+
+## Security audit fixes
+
+The final Android security audit found two high issues; both are fixed in the
+current build.
+
+- `MESSAGE_CREATE` and `MESSAGE_UPDATE` were never `registry::listen`ed, so
+  `filter_message` was unreachable and ClearURLs, `silenceUsers`,
+  `blockedStickers` and message cosmetic/tag stripping never ran. The gateway
+  install now listens for both.
+- The release profile used `panic = "abort"`, so the sink's `catch_unwind`
+  guard was a no-op. The profile now uses `unwind`, and `Filters::sync`
+  catches panics and forwards the frame instead of crossing the host's
+  `extern "C"` boundary.
+
+Smaller fixes: `quiet.json` is `chmod 0600` before the rename; a filtered
+batch with more than 65,535 props is forwarded unfiltered; the PayPal logger
+rule matches the full path (the host list loses three subsumed entries); and
+the APK reuse cache stores the post-build unsigned hash, so an unchanged tree
+reuses the signed APK. The blocklist rebuilds 49 host + 1 path + 81 API
+entries and assembles.
+
+Remaining from that audit, not fixed here: JNI local-reference and pending
+exception hardening, the one-shot `NATIVES_BOUND`, UI lock ordering,
+`load_config` TOCTOU, and the documentation drift. The sink has 43 tests and
+Clippy is clean.
 
 ## Still open
 

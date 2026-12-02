@@ -13,10 +13,13 @@ Updated: 2026-12-02 15:55 CET
   server-tag surfaces, keeps bot/GIF/game/PayPal/stream-quality tags and short
   usernames, and hides profile-card effects without hiding spinners, typing,
   voice or activity widgets. 43 tests pass and Clippy is clean. The APK is
-  `e75a1a8d…` (277,515,668 bytes unsigned) / `b3629061…` (278,699,443 bytes
-  test-signed); ADB is offline, so the phone still runs `c71fe653…`. The
-  remaining desktop and Android audits wait for the AGY quota; `claude-codex`
-  is reserved by the user and must not be used without an explicit request.
+  `7990ea30…` (277,584,432 bytes unsigned) / `59e9d0de…` (278,773,171 bytes
+  test-signed); ADB is offline, so the phone still runs `c71fe653…`. The final
+  audits ran; the security fixes now listen for message events, use
+  `panic = unwind`, chmod `quiet.json` to 0600, guard prop-count overflow,
+  fix the PayPal path rule and make the APK cache reusable. The remaining
+  desktop audit fixes wait for the next pass; `claude-codex` is reserved by
+  the user and must not be used.
 - [x] **Rebuild 358.2 with stock video and broader tag hiding.** The tree's
   blank-video workaround was still applied even though the option was off; it
   is replaced with the stock `VideoStreamViewManager`, so video and PIP use
@@ -149,10 +152,10 @@ Updated: 2026-12-02 15:55 CET
 ## Delivery
 
 - APK: `discord/build/358200/out/discord-alpha-358.2-patched-unsigned.apk`
-  (`e75a1a8d…`, 277,515,668 bytes) for phone signing,
+  (`7990ea30…`, 277,584,432 bytes) for phone signing,
   `discord/build/358200/out/discord-alpha-358.2-patched-aligned-signed.apk`
-  (`b3629061…`, 278,699,443 bytes) from the local test key. These replace the
-  earlier `1ca0cacd…`/`0bfe5bfc…` files.
+  (`59e9d0de…`, 278,773,171 bytes) from the local test key. These replace the
+  earlier `e75a1a8d…`/`b3629061…` files.
 - The phone still runs the second-pass phone-signed build
   `discord/dist/discord-alpha-358.2-patched-phone-signed.apk` (`c71fe653…`,
   278,994,352 bytes), installed over `com.discord` (`versionCode=358200`,
@@ -175,8 +178,10 @@ Updated: 2026-12-02 15:55 CET
   files assemble. The packaged bundle returns `null` for
   48186/48187/48188/71781/26628 and `false` for 47787/47788; the tree has no
   blank-video marker and the stock `VideoStreamViewManager`; the packaged
-  `libplg.so` template is `c7f33998…` and the APK copy is `f1cc4d7b…`.
-  The sink-only patch pass reports 65 applied, 26 skipped and 0 failed.
+  `libplg.so` template is `dbb08b3e…` and the APK copy is `83246e25…`.
+  The security-fix patch pass reports 66 applied, 25 skipped and 0 failed;
+  the blocklist rebuilds 49 host + 1 path + 81 API entries. The sink-only
+  patch pass reports 65 applied, 26 skipped and 0 failed.
   The installed phone-signed APK is `c71fe653…` over `com.discord`,
   `dumpsys` reports `versionCode=358200` and a fresh `lastUpdateTime`, the
   crash buffer is empty and no ANR has occurred since boot. The installed

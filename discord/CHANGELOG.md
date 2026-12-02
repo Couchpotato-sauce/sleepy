@@ -49,6 +49,12 @@ Write entries for the reader, not for the author:
 
 ### Fixed
 
+- **Message events now reach the native filters.** The gateway install listens for `MESSAGE_CREATE` and `MESSAGE_UPDATE`, so link cleanup, silenced authors and blocked stickers run again.
+- **The native panic guard works in release builds.** The sink builds with `panic = "unwind"` and the gateway filter catches a panic and forwards the frame instead of aborting the app.
+- **`quiet.json` is written with mode 0600.** The settings activity sets the mode before the rename.
+- **A filtered batch with more than 65,535 properties is forwarded unfiltered.** The wire format's 16-bit property count can no longer truncate.
+- **The PayPal logger path is blocked by its full path, and the host list drops three subsumed entries.** The interceptor rebuilds 49 host, 1 path and 81 API rules.
+- **An unchanged Android tree reuses the built APK.** The cache stores the post-build unsigned hash, so the signed output is no longer rebuilt every run.
 - **Server tags no longer draw in DM rows or the channel list.** The native UI tree hides tag pills inside rows and detaches hidden children so the empty pill space collapses, while avatars, channel rows, message content, emoji, stickers and call streams stay. The gateway also walks top-level arrays and strips DM recipient clan tags and collectibles.
 - **Profile pop-out server tags no longer draw.** The bare `TagText`, `TagIcon`, `TagGraphic` and `TagContainer` ids are matched only inside server-tag surfaces. Bot, GIF, game, PayPal and stream-quality tags stay visible, as do short usernames beside a tag icon.
 - **Profile-card decorations, frames, effects and animations no longer play.** Decoration containers, banner and avatar stacks, the `profile-widgets` effect chain and card effect assets are matched. Spinners, typing and voice animations, named game/activity widgets and opaque widgets stay.

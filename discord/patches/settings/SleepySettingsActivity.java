@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.system.Os;
 import android.text.InputType;
 import android.util.Log;
 import android.util.TypedValue;
@@ -428,6 +429,7 @@ public final class SleepySettingsActivity extends Activity {
                 out.close();
             }
             File temp = getFileStreamPath("quiet.json.tmp");
+            Os.chmod(temp.getPath(), 0600);
             if (!temp.renameTo(getFileStreamPath("quiet.json"))) {
                 throw new java.io.IOException("could not replace quiet.json");
             }

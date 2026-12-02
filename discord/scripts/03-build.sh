@@ -166,8 +166,10 @@ uber-apk-signer --apks "$UNSIGNED" \
   --ks "$KS" --ksAlias discord --ksKeyPass discordpatch --ksPass discordpatch \
   --out "$OUT" 2>&1 | tail -12
 # Record which unsigned tree the signed APK came from; a failed signing must
-# not let the next run reuse an older signed file.
-sha256sum "$SIGNED" | cut -d' ' -f1 > "$OUT/.sleepy-signed"
+# not let the next run reuse an older signed file. Recompute after the build,
+# because the pre-build hash names the file this run replaced.
+UNSIGNED_HASH=$(sha256sum "$UNSIGNED" | cut -d' ' -f1)
+printf '%s\n' "$UNSIGNED_HASH" > "$OUT/.sleepy-signed"
 
 echo "[build] OUTPUT"
 ls -la "$OUT"/*.apk

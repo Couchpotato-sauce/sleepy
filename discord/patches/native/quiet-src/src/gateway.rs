@@ -14,6 +14,7 @@ use hook::{
 use std::borrow::Cow;
 
 use serde_json::Value;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{CONFIG, Config};
 
@@ -64,6 +65,13 @@ pub fn install() {
             if !registry::listen(name, 0, 1) {
                 warn!("quiet: {name} is not in this build's registry");
             }
+        }
+    }
+    // Message events are not cosmetic events, but they need their own listen
+    // count or w_any never calls the sink for them.
+    for name in ["MESSAGE_CREATE", "MESSAGE_UPDATE"] {
+        if !registry::listen(name, 0, 1) {
+            warn!("quiet: {name} is not in this build's registry");
         }
     }
     info!(
@@ -127,8 +135,8 @@ struct Filters {
 /// malformed server payload must not make the bridge allocate without bound.
 const MAX_GATEWAY_BODY: usize = 16 << 20;
 
-impl Sink for Filters {
-    fn sync(&self, slot: usize, data: &[u8]) -> Action {
+impl Filters {
+    fn sync_inner(&self, slot: usize, data: &[u8]) -> Action {
         let Some(config) = CONFIG.get() else {
             return Action::Pass;
         };
@@ -141,6 +149,20 @@ impl Sink for Filters {
             filter_event(data, config)
         } else {
             Action::Pass
+        }
+    }
+}
+
+impl Sink for Filters {
+    fn sync(&self, slot: usize, data: &[u8]) -> Action {
+        // This runs inside the host's extern "C" handler; a panic must not
+        // unwind across that boundary. Forward the frame unfiltered on panic.
+        match catch_unwind(AssertUnwindSafe(|| self.sync_inner(slot, data))) {
+            Ok(action) => action,
+            Err(_) => {
+                warn!("quiet: gateway filter panicked; frame forwarded");
+                Action::Pass
+            }
         }
     }
 

@@ -4073,6 +4073,16 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
     if !changed {
         Action::Pass
     } else {
+        if out_ops.iter().any(|op| {
+            matches!(
+                op,
+                Op::Create { props, .. } | Op::Update { props, .. }
+                    if props.len() > u16::MAX as usize
+            )
+        }) {
+            warn!("quiet: too many props in a filtered batch; frame forwarded");
+            return Action::Pass;
+        }
         if collapsed > 0 {
             info!("quiet: collapsed {collapsed} promotion node(s)");
         }

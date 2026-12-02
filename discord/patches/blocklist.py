@@ -76,12 +76,8 @@ HOST_BLOCKLIST = [
     # than blocking the payment site.
     "b.stats.paypal.com",
     "c.paypal.com",
-    "www.paypal.com/xoplatform/logger",
     # Google Mobile Ads attribution beacon. Reachable only if the ads path
     # were live (it is stubbed), but the host string is still in the dex.
-    "pagead2.googlesyndication.com",
-    "api.amplitude.com",
-    "api.segment.io",
     "client-analytics.braintreegateway.com",
     "app.adjust.com",
     # Remaining SDK analytics hosts. Push/FCM hosts are deliberately not
@@ -114,6 +110,13 @@ HOST_BLOCKLIST = [
     "segment.io",
     "quantserve.com",
     "scorecardresearch.com",
+]
+
+# Full queryless URL paths that live on otherwise-allowed hosts. These are not
+# host rules: hostOf() cuts at the first "/", so a host entry with a path is dead.
+PATH_BLOCKLIST = [
+    # PayPal conversion/FraudNet beacon; the payment site itself stays allowed.
+    "www.paypal.com/xoplatform/logger",
 ]
 
 # API path patterns: matched only on Discord API URLs (those containing
@@ -426,6 +429,15 @@ def build_interceptor(profile):
             "    if-nez v4, :block",
             "",
         ]
+    # Full-path rules use the queryless URL, not the authority.
+    for entry in PATH_BLOCKLIST:
+        lines += [
+            f'    const-string v4, "{entry}"',
+            "    invoke-virtual {v2, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
+            "    move-result v4",
+            "    if-nez v4, :block",
+            "",
+        ]
     lines += [
         "    # v3 = is this a Discord API URL?",
         '    const-string v4, "/api/"',
@@ -649,7 +661,7 @@ def main():
     _write_atomic(path, s[:a] + expected + s[e:])
     print(
         f"  [OK] interceptor rebuilt ({len(HOST_BLOCKLIST)} host + "
-        f"{len(API_BLOCKLIST)} API entries)"
+        f"{len(PATH_BLOCKLIST)} path + {len(API_BLOCKLIST)} API entries)"
     )
     return 0
 

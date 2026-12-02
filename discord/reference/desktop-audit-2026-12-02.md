@@ -62,6 +62,23 @@ crash queue, heartbeat prefs) are already suppressed. Suppressing the SQLite
 cache would require changing the client's connection policy, which the audit
 rejects as unverified and corruption-prone.
 
+### Root-cause fix
+
+AGY then traced the churn to Phoenix's persist actor on 2334: a 2-second
+dirty debounce, a 2,000 KiB SQLite page cache and `wal_autocheckpoint = 1000`
+on a ~45 MB incremental-vacuum WAL database. The loader now patches the
+debounce to 120 seconds and the cache to 16,384 KiB; clean shutdown and the
+>20,000-item backlog guard still flush immediately. A 120-second synthetic
+replay measured 60 commits down to 1, disk writes from 24.37 MB to 3.86 MB
+(-84.2%) and the final WAL from 8.36 MB to 3.85 MB. The trade-offs are up to
+120 seconds of cached-update loss on a hard crash, up to 16 MiB more SQLite
+cache, 27,432 more loader bytes and about 1.1 ms of warm prepare. It is gated
+to Linux 2334; `SLEEPY_NO_STORE_COALESCE=1` opts out and
+`SLEEPY_STORE_PERSIST_SECS` sets the interval. The new loader and seed are
+installed under `~/.local`; the running client keeps the old mapping until the
+next restart, and do not restart during a call. Full detail is in the
+[2383 note](desktop-2383-2026-12-02.md#store-persist-coalescing).
+
 ## Memory and VRAM
 
 The loader has no direct VRAM allocation or eviction path. Its file-named

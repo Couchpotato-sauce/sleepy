@@ -43,6 +43,7 @@ mod net;
 mod prefs;
 mod settings;
 mod shared_string;
+mod store_persist;
 mod stream;
 mod tag_badges;
 mod textblock;
@@ -372,6 +373,7 @@ fn prepare(path: String) -> Result<(), String> {
    let image = &*Box::leak(Box::new(image));
    timed!("locators", locs::load(image));
    timed!("build expiry", expiry::install(image));
+   timed!("store persist", store_persist::install(image));
    timed!("server tags", tag_badges::install(image));
    timed!("emoji images", emoji_url::install(image));
    timed!("access gate", open_access_gate(image));

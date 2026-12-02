@@ -4,26 +4,20 @@ Updated: 2026-12-02
 
 ## Current requests
 
-- [x] **Investigate desktop disk writes and look for memory/VRAM wins.** The
-  `claude-codex` audits found the 24.3 MB/min goes to `cache.sqlite`/WAL and
-  the media cache; the WAL is a normal generation, not a rewrite. The loader
-  has no direct VRAM path and its file mappings are about 412 kB PSS. Safe
-  candidates are duplicate voice-frecency/launcher/`quiet.json` no-op writes,
-  fewer video streams or a smaller window, and skipping no-op REST parses;
-  SQLite checkpoint changes and the Mesa cache disable are rejected. No patch
-  is applied. See the [audit note](discord/reference/desktop-audit-2026-12-02.md).
-- [ ] **Reduce the constant cache writes at the cause.** A two-minute sample
-  shows about 9.5 MB/min of SQLite cache page churn; the media cache did not
-  grow and the loader files stayed untouched. `/dev/null` is rejected because
-  SQLite needs the DB and WAL. AGY will identify the writer and implement the
-  safest root-cause fix (RAM-backed store, store policy, or event filtering)
-  after the quota reset, then measure it. See the
-  [audit note](discord/reference/desktop-audit-2026-12-02.md).
-- [ ] **Finish the blocked audits.** Desktop security/docs and all three
-  Android audits hit the Codex five-hour usage limit. The user reserves
-  `claude-codex`, so no retry is queued there and it must not be used without
-  an explicit request. AGY's quota resets sooner (about 21:49); the remaining
-  audits wait for it and run as separate AGY sessions.
+- [x] **Reduce the constant cache writes at the cause.** AGY traced the
+  churn to Phoenix's 2-second persist debounce and 2,000 KiB SQLite cache.
+  The loader now coalesces flushes to 120 seconds and uses a 16,384 KiB cache;
+  a 120-second replay cut disk writes from 24.37 MB to 3.86 MB (-84.2%) and
+  the final WAL from 8.36 MB to 3.85 MB. Clean shutdown still flushes;
+  `SLEEPY_NO_STORE_COALESCE=1` opts out and `SLEEPY_STORE_PERSIST_SECS` sets
+  the interval. The new loader `fdc8e38c…` (1,223,280 bytes) and seed
+  `a5329339…` (22,958 bytes, key `18:5a854af1…`) are installed; the running
+  client keeps the old mapping until a restart, so restart only when not in a
+  call. See the [2383 note](discord/reference/desktop-2383-2026-12-02.md#store-persist-coalescing).
+- [ ] **Finish the remaining audits.** Desktop security/docs and the Android
+  security, performance and unused-code audits are running as separate AGY
+  Hydrogen xhigh sessions now that the quota is back. `claude-codex` is
+  reserved by the user and must not be used without an explicit request.
 - [x] **Prepare the loader for Phoenix 2383.** The GPUI child push is found
   from the call that takes the parent's children field, and the string element
   is found through the sibling that pushes onto the same list. The 2334
@@ -390,16 +384,16 @@ Updated: 2026-12-02
 
 ## Delivery
 
-- System package `discord-phoenix 0.1.0.2334-2` at `/opt/discord-phoenix`,
+- System package `discord-phoenix 0.1.0.2334-3` at `/opt/discord-phoenix`,
   with launcher `/usr/bin/discord-phoenix`, loader and seed under
   `/usr/lib/discord-phoenix`, and settings CLI
   `/usr/bin/discord-phoenix-quiet`.
-- User copy at `~/.local` with loader `89f9e1fc…` (1,195,848 bytes) and
-  seed `086e843c…` (22,884 bytes, 26 results) under
+- User copy at `~/.local` with loader `fdc8e38c…` (1,223,280 bytes) and
+  seed `a5329339…` (22,958 bytes, 26 results, key `18:5a854af1…`) under
   `~/.local/lib/discord-phoenix`; the dock entry Execs the system launcher.
-  The rebuilt package `df6a8256…` (367,939,213 bytes) is installed
-  system-wide; the running client keeps its old loader mapping until a
-  restart.
+  The package `0e8e75ad…` (367,947,802 bytes) is installed system-wide. The
+  running client keeps its old `89f9e1fc…` loader mapping until a restart;
+  do not restart during a call.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
   [`discord/reference/desktop-2383-2026-12-02.md`](discord/reference/desktop-2383-2026-12-02.md),
@@ -422,18 +416,16 @@ Updated: 2026-12-02
   known misses and `ok` for every other locator. The GPUI builders still
   resolve to `div_new 0x1639b220`, `push_any 0x16288180` and
   `str_into_any 0x161d8330`, so the 2383 shape work does not change 2334.
-  `cargo test -p sleepy-quiet` reports 60 passed; Clippy is clean; the
-  `Div::new` size check passes. Loader `89f9e1fc…` is 1,195,848 bytes; seed
-  `086e843c…` is 22,884 bytes with 26 results and key `18:77bd0482…`. Four
-  warm isolated starts prepared in 4.11–4.19 ms; the previous loader prepared
-  in 4.12–5.27 ms under the same load. The package
-  `discord-phoenix 0.1.0.2334-2` (`df6a8256…`) is
-  installed system-wide and the rootless copy has the same loader and seed.
-  The live client sample reports 342,128 kB RSS, 312,248 kB PSS, no swap and
-  1.29 GiB VRAM; it still maps the previous loader as `(deleted)`, so restart
-  to map `89f9e1fc…`. The headless new-loader peak is 65,008 kB. The 10
-  settings and launcher tests pass. The 2383 AppImage is not on the public
-  mirror yet; see the
+  `cargo test -p sleepy-quiet` reports 61 passed; Clippy is clean. The store
+  persist scan reports `ok` on 2334 and the loader and seed are
+  `fdc8e38c…` (1,223,280 bytes) and `a5329339…` (22,958 bytes, 26 results, key
+  `18:5a854af1…`). A warm sandbox start prepared in 5.28 ms, including the
+  136 µs store persist scan; the previous loader prepared in 4.11–4.19 ms.
+  The package `discord-phoenix 0.1.0.2334-3` (`0e8e75ad…`, 367,947,802 bytes)
+  is installed system-wide and the rootless copy has the same loader and
+  seed. The store persist replay cut disk writes from 24.37 MB to 3.86 MB in
+  120 seconds. The running client still maps `89f9e1fc…`, so restart when not
+  in a call. The 2383 AppImage is not on the public mirror yet; see the
   [2383 note](discord/reference/desktop-2383-2026-12-02.md).
 - December 1 pass: 81 debug workspace tests (7 hook, 12 sigs, 62 quiet) and
   19 release hook/signature tests pass; Clippy is clean with `-D warnings`.

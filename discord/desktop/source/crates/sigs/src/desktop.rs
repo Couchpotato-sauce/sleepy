@@ -46,8 +46,17 @@ use crate::{
 };
 
 mod reaction_images;
+mod store_persist;
 mod tag_badges;
 pub use reaction_images::{ReactionImagePatch, reaction_image_thumbnail};
+pub use store_persist::{
+   DEFAULT_DEBOUNCE_SECS,
+   DEFAULT_SQLITE_CACHE_KIB,
+   STOCK_DEBOUNCE_SECS,
+   STOCK_SQLITE_CACHE_KIB,
+   StorePersistPatch,
+   store_persist,
+};
 pub use tag_badges::{TagBadgeSkip, server_tag_badges};
 
 const LINUX_2334_BUILD_ID: [u8; 20] = [

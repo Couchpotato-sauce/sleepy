@@ -52,7 +52,7 @@ discord/desktop/install-user.sh
 # System package
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2334-3-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at
@@ -62,9 +62,11 @@ The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 The release profile builds dependencies at `opt-level = "z"` and
 `sleepy-quiet` at `s`. That keeps warm prepare in the single-digit
 milliseconds for the profile comparison; a full `z` build made it 17 ms. The
-full hook set measures 4.11–4.19 ms on the current host. The stripped loader
-is 1,195,848 bytes; a small custom instruction formatter replaced the iced
-Intel formatter and its `intel` feature.
+full hook set, including the store persist coalescing scan, measures 5.28 ms
+on the current host. The stripped loader is 1,223,280 bytes; a small custom
+instruction formatter replaced the iced Intel formatter and its `intel`
+feature. The store persist patch trades ~27 KB and ~1.1 ms for the write
+reduction described in CLAUDE.md.
 
 `discord/desktop/source/` is the canonical workspace: it builds the shipped
 loader and `sigscan` without the `.research` checkout. `.research/sunbird` is

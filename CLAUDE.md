@@ -30,7 +30,7 @@ discord/desktop/install-user.sh
 # System package from the extracted tree
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2334-3-x86_64.pkg.tar.zst
 ```
 
 ## Layout
@@ -129,21 +129,29 @@ sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
   offline `sigscan` file parsers still handle other formats.
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saves about 56 KB but raises warm
-  prepare to 17 ms; `s` keeps it around 4.2 ms. The stripped loader is
-  1,195,848 bytes; a small custom instruction formatter replaced the iced
+  prepare to 17 ms; `s` keeps it around 5.3 ms. The stripped loader is
+  1,223,280 bytes; a small custom instruction formatter replaced the iced
   Intel formatter and its `intel` feature.
 - The loader forces the settings store's dedicated heartbeat saver onto its
   stock early return, so `device_prefs.json` is not rewritten every few seconds
   during a call and no dirty entries queue up. The value stays current in
   memory and the user-setting callers still save it.
   `SLEEPY_KEEP_HEARTBEAT_PREFS=1` opts out.
+- The loader coalesces Phoenix's store persist actor on 2334: the dirty
+  debounce moves from 2 s to 120 s and the SQLite page cache from 2,000 KiB
+  to 16,384 KiB. Clean shutdown and a >20,000-item backlog still flush
+  immediately; a hard crash can lose up to 120 s of cached updates, including
+  drafts and local prefs. `SLEEPY_NO_STORE_COALESCE=1` opts out and
+  `SLEEPY_STORE_PERSIST_SECS` overrides the interval (1–3600). The patch adds
+  about 27 KB to the loader and ~1.1 ms to warm prepare.
 - The `GuildBoostGoal` selector is forced to its own `None` path, which
   removes the Boost Goal row and card at the source; the card builder's
   `.flex()` otherwise resets the display after the ElementId hook.
-- Warm prepare with the packaged seed is 4.11–4.19 ms on this host; the seed
-  carries 26 results and a `18:77bd0482…` cache key. The previous loader
-  measured 4.12–5.27 ms in the same session. The 2383 `div_push_any`/`str_into_any` searches are `sigscan`-only;
-  the runtime hooks never read them.
+- Warm prepare with the packaged seed is 5.28 ms on this host; the seed
+  carries 26 results and a `18:5a854af1…` cache key. The previous loader
+  measured 4.11–4.19 ms; the store persist scan adds about 1.1 ms. The 2383
+  `div_push_any`/`str_into_any` searches are `sigscan`-only; the runtime hooks
+  never read them.
 - The launcher copies the packaged seed only when the cache is missing or
   older, and checks the settings helper with `-maxdepth 0`. The
   `settings_section` cache validator accepts both the 2334 `mov bl` load and

@@ -210,6 +210,20 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
                   )
                }),
             );
+            report(
+               "store persist",
+               desktop::store_persist(image).map(|patch| {
+                  format!(
+                     "debounce {} ({}s -> {}s), sqlite cache {} ({} -> {} KiB)",
+                     at(patch.debounce_imm),
+                     desktop::STOCK_DEBOUNCE_SECS,
+                     desktop::DEFAULT_DEBOUNCE_SECS,
+                     at(patch.sqlite_cache_imm),
+                     desktop::STOCK_SQLITE_CACHE_KIB,
+                     desktop::DEFAULT_SQLITE_CACHE_KIB,
+                  )
+               }),
+            );
          }
          report(
             "staff flag",

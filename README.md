@@ -22,9 +22,10 @@ Measured on December 2, 2026:
 
 | Workload | Result |
 | --- | ---: |
-| Stripped loader size (loader `89f9e1fc…`) | 1,195,848 bytes (24.6% below 1,586,272) |
-| Warm loader prepare, 4 runs after the font cache is primed | median 4.17 ms (4.11–4.19 ms) |
-| Warm loader prepare, previous loader in the same session | median 4.73 ms (4.12–5.27 ms) |
+| Stripped loader size (loader `fdc8e38c…`) | 1,223,280 bytes (22.9% below 1,586,272) |
+| Warm loader prepare, new loader with the store persist scan | 5.28 ms |
+| Warm loader prepare, previous loader in the same session | median 4.17 ms (4.11–4.19 ms) |
+| Store persist write bench, 120 s synthetic replay | 24.4 MB → 3.86 MB (-84.2%) |
 | Dock launch overhead, migration marker present | 31 ms |
 | Dock launch overhead, migration pending | 5.0 s |
 | First seeded start, cold font cache | 182 ms |

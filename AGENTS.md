@@ -60,8 +60,11 @@ The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 `/usr/lib/discord-phoenix`.
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. That keeps warm prepare around 3.5 ms; a full `z`
-build made it 17 ms. The stripped loader is about 1.30 MB.
+`sleepy-quiet` at `s`. That keeps warm prepare in the single-digit
+milliseconds for the profile comparison; a full `z` build made it 17 ms. The
+full hook set measures 4.11–4.19 ms on the current host. The stripped loader
+is 1,195,848 bytes; a small custom instruction formatter replaced the iced
+Intel formatter and its `intel` feature.
 
 `discord/desktop/source/` is the canonical workspace: it builds the shipped
 loader and `sigscan` without the `.research` checkout. `.research/sunbird` is
@@ -71,13 +74,13 @@ an optional upstream checkout for research only.
 
 | Hook | Effect |
 | --- | --- |
-| `Div::id` | `display: none` for promo rows and boost/shop families; writes `font_family` on every id'd Div |
-| `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block except labels that contain a color emoji |
+| `Div::id` | `display: none` for promo rows and boost/shop families, including the `ElementId` variant and the Guild Powerups **Boost Goal** card; writes `font_family` on every named id'd Div |
+| `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block except color-emoji labels on 2334 |
 | pending-count builders | Hides friend and message request badges |
 | gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, channel-array position sort |
 | voice order | Sorts guild `channels` by position with id tiebreak; does not patch the visual experiment |
-| HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing, tag stripping |
-| server tag badges | Takes the client's own no-badge or empty path in the Friends, DM, tag-list, clan-tag and row-tag builders, including the DM row's whole-pill absent path and the shared user record's absent tag field |
+| HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing, and tag stripping |
+| server tag badges | Takes the client's own no-badge or empty path in the Friends, DM, tag-list, clan-tag, and row-tag builders, including the DM row's whole-pill absent path and the shared user record's absent tag field |
 | build expiry | Copies the Alpha state function's own "not expiring" return over its entry; `SLEEPY_NO_EXPIRY=1` leaves it |
 | va scaler | Skips the `vapostproc` lookup that freezes clips |
 | startup cleanup | Returns the locator index and free allocator pages once |
@@ -85,7 +88,7 @@ an optional upstream checkout for research only.
 
 The Server Boosts section is skipped before layout runs. The sidebar collects
 section kinds into a vector; the loader makes its kind-0x0a branch
-unconditional, so the section, icon and slot are never added. The registry
+unconditional, so the section, icon, and slot are never added. The registry
 and every other kind stay stock. The builder's no-header and empty-row
 branches, the label `lea` and the shared label blank stay for any other
 surface. `SLEEPY_NO_BOOST_HEADER=1` leaves the header branch stock.
@@ -98,7 +101,7 @@ waveform and highlight flags, so the loader does not patch it.
 
 The server tag badge patch covers the rows whose streamed user objects the
 HTTP filter never sees. It is gated by `serverTags`, checks the exact Phoenix
-0.1.0.2334 build, the branch bytes and the destination, and runs once at
+0.1.0.2334 build, the branch bytes, and the destination, and runs once at
 startup. Turning the setting off takes effect on the next start, not in the
 running client.
 
@@ -115,7 +118,7 @@ warm start does not spawn `fc-match`. The loader writes a static
 
 ## Install and restart
 
-`discord/desktop/install-user.sh` installs the launcher, loader and seed under
+`discord/desktop/install-user.sh` installs the launcher, loader, and seed under
 `~/.local`. It replaces files by rename, so a running client keeps its old
 inode and the next launch gets the new loader.
 
@@ -130,6 +133,7 @@ crash queue and `perf-run.json` opens to `/dev/null`.
 ## References
 
 - [Desktop guide](discord/desktop/README.md)
+- [Desktop 2383 readiness, December 2](discord/reference/desktop-2383-2026-12-02.md)
 - [Desktop loader audit, November 30](discord/reference/desktop-audit-2026-11-30.md)
 - [Final desktop audit, November 30](discord/reference/desktop-audit-2026-11-30-final.md)
 - [Desktop memory and safety audit](discord/reference/desktop-safety-2026-11-29.md)

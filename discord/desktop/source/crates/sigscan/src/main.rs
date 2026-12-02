@@ -46,7 +46,8 @@ use phoenix_sigs::{
 };
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
-                     main.jsbundle> [check | strings <text> | refs <addr> | dis <addr> [count]]";
+                     main.jsbundle> [check | strings <text> | refs <addr> | dis <addr> [count] | \
+                     scan <pattern>]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -178,6 +179,16 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
             }),
          );
          if abi == x86::Abi::SysV {
+            report(
+               "reaction images",
+               desktop::reaction_image_thumbnail(image).map(|patch| {
+                  let [(quick, _), (add_a, _), (add_b, _)] = patch.still;
+                  format!(
+                     "{} -> {} (menu-only PNG); quick strip {quick:#x}, Add Reaction {add_a:#x} and {add_b:#x}",
+                     at(patch.at), at(patch.png_builder)
+                  )
+               }),
+            );
             report(
                "server tags",
                desktop::server_tag_badges(image).map(|sites| {

@@ -8,6 +8,8 @@ version.workspace = true
 [features]
 # Offline ELF, PE, and Mach-O parsing for sigscan.
 file = [ "dep:object" ]
+# Diagnostic-only builder fields that the runtime never reads.
+sigscan = []
 
 [dependencies]
 flub         = { workspace = true }

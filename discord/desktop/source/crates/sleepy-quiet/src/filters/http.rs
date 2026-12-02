@@ -125,9 +125,9 @@ const BLOCKED_HOSTS: &[&str] = &[
 /// and stops retries from re-fetching them.
 const BLOCKED_PATHS: &[&str] = &[
    // Analytics, science and error reporting. These cover both the direct
-   // routes and the hyphenated spellings used by the mobile bundle.
+   // routes and the hyphenated spellings used by the mobile bundle. The
+   // `/science` route stays with `notrack`, which keeps the badge policy.
    "/track",
-   "/scienc0",
    "/affinit",
    "/analytics_sessions",
    "/beaker",
@@ -219,8 +219,8 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
       .rsplit_once('@')
       .map_or(authority, |(_, host)| host)
       .to_ascii_lowercase();
-   let hostname = host.split(':').next().unwrap_or(&host);
-   let paypal_logger = (host == "www.paypal.com" || host == "www.paypal.com:443")
+   let hostname = host.split(':').next().unwrap_or(&host).trim_end_matches('.');
+   let paypal_logger = hostname == "www.paypal.com"
       && clean_path(url).contains("/xoplatform/logger");
    let blocked = BLOCKED_HOSTS.iter().any(|blocked| {
       if blocked.contains('.') {
@@ -245,16 +245,18 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
 pub fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
    let config = config::get();
    let clean = clean_path(path);
-   if !clean.starts_with("/channels/")
-      && (BLOCKED_PATHS
-         .iter()
-         .any(|blocked| clean.starts_with(blocked))
-         || clean.contains("/powerups"))
+   if clean.contains("/powerups")
+      || (!clean.starts_with("/channels/")
+         && BLOCKED_PATHS
+            .iter()
+            .any(|blocked| clean.starts_with(blocked)))
    {
       return RequestAction::Drop;
    }
    if body.len() > MAX_FILTER_BODY {
-      return RequestAction::Pass;
+      // A tracking request too large to inspect is still a tracking request;
+      // drop or replace it from the path alone instead of passing it through.
+      return notrack::request(&clean, b"", &config).unwrap_or(RequestAction::Pass);
    }
    if let Some(action) = notrack::request(&clean, body, &config) {
       return action;
@@ -312,11 +314,15 @@ pub fn response_path<'a>(method: &str, path: &'a str) -> Option<std::borrow::Cow
 fn clean_path(path: &str) -> std::borrow::Cow<'_, str> {
    let path = path.split(['?', '#']).next().unwrap_or(path);
    let suspicious = path.contains('%')
+      || path.contains("//")
       || path.contains("/./")
       || path.contains("/../")
       || path.ends_with("/.")
       || path.ends_with("/..");
    if !suspicious {
+      if path.bytes().any(|byte| byte.is_ascii_uppercase()) {
+         return std::borrow::Cow::Owned(path.to_ascii_lowercase());
+      }
       return std::borrow::Cow::Borrowed(path);
    }
    let mut bytes = Vec::with_capacity(path.len());
@@ -341,7 +347,7 @@ fn clean_path(path: &str) -> std::borrow::Cow<'_, str> {
    let mut parts = Vec::new();
    for part in decoded.split('/') {
       match part {
-         "." => {},
+         "." | "" => {},
          ".." => {
             parts.pop();
          },
@@ -355,6 +361,7 @@ fn clean_path(path: &str) -> std::borrow::Cow<'_, str> {
    if decoded.ends_with('/') && !normalized.ends_with('/') {
       normalized.push('/');
    }
+   normalized.make_ascii_lowercase();
    std::borrow::Cow::Owned(normalized)
 }
 
@@ -394,6 +401,12 @@ mod tests {
 
    #[test]
    fn blocks_promo_and_tracking_urls() {
+      assert_eq!(clean_path("//track"), "/track");
+      assert_eq!(clean_path("/a//b"), "/a/b");
+      assert!(matches!(
+         on_request_url("GET", "https://discord.com./api/v9/track", b""),
+         RequestAction::Drop
+      ));
       assert!(matches!(
          on_request_url("GET", "https://discord.com/api/v9/quests/@me", b""),
          RequestAction::Drop
@@ -478,6 +491,8 @@ mod tests {
       );
       assert!(clean_path("/users/@me/channels?x=1").ends_with("/users/@me/channels"));
       assert_eq!(clean_path("/%73cience"), "/science");
+      assert_eq!(clean_path("/%54rack"), "/track");
+      assert_eq!(clean_path("/Track"), "/track");
       assert_eq!(
          clean_path("/users/@me/%65ntitlements?x=1"),
          "/users/@me/entitlements"

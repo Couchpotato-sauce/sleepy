@@ -2,10 +2,7 @@
 
 use std::{
    collections::HashMap,
-   sync::{
-      LazyLock, Mutex, PoisonError,
-      atomic::{AtomicUsize, Ordering},
-   },
+   sync::{LazyLock, Mutex, PoisonError},
    time::{Duration, Instant},
 };
 
@@ -23,7 +20,11 @@ pub struct InFlight {
 
 static IN_FLIGHT: LazyLock<Mutex<HashMap<usize, (InFlight, Instant)>>> =
    LazyLock::new(Mutex::default);
-static IN_FLIGHT_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// Tracked responses are held long enough for the poll to take them. The cap
+/// bounds memory if a cancelled future is never polled again; 256 is well
+/// above the few interesting paths that run at once.
+const CAP: usize = 256;
 
 /// Discord API hosts whose responses and requests the filters may touch.
 const API_HOSTS: [&str; 6] = [
@@ -39,10 +40,18 @@ const API_HOSTS: [&str; 6] = [
 /// exact Discord host, so a third-party URL that contains `/api/v` is left
 /// alone.
 pub fn api_base(url: &str) -> Option<&str> {
-   let rest = url.strip_prefix("https://")?;
+   const SCHEME: &str = "https://";
+   let scheme = url.get(..SCHEME.len())?;
+   if !scheme.eq_ignore_ascii_case(SCHEME) {
+      return None;
+   }
+   let rest = &url[SCHEME.len()..];
    let slash = rest.find('/')?;
    let authority = &rest[..slash];
-   let host = authority.strip_suffix(":443").unwrap_or(authority);
+   let host = authority
+      .strip_suffix(":443")
+      .unwrap_or(authority)
+      .trim_end_matches('.');
    if !API_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host)) {
       return None;
    }
@@ -53,7 +62,7 @@ pub fn api_base(url: &str) -> Option<&str> {
    if digits == 0 || !version[digits..].starts_with('/') {
       return None;
    }
-   Some(&url[.."https://".len() + slash + "/api/v".len() + digits])
+   Some(&url[..SCHEME.len() + slash + "/api/v".len() + digits])
 }
 
 /// Relative path under the API base (`https://discord.com/api/v9/foo` -> `/foo`).
@@ -61,11 +70,6 @@ pub fn api_path(url: &str) -> Option<&str> {
    let base = api_base(url)?;
    let rest = &url[base.len()..];
    rest.starts_with('/').then_some(rest)
-}
-
-/// Whether any response is being tracked.
-pub fn responses_pending() -> bool {
-   IN_FLIGHT_COUNT.load(Ordering::Relaxed) > 0
 }
 
 /// The filters' tracking record for the response to `method url`, if they want it.
@@ -77,31 +81,30 @@ pub fn watch_response(method: &str, url: &str) -> Option<InFlight> {
 /// Associates a new future with its filters, clearing any cancelled
 /// future's record if the host reuses its address.
 pub fn track_response(id: usize, in_flight: Option<InFlight>) {
-   if in_flight.is_none() && !responses_pending() {
-      return;
-   }
    let mut tracked = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
    tracked.remove(&id);
    if let Some(in_flight) = in_flight {
-      if tracked.len() >= 64 {
+      if tracked.len() >= CAP {
          tracked.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(60));
       }
-      if tracked.len() < 64 {
-         tracked.insert(id, (in_flight, Instant::now()));
+      if tracked.len() >= CAP
+         && let Some(&oldest) = tracked
+            .iter()
+            .min_by_key(|(_, (_, at))| *at)
+            .map(|(id, _)| id)
+      {
+         // A response filter must not fail open, so the oldest record gives
+         // way to the new request instead of the new request going unwatched.
+         tracked.remove(&oldest);
       }
+      tracked.insert(id, (in_flight, Instant::now()));
    }
-   IN_FLIGHT_COUNT.store(tracked.len(), Ordering::Relaxed);
 }
 
 /// The filters tracked for request `id`, once its response arrives.
 pub fn take_response(id: usize) -> Option<InFlight> {
-   if !responses_pending() {
-      return None;
-   }
    let mut tracked = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
-   let in_flight = tracked.remove(&id).map(|(entry, _)| entry);
-   IN_FLIGHT_COUNT.store(tracked.len(), Ordering::Relaxed);
-   in_flight
+   tracked.remove(&id).map(|(entry, _)| entry)
 }
 
 #[cfg(test)]

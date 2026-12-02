@@ -57,8 +57,14 @@ sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
 - The launcher waits for an exiting client only when a profile still needs the
   cache migration, then copies the root-owned package seed into the user cache
   so the loader can read it and run the tag cleanup on the first clean start.
-- The loader hooks `Div::id`, `TextBlock::new`, the GPUI style offsets, the
-  pending-count builders, the gateway and the HTTP transport. `sigscan check`
+- The loader hooks `Div::id`, including the `ElementId` monomorphization the
+  Guild Powerups card uses, `TextBlock::new`, the GPUI style offsets, the
+  pending-count builders, the gateway and the HTTP transport. The boost
+  section skip hides the Server Boosts kind; the `GuildBoostGoal` selector
+  takes its `None` path, so the dedicated row and the Guild Powerups card are
+  never built. The card id hook, the row skip and the default `Boost Goal`
+  literal blank stay as fallbacks (`SLEEPY_NO_BOOST_GOAL=1` opts out).
+  `sigscan check`
   reports the five known misses and `ok` for every other locator: Wayland
   frame, settings label, message body, message context menu and native text
   fields. The host allocator locator follows the ELF GOT shim, so HTTP
@@ -70,9 +76,11 @@ sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
   or empty paths in the row builders, tag lists, clan tag variants, the DM
   row's absent-tag path and the shared user record's absent tag field, which
   removes the whole pill and leaves the source allocation owned by the store;
-  the patches check the exact 2334 build and apply at startup. Text blocks
-  that contain a color emoji keep the host emoji font instead of the system
-  family.
+  the patches check the exact 2334 build and apply at startup. On 2334, text
+  blocks that contain a color emoji keep the host emoji font instead of the
+  system family; newer builds apply the system font so the emoji behavior can
+  be checked. The GPUI builder locators also accept 2383's `memcpy`-first
+  child push and its sibling string-element shape.
 - The loader copies the Alpha `build_expiry` state function's own
   "not expiring" return over its entry. `SLEEPY_NO_EXPIRY=1` leaves the
   shipped check in place.
@@ -114,15 +122,33 @@ sudo pacman -U discord-phoenix-0.1.0.2334-2-x86_64.pkg.tar.zst
   place when the server sends the same positions in a different array order.
   The experiment `2025-12_voice_channel_hoisting` only styles the row, so the
   loader does not patch it.
-- The launcher enables the six Performance settings once and keeps the
+- The launcher enables the six Performance settings once and keeps
   `device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
   at `0600`.
 - The loader is Linux x86_64 only. Windows and macOS host paths are gone;
   offline `sigscan` file parsers still handle other formats.
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saves about 56 KB but raises warm
-  prepare to 17 ms; `s` keeps it around 3.76 ms. The stripped loader is
-  1,296,840 bytes.
+  prepare to 17 ms; `s` keeps it around 4.2 ms. The stripped loader is
+  1,195,848 bytes; a small custom instruction formatter replaced the iced
+  Intel formatter and its `intel` feature.
+- The loader forces the settings store's dedicated heartbeat saver onto its
+  stock early return, so `device_prefs.json` is not rewritten every few seconds
+  during a call and no dirty entries queue up. The value stays current in
+  memory and the user-setting callers still save it.
+  `SLEEPY_KEEP_HEARTBEAT_PREFS=1` opts out.
+- The `GuildBoostGoal` selector is forced to its own `None` path, which
+  removes the Boost Goal row and card at the source; the card builder's
+  `.flex()` otherwise resets the display after the ElementId hook.
+- Warm prepare with the packaged seed is 4.11–4.19 ms on this host; the seed
+  carries 26 results and a `18:77bd0482…` cache key. The previous loader
+  measured 4.12–5.27 ms in the same session. The 2383 `div_push_any`/`str_into_any` searches are `sigscan`-only;
+  the runtime hooks never read them.
+- The launcher copies the packaged seed only when the cache is missing or
+  older, and checks the settings helper with `-maxdepth 0`. The
+  `settings_section` cache validator accepts both the 2334 `mov bl` load and
+  the 2383 in-place `cmp`. `gpui_style` refuses a `Div` whose constructor
+  writes past the 0x100-byte runtime buffer.
 - A running Discord keeps the old loader mapping; restart to apply. Never
   restart or replace the mapped loader while Sleepy is in a voice call.
 

@@ -8,7 +8,7 @@ version.workspace = true
 [dependencies]
 misstep      = { workspace = true }
 phoenix-hook = { workspace = true }
-phoenix-sigs = { features = [ "file" ], workspace = true }
+phoenix-sigs = { features = [ "file", "sigscan" ], workspace = true }
 
 [lints]
 workspace = true

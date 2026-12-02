@@ -40,12 +40,12 @@ mod http;
 mod locs;
 mod logfile;
 mod net;
+mod prefs;
 mod settings;
 mod shared_string;
 mod stream;
 mod tag_badges;
 mod textblock;
-mod ui;
 
 use std::{
    ffi::OsStr,
@@ -181,8 +181,16 @@ pub(crate) fn private_dir(dir: &std::path::Path) {
    if std::fs::create_dir_all(dir).is_err() {
       return;
    }
-   use std::os::unix::fs::PermissionsExt;
-   let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+   use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+   // `fchmod` on a descriptor opened with `O_NOFOLLOW | O_DIRECTORY` cannot
+   // follow a symlink planted between the create and the mode change.
+   if let Ok(directory) = std::fs::OpenOptions::new()
+      .read(true)
+      .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+      .open(dir)
+   {
+      let _ = directory.set_permissions(std::fs::Permissions::from_mode(0o700));
+   }
 }
 
 /// Reads a regular file owned by this user without following a symlink and
@@ -358,18 +366,22 @@ fn prepare(path: String) -> Result<(), String> {
    // SAFETY: this is the main executable. It stays mapped, and the
    // constructor scans and patches it before any host thread accesses it.
    let image = unsafe { Image::main_executable(path) }.ok_or("no readable main executable")?;
-   timed!("locators", locs::load(&image));
-   timed!("build expiry", expiry::install(&image));
-   timed!("server tags", tag_badges::install(&image));
-   timed!("emoji images", emoji_url::install(&image));
-   timed!("access gate", open_access_gate(&image));
+   // The ElementId Div detour reads ids through this descriptor after
+   // `prepare` returns. Leak the descriptor, not the mapping: the segments
+   // point into the process executable, which lives for the whole process.
+   let image = &*Box::leak(Box::new(image));
+   timed!("locators", locs::load(image));
+   timed!("build expiry", expiry::install(image));
+   timed!("server tags", tag_badges::install(image));
+   timed!("emoji images", emoji_url::install(image));
+   timed!("access gate", open_access_gate(image));
    if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {
-      timed!("gateway", hook_gateway(&image));
+      timed!("gateway", hook_gateway(image));
    }
-   timed!("stream", stream::install(&image));
+   timed!("stream", stream::install(image));
    timed!(
       "va scaler",
-      match locs::va_scaler(&image) {
+      match locs::va_scaler(image) {
          Ok(skip) => {
             // SAFETY: the locator proves this branch is the `vapostproc` skip and
             // runs from the constructor.
@@ -381,16 +393,15 @@ fn prepare(path: String) -> Result<(), String> {
          Err(err) => log::warn!("va scaler: {err}, clips keep the Mesa workaround"),
       }
    );
-   timed!("counts", counts::install(&image));
-   timed!("font", font::install(&image, pending_font));
-   timed!("div rows", divhide::install(&image));
-   timed!("composer gift", composer::install(&image));
-   timed!("text block", textblock::install(&image));
-   timed!("ui css", ui::install(&image));
-   timed!("crash", crash::install());
-   timed!("settings", settings::install(&image));
+   timed!("counts", counts::install(image));
+   timed!("font", font::install(image, pending_font));
+   timed!("div rows", divhide::install(image));
+   timed!("prefs", prefs::install(image));
+   timed!("composer gift", composer::install(image));
+   timed!("text block", textblock::install(image));
+   timed!("settings", settings::install(image));
    if std::env::var_os("SLEEPY_NO_HTTP").is_none() {
-      timed!("http", http::install(&image));
+      timed!("http", http::install(image));
    }
    // Every hook is installed now; the watcher may run on its own thread.
    timed!("config watcher", config::start_watcher());
@@ -413,6 +424,10 @@ fn prepare(path: String) -> Result<(), String> {
 }
 
 extern "C" fn init() {
+   // Resolve the process-spawn symbols for every process that loads this
+   // library, before any host thread can fork, so the interposers never call
+   // `dlsym` from a forked child.
+   crash::install();
    let Some(path) = claim() else { return; };
    ACTIVE.store(true, Ordering::Release);
    logging();

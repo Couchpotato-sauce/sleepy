@@ -7,7 +7,11 @@
 
 use std::sync::{
    OnceLock,
-   atomic::{AtomicUsize, Ordering},
+   atomic::{
+      AtomicBool,
+      AtomicUsize,
+      Ordering,
+   },
 };
 
 use phoenix_hook::image::Image;
@@ -20,8 +24,15 @@ type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
 static ORIGINAL: OnceLock<TextBlockFn> = OnceLock::new();
 static STYLE_MUT: AtomicUsize = AtomicUsize::new(0);
 static DISPLAY: AtomicUsize = AtomicUsize::new(0);
+/// The emoji host-font exemption is a 2334 workaround. Build 2383 is tested
+/// without it; set to false there until the client proves it still needs it.
+static EMOJI_EXEMPT: AtomicBool = AtomicBool::new(true);
 
 pub fn install(image: &Image<'static>) {
+   EMOJI_EXEMPT.store(
+      phoenix_sigs::desktop::is_2334(image),
+      Ordering::Release,
+   );
    let gpui = match crate::locs::gpui(image) {
       Ok(gpui) => gpui,
       Err(err) => {
@@ -94,10 +105,12 @@ unsafe extern "C" fn detour(out: *mut u8, title: *const u8, subtitle: *const u8)
                || text.eq_ignore_ascii_case(b"boost goal")
                || text.eq_ignore_ascii_case(b"boost this server")
          });
-   // A desktop UI family has no color glyphs, and GPUI does not fall back
-   // reliably for an explicitly set family. Emoji labels keep the host font
-   // so reaction slots and suggestions stay visible.
+   // On 2334 a desktop UI family has no color glyphs, and GPUI does not fall
+   // back reliably for an explicitly set family. Emoji labels keep the host
+   // font so reaction slots and suggestions stay visible; newer builds apply
+   // the system font so the client's glyph handling can be checked.
    let is_emoji = flags.system_font
+      && EMOJI_EXEMPT.load(Ordering::Acquire)
       && [title_text, subtitle_text]
          .into_iter()
          .flatten()

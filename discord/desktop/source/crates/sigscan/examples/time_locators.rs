@@ -106,14 +106,6 @@ fn main() {
    println!("  hits={}", hits.len());
    let hits = time("boosts literal scan", || image.find_bytes(b"boosts-row"));
    println!("  hits={}", hits.len());
-   let hits = time("ui webkit scan", || {
-      image.find_bytes(b"::-webkit-scrollbar-track{visibility:hidden}")
-   });
-   println!("  hits={}", hits.len());
-   let hits = time("ui fallback scan", || {
-      image.find_bytes(b"scrollbar-color:transparent transparent")
-   });
-   println!("  hits={}", hits.len());
    let va = time("va scaler", || desktop::va_scaler_lookup(image));
    println!("  ok={}", va.is_ok());
 }

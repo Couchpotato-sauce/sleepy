@@ -23,7 +23,10 @@ use std::{
 };
 
 use phoenix_hook::{
-   image::Image,
+   image::{
+      BuildId,
+      Image,
+   },
    pattern::Pattern,
    x86::{
       Abi,
@@ -33,14 +36,32 @@ use phoenix_hook::{
    },
 };
 
+#[cfg(feature = "sigscan")]
+use phoenix_hook::x86::{Line, disasm};
+
 use crate::{
    Found,
    StaffField,
    one,
 };
 
+mod reaction_images;
 mod tag_badges;
+pub use reaction_images::{ReactionImagePatch, reaction_image_thumbnail};
 pub use tag_badges::{TagBadgeSkip, server_tag_badges};
+
+const LINUX_2334_BUILD_ID: [u8; 20] = [
+   0xcb, 0xe4, 0xba, 0x16, 0xfb, 0xcb, 0x47, 0xd4, 0x65, 0x3b, 0x5a, 0x66, 0x6f, 0x7d, 0xd6, 0xf6,
+   0x5b, 0xcb, 0xb8, 0x25,
+];
+
+/// Whether the image is the verified Linux 2334 build. Newer builds apply the
+/// system font to emoji labels so the client's own glyph handling can be
+/// checked.
+#[must_use]
+pub fn is_2334(image: &Image<'_>) -> bool {
+   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_2334_BUILD_ID)
+}
 
 /// Win64 `MessageRow::render` and `build_message_body` prologue: 8 pushes and
 /// `mov eax, imm32`, before `call __chkstk`.
@@ -68,7 +89,7 @@ impl Prologue {
    pub fn at(self, image: &Image<'_>, func: usize) -> bool {
       image
          .read(func, self.len)
-         .is_some_and(|head| self.pattern.find_in(head).first() == Some(&0))
+         .is_some_and(|head| self.pattern.matches_at(head))
    }
 }
 
@@ -162,6 +183,7 @@ pub(crate) fn imm_loads(register: Register, value: u8) -> [Vec<u8>; 2] {
 }
 
 /// `cmp r8, imm8` on a register's low byte.
+#[cfg(feature = "sigscan")]
 fn cmp_byte(register: Register, value: u8) -> Vec<u8> {
    match reg(register) {
       (number, 1) => vec![0x41, 0x80, 0xF8 | number, value],
@@ -172,6 +194,7 @@ fn cmp_byte(register: Register, value: u8) -> Vec<u8> {
 
 /// The `disp8` of `lea register, [base + disp8]` at the start of `code`,
 /// whatever the base.
+#[cfg(feature = "sigscan")]
 fn lea_disp8(code: &[u8], register: Register) -> Option<u8> {
    let (number, ext) = reg(register);
    let [rex, 0x8D, modrm, disp, ..] = *code else {
@@ -596,7 +619,7 @@ fn straight_calls(image: &Image<'_>, func: usize) -> Vec<(usize, usize)> {
    let end = lines
       .iter()
       .position(|line| {
-         line.text == "ret"
+         is_ret(&line.text)
             || line.text.starts_with("jmp ")
                && line.target.is_none_or(|target| !body.contains(&target))
       })
@@ -871,8 +894,40 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
       .into_iter()
       .filter_map(|at| imm32(image, func + at + 3))
       .find(|disp| (0x100..=0x2000).contains(disp))
+      .or_else(|| cmp_page_offset(head))
       .ok_or("settings section active page load not found")?;
    Ok(Section { func, page_offset })
+}
+
+/// Build 2383 compares the active page byte in place instead of loading it
+/// into `bl` first: `cmp byte ptr [self + page], imm8`. The `self` register is
+/// the same one the loader uses on 2334; the match is restricted to the page
+/// offset range and the `cmp /7` opcode, so a stray byte cannot win.
+fn cmp_page_offset(head: &[u8]) -> Option<usize> {
+   for at in 0..head.len().saturating_sub(7) {
+      // `41 80 BF <disp32> <imm8>`: cmp byte ptr [r15 + page], imm8. The
+      // same r15 self register the 2334 `mov bl, [r15 + page]` uses.
+      let (Some(&rex), Some(&opcode), Some(&modrm)) =
+         (head.get(at), head.get(at + 1), head.get(at + 2))
+      else {
+         continue;
+      };
+      if rex != 0x41 || opcode != 0x80 || modrm != 0xBF {
+         continue;
+      }
+      let disp_at = at + 3;
+      let Some(bytes) = head.get(disp_at..disp_at + 4) else {
+         continue;
+      };
+      let Ok(bytes) = <[u8; 4]>::try_from(bytes) else {
+         continue;
+      };
+      let disp = u32::from_le_bytes(bytes) as usize;
+      if (0x100..=0x2000).contains(&disp) {
+         return Some(disp);
+      }
+   }
+   None
 }
 
 /// The id the DM list gives its pending friend requests badge.
@@ -921,6 +976,22 @@ pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
    })
 }
 
+/// The mnemonic of `text`, without a `lock`, `rep` or `repne` prefix.
+fn shape_word(text: &str) -> &str {
+   text.strip_prefix("lock ")
+      .or_else(|| text.strip_prefix("repne "))
+      .or_else(|| text.strip_prefix("rep "))
+      .unwrap_or(text)
+      .split(' ')
+      .next()
+      .unwrap_or_default()
+}
+
+/// Whether `text` is a `ret`, including the `rep ret` and `ret imm16` forms.
+fn is_ret(text: &str) -> bool {
+   text == "ret" || text == "rep ret" || text.starts_with("ret ")
+}
+
 /// Whether `first` and `second` run the same instructions, whatever they
 /// branch to or call. Each copy of a generic calls its own copies of others.
 fn same_shape(image: &Image<'_>, first: usize, second: usize) -> bool {
@@ -930,7 +1001,7 @@ fn same_shape(image: &Image<'_>, first: usize, second: usize) -> bool {
             .into_iter()
             .map(|line| {
                match line.target {
-                  Some(_) => line.text.split(' ').next().unwrap_or_default().to_owned(),
+                  Some(_) => shape_word(&line.text).to_owned(),
                   None => line.text,
                }
             })
@@ -1040,7 +1111,7 @@ fn returns_badge(image: &Image<'_>, func: usize) -> bool {
       return false;
    };
    let lines = phoenix_hook::x86::disasm(code, func, usize::MAX);
-   let Some(ret) = lines.iter().position(|line| line.text == "ret") else {
+   let Some(ret) = lines.iter().position(|line| is_ret(&line.text)) else {
       return false;
    };
    let body = &lines[..ret];
@@ -1116,7 +1187,8 @@ fn count_source(image: &Image<'_>, site: usize) -> Found<usize> {
 
 /// A register as `disasm` prints it, like `r8`.
 fn reg_name(register: Register) -> String {
-   format!("{register:?}").to_lowercase()
+   phoenix_hook::x86::register_name(register)
+      .map_or_else(|| format!("r{}", register as u16), str::to_owned)
 }
 
 /// The 32-bit name of a 64-bit general register, as the disassembly prints it.
@@ -1277,7 +1349,10 @@ pub struct Gpui {
    pub div_child_div:    usize,
    pub div_child_button: usize,
    pub div_into_any:     usize,
+   /// Only `sigscan` prints these; the runtime hooks do not read them.
+   #[cfg(feature = "sigscan")]
    pub div_push_any:     Option<usize>,
+   #[cfg(feature = "sigscan")]
    pub str_into_any:     Option<usize>,
    pub text_block:       usize,
    pub switch_new:       usize,
@@ -1387,16 +1462,33 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
    ranked.sort_unstable_by(|a, b| b.cmp(a));
    let div_style_mut = clear_winner("div_style_mut", &ranked, 2)?;
 
-   // `SmallVec::<[AnyElement; 2]>::push`, after `lea arg0, [div + 0x40]`.
-   let child_calls = calls_in(image, div_child_div, 0x60);
-   let div_push_any = (child_calls.len() >= 2
-      && image.read(div_child_div, 0x50).is_some_and(|code| {
-         (0..code.len()).any(|at| lea_disp8(&code[at..], abi.arg(0)) == Some(0x40))
-      }))
-   .then(|| child_calls[1].1);
-   // `SharedString::into_any_element`, beside `div_child_div`, drops the
-   // `SharedString` it moved: `cmp r8, 0xff; je ..; cmp r8, 0x19`, on whichever
-   // register the compiler loaded the tag into.
+   // `SmallVec::<[AnyElement; 2]>::push` takes the parent's children field as
+   // its first argument, whichever call position it holds. Build 2334 puts it
+   // second; build 2383 copies the child first, so the position moved.
+   #[cfg(feature = "sigscan")]
+   let (child_start, child_end) =
+      image.function_bounds(div_child_div).ok_or("div_child_div has no bounds")?;
+   #[cfg(feature = "sigscan")]
+   let child_code = image
+      .read(child_start, child_end - child_start)
+      .ok_or("div_child_div is unreadable")?;
+   #[cfg(feature = "sigscan")]
+   let child_calls = calls_in(image, child_start, child_end - child_start);
+   #[cfg(feature = "sigscan")]
+   let div_push_any = parent_children_push(child_code, child_start, &child_calls, abi)
+      .or_else(|| {
+         // Build 2383 moved the push; the old position is not a safe guess
+         // there. Return a miss instead of pointing at the wrong builder.
+         is_2334(image)
+            .then(|| child_calls.get(1).map(|&(_, callee)| callee))
+            .flatten()
+      });
+   // `SharedString::into_any_element` drops the `SharedString` it moved:
+   // `cmp r8, 0xff; je ..; cmp r8, 0x19`, on whichever register the compiler
+   // loaded the tag into. Build 2383 reaches it through a sibling that pushes
+   // onto the same children list, so the search falls back to the functions
+   // around `div_child_div` that call the push primitive.
+   #[cfg(feature = "sigscan")]
    let tag_checks: Vec<(Vec<u8>, Vec<u8>)> = [
       Register::RAX,
       Register::RCX,
@@ -1416,17 +1508,23 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
    .into_iter()
    .map(|register| (cmp_byte(register, 0xFF), cmp_byte(register, 0x19)))
    .collect();
-   let str_into_any = calls_in(image, div_child_div, 0x400)
-      .into_iter()
-      .map(|(_, target)| target)
-      .find(|&target| {
-         image.read(target, 0x100).is_some_and(|body| {
-            tag_checks.iter().any(|(none, arc)| {
-               body
-                  .windows(2 * none.len() + 2)
-                  .any(|w| w.starts_with(none) && w.ends_with(arc))
-            })
+   #[cfg(feature = "sigscan")]
+   let drops_string = |target: usize| {
+      image.read(target, 0x100).is_some_and(|body| {
+         tag_checks.iter().any(|(none, arc)| {
+            body
+               .windows(2 * none.len() + 2)
+               .any(|w| w.starts_with(none) && w.ends_with(arc))
          })
+      })
+   };
+   #[cfg(feature = "sigscan")]
+   let str_into_any = sibling_str_into_any(image, div_child_div, div_push_any, &drops_string)
+      .or_else(|| {
+         calls_in(image, div_child_div, 0x400)
+            .into_iter()
+            .map(|(_, target)| target)
+            .find(|&target| drops_string(target))
       });
 
    Ok(Gpui {
@@ -1438,7 +1536,9 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
       div_child_div,
       div_child_button,
       div_into_any,
+      #[cfg(feature = "sigscan")]
       div_push_any,
+      #[cfg(feature = "sigscan")]
       str_into_any,
       text_block,
       switch_new: after_dev[0].1,
@@ -1451,6 +1551,193 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
       switch_on_change,
       button_on_click: after_btn[row_at - 1].1,
    })
+}
+
+/// The child push, as the call whose last first-argument write is a
+/// `lea arg0, [parent + offset]`.
+///
+/// Build 2334 puts the push second in `div_child_div`. Build 2383 opens the
+/// same function with a `memcpy`, so a fixed call position points at
+/// `Div::into_any_element` instead. The parent's children field is the only
+/// first argument set by an address into another object rather than by a
+/// stack slot, a moved register or a constant.
+#[cfg(feature = "sigscan")]
+fn parent_children_push(
+   code: &[u8],
+   start: usize,
+   calls: &[(usize, usize)],
+   abi: Abi,
+) -> Option<usize> {
+   let register = abi.arg(0);
+   let name = format!("{register:?}").to_ascii_lowercase();
+   let lines = disasm(code, start, usize::MAX);
+   let mut next_call = 0;
+   let mut last_write: Option<usize> = None;
+   for (index, line) in lines.iter().enumerate() {
+      // `calls_in` scans every byte, so it can report a site inside another
+      // instruction that the linear disassembly never reaches. Skip such a
+      // site instead of letting it stall every later call.
+      while next_call < calls.len() && calls[next_call].0 < line.addr {
+         next_call += 1;
+      }
+      if next_call < calls.len() && line.addr == calls[next_call].0 {
+         if let Some(write) = last_write {
+            let write = &lines[write];
+            let at = write.addr.checked_sub(start)?;
+            let site = calls[next_call].0;
+            let direct = site
+               .checked_sub(start)
+               .and_then(|at| code.get(at))
+               .is_some_and(|&opcode| opcode == 0xE8);
+            if direct
+               && code
+                  .get(at..)
+                  .and_then(|bytes| lea_disp8(bytes, register))
+                  .is_some_and(|disp| disp.cast_signed() > 0)
+            {
+               return Some(calls[next_call].1);
+            }
+         }
+         // A call clobbers the volatile argument register.
+         last_write = None;
+         next_call += 1;
+         continue;
+      }
+      if line.text.split_whitespace().next() == Some("call") {
+         last_write = None;
+         continue;
+      }
+      if writes_argument(line, &name) {
+         last_write = Some(index);
+      }
+   }
+   None
+}
+
+/// Whether the instruction's destination is `name` or one of its 32-, 16- or
+/// 8-bit aliases. Loads (`push`, `cmp`, `test`) and branches never write it.
+#[cfg(feature = "sigscan")]
+fn writes_argument(line: &Line, name: &str) -> bool {
+   let Some((mnemonic, rest)) = line.text.split_once(' ') else {
+      return false;
+   };
+   if matches!(
+      mnemonic,
+      "cmp"
+         | "test"
+         | "push"
+         | "call"
+         | "jmp"
+         | "je"
+         | "jne"
+         | "jz"
+         | "jnz"
+         | "ja"
+         | "jb"
+         | "jae"
+         | "jbe"
+         | "jg"
+         | "jl"
+         | "jge"
+         | "jle"
+         | "bt"
+         | "nop"
+         | "int3"
+         | "ret"
+         | "leave"
+         | "ud2"
+   ) {
+      return false;
+   }
+   let destination = rest.split(',').next().unwrap_or_default().trim();
+   let destination = destination.rsplit(' ').next().unwrap_or(destination);
+   destination.eq_ignore_ascii_case(name)
+      || match name {
+         "rdi" => matches_any(destination, &["edi", "di", "dil"]),
+         "rsi" => matches_any(destination, &["esi", "si", "sil"]),
+         "rdx" => matches_any(destination, &["edx", "dx", "dl"]),
+         "rcx" => matches_any(destination, &["ecx", "cx", "cl"]),
+         "r8" => matches_any(destination, &["r8d", "r8w", "r8b"]),
+         "r9" => matches_any(destination, &["r9d", "r9w", "r9b"]),
+         _ => false,
+      }
+}
+
+#[cfg(feature = "sigscan")]
+fn matches_any(value: &str, names: &[&str]) -> bool {
+   names.iter().any(|name| value.eq_ignore_ascii_case(name))
+}
+
+/// `SharedString::into_any_element` as a sibling of `div_child_div` that
+/// pushes onto the same children list.
+///
+/// Build 2383 puts an unwind funclet between the two, so the callee is not
+/// reachable from `div_child_div`'s own call list. The sibling's string-dropping
+/// callee is the same `cmp 0xff` / `cmp 0x19` shape.
+#[cfg(feature = "sigscan")]
+fn sibling_str_into_any(
+   image: &Image<'_>,
+   div_child_div: usize,
+   push: Option<usize>,
+   drops_string: &impl Fn(usize) -> bool,
+) -> Option<usize> {
+   let push = push?;
+   let (start, end) = image.function_bounds(div_child_div)?;
+   let (segment_start, segment_end) = image
+      .segments
+      .iter()
+      .find(|segment| {
+         start >= segment.addr && start < segment.addr.saturating_add(segment.bytes.len())
+      })
+      .map_or((start, end), |segment| {
+         (
+            segment.addr,
+            segment.addr.saturating_add(segment.bytes.len()),
+         )
+      });
+   let from = segment_start.max(start.saturating_sub(0x2000));
+   let to = segment_end.min(end.saturating_add(0x2000));
+   if to <= from {
+      return None;
+   }
+   let code = image.read(from, to - from)?;
+   // Sort by distance from `div_child_div`; a set would make the choice depend
+   // on the random hash seed when several neighbours pass the shape check.
+   let mut callers: Vec<(usize, usize)> = Vec::new();
+   for pos in 0..code.len() {
+      let Some((_, target)) = call_target(image, &code[pos..], from + pos) else {
+         continue;
+      };
+      if target != push {
+         continue;
+      }
+      if let Some((caller, _)) = image.function_bounds(from + pos)
+         && caller != div_child_div
+      {
+         callers.push((caller.abs_diff(div_child_div), caller));
+      }
+   }
+   callers.sort_unstable();
+   callers.dedup_by_key(|&mut (_, caller)| caller);
+   let child_callees: HashSet<usize> = calls_in(image, start, end - start)
+      .into_iter()
+      .map(|(_, target)| target)
+      .collect();
+   for (_, caller) in callers {
+      let Some((caller_start, caller_end)) = image.function_bounds(caller) else {
+         continue;
+      };
+      let len = (caller_end - caller_start).min(0x1000);
+      for (_, callee) in calls_in(image, caller_start, len) {
+         if callee == push || child_callees.contains(&callee) {
+            continue;
+         }
+         if drops_string(callee) {
+            return Some(callee);
+         }
+      }
+   }
+   None
 }
 
 /// The target of the last `lea arg1, [rip + disp32]` in the 32 bytes before
@@ -1724,6 +2011,22 @@ pub fn gpui_settings_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SettingsLay
 /// Finds the `StyleRefinement` offsets used by desktop rendering hooks.
 pub fn gpui_style(image: &Image<'_>, gpui: &Gpui) -> Found<StyleOffsets> {
    let abi = Abi::of(image);
+   // The runtime builds every `Div` in a 0x100-byte buffer. If a new build
+   // grows the struct, its constructor's return stores would run past that
+   // buffer; refuse the locator instead of overflowing it.
+   let (div_start, div_end) = image
+      .function_bounds(gpui.div_new)
+      .ok_or("Div::new has no unwind entry")?;
+   let div_code = image
+      .read(div_start, div_end - div_start)
+      .ok_or("Div::new is unmapped")?;
+   if let Some(extent) = phoenix_hook::x86::sret_stores(abi, div_code, div_start)
+      .into_iter()
+      .map(|(at, size)| at.saturating_add(size))
+      .max()
+   {
+      fits("Div", extent, layout::DIV_CAP)?;
+   }
    let box_alloc = |func: usize, limit: usize| alloc_size(abi, image.read(func, limit)?);
    let (_, div_end) = image
       .function_bounds(gpui.div_new)

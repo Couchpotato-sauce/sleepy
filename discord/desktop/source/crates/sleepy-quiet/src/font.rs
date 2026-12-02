@@ -30,12 +30,18 @@ const CACHE_FILE: &str = "font-family";
 /// Uses an absolute fontconfig binary when one exists, so a writable `PATH`
 /// entry cannot supply `fc-match`.
 fn fc_match() -> Command {
+   fn command(program: &str) -> Command {
+      let mut command = Command::new(program);
+      // The helper must not map this loader through the inherited preload.
+      command.env_remove("LD_PRELOAD");
+      command
+   }
    for path in ["/usr/bin/fc-match", "/bin/fc-match"] {
       if std::path::Path::new(path).is_file() {
-         return Command::new(path);
+         return command(path);
       }
    }
-   Command::new("fc-match")
+   command("fc-match")
 }
 
 /// Starts the fontconfig lookup before the slow startup work, so its process
@@ -176,21 +182,28 @@ fn write_cache(family: &str) {
    if let Some(dir) = path.parent() {
       crate::private_dir(dir);
    }
-   let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+   let nanos = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map_or(0, |elapsed| elapsed.as_nanos());
+   let tmp = path.with_extension(format!("tmp.{}.{nanos}", std::process::id()));
    let text = format!("{family}\n{}\n", config_stamp());
    let write = || -> std::io::Result<()> {
       use std::io::Write as _;
-      use std::os::unix::fs::OpenOptionsExt;
+      use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
       let mut file = fs::OpenOptions::new()
          .write(true)
          .create_new(true)
          .mode(0o600)
          .custom_flags(libc::O_NOFOLLOW)
          .open(&tmp)?;
-      file.write_all(text.as_bytes())
+      file.set_permissions(fs::Permissions::from_mode(0o600))?;
+      file.write_all(text.as_bytes())?;
+      file.sync_all()
    };
    if write().is_ok() {
       let _ = fs::rename(&tmp, &path);
+   } else {
+      let _ = fs::remove_file(&tmp);
    }
 }
 

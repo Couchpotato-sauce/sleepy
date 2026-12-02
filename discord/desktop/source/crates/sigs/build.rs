@@ -25,6 +25,11 @@ fn main() {
    let mut files = Vec::new();
    collect(Path::new("src"), &mut files);
    files.sort();
+   // The directory stamp covers added and removed files; the per-file lines
+   // also cover edits to an existing nested module such as `desktop/`.
+   for file in &files {
+      println!("cargo:rerun-if-changed={}", file.display());
+   }
    let mut hash = 0xCBF2_9CE4_8422_2325_u64;
    for file in files {
       for &byte in file.to_string_lossy().as_bytes() {

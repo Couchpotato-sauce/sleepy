@@ -15,14 +15,18 @@ pub fn install(image: &Image<'static>) {
          return;
       },
    };
-   for skip in skips {
-      // SAFETY: both sites were checked in this exact image. The write keeps
-      // the instruction boundaries and takes the host's own no-badge path.
-      // The constructor runs before the host can execute or read these words,
-      // and the locator returns no borrowed view of the code.
-      match unsafe { image.write_code(skip.at, skip.patch) } {
-         Ok(()) => log::info!("server tags: badge skipped in {}", skip.surface),
-         Err(err) => log::warn!("server tags: {} badge patch: {err}", skip.surface),
-      }
+   // One batch parses the live mappings once instead of once per site.
+   let writes: Vec<(usize, &[u8])> = skips.iter().map(|skip| (skip.at, skip.patch)).collect();
+   // SAFETY: every site was checked in this exact image. The writes keep the
+   // instruction boundaries and take the host's own no-badge paths. The
+   // constructor runs before the host can execute or read these words, and
+   // the locator returns no borrowed view of the code.
+   match unsafe { image.write_code_batch(&writes) } {
+      Ok(()) => {
+         for skip in &skips {
+            log::info!("server tags: badge skipped in {}", skip.surface);
+         }
+      },
+      Err(err) => log::warn!("server tags: badge patches: {err}"),
    }
 }

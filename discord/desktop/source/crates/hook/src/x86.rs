@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 pub use iced_x86::Register;
-use iced_x86::{Decoder, DecoderOptions, Formatter as _, Instruction, IntelFormatter};
+use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind};
 
 use crate::image::Image;
 
@@ -45,7 +45,6 @@ pub fn relocatable(code: &[u8], ip: usize) -> bool {
 #[must_use]
 pub fn disasm(code: &[u8], ip: usize, count: usize) -> Vec<Line> {
    let mut decoder = Decoder::with_ip(64, code, ip as u64, DecoderOptions::NONE);
-   let mut formatter = IntelFormatter::new();
    let mut instruction = Instruction::default();
    let mut lines = Vec::new();
    let mut offset = 0;
@@ -54,8 +53,7 @@ pub fn disasm(code: &[u8], ip: usize, count: usize) -> Vec<Line> {
       if instruction.is_invalid() {
          break;
       }
-      let mut text = String::new();
-      formatter.format(&instruction, &mut text);
+      let text = format_instruction(&instruction);
       let target = if instruction.is_ip_rel_memory_operand() {
          Some(instruction.ip_rel_memory_address())
       } else if instruction.near_branch_target() != 0 {
@@ -72,6 +70,281 @@ pub fn disasm(code: &[u8], ip: usize, count: usize) -> Vec<Line> {
       offset += instruction.len();
    }
    lines
+}
+
+/// A small deterministic replacement for the iced Intel formatter. It emits
+/// the mnemonic and the operands the locators parse, without linking the
+/// formatter tables into the loader.
+fn format_instruction(instruction: &Instruction) -> String {
+   let mut out = String::new();
+   if instruction.has_lock_prefix() {
+      out.push_str("lock ");
+   }
+   if instruction.has_rep_prefix() {
+      out.push_str("rep ");
+   } else if instruction.has_repne_prefix() {
+      out.push_str("repne ");
+   }
+   let mnemonic = instruction.mnemonic();
+   if let Some(name) = mnemonic_name(mnemonic) {
+      out.push_str(name);
+   } else {
+      out.push('m');
+      out.push_str(&(mnemonic as u16).to_string());
+   }
+   for index in 0..instruction.op_count() {
+      out.push(if index == 0 { ' ' } else { ',' });
+      out.push_str(&format_operand(instruction, index, mnemonic));
+   }
+   out
+}
+
+fn format_operand(instruction: &Instruction, index: u32, mnemonic: Mnemonic) -> String {
+   match instruction.op_kind(index) {
+      OpKind::Register => register_text(instruction.op_register(index)),
+      OpKind::Memory => {
+         let mut out = String::new();
+         if mnemonic != Mnemonic::Lea
+            && let Some(prefix) = memory_prefix(instruction.memory_size().size())
+         {
+            out.push_str(prefix);
+            out.push(' ');
+         }
+         out.push_str(&format_memory(instruction));
+         out
+      },
+      OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64 => {
+         format!("0x{:X}", instruction.near_branch_target())
+      },
+      OpKind::Immediate8 => hex(u64::from(instruction.immediate8())),
+      OpKind::Immediate8to16 => hex(u64::from(instruction.immediate8to16().cast_unsigned())),
+      OpKind::Immediate8to32 => hex(u64::from(instruction.immediate8to32().cast_unsigned())),
+      OpKind::Immediate8to64 => hex(instruction.immediate8to64().cast_unsigned()),
+      OpKind::Immediate16 => hex(u64::from(instruction.immediate16())),
+      OpKind::Immediate32 => hex(u64::from(instruction.immediate32())),
+      OpKind::Immediate32to64 => hex(instruction.immediate32to64().cast_unsigned()),
+      OpKind::Immediate64 => hex(instruction.immediate64()),
+      _ => "?".to_owned(),
+   }
+}
+
+fn format_memory(instruction: &Instruction) -> String {
+   let mut out = String::from("[");
+   let mut first = true;
+   let base = instruction.memory_base();
+   if base != Register::None {
+      out.push_str(&register_text(base));
+      first = false;
+   }
+   let index = instruction.memory_index();
+   if index != Register::None {
+      if !first {
+         out.push('+');
+      }
+      out.push_str(&register_text(index));
+      let scale = instruction.memory_index_scale();
+      if scale > 1 {
+         out.push('*');
+         out.push_str(&scale.to_string());
+      }
+      first = false;
+   }
+   let displacement = instruction.memory_displacement64();
+   if displacement != 0 || first {
+      if !first && displacement.cast_signed() >= 0 {
+         out.push('+');
+      }
+      out.push_str(&signed_hex(displacement));
+   }
+   out.push(']');
+   out
+}
+
+/// The textual name of a general-purpose register, or `None` for a register
+/// the locators never match.
+#[must_use]
+pub const fn register_name(register: Register) -> Option<&'static str> {
+   let name = match register {
+      Register::RAX => "rax",
+      Register::RCX => "rcx",
+      Register::RDX => "rdx",
+      Register::RBX => "rbx",
+      Register::RSP => "rsp",
+      Register::RBP => "rbp",
+      Register::RSI => "rsi",
+      Register::RDI => "rdi",
+      Register::R8 => "r8",
+      Register::R9 => "r9",
+      Register::R10 => "r10",
+      Register::R11 => "r11",
+      Register::R12 => "r12",
+      Register::R13 => "r13",
+      Register::R14 => "r14",
+      Register::R15 => "r15",
+      Register::EAX => "eax",
+      Register::ECX => "ecx",
+      Register::EDX => "edx",
+      Register::EBX => "ebx",
+      Register::ESP => "esp",
+      Register::EBP => "ebp",
+      Register::ESI => "esi",
+      Register::EDI => "edi",
+      Register::R8D => "r8d",
+      Register::R9D => "r9d",
+      Register::R10D => "r10d",
+      Register::R11D => "r11d",
+      Register::R12D => "r12d",
+      Register::R13D => "r13d",
+      Register::R14D => "r14d",
+      Register::R15D => "r15d",
+      Register::AX => "ax",
+      Register::CX => "cx",
+      Register::DX => "dx",
+      Register::BX => "bx",
+      Register::SP => "sp",
+      Register::BP => "bp",
+      Register::SI => "si",
+      Register::DI => "di",
+      Register::R8W => "r8w",
+      Register::R9W => "r9w",
+      Register::R10W => "r10w",
+      Register::R11W => "r11w",
+      Register::R12W => "r12w",
+      Register::R13W => "r13w",
+      Register::R14W => "r14w",
+      Register::R15W => "r15w",
+      Register::AL => "al",
+      Register::CL => "cl",
+      Register::DL => "dl",
+      Register::BL => "bl",
+      Register::SPL => "spl",
+      Register::BPL => "bpl",
+      Register::SIL => "sil",
+      Register::DIL => "dil",
+      Register::R8L => "r8b",
+      Register::R9L => "r9b",
+      Register::R10L => "r10b",
+      Register::R11L => "r11b",
+      Register::R12L => "r12b",
+      Register::R13L => "r13b",
+      Register::R14L => "r14b",
+      Register::R15L => "r15b",
+      Register::RIP => "rip",
+      Register::None => "none",
+      _ => return None,
+   };
+   Some(name)
+}
+
+fn register_text(register: Register) -> String {
+   register_name(register).map_or_else(|| format!("r{}", register as u16), str::to_owned)
+}
+
+const fn mnemonic_name(mnemonic: Mnemonic) -> Option<&'static str> {
+   Some(match mnemonic {
+      Mnemonic::Add => "add",
+      Mnemonic::Adc => "adc",
+      Mnemonic::And => "and",
+      Mnemonic::Bsf => "bsf",
+      Mnemonic::Bsr => "bsr",
+      Mnemonic::Bt => "bt",
+      Mnemonic::Btr => "btr",
+      Mnemonic::Bts => "bts",
+      Mnemonic::Call => "call",
+      Mnemonic::Cdq => "cdq",
+      Mnemonic::Cdqe => "cdqe",
+      Mnemonic::Cmp => "cmp",
+      Mnemonic::Cmpxchg => "cmpxchg",
+      Mnemonic::Cqo => "cqo",
+      Mnemonic::Dec => "dec",
+      Mnemonic::Div => "div",
+      Mnemonic::Idiv => "idiv",
+      Mnemonic::Imul => "imul",
+      Mnemonic::Inc => "inc",
+      Mnemonic::Ja => "ja",
+      Mnemonic::Jae => "jae",
+      Mnemonic::Jb => "jb",
+      Mnemonic::Jbe => "jbe",
+      Mnemonic::Je => "je",
+      Mnemonic::Jg => "jg",
+      Mnemonic::Jge => "jge",
+      Mnemonic::Jl => "jl",
+      Mnemonic::Jle => "jle",
+      Mnemonic::Jmp => "jmp",
+      Mnemonic::Jne => "jne",
+      Mnemonic::Jno => "jno",
+      Mnemonic::Jnp => "jnp",
+      Mnemonic::Jns => "jns",
+      Mnemonic::Jo => "jo",
+      Mnemonic::Jp => "jp",
+      Mnemonic::Js => "js",
+      Mnemonic::Lea => "lea",
+      Mnemonic::Leave => "leave",
+      Mnemonic::Mov => "mov",
+      Mnemonic::Movsx => "movsx",
+      Mnemonic::Movsxd => "movsxd",
+      Mnemonic::Movzx => "movzx",
+      Mnemonic::Mul => "mul",
+      Mnemonic::Neg => "neg",
+      Mnemonic::Nop => "nop",
+      Mnemonic::Not => "not",
+      Mnemonic::Or => "or",
+      Mnemonic::Pop => "pop",
+      Mnemonic::Popcnt => "popcnt",
+      Mnemonic::Push => "push",
+      Mnemonic::Ret => "ret",
+      Mnemonic::Rol => "rol",
+      Mnemonic::Ror => "ror",
+      Mnemonic::Sar => "sar",
+      Mnemonic::Sbb => "sbb",
+      Mnemonic::Shl => "shl",
+      Mnemonic::Shld => "shld",
+      Mnemonic::Shr => "shr",
+      Mnemonic::Shrd => "shrd",
+      Mnemonic::Sub => "sub",
+      Mnemonic::Test => "test",
+      Mnemonic::Tzcnt => "tzcnt",
+      Mnemonic::Lzcnt => "lzcnt",
+      Mnemonic::Ud2 => "ud2",
+      Mnemonic::Xchg => "xchg",
+      Mnemonic::Xor => "xor",
+      Mnemonic::Int3 => "int3",
+      Mnemonic::Endbr64 => "endbr64",
+      Mnemonic::Vzeroupper => "vzeroupper",
+      _ => return None,
+   })
+}
+
+const fn memory_prefix(size: usize) -> Option<&'static str> {
+   match size {
+      1 => Some("byte ptr"),
+      2 => Some("word ptr"),
+      4 => Some("dword ptr"),
+      6 => Some("fword ptr"),
+      8 => Some("qword ptr"),
+      10 => Some("tbyte ptr"),
+      16 => Some("xmmword ptr"),
+      32 => Some("ymmword ptr"),
+      64 => Some("zmmword ptr"),
+      _ => None,
+   }
+}
+
+fn hex(value: u64) -> String {
+   if value <= 9 {
+      value.to_string()
+   } else {
+      format!("{value:X}h")
+   }
+}
+
+fn signed_hex(value: u64) -> String {
+   let signed = value.cast_signed();
+   if signed < 0 {
+      format!("-{}", hex(signed.unsigned_abs()))
+   } else {
+      hex(value)
+   }
 }
 
 /// The calling convention code in an image follows: Win64 in PE images,
@@ -908,6 +1181,21 @@ pub fn literal_loads(image: &Image<'_>, at: usize) -> Vec<CodeRef> {
 #[cfg(test)]
 mod tests {
    use super::*;
+
+   #[test]
+   fn disasm_keeps_negative_displacements_signed() {
+      let code = [0x48, 0x8B, 0x45, 0xF0, 0xF3, 0xC3];
+      let lines = disasm(&code, 0x1000, 2);
+      assert_eq!(lines[0].text, "mov rax,qword ptr [rbp-10h]");
+      assert_eq!(lines[1].text, "rep ret");
+   }
+
+   #[test]
+   fn register_names_cover_the_argument_registers() {
+      assert_eq!(register_name(Register::RDI), Some("rdi"));
+      assert_eq!(register_name(Register::R8D), Some("r8d"));
+      assert_eq!(register_name(Register::XMM0), None);
+   }
 
    #[test]
    fn sret_stores_follow_the_return_pointer() {

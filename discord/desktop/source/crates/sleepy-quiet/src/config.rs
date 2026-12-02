@@ -396,13 +396,16 @@ pub fn init() {
       if let Ok(mut text) = serde_json::to_string_pretty(&Config::default()) {
          text.push('\n');
          let write = || -> std::io::Result<()> {
-            use std::{io::Write, os::unix::fs::OpenOptionsExt};
+            use std::{io::Write, os::unix::fs::OpenOptionsExt, os::unix::fs::PermissionsExt};
             let mut file = std::fs::OpenOptions::new()
                .write(true)
                .create_new(true)
                .mode(0o600)
+               .custom_flags(libc::O_NOFOLLOW)
                .open(&path)?;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
             file.write_all(text.as_bytes())?;
+            file.sync_all()?;
             Ok(())
          };
          if let Err(err) = write() {
@@ -413,9 +416,13 @@ pub fn init() {
    // Do not make a file that another user could have written look private:
    // the read path rejects group/other write bits and falls back to defaults.
    use std::os::unix::fs::MetadataExt;
-   let writable = std::fs::metadata(&path).is_ok_and(|meta| meta.mode() & 0o022 != 0);
+   let writable = std::fs::symlink_metadata(&path)
+      .is_ok_and(|meta| meta.file_type().is_symlink() || meta.mode() & 0o022 != 0);
    if writable {
-      log::warn!("quiet: {} is writable by others; using defaults", path.display());
+      log::warn!(
+         "quiet: {} is a symlink or writable by others; using defaults",
+         path.display()
+      );
    } else {
       private(&path);
    }
@@ -454,7 +461,7 @@ fn lock_settings(path: &std::path::Path) -> Option<std::fs::File> {
       .ok()?;
    let meta = file.metadata().ok()?;
    // SAFETY: geteuid has no preconditions.
-   if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } {
+   if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o022 != 0 {
       return None;
    }
    // SAFETY: flock receives this open regular file's descriptor.

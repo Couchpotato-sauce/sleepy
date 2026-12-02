@@ -455,7 +455,7 @@ unsafe extern "C" fn poll_detour(
    // result buffer, which is as large as this build writes.
    unsafe { (installed.poll)(out, future, cx) };
 
-   let Some(layout) = installed.responses.filter(|_| net::responses_pending()) else {
+   let Some(layout) = installed.responses else {
       return out;
    };
    // SAFETY: the located layout puts the poll tag at word 0.

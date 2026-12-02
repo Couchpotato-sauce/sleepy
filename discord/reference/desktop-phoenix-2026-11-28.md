@@ -65,3 +65,16 @@ newer than 2334. The open Sunbird issue #167 reports that the **2334**
 participant context menu in a call is taller than the viewport and cannot be
 scrolled or flipped, so moving up would not fix the menu problems in this
 pass.
+
+## Re-check 2026-12-01
+
+Upstream `main` was fetched fresh on 2026-12-01 and is `1bd40df`
+(`release: 0.6.0`). Its `web/discord.json` still lists desktop Linux
+**`0.1.0.2334`** and Windows `0.1.0.2229`; the last change to that file was
+`673e59a` on 2026-11-30 and only moved Android to `358200`.
+
+The public page at `sunbird.tools` still links
+`https://dl.redeem.saarland/desktop/gbd95647/linux-x64.AppImage`. A `HEAD`
+request reports 395,839,992 bytes and `Last-Modified` 2026-11-27 00:12:51 GMT,
+the same size recorded for the 2334 image above. There is no newer Linux
+build to port.

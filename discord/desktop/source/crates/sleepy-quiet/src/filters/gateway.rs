@@ -198,7 +198,28 @@ fn may_have_declutter(data: &str) -> bool {
       "upsell",
       "gift_promo",
    ];
-   MARKERS.iter().any(|marker| data.contains(marker))
+   // One pass over the bytes, with a first-byte table, instead of one full
+   // `contains` scan per marker. Presence and voice events are large and
+   // frequent; this is the hot skip path.
+   let bytes = data.as_bytes();
+   let mut first = [false; 256];
+   for marker in MARKERS {
+      if let Some(&byte) = marker.as_bytes().first() {
+         first[byte as usize] = true;
+      }
+   }
+   let mut at = 0;
+   while at < bytes.len() {
+      if first[bytes[at] as usize]
+         && MARKERS
+            .iter()
+            .any(|marker| bytes[at..].starts_with(marker.as_bytes()))
+      {
+         return true;
+      }
+      at += 1;
+   }
+   false
 }
 
 /// A gateway payload larger than this is forwarded without parsing. A

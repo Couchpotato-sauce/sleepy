@@ -503,7 +503,7 @@ mod gpui {
       Row {
          key: "declutter.serverTags",
          label: "Server tags",
-         description: "Hide server and clan tags on users and profiles.",
+         description: "Hide server and clan tags on users and profiles; takes effect on the next launch.",
          value: |config| config.declutter.hide_server_tags(),
       },
       Row {
@@ -514,8 +514,8 @@ mod gpui {
       },
       Row {
          key: "declutter.composerButtons",
-         label: "Composer gift button",
-         description: "Hide the gift button in the message box; takes effect on the next launch.",
+         label: "Composer buttons",
+         description: "Hide the gift and voice-message buttons; the gift button change applies on the next launch.",
          value: |config| config.declutter.composer_buttons,
       },
       Row {

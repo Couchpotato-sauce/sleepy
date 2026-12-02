@@ -1,53 +1,79 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-11-30
+Updated: 2026-12-02
 
 ## Current requests
 
-- [x] **Remove the server and clan tags.** Confirmed gone from the Friends
-      list, the Direct Messages list, the DM header, profiles and member
-      lists. Loader `b9d7a695…` (tags and UTF-8 emoji labels) skipped all
-      twelve no-badge branches; see
-      [the tag note](discord/reference/desktop-tags-2026-11-30.md).
-- [ ] **Verify animated custom emoji after restart.** The quick reaction
-      strip and Add Reaction submenu left custom emoji blank while the picker
-      rendered them. An instrumented run showed the loader does not hide the
-      emoji image (`emoji-img` hidden=false); the blank ones use the animated
-      URL extension from `getEmojiURL`. Loader `cb617648…` forces that
-      builder to the static PNG extension, so the image should render without
-      animation. The client keeps its old mapping until a restart. Check the
-      quick reaction strip and the Add Reaction submenu after the next start.
-      Set `SLEEPY_NO_EMOJI_STATIC=1` to leave the GIF extension. See
-      [the emoji note](discord/reference/desktop-emoji-2026-11-30.md).
-- [x] **Audit the loader and update the mirror.** OWASP and ASVS guidance,
-      unsafe boundaries, unused and duplicate code, startup, RAM and VRAM,
-      the Sunbird suite and the Linux fixture gate are recorded in the
-      [final audit](discord/reference/desktop-audit-2026-11-30-final.md).
-      The mirror is updated below.
-- [x] **Remove the Alpha build expiry.** The loader copies the state
-      function's own "not expiring" return over its entry; `SLEEPY_NO_EXPIRY=1`
-      leaves it. The locator found the 2334 function and an isolated start
-      logged `build expiry: off`. See
-      [build expiry](discord/reference/desktop-expiry-2026-11-30.md).
-- [x] **Audit the desktop loader.** Delivered: the first pass is in the
-      [desktop audit](discord/reference/desktop-audit-2026-11-30.md); the
-      follow-up covering the decoder rename and expiry rewrite is in the
-      [follow-up audit](discord/reference/desktop-audit-2026-11-30-followup.md).
-- [x] **Sunbird review, November 30.** Upstream `main` moved from `ebfc8b1`
-      to `99136c2` (52 commits, `v0.5.0`). PR #310 is a WASM plugin host and
-      is not portable; the build-expiry removal was ported. See
-      [`sunbird-2026-11-30.md`](discord/reference/sunbird-2026-11-30.md).
-- [x] **Verify the Server Boosts removal.** Confirmed gone after the restart;
-      the kind branch and builder layers both apply.
-- [x] **Fix the dock startup wait.** The launcher waits only when a profile
-      lacks the migration marker; a run with a client present measured 31 ms
-      instead of 5 s. Loader `f40f8a0d…`, package `0.1.0.2334-2`, seed and
-      dock entry are installed from the stable tree.
-- [x] **Sunbird and memory review.** Upstream tip `ebfc8b1` was checked. The
-      parallel `find_in` change saves about 100 ms on a cold prepare but adds
-      25,720 bytes and a constructor thread; it was measured and left out.
-      No safe steady-state memory cut was found. See
-      [`discord/reference/sunbird-2026-11-29.md`](discord/reference/sunbird-2026-11-29.md).
+- [x] **Prepare the loader for Phoenix 2383.** The GPUI child push is found
+  from the call that takes the parent's children field, and the string element
+  is found through the sibling that pushes onto the same list. The 2334
+  results are unchanged. See the [2383 note](discord/reference/desktop-2383-2026-12-02.md).
+- [x] **Drop the emoji host-font exemption on newer builds.** The loader keeps
+  the exemption on 2334 and applies the system font to emoji labels on 2383,
+  so the next build can show whether the client fixed the glyphs.
+- [x] **Fill the Performance switches.** The launcher now adds any missing key
+  to an existing `desktop.performance` object, so all six switches stay on;
+  a removed field stays removed.
+- [ ] **Verify Phoenix 2383 on a live client.** A DNS-over-HTTPS crawl of
+  `dl.redeem.saarland`, `update.sunbird.tools`, the Sunbird site, the AUR and
+  the Vendetta tracker found no 2383; the mirror manifest, both `discord.json`
+  files and the site still list 2334. Sunbird's `90b3962` says desktop builds
+  are kept by hand and new builds wait for an owner test. PR #378 is a
+  plugin-only declutter UI change, not a build. The 2383 AppImage, its exact
+  build tag/boost/heartbeat patches and a 2383 seed are pending; the GPUI
+  builder and emoji paths are ready. See the
+  [2383 note](discord/reference/desktop-2383-2026-12-02.md).
+- [x] **Finish the broad AGY audit.** Claude Opus 5.5 reviewed the new
+  locators and Gemini 4 Hydrogen audited the full workspace and launcher. The
+  applied fixes are the 2334/2383 settings-section cache validator, the
+  launcher's `-maxdepth 0` helper check, the seed copy's newer-cache guard,
+  the `Div::new` 0x100-byte size check, the oversized-tracking-request drop,
+  the anchored `track`/`science` matches and the font helper's `LD_PRELOAD`
+  removal. Open items are the iced formatter size cut, UI-detour
+  `catch_unwind`, the `alloc_or_oom` trust and the pre-existing ABI notes. See
+  the [2383 note](discord/reference/desktop-2383-2026-12-02.md#broad-audit).
+- [x] **Reaction emoji at rest (animation dropped).** The quick strip and
+  **Add Reaction** keep the still PNG thumbnails that make animated custom
+  emoji visible. Message reactions follow Discord's **Freeze animated images**
+  setting; the animation hunt is closed. See the
+  [reaction note](discord/reference/desktop-emoji-2026-12-01.md).
+- [x] **Hide the Guild Powerups Boost Goal card.** The card uses the
+  `Div::id(ElementId)` monomorphization, which the two `&str` hooks missed.
+  The loader now hooks that entry and hides `boost-goal` and `guild-powerups`
+  ids; its default `Boost Goal` literal is blanked as a fallback. Isolated
+  start logs the hook and the blank; a live render check follows the restart.
+- [x] **Audit the loader, launcher, unsafe code and OWASP paths.** Unused,
+  duplicate, unsafe, OWASP, style, startup, size and memory checks are in the
+  [December 1 audit](discord/reference/desktop-audit-2026-12-01.md). The audit
+  fixed the new ElementId hook's image-descriptor lifetime.
+- [x] **Review Sunbird and its latest build.** `main` is `1bd40df` (0.6.0);
+  the site still serves the `gbd95647` 2334 AppImage, so no newer build
+  exists. The new locator commits and PRs are in the
+  [Sunbird review](discord/reference/sunbird-2026-12-01.md).
+- [x] **Remove server tags on Android.** The 357.6 GuildTag components and
+  display gates were stale targets; they are re-derived and stubbed. See the
+  Android [tag note](../sleepy-android/discord/reference/android-tags-2026-12-01.md).
+- [x] **Rebase Android on 358.2 (358200).** The APK is stock Discord plus the
+  Sleepy plugins, the server-tag stubs and the Sentry, telemetry and analytics
+  removal; the custom device fixes are dropped. The suite reports 66 applied
+  and 0 failed. Sleepy Signer signed it on the phone (`CN=sleepy`) and it is
+  installed over `com.discord` at `versionCode=358200`. See the Android
+  [358.2 note](../sleepy-android/discord/reference/android-3582-2026-12-01.md).
+- [x] **Drop the reaction-emoji animation hunt.** The menu thumbnails stay
+  still PNGs so animated custom emoji render; message reactions follow
+  **Freeze animated images**. The loader no longer pairs the menu fix with an
+  animation patch.
+- [x] **Remove the remaining Server Boosts row on desktop.** The
+  `GuildBoostGoal` selector now returns its own `None` path, so the sidebar
+  row and the Guild Powerups card are never built; the card builder's
+  `.flex()` otherwise resets the display after the ElementId hook. The row
+  skip and label blank stay as fallbacks. The running client needs a restart
+  to map the new loader.
+- [x] **Stop the desktop storage heartbeat.** The settings store's heartbeat
+  setter was marking `device_prefs.json` dirty every few seconds during a
+  call. The loader forces that one change test to the unchanged branch, so
+  the value stays in memory and real settings still save. See the
+  [audit note](discord/reference/desktop-audit-2026-12-01.md#storage-heartbeat).
 - [ ] **Verify voice channel hoisting.** Joining a custom voice channel should
       leave the ordinary list order unchanged. The gateway sorts guild
       `channels` by position; a server position change still controls order,
@@ -56,20 +82,102 @@ Updated: 2026-11-30
       mirror as `desktop`; the local branch records the pushed tree.
 - [ ] **Verify the system font after the cache change.** A warm start should
       log `system font: <family>` without spawning `fc-match` after the first
-      launch.
+      launch. The isolated start logged `system font: sans-serif`; the live
+      check follows the restart.
 - [ ] **Optional: central font experiment.** The enum-to-family selector at
       `base + 0x9ebe954` is a possible one-place family override, but a
       controlled startup did not call it on the login surface. Keep the
       per-element font writes unless a logged-in visual test proves full
       coverage.
-- [ ] **Further loader slimming.** Evaluated: full `z` raises prepare to
-      17 ms; `panic = "abort"` saves 64 KB but defeats `catch_unwind`;
-      seed-only would drop about 150 KB but breaks every Discord update until
-      a new seed ships; lld ICF saves 8 KB. No safe cut remains without a
-      separate locator helper.
+- [x] **Further loader slimming.** Evaluated again on December 1: full `z`
+      raises prepare to 17 ms; `panic = "abort"` saves 64 KB but defeats
+      `catch_unwind`; seed-only would drop about 150 KB but breaks every
+      Discord update until a new seed ships; lld ICF saves 8 KB. No safe cut
+      remains without a separate locator helper.
+- [x] **Drop the iced formatter from the loader.** The loader now formats the
+  few instruction fields the locators parse with a small deterministic
+  formatter in `crates/hook/src/x86.rs`; the `intel` feature and
+  `IntelFormatter` are gone. The 2383 builder searches are `sigscan`-only.
+  The loader is 133,152 bytes smaller at 1,195,848 bytes, and warm prepare is
+  4.11–4.19 ms. See the
+  [2383 note](discord/reference/desktop-2383-2026-12-02.md#optimization-pass).
 
 ## Delivered
 
+- **2383 readiness, emoji switch and Performance merge, December 2.** The
+  GPUI locator finds the child push by its parent-field write and the string
+  element through the sibling that pushes onto the same list, which covers
+  build 2383's `memcpy`-first layout. On 2334 the builders still resolve to
+  `div_new 0x1639b220`, `push_any 0x16288180` and `str_into_any 0x161d8330`.
+  The emoji host-font exemption is now conditional on the 2334 build ID.
+  `quietctl.py` fills missing Performance keys in an existing object. The
+  settings section also falls back to build 2383's in-place page compare.
+  Claude Opus 5.5 reviewed the new locator and its fixes are in: the 2383
+  fallback is gated to 2334, the displacement is signed, the sibling choice is
+  sorted, fake call sites are skipped, only a direct call is accepted as the
+  push, and the search window is clamped. The broad Hydrogen audit then fixed
+  the 2334/2383 settings-section cache validator, the launcher's helper
+  directory check, the seed copy's newer-cache guard, the `Div::new` size
+  check, the oversized-tracking-request drop, the anchored `track`/`science`
+  matches and the font helper's preload. Loader `89f9e1fc…` is 1,195,848 bytes; seed `086e843c…` is 22,884 bytes
+  with 26 results and key `18:77bd0482…`. Four warm starts after the font
+  cache was primed prepared in 4.11–4.19 ms, against 4.12–5.27 ms for the
+  previous loader in the same session. The rootless install and the rebuilt `0.1.0.2334-2`
+  package carry the new files; the running client keeps its old mapping until
+  it restarts. The 10 launcher and settings tests pass. See the
+  [2383 note](discord/reference/desktop-2383-2026-12-02.md).
+- **Optimization pass, December 2.** The iced-x86 Intel formatter and its
+  string tables are replaced by a small deterministic formatter in
+  `crates/hook/src/x86.rs`; the `intel` feature is removed and a no-format
+  probe was 1,214,328 bytes. The 2383 `div_push_any`/`str_into_any` searches
+  are `sigscan`-only, `filter_science` drops without parsing when badge
+  tracking is off, `Pattern::matches_at` checks prologues without allocating,
+  `seed_path` uses `dladdr`, the tag/boost/stylesheet patches batch their
+  writes, and `may_have_declutter` scans once. The loader is 107,280 bytes
+  (10.0%) smaller at 1,195,848 bytes, and the seed is 56 bytes smaller at
+  22,884. Warm prepare is 4.11–4.19 ms against 4.12–5.27 ms for the previous
+  loader under the same load. The loader makes no
+  GPU allocation, so VRAM remains a renderer measurement.
+- **Auto-update path check, December 2.** A copied 2334 AppImage was run with
+  the live store and session, fake audio and video, minimized. It logged
+  `updater on=true phoenix=true` and installed the AppImage desktop entry, but
+  did not check for or download an update in 120 seconds, and its tray menu
+  has no **Check for Updates…** item. The updater uses a signed tester
+  manifest behind Cloudflare Access; the remaining trigger is the in-app
+  **Check for Updates…** action or a longer schedule. The AppImage-written
+  user desktop entry was removed; the packaged hidden entry remains. See the
+  [2383 note](discord/reference/desktop-2383-2026-12-02.md#auto-update-path).
+- **Loader audit, Boost Goal and storage heartbeat, December 1.** The loader
+  hooks the `Div::id(ElementId)` monomorphization and hides the Guild Powerups
+  `boost-goal` card; its default label is blanked as a fallback, and the
+  sidebar's dedicated `boost-goal` row branch is skipped. The
+  `GuildBoostGoal` selector now returns its own `None` path, so the row and
+  the Guild Powerups card cannot be built at all. It also forces the settings
+  store's heartbeat change test to the unchanged branch, so
+  `device_prefs.json` is no longer rewritten every few seconds during a call;
+  real settings still save. Current loader `9baa75fc…` is 1,320,920 bytes;
+  seed `15617773…` is 23,000 bytes with 28 results and cache key `17:`. A warm
+  isolated start reuses 33 locators in 4.93 ms and prepares in 5.14 ms. The
+  [December 1 audit](discord/reference/desktop-audit-2026-12-01.md) records
+  the full pass. The ElementId hook was also reviewed with AGY Claude Opus
+  5.5; the image-descriptor lifetime issue was fixed during the pass.
+- **Sunbird review, December 1.** `main` is `1bd40df` (0.6.0); the site still
+  serves the `gbd95647` 2334 AppImage, so no newer build exists. New locator
+  commits and PRs are in the
+  [Sunbird review](discord/reference/sunbird-2026-12-01.md).
+- **Android server tags, December 1.** The 357.6 GuildTag components and
+  display gates are re-derived and stubbed; the Sentry breadcrumb patch follows
+  the `w0` hint type. See the
+  [Android tag note](../sleepy-android/discord/reference/android-tags-2026-12-01.md).
+- **Newer-build check, December 1.** Sunbird `main` `1bd40df` (release 0.6.0)
+  still lists Linux `0.1.0.2334`, and the mirror's `gbd95647` AppImage is
+  unchanged at 395,839,992 bytes. No build newer than 2334 exists. See the
+  [2334 note](discord/reference/desktop-phoenix-2026-11-28.md).
+- **Reaction menu thumbnails, December 1.** PNG plus still mode cleared the
+  blank menu icons. You confirmed that both menus stay fixed with the installed
+  menu-only update. The offline fixture verifies that other shared-helper
+  callers keep their stock image source and animation arguments. See the
+  [reaction note](discord/reference/desktop-emoji-2026-12-01.md).
 - **Size and lint review, November 30.** Removed the uncalled offline
   file-offset helpers and scoped the `sleepy-quiet` lint allowance to the 14
   style lints its ABI code trips. `opt-level = 3` was 123,448 bytes larger for
@@ -97,13 +205,6 @@ Updated: 2026-11-30
   build had no effect because the `SharedString` reader rejected non-ASCII
   text; it now accepts valid UTF-8 and still rejects binary payloads. See
   [the emoji note](discord/reference/desktop-emoji-2026-11-30.md).
-- **Animated custom emoji in the reaction menu, November 30.** The blank
-  slots are animated custom emoji whose GIF URL the expressions renderer
-  builds through `getEmojiURL`. An instrumented start logged `emoji-img`
-  as visible and unhidden, which ruled out the Div hide rules. Loader
-  `cb617648…` (1,308,992 bytes) clears the builder's animated selector so
-  those slots use the static PNG; `SLEEPY_NO_EMOJI_STATIC=1` opts out. The
-  logged-in render is not yet verified.
 - **Final loader audit, November 30.** 75 workspace tests, Clippy with
   `-D warnings`, the Linux fixture gate, 156 unsafe blocks with documented
   safety comments, no dead code or markers, and the new launcher, settings,
@@ -263,13 +364,19 @@ Updated: 2026-11-30
   with launcher `/usr/bin/discord-phoenix`, loader and seed under
   `/usr/lib/discord-phoenix`, and settings CLI
   `/usr/bin/discord-phoenix-quiet`.
-- User copy at `~/.local` with loader `b3c706a9...` (1,296,840 bytes) and
-  seed `8dc864f9...` under `~/.local/lib/discord-phoenix`; the dock entry
-  Execs the system launcher. The rebuilt package `57e56527...` is installed
+- User copy at `~/.local` with loader `89f9e1fc…` (1,195,848 bytes) and
+  seed `086e843c…` (22,884 bytes, 26 results) under
+  `~/.local/lib/discord-phoenix`; the dock entry Execs the system launcher.
+  The rebuilt package `df6a8256…` (367,939,213 bytes) is installed
   system-wide; the running client keeps its old loader mapping until a
   restart.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
 - Reports:
+  [`discord/reference/desktop-2383-2026-12-02.md`](discord/reference/desktop-2383-2026-12-02.md),
+  [`discord/reference/agy-review-2026-12-01.md`](discord/reference/agy-review-2026-12-01.md),
+  [`discord/reference/desktop-audit-2026-12-01.md`](discord/reference/desktop-audit-2026-12-01.md),
+  [`discord/reference/desktop-storage-2026-12-01.md`](discord/reference/desktop-storage-2026-12-01.md),
+  [`discord/reference/sunbird-2026-12-01.md`](discord/reference/sunbird-2026-12-01.md),
   [`discord/reference/desktop-performance-2026-11-29.md`](discord/reference/desktop-performance-2026-11-29.md),
   [`discord/reference/desktop-safety-2026-11-29.md`](discord/reference/desktop-safety-2026-11-29.md),
   [`discord/reference/desktop-unsafe-2026-11-29.md`](discord/reference/desktop-unsafe-2026-11-29.md),
@@ -280,24 +387,45 @@ Updated: 2026-11-30
 
 ## Validation
 
-- Final pass: 75 workspace tests pass; Clippy is clean with `-D warnings` on
-  all targets and features. `check-fixture.sh` accepts exactly the five known
-  misses and reports `server tags Friends 0x0bb9_5c46, Direct Messages
-  0x0a81_e1cd`.
-- Final loader `b3c706a9…` is 1,296,840 bytes; seed `8dc864f9…` is 22,720
-  bytes with 23 results. Isolated starts log both badge skips, a seeded first
-  run prepares in 183 ms with a cold font cache, and warm runs prepare in
-  3.76 ms median (3.71–3.79, 6 runs) with 67,858 KiB peak RSS.
-- The package `discord-phoenix 0.1.0.2334-2` (`57e56527…`, 367,915,527
-  bytes) is installed; the installed launcher logged both badge skips and 28
-  reused locators under `bwrap`. The rootless copy has `b3c706a9…` and
-  `8dc864f9…`.
+- December 2 pass: `discord/desktop/source/build.sh` passes the workspace
+  tests and Clippy with `-D warnings`; `sigscan check` reports the same five
+  known misses and `ok` for every other locator. The GPUI builders still
+  resolve to `div_new 0x1639b220`, `push_any 0x16288180` and
+  `str_into_any 0x161d8330`, so the 2383 shape work does not change 2334.
+  `cargo test -p sleepy-quiet` reports 60 passed; Clippy is clean; the
+  `Div::new` size check passes. Loader `89f9e1fc…` is 1,195,848 bytes; seed
+  `086e843c…` is 22,884 bytes with 26 results and key `18:77bd0482…`. Four
+  warm isolated starts prepared in 4.11–4.19 ms; the previous loader prepared
+  in 4.12–5.27 ms under the same load. The package
+  `discord-phoenix 0.1.0.2334-2` (`df6a8256…`) is
+  installed system-wide and the rootless copy has the same loader and seed.
+  The 10 settings and launcher tests pass. The 2383 AppImage is not on the
+  public mirror yet; see the
+  [2383 note](discord/reference/desktop-2383-2026-12-02.md).
+- December 1 pass: 81 debug workspace tests (7 hook, 12 sigs, 62 quiet) and
+  19 release hook/signature tests pass; Clippy is clean with `-D warnings`.
+  `check-fixture.sh` accepts exactly the five known misses.
+  `check-reaction-images.sh` passes the menu-only PNG route, all three
+  animation arguments, the non-menu path and the stock opt-out.
+- Loader `9baa75fc…` is 1,320,920 bytes; seed `15617773…` is 23,000 bytes
+  with 28 results and cache key `17:`. A warm isolated start reuses all 33
+  cached locators in 4.93 ms and prepares in 5.14 ms. A cold start found 28
+  locators in 1.18 s and wrote the seed. The isolated start logs the ElementId
+  hook, the Boost Goal label blank, the `boost-goal` row skip, the goal
+  selector `None` path and the heartbeat setter skip.
+- The package `discord-phoenix 0.1.0.2334-2` (`ca1b31eb…`) is installed; its
+  loader and seed match `9baa75fc…` and `15617773…`. The rootless copy has the
+  same files.
 - Settings tests: 10 pass, including section-write rejection, sparse defaults,
-  lock mode, first-write directory creation, the dead-key listing, malformed settings,
-  preference-mode tightening and an explicit Performance rollback. The reload
-  cache keys on inode and ctime.
-- Live client: PSS 412 MiB, RSS 501 MiB, VRAM 182 MiB, swap 0; the loader adds
-  about 1.3 MiB of file-backed mapping.
+  lock mode, first-write directory creation, the dead-key listing, malformed
+  settings, preference-mode tightening and an explicit Performance rollback.
+  The reload cache keys on inode and ctime.
+- Live client: PSS 347,132 KiB, RSS 383,732 KiB, anonymous 106,960 KiB,
+  file-backed 276,764 KiB, swap 0. The GPU reports 1,748 MiB used
+  system-wide; the loader allocates no GPU memory.
+- Launcher helper: 18.5 ms median; a warm launcher with a client present
+  remains about 31 ms. Python `-S` and `-E` do not change the helper cost.
+- The prior loader and package measurements remain below as history.
 
 - `cargo test -p sleepy-quiet`: 59 passed.
 - `cargo clippy -p sleepy-quiet --all-targets -- -D warnings`: clean.

@@ -63,7 +63,9 @@ class PrepareTest(unittest.TestCase):
         prefs.chmod(0o600)
         self.config.write_text("not json")
         self.cli("_prepare", self.data, "0")
-        self.assertIn("desktop.performance", json.loads(prefs.read_text()))
+        performance = json.loads(json.loads(prefs.read_text())["desktop.performance"])
+        self.assertTrue(performance["freeze_media"])
+        self.assertTrue(performance["plain_names"])
         self.assertFalse(self.marker.exists())
 
     def test_list_does_not_advertise_the_dead_experiments_key(self):

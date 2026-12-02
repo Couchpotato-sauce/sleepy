@@ -1,5 +1,10 @@
 # Desktop reaction and emoji visibility — 2026-11-30
 
+The Unicode font fix below is still in use. For blank custom emoji, see
+[reaction menu thumbnails](desktop-emoji-2026-12-01.md). That fix replaces
+an earlier workaround that changed Emoji Studio instead of the reaction
+menu.
+
 ## Symptom
 
 With **System font** on, the first quick reaction and some emoji in the
@@ -49,36 +54,7 @@ desktop family for that one block, which is the intended trade-off.
 - `cargo test -p sleepy-quiet` covers the scanner and the reader: inline and
   static strings, emoji, mixed text, Latin-1 text, empty input, a truncated
   sequence, invalid UTF-8, a control byte and an invalid lead byte.
-- The URL selector test pins the six-byte check and the two-byte patch.
 - Clippy is clean with `-D warnings`.
-- Loader `cb617648…` (1,308,992 bytes) is installed in the rootless tree and
-  the system package. An isolated fixture start logs
-  `emoji images: static png fallback`. The logged-in render is not verified;
-  restart when no call is active, then open the right-click reaction strip
-  and the Add Reaction submenu.
-
-## Custom emoji in the reaction menu
-
-The logged-in quick reaction strip showed a blank first slot for a custom
-emoji while unicode reactions rendered, and the Add Reaction submenu showed
-the same for some custom emoji. An instrumented start with `SLEEPY_LOG_UI=1`
-logged the image element as `emoji-img quick=true hidden=false`, so no Div
-hide rule matches it, and no emoji `TextBlock` event fired. The blank slot is
-an image source problem, not a hide or font problem.
-
-`getEmojiURL` at `0x18c4_ec77` picks the URL extension from the animated
-flag: `test ecx, ecx; cmovne rdx, rax` selects `gif` at
-`0x2960_fbb` over `png` at `0x29e2_17f`. For animated custom emoji the GIF
-source stays blank in these surfaces while the picker renders the same emoji
-from another source. The loader writes `31 c9` over the `test` at
-`0x18c4_ec9c`, so the `png` string stays selected: every custom emoji URL
-from this builder names the static PNG, which exists for animated emoji too.
-The trade-off is that those slots no longer animate.
-`SLEEPY_NO_EMOJI_STATIC=1` leaves the GIF extension.
-
-## Next step if a slot stays blank
-
-If a custom emoji still has no image after the static PNG fallback, read the
-URL builder's arguments at runtime and check whether the caller passes an
-empty emoji id. Do not remove the system font from all text blocks; that
-would undo the switch for every surface.
+- The loader preserves the host font for Unicode emoji without changing the
+  image sources for custom emoji. See the [thumbnail validation](desktop-emoji-2026-12-01.md)
+  for the separate custom-emoji fix.

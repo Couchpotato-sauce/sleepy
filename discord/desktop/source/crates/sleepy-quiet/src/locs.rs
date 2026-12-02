@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 11;
+const VERSION: u32 = 18;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -135,14 +135,24 @@ fn read_saved(path: &Path, key: &str) -> Option<Saved> {
 /// `quiet-locators.json` next to the loaded `libphoenix.so`. The package ships
 /// one so the first start after an install does not rescan the binary.
 fn seed_path() -> Option<PathBuf> {
-   let maps = fs::read_to_string("/proc/self/maps").ok()?;
-   maps
-      .lines()
-      .filter_map(|line| line.split_whitespace().nth(5))
-      .find(|path| path.ends_with("/libphoenix.so"))
-      .map(Path::new)
-      .and_then(Path::parent)
-      .map(|dir| dir.join(FILE))
+   let mut info = std::mem::MaybeUninit::<libc::Dl_info>::zeroed();
+   let address = (seed_path as *const ()).cast::<libc::c_void>();
+   // SAFETY: `dladdr` fills `info` for a live code address in this library.
+   if unsafe { libc::dladdr(address, info.as_mut_ptr()) } == 0 {
+      return None;
+   }
+   // SAFETY: `dladdr` succeeded, so `info` is initialized and `dli_fname` is
+   // a NUL-terminated path for this library.
+   let info = unsafe { info.assume_init() };
+   if info.dli_fname.is_null() {
+      return None;
+   }
+   // SAFETY: `dli_fname` is non-null and NUL-terminated after a successful
+   // `dladdr`; the pointer stays valid for the life of the library.
+   let path = unsafe { std::ffi::CStr::from_ptr(info.dli_fname) }
+      .to_str()
+      .ok()?;
+   Path::new(path).parent().map(|dir| dir.join(FILE))
 }
 
 /// Addresses of `needle`, saved under `name`. The cached hits are checked
@@ -278,9 +288,12 @@ pub fn save() {
       crate::private_dir(parent);
    }
    // Written aside and moved, so a crash mid-write never leaves half a file.
+   let nanos = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map_or(0, |elapsed| elapsed.as_nanos());
    let tmp = cache
       .path
-      .with_extension(format!("json.tmp.{}", std::process::id()));
+      .with_extension(format!("json.tmp.{}.{nanos}", std::process::id()));
    let write = || -> std::io::Result<()> {
       use std::{
          io::Write,
@@ -294,9 +307,11 @@ pub fn save() {
          .open(&tmp)?;
       file.set_permissions(fs::Permissions::from_mode(0o600))?;
       file.write_all(&bytes)?;
+      file.sync_all()?;
       fs::rename(&tmp, &cache.path)
    };
    if let Err(err) = write() {
+      let _ = fs::remove_file(&tmp);
       log::warn!("locators: could not save {}: {err}", cache.path.display());
    }
 }
@@ -377,23 +392,17 @@ fn gpui_ok(image: &Image<'_>, gpui: &Gpui) -> bool {
       gpui.div_flex_col,
       gpui.div_style_mut,
       gpui.div_child_div,
-      gpui.div_child_button,
       gpui.div_into_any,
       gpui.text_block,
       gpui.switch_new,
       gpui.switch_into_div,
-      gpui.button_new,
-      gpui.action_row,
       gpui.alloc_or_oom,
       gpui.switch_label,
       gpui.switch_desc,
       gpui.switch_on_change,
-      gpui.button_on_click,
    ];
    code.into_iter().all(|addr| image.is_code(addr))
       && image.read(gpui.caller_loc, 1).is_some()
-      && gpui.div_push_any.is_none_or(|addr| image.is_code(addr))
-      && gpui.str_into_any.is_none_or(|addr| image.is_code(addr))
 }
 
 fn style_ok(style: &StyleOffsets) -> bool {
@@ -401,40 +410,21 @@ fn style_ok(style: &StyleOffsets) -> bool {
    if !(64..=4096).contains(&bytes) {
       return false;
    }
-   let scalars = [
-      style.font_size,
-      style.line_height,
+   // Only the fields the loader reads are checked. A layout can move an
+   // unused field without disabling the Sleepy settings tab.
+   let offsets = [
       style.font_family,
-      style.text_color,
-      style.white_space,
-      style.flex_shrink,
-      style.background,
-      style.border_color,
-      style.overflow_x,
-      style.position,
-      style.flex_wrap,
       style.display,
-      style.align_items,
-      style.justify_content,
+      style.gap[0],
+      style.gap[1],
    ];
-   let mut offsets = scalars.to_vec();
-   offsets.extend(style.border_widths);
-   offsets.extend(style.corner_radii);
-   offsets.extend(style.padding);
-   offsets.extend(style.inset);
-   offsets.extend(style.gap);
-   offsets.extend(style.size);
-   offsets.extend(style.min_size);
-   // Distinct fields never share an offset, and the fields the loader writes
-   // must fit with their widest value.
-   let mut sorted = offsets.clone();
+   let mut sorted = offsets;
    sorted.sort_unstable();
+   // Distinct fields never share an offset, and each one fits in the layout.
    sorted.windows(2).all(|pair| pair[0] != pair[1])
       && offsets.iter().all(|&offset| offset < bytes)
       && style.font_family.is_multiple_of(8)
       && style.font_family.saturating_add(24) <= bytes
-      && style.text_color.saturating_add(20) <= bytes
-      && style.background.saturating_add(0x48) <= bytes
 }
 
 fn switch_ok(switch: &desktop::SwitchLayout) -> bool {
@@ -498,9 +488,8 @@ fn http_ok(image: &Image<'_>, http: &DesktopHttpTransport) -> bool {
          http.host_dealloc,
       )
       && http
-         .send_slots
+         .poll_slots
          .iter()
-         .chain(&http.poll_slots)
          .all(|&slot| slot % std::mem::size_of::<usize>() == 0 && image.read_usize(slot).is_some())
 }
 
@@ -628,9 +617,10 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
       "settings_section",
       || desktop::settings_section(image),
       |section| {
-         // The cold locator found a `mov bl, [r15 + disp32]` in this function
-         // and required 0x100..=0x2000. Re-read that instruction, so a
-         // corrupt cache cannot point the detour at another host field.
+         // The cold locator found either the 2334 `mov bl, [r15 + disp32]` or
+         // the 2383 `cmp byte ptr [r15 + disp32], imm8` in this function and
+         // required 0x100..=0x2000. Re-read the instruction, so a corrupt
+         // cache cannot point the detour at another host field.
          (0x100..=0x2000).contains(&section.page_offset)
             && image.is_function(section.func)
             && image.read(section.func, 0x160).is_some_and(|head| {
@@ -640,6 +630,9 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
                head
                   .windows(7)
                   .any(|window| window[..3] == [0x41, 0x8A, 0x9F] && window[3..] == disp)
+                  || head
+                     .windows(8)
+                     .any(|window| window[..3] == [0x41, 0x80, 0xBF] && window[3..7] == disp)
             })
       },
    )

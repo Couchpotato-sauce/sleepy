@@ -39,7 +39,7 @@ fn redirected(path: *const c_char, flags: c_int) -> Option<c_int> {
    // SAFETY: the host passes a NUL-terminated path. The match is a byte
    // scan, so a post-fork child cannot block on the allocator.
    let text = unsafe { CStr::from_ptr(path) }.to_bytes();
-   if flags & libc::O_DIRECTORY != 0 || !is_log_path(text) {
+   if flags & (libc::O_DIRECTORY | libc::O_TMPFILE) != 0 || !is_log_path(text) {
       return None;
    }
    // `/dev/null` already exists; an exclusive create against it would fail.

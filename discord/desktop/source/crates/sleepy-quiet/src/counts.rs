@@ -189,10 +189,11 @@ extern "C" fn badge<const N: usize>(
 ) -> *mut u8 {
    // The jump is written just before `BADGE` is set, all before Discord runs.
    let original = *BADGE[N].wait();
-   let hidden = if id.is_null() {
+   let hidden = if id.is_null() || id_len == 0 || id_len >= 64 {
       false
    } else {
-      // SAFETY: Phoenix passes the id as a live `&str`.
+      // SAFETY: Phoenix passes the id as a live `&str`; the cap keeps a
+      // corrupt length from becoming an unbounded slice.
       let id_bytes = unsafe { std::slice::from_raw_parts(id, id_len) };
       let flags = config::flags();
       id_bytes == FRIENDS_BADGE && flags.hide_friend_requests
@@ -224,7 +225,7 @@ extern "C" fn tally(out: *mut u64, store: *const u8) -> *mut u64 {
    if config::flags().hide_friend_requests {
       // SAFETY: the original filled the counts `out` points to.
       unsafe {
-         *out.add(TALLY_SUMMED) += *out.add(TALLY_INCOMING);
+         *out.add(TALLY_SUMMED) = (*out.add(TALLY_SUMMED)).saturating_add(*out.add(TALLY_INCOMING));
          *out.add(TALLY_INCOMING) = 0;
       }
    }

@@ -147,18 +147,14 @@ fn is_tracker(key: &str, host: &str) -> bool {
    scoped_tracker(key, host)
 }
 
-fn clean_one(url: &str) -> String {
-   let Some(query_at) = url.find('?') else {
-      return url.to_owned();
-   };
+fn clean_one(url: &str) -> Option<String> {
+   let query_at = url.find('?')?;
    let hash = url.find('#');
    if matches!(hash, Some(hash) if hash < query_at) {
-      return url.to_owned();
+      return None;
    }
    let end = hash.unwrap_or(url.len());
-   let Some(host) = host_of(url) else {
-      return url.to_owned();
-   };
+   let host = host_of(url)?;
    let pairs = url[query_at + 1..end].split('&');
    let mut kept = Vec::new();
    let mut changed = false;
@@ -176,7 +172,7 @@ fn clean_one(url: &str) -> String {
       }
    }
    if !changed {
-      return url.to_owned();
+      return None;
    }
    let mut out = String::from(&url[..query_at]);
    if !kept.is_empty() {
@@ -184,11 +180,12 @@ fn clean_one(url: &str) -> String {
       out.push_str(&kept.join("&"));
    }
    out.push_str(&url[end..]);
-   out
+   Some(out)
 }
 
 /// Removes tracking parameters from every link in `text`, or `None` when
-/// there is no link to inspect, so a plain message allocates nothing.
+/// there is no link to inspect or no parameter to remove, so an unchanged
+/// message is not copied or rewritten.
 pub fn clean_links(text: &str) -> Option<String> {
    let links = find_links(text);
    if links.is_empty() {
@@ -196,16 +193,23 @@ pub fn clean_links(text: &str) -> Option<String> {
    }
    let mut out = String::with_capacity(text.len());
    let mut last = 0;
+   let mut changed = false;
    for link in links {
       out.push_str(&text[last..link.start]);
       let raw = &text[link.start..link.end];
       let (url, suffix) = split_suffix(raw);
-      out.push_str(&clean_one(url));
+      match clean_one(url) {
+         Some(clean) => {
+            out.push_str(&clean);
+            changed = true;
+         },
+         None => out.push_str(url),
+      }
       out.push_str(suffix);
       last = link.end;
    }
    out.push_str(&text[last..]);
-   Some(out)
+   changed.then_some(out)
 }
 
 fn clean_domain(value: &str) -> String {
@@ -304,6 +308,7 @@ pub fn fix_embeds(text: &str, config: &FixEmbeds) -> Option<String> {
    }
    let mut out = String::with_capacity(text.len());
    let mut last = 0;
+   let mut changed = false;
    for link in links {
       out.push_str(&text[last..link.start]);
       let raw = &text[link.start..link.end];
@@ -323,6 +328,7 @@ pub fn fix_embeds(text: &str, config: &FixEmbeds) -> Option<String> {
          .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
          .map_or((host, ""), |(hostname, port)| (hostname, port));
       if let Some(next) = rewrite_host(hostname, config, &rules) {
+         changed = true;
          out.push_str(&raw[..authority_at + 2]);
          if !userinfo.is_empty() {
             out.push_str(userinfo);
@@ -340,7 +346,7 @@ pub fn fix_embeds(text: &str, config: &FixEmbeds) -> Option<String> {
       last = link.end;
    }
    out.push_str(&text[last..]);
-   Some(out)
+   changed.then_some(out)
 }
 
 #[cfg(test)]
@@ -357,18 +363,12 @@ mod tests {
 
    #[test]
    fn non_ascii_percent_sequences_do_not_panic() {
-      assert_eq!(
-         clean_links("https://example.com/?x=%é").as_deref(),
-         Some("https://example.com/?x=%é")
-      );
+      assert!(clean_links("https://example.com/?x=%é").is_none());
    }
 
    #[test]
    fn keeps_scoped_parameters_on_other_hosts() {
-      assert_eq!(
-         clean_links("https://example.com/?si=abc&t=1").as_deref(),
-         Some("https://example.com/?si=abc&t=1")
-      );
+      assert!(clean_links("https://example.com/?si=abc&t=1").is_none());
       assert_eq!(
          clean_links("https://youtu.be/abc?si=abc&t=1").as_deref(),
          Some("https://youtu.be/abc?t=1")
@@ -386,6 +386,7 @@ mod tests {
    #[test]
    fn plain_text_needs_no_cleanup() {
       assert!(clean_links("no links here").is_none());
+      assert!(clean_links("https://example.com/a").is_none());
    }
 
    #[test]
@@ -400,6 +401,7 @@ mod tests {
    #[test]
    fn rewrites_social_hosts() {
       let config = FixEmbeds::default();
+      assert!(fix_embeds("https://example.com/a/b", &config).is_none());
       assert_eq!(
          fix_embeds("https://x.com/a/b", &config).as_deref(),
          Some("https://fixupx.com/a/b")

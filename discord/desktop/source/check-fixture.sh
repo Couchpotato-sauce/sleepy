@@ -22,6 +22,7 @@ native text fields
 settings label
 wayland frame'
 if [ "$status" -ne 1 ] || [ "$misses" != "$expected" ] ||
+   ! printf '%s\n' "$result" | grep -Eq '^ok    reaction images .* \(menu-only PNG\); quick strip 0x[0-9a-f]+, Add Reaction 0x[0-9a-f]+ and 0x[0-9a-f]+$' ||
    ! printf '%s\n' "$result" | grep -q '^ok    server tags .*Friends .*Direct Messages .*Tag list .*Tag list detail .*Clan tag list .*Clan tag detail .*Clan tag GPUI .*Friends row tag .*DM row tag .*DM row .*DM header tag .*User tag record ' ||
    ! printf '%s\n' "$result" | grep -qx 'Error: 5 locators missed this build'; then
   printf '%s\n' 'Unexpected Linux fixture result.' >&2

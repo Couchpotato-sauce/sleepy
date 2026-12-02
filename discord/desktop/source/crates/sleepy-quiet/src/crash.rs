@@ -8,7 +8,7 @@
 
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_int, c_void};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 type SpawnP = unsafe extern "C" fn(
    *mut c_int,
@@ -20,8 +20,8 @@ type SpawnP = unsafe extern "C" fn(
 ) -> c_int;
 type ExecVp = unsafe extern "C" fn(*const c_char, *const *mut c_char) -> c_int;
 
-static NEXT: OnceLock<Option<SpawnP>> = OnceLock::new();
-static EXEC_NEXT: OnceLock<Option<ExecVp>> = OnceLock::new();
+static NEXT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static EXEC_NEXT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 const HANDLER: &[u8] = b"Discord Phoenix Crash Handler";
 
 fn lookup_spawn() -> Option<SpawnP> {
@@ -39,10 +39,37 @@ fn lookup_exec() -> Option<ExecVp> {
 }
 
 /// Resolves the next symbols before the app starts any threads, so a
-/// forked child never enters `dlsym`.
+/// forked child never enters `dlsym` from an interposer.
 pub fn install() {
-   let _ = NEXT.set(lookup_spawn());
-   let _ = EXEC_NEXT.set(lookup_exec());
+   let spawn = lookup_spawn()
+      .map_or(std::ptr::null_mut(), |next| next as *mut c_void);
+   let exec = lookup_exec().map_or(std::ptr::null_mut(), |next| next as *mut c_void);
+   let _ = NEXT.compare_exchange(
+      std::ptr::null_mut(),
+      spawn,
+      Ordering::Release,
+      Ordering::Relaxed,
+   );
+   let _ = EXEC_NEXT.compare_exchange(
+      std::ptr::null_mut(),
+      exec,
+      Ordering::Release,
+      Ordering::Relaxed,
+   );
+}
+
+fn next_spawn() -> Option<SpawnP> {
+   let symbol = NEXT.load(Ordering::Acquire);
+   // SAFETY: `install` stores the `dlsym` result for `posix_spawnp`, which
+   // glibc defines with this signature.
+   (!symbol.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, SpawnP>(symbol) })
+}
+
+fn next_exec() -> Option<ExecVp> {
+   let symbol = EXEC_NEXT.load(Ordering::Acquire);
+   // SAFETY: `install` stores the `dlsym` result for `execvp`, which glibc
+   // defines with this signature.
+   (!symbol.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, ExecVp>(symbol) })
 }
 
 fn is_handler_name(name: &[u8]) -> bool {
@@ -88,7 +115,7 @@ pub unsafe extern "C" fn posix_spawnp(
    if crate::active() && is_handler(argv) {
       return libc::ENOENT;
    }
-   let Some(next) = *NEXT.get_or_init(lookup_spawn) else {
+   let Some(next) = next_spawn() else {
       return libc::ENOSYS;
    };
    // SAFETY: forwards the caller's valid arguments.
@@ -108,8 +135,7 @@ pub unsafe extern "C" fn execvp(file: *const c_char, argv: *const *mut c_char) -
       unsafe { *libc::__errno_location() = libc::ENOENT };
       return -1;
    }
-   let next = EXEC_NEXT.get_or_init(lookup_exec);
-   let Some(next) = *next else {
+   let Some(next) = next_exec() else {
       // SAFETY: errno is thread-local and writable.
       unsafe { *libc::__errno_location() = libc::ENOSYS };
       return -1;

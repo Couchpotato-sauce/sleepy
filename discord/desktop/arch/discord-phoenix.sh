@@ -36,9 +36,19 @@ if [ ! -x "$root/usr/bin/discord-phoenix" ]; then
   echo "discord-phoenix: missing $root/usr/bin/discord-phoenix" >&2
   exit 1
 fi
-if [ ! -r "$libdir/libphoenix.so" ] ||
-   [ "$(od -An -tx1 -N4 -- "$libdir/libphoenix.so" 2>/dev/null | tr -d ' \n')" != 7f454c46 ]; then
-  echo "discord-phoenix: $libdir/libphoenix.so is missing or not an ELF loader" >&2
+loader="$libdir/libphoenix.so"
+if [ ! -f "$loader" ] || [ -L "$loader" ] || [ ! -r "$loader" ] ||
+   [ "$(od -An -tx1 -N4 -- "$loader" 2>/dev/null | tr -d ' \n')" != 7f454c46 ]; then
+  echo "discord-phoenix: $loader is missing or not an ELF loader" >&2
+  exit 1
+fi
+loader_uid=$(stat -c %u -- "$loader" 2>/dev/null)
+if [ "$loader_uid" != "$(id -u)" ] && [ "$loader_uid" != 0 ]; then
+  echo "discord-phoenix: $loader is owned by another account" >&2
+  exit 1
+fi
+if [ -n "$(find "$loader" -maxdepth 0 -perm /022 -print 2>/dev/null)" ]; then
+  echo "discord-phoenix: $loader is group- or world-writable" >&2
   exit 1
 fi
 case "${SLEEPY_LOG_PATH:-}" in
@@ -65,10 +75,11 @@ for dir in "$base" "$base/cache"; do
 done
 
 # A system package seed is root-owned, so the loader cannot read it in place.
-# Copy it to the user cache when its content differs from the cached copy.
+# Copy it only when the cache is missing or older. A loader that scanned a
+# different build (2383) writes a newer cache; the next launch must keep it.
 seed_src="$libdir/quiet-locators.json"
 seed_dst="$base/cache/discord-phoenix/quiet-locators.json"
-if [ -f "$seed_src" ] && ! cmp -s -- "$seed_src" "$seed_dst" 2>/dev/null; then
+if [ -f "$seed_src" ] && { [ ! -f "$seed_dst" ] || [ "$seed_src" -nt "$seed_dst" ]; }; then
   mkdir -p -- "${seed_dst%/*}" 2>/dev/null || true
   if safe_dir "${seed_dst%/*}"; then
     seed_tmp=$(mktemp "${seed_dst}.XXXXXX" 2>/dev/null) || seed_tmp=
@@ -121,10 +132,9 @@ if command -v pgrep >/dev/null 2>&1; then
     done
   fi
 fi
-if [ "$running" = 0 ] && [ -O "$base" ] && [ ! -L "$base" ] &&
-   [ -O "$data" ] && [ ! -L "$data" ]; then
+if [ "$running" = 0 ] && safe_dir "$base" && safe_dir "$data"; then
   for d in "$data/crashes" "$data/voice-logs"; do
-    if [ -d "$d" ] && [ ! -L "$d" ]; then
+    if safe_dir "$d"; then
       find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
     fi
   done
@@ -147,8 +157,11 @@ if [ ! -x "$helper" ] && command -v discord-phoenix-quiet >/dev/null 2>&1; then
   helper=$(command -v discord-phoenix-quiet)
 fi
 safe_helper=0
+helper_dir=${helper%/*}
 if [ -f "$helper" ] && [ ! -L "$helper" ] && [ -x "$helper" ] &&
-   [ -z "$(find "$helper" -maxdepth 1 -perm /022 -print 2>/dev/null)" ]; then
+   [ -d "$helper_dir" ] && [ ! -L "$helper_dir" ] &&
+   [ -z "$(find "$helper" -maxdepth 0 -perm /022 -print 2>/dev/null)" ] &&
+   [ -z "$(find "$helper_dir" -maxdepth 0 -perm /022 -print 2>/dev/null)" ]; then
   # The system helper is root-owned; a rootless one belongs to this user.
   helper_uid=$(stat -c %u -- "$helper" 2>/dev/null)
   if [ "$helper_uid" = "$(id -u)" ] || [ "$helper_uid" = 0 ]; then

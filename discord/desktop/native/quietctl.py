@@ -130,7 +130,9 @@ def server_tags(config: dict) -> bool:
 def save(path: Path, config: dict) -> None:
     parent = path.parent
     if not parent.exists():
-        parent.mkdir(parents=True, mode=0o700)
+        parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if parent.is_symlink() or not owned_path(parent, stat.S_ISDIR):
+        raise ValueError("unsafe settings directory")
     text = json.dumps(config, indent=2) + "\n"
     # mkstemp creates a fresh 0600 file; chmod after writing would leave a
     # short window and would follow a planted .tmp symlink.
@@ -200,7 +202,7 @@ def migrate_tags(data: Path) -> None:
             continue
         try:
             if not owned_path(path, stat.S_ISREG):
-                return
+                continue
         except FileNotFoundError:
             continue
         with closing(sqlite3.connect(
@@ -257,17 +259,33 @@ def enable_performance(data: Path) -> None:
     for target in (path, path.with_suffix(".json.pre-performance")):
         try:
             os.chmod(target, 0o600, follow_symlinks=False)
-        except FileNotFoundError:
+        except (FileNotFoundError, NotImplementedError):
             pass
     field = "desktop.performance"
     backup = path.with_suffix(".json.pre-performance")
-    # An existing backup means the migration already ran. If the field is
-    # gone now, the user removed it on purpose; do not put it back.
-    if field not in prefs and not backup.exists():
+    desired = dict.fromkeys((
+        "freeze_media", "plain_names", "flat_effects", "calm_loops", "small_caches", "no_prefetch",
+    ), True)
+    # Keep the six performance switches on. Other keys an update added stay
+    # as they are. The first pass saves the untouched preferences once.
+    if field in prefs:
+        current = {}
+        if isinstance(prefs.get(field), str):
+            try:
+                parsed = json.loads(prefs[field])
+                if isinstance(parsed, dict):
+                    current = parsed
+            except (ValueError, RecursionError):
+                pass
+        merged = json.dumps({**current, **desired}, separators=(",", ":"))
+        if prefs.get(field) != merged:
+            if not backup.exists():
+                save(backup, prefs)
+            prefs[field] = merged
+            save(path, prefs)
+    elif not backup.exists():
         save(backup, prefs)
-        prefs[field] = json.dumps(dict.fromkeys((
-            "freeze_media", "plain_names", "flat_effects", "calm_loops", "small_caches", "no_prefetch",
-        ), True), separators=(",", ":"))
+        prefs[field] = json.dumps(desired, separators=(",", ":"))
         save(path, prefs)
 
 
@@ -366,7 +384,8 @@ def main(argv: list[str]) -> int:
         except OSError as error:
             raise SystemExit(f"cannot lock settings: {error.strerror}") from error
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o022):
             raise SystemExit("unsafe settings lock file")
         fcntl.flock(fd, fcntl.LOCK_EX)
     config = load(path)

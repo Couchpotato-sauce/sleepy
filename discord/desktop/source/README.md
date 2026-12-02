@@ -12,8 +12,8 @@ checkout.
 | `build.sh` | Tests, lint, release build and copy into `../native/`. |
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. The stripped loader is about 1.29 MB and warm prepare
-is about 3.76 ms.
+`sleepy-quiet` at `s`. The stripped loader is 1,195,848 bytes and warm
+prepare is about 4.2 ms.
 
 ## Build
 

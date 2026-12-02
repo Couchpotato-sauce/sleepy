@@ -117,10 +117,18 @@ impl DesktopHttpTransport {
       )?;
 
       // 2. Every `dyn Transport` vtable slot in `.rdata` pointing to `send_fn`.
-      let send_slots = find_vtable_method_slots(image, send_fn, 1..=0x2000);
-      if send_slots.is_empty() {
-         return Err("no Transport vtable holds ReqwestTransport::send".to_owned());
-      }
+      // Those slots are diagnostics for `sigscan`; the loader only patches the
+      // returned future's poll slots, so it skips the extra scan.
+      #[cfg(feature = "sigscan")]
+      let send_slots = {
+         let slots = find_vtable_method_slots(image, send_fn, 1..=0x2000);
+         if slots.is_empty() {
+            return Err("no Transport vtable holds ReqwestTransport::send".to_owned());
+         }
+         slots
+      };
+      #[cfg(not(feature = "sigscan"))]
+      let send_slots = Vec::new();
 
       // 3. The `Box::pin` of the async state machine returns `(ptr, poll_vtable)`,
       //    from `send_fn` itself or a small helper it calls.

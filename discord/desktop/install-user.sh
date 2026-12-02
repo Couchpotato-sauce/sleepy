@@ -68,11 +68,12 @@ install_atomic() {
 }
 
 # Refuse a truncated or wrong-architecture loader before replacing the
-# installed one. The ELF header carries e_machine 0x3e for x86-64.
+# installed one. The header must be 64-bit little-endian ELF, a shared object
+# (ET_DYN), with e_machine 0x3e for x86-64.
 loader_elf=$(od -An -tx1 -N20 -- "${here}/native/libphoenix.so" 2>/dev/null | tr -d ' \n')
 case "$loader_elf" in
-  7f454c46*3e00) ;;
-  *) echo "not an x86-64 ELF loader: ${here}/native/libphoenix.so" >&2; exit 1 ;;
+  7f454c4602010100*03003e00) ;;
+  *) echo "not an x86-64 shared ELF loader: ${here}/native/libphoenix.so" >&2; exit 1 ;;
 esac
 install_atomic "${here}/native/libphoenix.so" "${libdir}/libphoenix.so" 755
 install_atomic "${here}/native/quiet-locators.json" \

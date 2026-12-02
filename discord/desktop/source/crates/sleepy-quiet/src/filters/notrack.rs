@@ -29,15 +29,16 @@ fn keep_event(event: &Value) -> bool {
 }
 
 fn filter_science(body: &[u8], allow_badges: bool) -> RequestAction {
+   // With badge tracking off the whole science request is dropped, so there
+   // is nothing to parse. This is the default and the common case.
+   if !allow_badges {
+      return RequestAction::Drop;
+   }
    let Ok(mut value) = serde_json::from_slice::<Value>(body) else {
       return RequestAction::Drop;
    };
    if let Some(events) = value.as_array_mut() {
-      if allow_badges {
-         events.retain(keep_event);
-      } else {
-         events.clear();
-      }
+      events.retain(keep_event);
       return serde_json::to_vec(&value).map_or(RequestAction::Drop, RequestAction::Replace);
    }
    let Some(object) = value.as_object_mut() else {
@@ -46,11 +47,7 @@ fn filter_science(body: &[u8], allow_badges: bool) -> RequestAction {
    let Some(events) = object.get_mut("events").and_then(Value::as_array_mut) else {
       return RequestAction::Drop;
    };
-   if allow_badges {
-      events.retain(keep_event);
-   } else {
-      events.clear();
-   }
+   events.retain(keep_event);
    serde_json::to_vec(&value).map_or(RequestAction::Drop, RequestAction::Replace)
 }
 
@@ -63,13 +60,16 @@ pub fn request(path: &str, body: &[u8], config: &Config) -> Option<RequestAction
    let starts = |prefix: &str| path.starts_with(prefix);
    let includes = |needle: &str| path.contains(needle);
 
-   if starts("/science") || includes("science") {
+   if starts("/science") {
       return Some(filter_science(body, allow_badges));
    }
    if starts("/analytics") || starts("/metrics") || starts("/track") || starts("/telemetry") {
       return Some(RequestAction::Drop);
    }
-   if includes("analytics") || includes("track") || includes("telemetry") || includes("sentry") {
+   // Keep the contains checks for the unambiguous names. "track" and
+   // "science" appear inside ordinary words (soundtrack), so they are
+   // anchored to the start of the API path above.
+   if includes("analytics") || includes("telemetry") || includes("sentry") {
       return Some(RequestAction::Drop);
    }
    if includes("metrics") {
@@ -99,13 +99,10 @@ mod tests {
    #[test]
    fn badge_events_are_off_by_default() {
       let body = br#"{"events":[{"type":"launch_game"}]}"#;
-      let Some(RequestAction::Replace(out)) = request("/science", body, &Config::default()) else {
-         panic!("expected a replacement");
-      };
-      assert_eq!(
-         serde_json::from_slice::<Value>(&out).unwrap()["events"],
-         serde_json::json!([])
-      );
+      assert!(matches!(
+         request("/science", body, &Config::default()),
+         Some(RequestAction::Drop)
+      ));
    }
 
    #[test]
@@ -126,12 +123,9 @@ mod tests {
       let mut config = config();
       config.notrack.allow_badge_tracking = false;
       let body = br#"{"events":[{"type":"launch_game"}]}"#;
-      let Some(RequestAction::Replace(out)) = request("/science", body, &config) else {
-         panic!("expected a replacement");
-      };
-      assert_eq!(
-         serde_json::from_slice::<Value>(&out).unwrap()["events"],
-         serde_json::json!([])
-      );
+      assert!(matches!(
+         request("/science", body, &config),
+         Some(RequestAction::Drop)
+      ));
    }
 }

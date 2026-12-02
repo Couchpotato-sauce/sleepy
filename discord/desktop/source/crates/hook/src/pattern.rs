@@ -73,6 +73,31 @@ impl Pattern {
          .collect()
    }
 
+   /// Whether the pattern matches at the very start of `haystack`. This is the
+   /// common prologue check, so it avoids `find_in`'s token and anchor
+   /// allocations.
+   #[must_use]
+   pub fn matches_at(self, haystack: &[u8]) -> bool {
+      for (index, token) in self.0.split_ascii_whitespace().enumerate() {
+         let Some(&byte) = haystack.get(index) else {
+            return false;
+         };
+         if token != "?" && token != "??" {
+            let bytes = token.as_bytes();
+            let (Some(high), Some(low)) = (
+               bytes.first().copied().and_then(hex_digit),
+               bytes.get(1).copied().and_then(hex_digit),
+            ) else {
+               return false;
+            };
+            if byte != high << 4 | low {
+               return false;
+            }
+         }
+      }
+      true
+   }
+
    /// Offsets in `haystack` where the whole pattern matches. The longest
    /// literal run is located with `memmem`, then each candidate is checked byte
    /// by byte.

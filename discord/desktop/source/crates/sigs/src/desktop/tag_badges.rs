@@ -6,12 +6,8 @@
 
 use phoenix_hook::image::{BuildId, Image};
 
+use super::LINUX_2334_BUILD_ID;
 use crate::Found;
-
-const BUILD_2334: [u8; 20] = [
-   0xcb, 0xe4, 0xba, 0x16, 0xfb, 0xcb, 0x47, 0xd4, 0x65, 0x3b, 0x5a, 0x66, 0x6f, 0x7d, 0xd6, 0xf6,
-   0x5b, 0xcb, 0xb8, 0x25,
-];
 
 /// The verified opcode prefix that makes a tag row take its no-badge branch.
 #[derive(Clone, Copy, Debug)]
@@ -218,7 +214,7 @@ impl Site {
 /// The table is intentionally build-specific. A generic optional-field test could
 /// skip a different sibling element or bypass drops in another build.
 pub fn server_tag_badges(image: &Image<'_>) -> Found<[TagBadgeSkip; 12]> {
-   if image.build_id.as_ref().map(BuildId::as_bytes) != Some(&BUILD_2334)
+   if image.build_id.as_ref().map(BuildId::as_bytes) != Some(&LINUX_2334_BUILD_ID)
       || image.eh_frame_hdr.is_none() || image.pointer_width != 8
    {
       return Err("no verified badge branches for this build".to_owned());

@@ -1,11 +1,11 @@
 # Desktop Phoenix
 
 The desktop entry and the `discord-phoenix` command start the current Phoenix
-tree (0.1.0.2334). `arch/` holds the launcher, desktop entry and icon.
+tree (0.1.0.2334). `arch/` holds the launcher, desktop entry, and icon.
 
 | Path | Purpose |
 | --- | --- |
-| `arch/` | Launcher, desktop entry, icon and system package |
+| `arch/` | Launcher, desktop entry, icon, and system package |
 | `native/libphoenix.so` | release native loader (access gate, build expiry, gateway, HTTP, GPUI row hide, pending counts) |
 | `native/quiet-locators.json` | locator seed for the current tree |
 | `source/` | buildable loader workspace: hooks, signatures, loader and `sigscan` |
@@ -14,7 +14,7 @@ tree (0.1.0.2334). `arch/` holds the launcher, desktop entry and icon.
 The shipping path is the loader's GPUI `Div::id` hooks: they set
 `display: none` on `dm-nitro-row`, `dm-shop-row`, `dm-quests` and
 `dm-family-center`, the server boost surfaces (`guild-powerups-*`,
-`guild-boosting-*`, `tab-boost`, …), the Guild Shop surfaces
+`guild-boosting-*`, `gb-*`, `tab-boost`, …), the Guild Shop surfaces
 (`guild-shop*`, `server-shop*`, `tab-shop`, …) and the channel-list
 `game-shop-*` action rows, so the rows leave layout completely. The
 `serverShop` switch also removes the shop guild features (`GUILD_PRODUCTS`,
@@ -22,10 +22,12 @@ The shipping path is the loader's GPUI `Div::id` hooks: they set
 which removes the Server Shop row next to Browse Channels at its source. The
 stock sidebar adds the Server Boosts kind to its layout vector. The loader
 makes that kind-0x0a branch unconditional, so the section, icon and empty
-slot never enter layout. The
-builder's own no-header and empty-row branches, the label `lea` and the shared
-label blank stay for any other surface that builds it. The gateway filter
-normalizes live guild premium fields.
+slot never enter layout. The `GuildBoostGoal` selector takes its own `None`
+path, so the sidebar's dedicated `boost-goal` row and the Guild Powerups card
+are never built; the card builder's `.flex()` otherwise resets the display
+after the ElementId id hook. The builder's own no-header and empty-row
+branches, the row skip, the label `lea` and the shared label blank stay as
+fallbacks. The gateway filter normalizes live guild premium fields.
 
 The gateway also keeps voice channel order stable. Each guild snapshot's
 `channels` array is sorted by `position`, with the channel id as a stable
@@ -38,8 +40,12 @@ Its Mana switches write `quiet.json` directly; the filters reload it. The page
 uses only Discord's own `Div`, `TextBlock` and `Switch` builders, so it adds no
 webview, server or JavaScript runtime. The tab includes the pending
 friend/message request count switches, which hook the badge and count builders
-natively, plus **Server boosts**, **Server shop**, **Server tags**, **Profile
-decorations**, **Not Staff tag** and **System font**. Notifications stay with
+natively, plus the rendering and privacy rows: **Promo rows**, **Profile
+decorations**, **Server tags**, **Not Staff tag**, **Composer gift button**,
+**System font**, **Quests**, **Orbs**, **Promotions**, **Shop surfaces**,
+**Boost info**, **Server boosts**, **Server shop**, **Block analytics**,
+**Clean tracking parameters**, **Hide typing indicator** and **Unlock stream
+quality**. Notifications stay with
 Discord's own notification settings and sounds. The settings-label locator
 still misses, so the row may keep its stock label; the section locator and the
 switches otherwise load. **Server tags** (`serverTags`, with legacy
@@ -69,16 +75,24 @@ leave the shipped check in place.
 
 The system-font switch rewrites `StyleRefinement.text.font_family` on every
 hooked `Div` and `TextBlock` to the desktop family from
-`fc-match -f %{family[0]} sans-serif`. A text block whose label contains a
-color emoji keeps the host emoji font, so reaction slots and suggestions stay
-visible. Custom emoji URLs use their static PNG extension, so animated custom
-emoji keep an image in the quick reaction strip; set
-`SLEEPY_NO_EMOJI_STATIC=1` to leave the GIF extension. Set
-`SLEEPY_SYSTEM_FONT` to override the family.
+`fc-match -f %{family[0]} sans-serif`. On Phoenix 2334, a text block whose
+label contains a color emoji keeps the host emoji font, so reaction slots and
+suggestions stay visible; newer builds apply the system font so you can check
+whether the client fixed the glyphs. Set `SLEEPY_SYSTEM_FONT` to override the
+family.
 The family is cached in `$XDG_CACHE_HOME/discord-phoenix/font-family` with a
 fontconfig stamp, so later starts skip the lookup until a font changes.
 The family is resolved at launch; the switch applies to styles written after
 it changes. Restart after changing `SLEEPY_SYSTEM_FONT` or the system font.
+
+The right-click quick reaction strip and **Add Reaction** menu use Phoenix's
+PNG thumbnails in still mode, including for animated custom emoji. This fix
+doesn't override Phoenix's animation settings. If emoji on messages stay
+still, turn off **Freeze animated images** in **DevTools > Performance**. This
+also allows animation for avatars, stickers, GIFs, and banners. **System font**,
+Unicode emoji, and the separate emoji picker path are unchanged. To restore
+the stock menu previews, set `SLEEPY_NO_EMOJI_STATIC=1` before launch. See the
+[reaction thumbnail validation](../reference/desktop-emoji-2026-12-01.md).
 
 The loader releases its temporary locator index and returns free allocator
 pages once at startup. The install ships a locator seed next to the loader, so
@@ -101,11 +115,13 @@ The launcher keeps login, store and cache on disk under
 a one-time cache migration for each profile that removes old server-tag fields
 and `GUILD_TAGS` features before the app starts and then writes a
 `.server-tags-v3` marker; it never prints cache content and is skipped when
-Server tags is off. The loader discards the app's `perf-run.json` writes;
-its `device_prefs.json` heartbeat
-about 56 KiB/min during a call is kept. The launcher enables the six
-Performance settings once and keeps `device_prefs.json` and its backup at
-`0600`; the loader creates `quiet.json` at `0600`.
+Server tags is off. The loader discards the app's `perf-run.json` writes. It
+also forces the settings store's dedicated heartbeat saver onto its stock
+early return, so `device_prefs.json` is no longer rewritten about every 13
+seconds during a call; the heartbeat stays in memory and real settings still
+save. The launcher enables the six Performance settings once and keeps
+`device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
+at `0600`.
 
 The loader log is discarded by default: the launcher exports
 `SLEEPY_LOG_PATH=/dev/null`, `open_log` returns `None` for that path, and the
@@ -114,8 +130,9 @@ app's stdout and stderr to `/dev/null`; the loader redirects app log files throu
 interposers,
 `voice-logs/`, the crash queue and `perf-run.json` opens to `/dev/null`. Set
 `SLEEPY_LOG_PATH` to a file, or set `QUIET_STDERR=1`, when debugging. The
-SQLite store, `device_prefs.json`, the login files and the app locks still
-write; they are required for chat cache, settings and single-instance login.
+SQLite store, the login files and the app locks still write; they are required
+for chat cache, login and single-instance locking. `device_prefs.json` now
+writes only when a real preference changes.
 
 The loader drops the hidden mana-html scrollbar declaration in memory so menus
 keep their default visibility; `SLEEPY_NO_SCROLLBAR_PATCH=1` opts out.
@@ -127,8 +144,9 @@ bandwidth. It applies on the next launch. Turn it on with
 [`reference/desktop-camera-2026-11-28.md`](../reference/desktop-camera-2026-11-28.md).
 
 `quiet.json` is created with mode `0600`; the loader refuses symlinks, files
-owned by another user, and files other users can write. No `quiet.log` is
-created by default. The
+owned by another user, and files other users can write. The launcher sets
+`SLEEPY_LOG_PATH=/dev/null`, so it creates no `quiet.log`; a direct start
+defaults to the data directory. The
 loader blocks the Sentry, errmon and external-reports hosts at the transport.
 The launcher clears queued crash files when no client is running.
 
@@ -141,13 +159,12 @@ Build the loader from the published source workspace:
 discord/desktop/source/build.sh
 ```
 
-Regenerate `native/quiet-locators.json` when the sigs sources or a
-loader-local scan change: bump `locs::VERSION`, delete both the user cache at
-`~/.local/share/discord-phoenix/cache/discord-phoenix/quiet-locators.json`
-and `native/quiet-locators.json`, run the new loader once under `bwrap` with
-no network or display, copy the regenerated cache into
-`native/quiet-locators.json`, and reinstall. The loader revalidates every seed
-hit before use, and the launcher replaces a seed copy whose content differs.
+Regenerate `native/quiet-locators.json` when the signature sources or a
+loader-local scan change. Bump `locs::VERSION` for a loader-local scan change.
+Run the new loader once under `bwrap` with an empty cache and no network or
+display. Copy the regenerated seed into `native/quiet-locators.json` and
+reinstall. Leave your live cache in place: the launcher replaces a seed copy
+whose content differs, and the loader revalidates every hit before use.
 
 Build and install the system package from the extracted tree:
 

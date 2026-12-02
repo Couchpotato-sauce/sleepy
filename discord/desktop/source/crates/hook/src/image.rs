@@ -462,25 +462,50 @@ impl Image<'static> {
    /// No thread runs the bytes or reads any aligned word being written, and
    /// no scan slice aliases those words.
    pub unsafe fn write_code(&self, addr: usize, bytes: &[u8]) -> Result<(), crate::Error> {
+      // SAFETY: forwarded from the caller.
+      unsafe { self.write_code_batch(&[(addr, bytes)]) }
+   }
+
+   /// Overwrites multiple code ranges under one protection change. Every
+   /// affected page must be writable before any bytes are changed. Later
+   /// ranges take precedence within overlapping words.
+   ///
+   /// # Safety
+   ///
+   /// No thread runs the bytes or reads any aligned word being written, and
+   /// no scan slice aliases those words.
+   pub unsafe fn write_code_batch(&self, patches: &[(usize, &[u8])]) -> Result<(), crate::Error> {
       const WORD: usize = size_of::<usize>();
-      if bytes.is_empty() {
-         return Ok(());
-      }
-      let end = addr.checked_add(bytes.len()).ok_or(crate::Error::Unmapped { addr })?;
-      let span = addr..end;
       let _serial = PROTECT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-      let mut writes = Vec::new();
-      for word in (span.start & !(WORD - 1)..span.end).step_by(WORD) {
-         let mut current: [u8; WORD] = self
-            .read(word, WORD)
-            .and_then(|current| current.try_into().ok())
-            .ok_or(crate::Error::Unmapped { addr: word })?;
-         for (at, byte) in (word..).zip(&mut current) {
-            if span.contains(&at) {
-               *byte = bytes[at - span.start];
+      let mut writes: Vec<(usize, usize)> = Vec::new();
+      for &(addr, bytes) in patches {
+         if bytes.is_empty() {
+            continue;
+         }
+         let end = addr.checked_add(bytes.len()).ok_or(crate::Error::Unmapped { addr })?;
+         let span = addr..end;
+         let earlier = writes.len();
+         for word in (span.start & !(WORD - 1)..span.end).step_by(WORD) {
+            let prior = writes[..earlier].iter_mut().find(|(slot, _)| *slot == word);
+            let mut current: [u8; WORD] = if let Some((_, value)) = &prior {
+               value.to_le_bytes()
+            } else {
+               self.read(word, WORD)
+                  .and_then(|current| current.try_into().ok())
+                  .ok_or(crate::Error::Unmapped { addr: word })?
+            };
+            for (at, byte) in (word..).zip(&mut current) {
+               if span.contains(&at) {
+                  *byte = bytes[at - span.start];
+               }
+            }
+            let value = usize::from_le_bytes(current);
+            if let Some((_, slot)) = prior {
+               *slot = value;
+            } else {
+               writes.push((word, value));
             }
          }
-         writes.push((word, usize::from_le_bytes(current)));
       }
       // SAFETY: aligned words in this module, under the caller's guarantee.
       unsafe { self.swap_words_locked(&writes) }.map(drop)
@@ -514,7 +539,7 @@ impl Image<'static> {
       let displaced = self
          .read(addr, prologue_len)
          .ok_or(crate::Error::Unmapped { addr })?;
-      if prologue_len < ABSOLUTE_JUMP_LEN || prologue.find_in(displaced).first() != Some(&0) {
+      if prologue_len < ABSOLUTE_JUMP_LEN || !prologue.matches_at(displaced) {
          return Err(refuse("the prologue does not match"));
       }
       if !crate::x86::relocatable(displaced, addr) {
@@ -865,6 +890,40 @@ fn last_at_or_below(
 #[cfg(test)]
 mod tests {
    use super::*;
+
+   #[cfg(unix)]
+   #[test]
+   fn code_batch_checks_all_words_before_writing() {
+      const WORD: usize = size_of::<usize>();
+      let mut backing = [0usize; 2];
+      let addr = backing.as_mut_ptr() as usize;
+      let image = Image {
+         path: String::new(),
+         build_id: None,
+         segments: vec![Segment {
+            addr,
+            // SAFETY: this test owns both aligned words for the image's life.
+            bytes: unsafe { SegmentBytes::mapped(addr, WORD * 2) },
+            executable: false,
+            writable: true,
+         }],
+         eh_frame_hdr: None,
+         arm_exidx: None,
+         pdata: None,
+         pointer_width: WORD,
+      };
+      // SAFETY: no other thread or borrow can access the test words.
+      unsafe {
+         assert!(image.write_code_batch(&[(addr + 1, &[1, 2]), (addr + WORD * 2, &[3])]).is_err());
+         assert_eq!(image.read(addr, WORD * 2), Some(&[0; WORD * 2][..]));
+         image.write_code_batch(&[(addr + 1, &[1, 2]), (addr + 2, &[9]), (addr + WORD, &[3])]).unwrap();
+      }
+      let mut expected = [0; WORD * 2];
+      expected[1] = 1;
+      expected[2] = 9;
+      expected[WORD] = 3;
+      assert_eq!(image.read(addr, WORD * 2), Some(&expected[..]));
+   }
 
    #[test]
    fn function_bounds_read_the_fde_range() {

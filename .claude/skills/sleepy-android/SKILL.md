@@ -22,7 +22,7 @@ Builds and verifies Sleepy's patched Discord **358.2 Alpha (`358200`)** arm64 AP
 - Current built APKs:
   - Unsigned: `discord-alpha-358.2-patched-unsigned.apk` — **277,481,072 bytes**, SHA-256 `f7822e04…`
   - Aligned-signed (test key): `discord-alpha-358.2-patched-aligned-signed.apk` — **278,670,771 bytes**, SHA-256 `4b88b91c…`
-- **No ADB device is connected**, so phone signing (`CN=sleepy`) and device install are pending.
+- **Installed on the phone** with Sleepy Signer (`CN=sleepy`) over `com.discord`; `dumpsys` reports `versionCode=358200`. The phone-signed copy is `3177ffbc…` (278,973,872 bytes).
 
 ## Build checklist
 
@@ -95,10 +95,9 @@ Requires local Sleepy Signer 3.15.9 (`versionCode 31519`) with `SignActivity`. C
 ```sh
 adb shell dumpsys package com.discord | grep -E 'versionCode|lastUpdateTime'
 adb logcat -d -s PhoenixJS | tail -40
-adb shell am start -n com.discord/dev.sleepy.discord.SleepySettingsActivity
 ```
 
-Expect `versionCode=358200`, `quiet: system font active`, `quiet: collapsed N promotion node(s)`, `quiet: blocked /...`, `quiet: N gateway events hooked`, and **Sleepy settings** opening the AMOLED activity.
+Expect `versionCode=358200`, `quiet: system font active`, `quiet: collapsed N promotion node(s)`, `quiet: blocked /...`, and `quiet: N gateway events hooked`. The settings activity is `android:exported="false"`, so `adb shell am start` is denied; open Discord Settings, press **Sleepy settings**, and expect `quiet: opened Sleepy settings`.
 
 ## Where to change what
 

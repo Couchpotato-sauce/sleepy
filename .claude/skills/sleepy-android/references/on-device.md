@@ -3,9 +3,10 @@
 ## Paths and facts
 
 - Phone: Pixel 10 Pro, arm64, Discord **358.2 Alpha (`versionCode 358200`)**.
-- Current build status (2026-12-02): **no ADB device connected**; phone signing is pending.
+- Current build status (2026-12-02): **installed over `com.discord`** with `versionCode=358200`; startup logs show the expected filters and no crash-buffer entry.
+  - Phone-signed APK: `discord-alpha-358.2-patched-phone-signed.apk` (`3177ffbc…`, 278,973,872 bytes).
   - Unsigned APK: `discord-alpha-358.2-patched-unsigned.apk` (`f7822e04…`, 277,481,072 bytes).
-  - Aligned-signed APK: `discord-alpha-358.2-patched-aligned-signed.apk` (`4b88b91c…`, 278,670,771 bytes).
+  - Local test-key APK: `discord-alpha-358.2-patched-aligned-signed.apk` (`4b88b91c…`, 278,670,771 bytes).
 - ADB: `$HOME/.local/opt/platform-tools/adb` (fallback `$HOME/portable-tools/android-sdk/platform-tools/adb`).
 - Signer: local Sleepy 3.15.9 (`versionCode 31519`) with `SignActivity` (`CN=sleepy`). Store builds without `SignActivity` cannot sign.
 - Discord launcher: `com.discord/com.discord.main.MainActivity`; Settings deep link: `discord://app/settings`.
@@ -38,14 +39,11 @@ Expect:
 
 Check Settings overview: `Shop` and `Quests` rows are hidden while `My Subscriptions` and `Gift Inventory` stay; a channel named `Shop` still renders.
 
-Open the activity directly:
+The settings activity is `android:exported="false"`, so `adb shell am start -n com.discord/dev.sleepy.discord.SleepySettingsActivity` is denied. Open `discord://app/settings`, scroll to **Sleepy settings**, press it, and expect `quiet: opened Sleepy settings` in logcat. Do not tap rows in private chats.
 
-```sh
-adb shell am start -W -n com.discord/dev.sleepy.discord.SleepySettingsActivity
-adb shell uiautomator dump /sdcard/sleepy.xml
-```
+If a UI dump is needed, use `adb shell uiautomator dump /sdcard/sleepy.xml` and read only the Sleepy row bounds; do not print private message or channel text.
 
-Expect AMOLED black page, Privacy/Interface cards, **Use the system font** switch, and merged `quiet.json` writes preserving keys like `serverBoost`. To test the in-app row, open `discord://app/settings`, scroll to **Sleepy settings**, tap it, and expect `quiet: opened Sleepy settings` in logcat. Do not tap rows in private chats.
+Expect an AMOLED black page, Privacy/Interface cards, the **Use the system font** switch, and merged `quiet.json` writes preserving keys like `serverBoost`.
 
 ## Failure modes
 

@@ -102,10 +102,18 @@ core's final pass is 50 OK, and blocklist rebuilds 53 host and 81 API rules.
 | `discord-alpha-358.2-patched-aligned-signed.apk` | 278,670,771 | `4b88b91c…` |
 
 The sink source template is `2761351d…`; `native-sink.py` fills the build id
-and registry anchor, so the APK carries `libplg.so` as `c3301639…`. No ADB
-device is connected, so the APK is
-not installed. Sign the unsigned file on the phone with Sleepy Signer
-(`CN=sleepy`) and install it over `com.discord`; never uninstall.
+and registry anchor, so the APK carries `libplg.so` as `c3301639…`.
+
+ADB was connected after the build. `install-phone.sh` signed the unsigned
+file with Sleepy Signer (`CN=sleepy`), pulled
+`discord-alpha-358.2-patched-phone-signed.apk` (`3177ffbc…`, 278,973,872
+bytes) into `dist/`, and installed it over `com.discord`. `dumpsys` reports
+`versionCode=358200`; startup logs show 89 gateway events, 2 message slots,
+19 cosmetic slots, the system font and Google Sans active, and the expected
+blocklist drops. The crash buffer is empty. Pressing the in-app **Sleepy
+settings** row logged `quiet: opened Sleepy settings` and resumed
+`dev.sleepy.discord.SleepySettingsActivity`; the activity is not exported,
+so that row is the supported launch path.
 
 ## Still open
 

@@ -1,6 +1,6 @@
 # Android — task board
 
-Updated: 2026-12-02 12:55 CET
+Updated: 2026-12-02 13:25 CET
 
 ## Current requests
 
@@ -11,21 +11,19 @@ Updated: 2026-12-02 12:55 CET
   member, DM and `tag-after-text` ids, and the sink was rebuilt with the
   reentrant UI lock, panic guard and hidden-node cap. See the
   [video and tag note](discord/reference/android-3582-video-tags-2026-12-02.md).
-- [ ] **Sign and install the rebuilt 358.2 APK on the phone.** No ADB device
-  is connected. Sign `dist/discord-alpha-358.2-patched-unsigned.apk`
-  (`f7822e04…`) with Sleepy Signer (`CN=sleepy`) and install it over
-  `com.discord`; do not uninstall. Keep the old phone-signed APK as the
-  fallback. If a call or PIP black-screens and the RenderThread aborts,
-  restore the stock `VideoStreamViewManager` decode and rebuild; the
-  blank-video switch is gone from this source tree.
-- [x] **Sign and install the rebuilt 358.2 APK.** `tools/install-phone.sh`
-      signed the unsigned file with Sleepy Signer, verified `CN=sleepy`, and
-      installed it over `com.discord`. `dumpsys` reports `versionCode=358200`
-      and `versionName=358.0 - Alpha`. The phone-signed copy is in `dist/`.
-      See the [358.2 note](discord/reference/android-3582-2026-12-01.md).
-- [ ] **Verify the settings activity and system font on device.** Open
-      **Settings > Sleepy settings**, toggle Google Sans, restart, and check
-      `quiet: system font active` in `adb logcat -s PhoenixJS`.
+- [x] **Sign and install the rebuilt 358.2 APK on the phone.** ADB is now
+  connected. `install-phone.sh` signed `f7822e04…` with Sleepy Signer
+  (`CN=sleepy`) and installed it over `com.discord`; `dumpsys` reports
+  `versionCode=358200` and `versionName=358.0 - Alpha`. The phone-signed copy
+  is `3177ffbc…` (278,973,872 bytes) in `dist/`.
+- [x] **Verify the Sleepy settings activity on device.** The activity is
+  `exported="false"`, so `adb shell am start` is denied. Pressing the in-app
+  **Sleepy settings** row logged `quiet: opened Sleepy settings` and resumed
+  `dev.sleepy.discord.SleepySettingsActivity`. System font and filters are
+  also confirmed: `quiet: system font active`, `quiet: Google Sans loaded`,
+  89 gateway events, 2 message slots, 19 cosmetic slots, and the blocklist
+  drops `/quests`, `/promotions`, `/billing`, `/affinit`, `/collectibles` and
+  `dealer.spotify.com`. No crash-buffer entry after the install.
 - [ ] **Re-derive `verify-stubs.py` for 358.2.** It still reads the old target
       tables. `verify-asks.py` was deleted because it checked dropped fixes.
 - [x] **Remove the dropped custom-fix code from the patch sources.** The
@@ -37,6 +35,16 @@ Updated: 2026-12-02 12:55 CET
 
 ## Delivered
 
+- **Device install, December 2.** ADB connected to the Pixel 10 Pro.
+  `install-phone.sh` pushed the unsigned APK, signed it with Sleepy Signer
+  (`CN=sleepy`), pulled `3177ffbc…` (278,973,872 bytes) into `dist/`, and
+  installed it over `com.discord`. `dumpsys` reports `versionCode=358200`.
+  Startup logs show 89 gateway events, 2 message slots, 19 cosmetic slots,
+  the system font and Google Sans active, and the blocklist dropping the
+  expected paths. The crash buffer is empty. The Sleepy settings row opened
+  `dev.sleepy.discord.SleepySettingsActivity` and logged
+  `quiet: opened Sleepy settings`; the activity is not exported, so the
+  in-app row is the only launch path.
 - **Skill refresh, December 2.** AGY Hydrogen rewrote the `sleepy-android`
   skill for 358.2 (358200): the blocklist `if-ltz`/`hostOf` fix, the bounded
   native sink, the seven `SLEEPY_JS_ONLY` tag targets, the current APK
@@ -65,9 +73,8 @@ Updated: 2026-12-02 12:55 CET
   and carries the reentrant UI lock, panic guard and 8192-id cap. The unsigned
   APK is `1c5d8823…` (277,579,304 bytes) and the aligned-signed copy is
   `a3ef492b…` (278,764,979 bytes); the bundled bundle is `58b2f8f3…` and
-  `libplg.so` is `65de7feb…`. Phone signing and install are pending because no
-  ADB device is connected. See the
-  [video and tag note](discord/reference/android-3582-video-tags-2026-12-02.md).
+  `libplg.so` is `65de7feb…`. That build was superseded by the rebuilt APK
+  later that day; see the [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
 - **Rebase to 358.2, December 1.** The APK is stock Discord 358200 plus the
   Sleepy plugins, the server-tag stubs, and the Sentry, telemetry and
   analytics removal. The custom device and call fixes are dropped. The patch
@@ -103,12 +110,11 @@ Updated: 2026-12-02 12:55 CET
 - APK: `discord/build/358200/out/discord-alpha-358.2-patched-unsigned.apk`
   (`f7822e04…`, 277,481,072 bytes) for phone signing,
   `discord/build/358200/out/discord-alpha-358.2-patched-aligned-signed.apk`
-  (`4b88b91c…`, 278,670,771 bytes) from the local test key, and the older
-  phone-signed `dist/discord-alpha-358.2-patched-phone-signed.apk` as the
-  fallback.
-- The new APK is not installed yet: no ADB device is connected. Sign the
-  unsigned file on the phone with Sleepy Signer (`CN=sleepy`) and install it
-  over `com.discord`; never uninstall.
+  (`4b88b91c…`, 278,670,771 bytes) from the local test key, and the installed
+  phone-signed `discord/dist/discord-alpha-358.2-patched-phone-signed.apk`
+  (`3177ffbc…`, 278,973,872 bytes).
+- The phone-signed APK is installed over `com.discord` (`versionCode=358200`);
+  it was never uninstalled.
 - Reports:
   [`discord/reference/android-cleanup-2026-12-02.md`](discord/reference/android-cleanup-2026-12-02.md),
   [`discord/reference/android-3582-video-tags-2026-12-02.md`](discord/reference/android-3582-video-tags-2026-12-02.md),
@@ -125,8 +131,9 @@ Updated: 2026-12-02 12:55 CET
   files assemble. The packaged bundle returns `null` for
   48186/48187/48188/71781/26628 and `false` for 47787/47788; the tree has no
   blank-video marker and the stock `VideoStreamViewManager`; the packaged
-  `libplg.so` template is `2761351d…`. No ADB device is connected, so the new
-  APK is not installed.
+  `libplg.so` template is `2761351d…`. ADB connected after the build: the
+  phone-signed APK (`3177ffbc…`) is installed over `com.discord`,
+  `dumpsys` reports `versionCode=358200`, and the crash buffer is empty.
 - December 1 pass: 66 applied, 38 skipped, 0 failed. Core's final pass is
   50 OK; blocklist rebuilds 54 host and 81 API entries; the Phoenix host
   patches report 8 OK.

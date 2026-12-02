@@ -77,9 +77,27 @@ cleanups later brought the shipped loader to 1,200,768 bytes and warm prepare
 to 4.88 ms. It is gated
 to Linux 2334; `SLEEPY_NO_STORE_COALESCE=1` opts out and
 `SLEEPY_STORE_PERSIST_SECS` sets the interval. The new loader and seed are
-installed under `~/.local`; the running client keeps the old mapping until the
-next restart, and do not restart during a call. Full detail is in the
+installed under `~/.local`; full detail is in the
 [2383 note](desktop-2383-2026-12-02.md#store-persist-coalescing).
+
+### Post-restart disk recheck (`c646fefe…`)
+
+After restarting onto the `c646fefe…` loader and `0.1.0.2334-4` package
+(`PID 1200267`), 60-second samples measured:
+
+| Window | `write_bytes` | `wchar` | `syscw` | Primary writers |
+| --- | ---: | ---: | ---: | --- |
+| Idle, between 120 s flushes | +0 | +18,721 | +2,167 | `eventfd`/pipe wakeups only |
+| Idle, across one 120 s flush | +2,682,880 | +2,670,049 | +3,532 | `cache.sqlite-wal` (`0 -> 2,645,584 B`), 1 media mtime |
+| Active + 300 s WAL checkpoint | +5,881,856 | +5,624,179 | +1,903 | WAL `4,017,656 -> 0 B` into `cache.sqlite`, 5 media mtimes |
+| Active browsing + render (`61 s`) | +3,661,824 | — | — | WAL `2.65 -> 6.06 MB`, 36+ media files, `mesa_cache.idx` (`1,084 B`) |
+| Active follow-up | +602,112 | +595,443 | +2,222 | WAL `6.06 -> 6.62 MB`, 1 new media (`1,526 B`), `device_prefs.json` (`13,952 -> 13,951 B`) |
+
+Over a ~7-minute combined span, `write_bytes` averaged `1.90 MiB/min`
+(`32.4 KiB/s`), down from `9.5–24.3 MB/min` before store persist coalescing.
+`device_prefs.json` wrote once in 15+ minutes, and `quietctl.py` / `config.rs`
+already skip no-op `device_prefs.json` and `quiet.json` writes on startup and
+toggles.
 
 ## Memory and VRAM
 
@@ -108,6 +126,32 @@ validated seed. The safe opportunities are:
 Rejected: `MADV_DONTNEED` over live file mappings, resetting reference bits,
 forced pageout/swap, a trim thread and a second host. Keep the one-shot startup
 cleanup.
+
+### Post-restart memory and VRAM (`c646fefe…`)
+
+On the restarted `c646fefe…` client (`PID 1200267`, swap `0`):
+
+| Measure | Idle baseline | Detailed `smaps` idle | Active window |
+| --- | ---: | ---: | ---: |
+| RSS / PSS | 376,872 / 351,189 kB | 364,804 / 338,983 kB | 407,644 / 383,334 kB (peak 410,728 / 386,418) |
+| `Pss_Anon` / `Pss_File` | 103,648 / 247,540 kB | 92,528 / 246,454 kB | 113,780 / 269,551 kB |
+| Process VRAM / GTT | 69,936 / 2,052 KiB | 69,952 / 2,052 KiB | 113,892 / 2,052 KiB |
+| Board VRAM (`mem_info_vram_used`) | 1,425,680 KiB (1.36 GiB) | 1,420,112 KiB | 1,436,636 KiB |
+
+In the detailed `smaps` pass, `libphoenix.so` accounts for `1,180 kB` PSS
+(`820 kB` code, `320 kB` clean `.rodata`, `32 kB` RELRO, `8 kB` `.data`/`.bss`),
+`44 kB` of anonymous RX trampoline pages (`11` x 4 KiB pages), and `148 kB` of
+copy-on-write patched text pages inside `discord-phoenix`. Phoenix owns the
+executable (`197,676 kB` PSS incl. `14,036 kB` RELRO), private heap/arenas
+(`74,440 kB` RSS incl. two SQLite `16,384 KiB` pager caches), `cache.sqlite`
+`mmap` (`31,128 kB` PSS + `32 kB` `-shm`), fonts/fontconfig (`12,521 kB` PSS),
+and `detectable` plus system `.so`s (`8,323 kB` PSS); Mesa/LLVM/Vulkan ICDs add
+`13,495 kB` PSS. Process VRAM covers `20–30 MiB` `drm-shared-vram` swapchain
+buffers, `10,752 KiB` `drm-purgeable-vram`, GPUI (`GPUI_IMAGE_PAGE_BUDGET_MIB`
+64 MiB default, `6` idle sweeps) and Rive Vulkan atlases, and zero active video
+decoder pools (`drm-engine-enc` `1.32 ms` from the startup probe). Phoenix uses
+4.9–8.0% of the board total, alongside `cosmic-comp` (`350,200 KiB`), browsers,
+editors, Xwayland, and Steam.
 
 ## Unused code and gates
 

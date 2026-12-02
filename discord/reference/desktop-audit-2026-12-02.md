@@ -3,7 +3,9 @@
 The final desktop audits ran with `claude-codex` after the AGY quota was
 exhausted. Three sessions completed: disk activity, memory/VRAM and unused
 code. The security/docs session and all three Android audits were blocked by
-the Codex five-hour usage window; they are queued for its reset.
+the Codex five-hour usage window. The user reserves `claude-codex`, so no retry
+is queued there; the remaining audits wait for the AGY quota and run as
+separate AGY sessions.
 
 The sessions were read-only. No workspace file changed and the client was not
 restarted. Findings are advisory; none of the patch sketches below is
@@ -32,6 +34,33 @@ Safe candidates:
 2. Skip formatting-only launcher prefs rewrites and redundant `chmod 0600`
    calls. About 12.6 KB per avoided launch write, plus metadata writes.
 3. Skip identical `quiet.json` sets before serializing.
+
+### Write verification
+
+A second two-minute sample at 19:33–19:35 confirms the writes are the client's
+own cache, not the loader:
+
+| Window | write_bytes | wchar | syscw |
+| --- | ---: | ---: | ---: |
+| 0–60 s | +8,892,416 | +8,863,279 | +6,435 |
+| 60–120 s | +10,039,296 | +10,008,887 | +6,223 |
+| Total | +18,931,712 | +18,872,166 | +12,658 |
+
+The account `cache.sqlite` stayed at 40,091,648 bytes; `cache.sqlite-wal`
+cycled from 8,240,680 to 8,388,568 bytes, and the main DB mtime advanced about
+once a minute. The writes match the data at the block layer, so there is no
+large filesystem amplification. `device_prefs.json` did not change in this
+window, and the loader-owned `font-family` and `quiet-locators.json` kept
+their startup mtimes.
+
+The writes are transactional SQLite cache updates and media-cache entries.
+They are bounded by the database and cache policy, do not grow the main DB
+unboundedly, and cannot corrupt the store through normal checkpointing. At
+this rate the client writes about 0.6 GB per active hour; that is normal
+client behavior, not a loader fault. The loader's own avoidable writes (logs,
+crash queue, heartbeat prefs) are already suppressed. Suppressing the SQLite
+cache would require changing the client's connection policy, which the audit
+rejects as unverified and corruption-prone.
 
 ## Memory and VRAM
 
@@ -99,13 +128,13 @@ Documentation corrections:
 
 ## Remaining audits
 
-Blocked by the Codex usage window (primary 5h at 100%, resets in about 4h12m
-from 19:10):
+The Codex five-hour window is at 100%, and `claude-codex` is reserved by the
+user, so no retry is queued there. AGY's quota refreshes sooner (about 21:49);
+the remaining audits wait for it:
 
 - Desktop security and documentation accuracy.
 - Android performance and memory.
 - Android unused code and stale fixes.
 - Android security, OWASP/CWE and documentation accuracy.
 
-They are queued as separate `claude-codex` sessions for the reset; no AGY call
-is planned.
+They run as separate AGY sessions, not one prompt.

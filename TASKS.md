@@ -13,9 +13,10 @@ Updated: 2026-12-02
   SQLite checkpoint changes and the Mesa cache disable are rejected. No patch
   is applied. See the [audit note](discord/reference/desktop-audit-2026-12-02.md).
 - [ ] **Finish the blocked audits.** Desktop security/docs and all three
-  Android audits hit the Codex five-hour usage limit (primary 5h at 100%,
-  resets about 4h12m after 19:10). They are queued as separate
-  `claude-codex` sessions for the reset; the AGY quota is also exhausted.
+  Android audits hit the Codex five-hour usage limit. The user reserves
+  `claude-codex`, so no retry is queued there and it must not be used without
+  an explicit request. AGY's quota resets sooner (about 21:49); the remaining
+  audits wait for it and run as separate AGY sessions.
 - [x] **Prepare the loader for Phoenix 2383.** The GPUI child push is found
   from the call that takes the parent's children field, and the string element
   is found through the sibling that pushes onto the same list. The 2334

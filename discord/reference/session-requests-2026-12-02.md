@@ -28,7 +28,7 @@ confirmation.
 | 19 | Check the `sunhook-lru` branch for anything useful | Done | The branch is a one-line `Cargo.lock` bump to `sunhook` `cddec7b`, a macOS-only shadowhook mark-cache change. It evicts the least recently used image marks, skips images without an `LC_UUID`, and takes its lock through `sh_safe`. It does not touch Linux or the loader. The eviction and unique-key lessons match the fixes already made here (oldest in-flight response evicted, locator cache keyed by build id), so nothing was ported. |
 | 20 | Verify this session's requests in a markdown file and audit the changes | Done | This file is the verification. The final audit and its result are recorded at the end. |
 | 21 | Measure desktop and mobile, and remove the remaining Android tags/decorations | Done with caveat | Desktop live PSS/RSS/VRAM and headless peak are recorded in the 2383 note; Android PSS/RSS/swap/CPU are in the cleanup note. The second xhigh pass hides DM and channel-list tags and collapses the pill gap; the phone confirms both surfaces. The profile pop-out tag text and profile-card effects remain and are row 22. |
-| 22 | Hide the profile pop-out tag text and the profile-card effects, then audit desktop and Android separately | Built, install pending ADB | The third pass scopes bare `Tag*` ids to server-tag surfaces, keeps bot/GIF/game/PayPal/stream-quality tags and short usernames, and hides card effects without hiding spinners, typing/voice or activity widgets. 43 tests pass; `e75a1a8d…` (277,515,668 bytes) is unsigned and `b3629061…` (278,699,443 bytes) is test-signed. AGY hit its quota, so the separate desktop and Android audits run with `claude-codex` in focused sessions. |
+| 22 | Hide the profile pop-out tag text and the profile-card effects, then audit desktop and Android separately | Built, install pending ADB | The third pass scopes bare `Tag*` ids to server-tag surfaces, keeps bot/GIF/game/PayPal/stream-quality tags and short usernames, and hides card effects without hiding spinners, typing/voice or activity widgets. 43 tests pass; `e75a1a8d…` (277,515,668 bytes) is unsigned and `b3629061…` (278,699,443 bytes) is test-signed. The desktop disk, memory and unused audits completed with `claude-codex`; the remaining desktop security and Android audits wait for the AGY reset. `claude-codex` is reserved by the user. |
 
 ## Why `bugsnag.com` was removed
 
@@ -74,6 +74,7 @@ and the `core.py` line count; both are corrected here (4,207 lines).
 
 The second Android pass was not covered by that audit. The third pass now
 builds the profile pop-out and profile-card fixes; the phone install waits for
-ADB. AGY hit its quota, so the final audits run with `claude-codex` as
-separate desktop and Android sessions for performance, unused code, OWASP and
-CWE.
+ADB. The desktop disk, memory and unused audits completed with
+`claude-codex`; the remaining desktop security and Android audits wait for the
+AGY quota. `claude-codex` is reserved by the user and is not used without an
+explicit request.

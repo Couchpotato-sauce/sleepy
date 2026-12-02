@@ -104,6 +104,12 @@ Updated: 2026-12-02
 
 ## Delivered
 
+- **Skill refresh, December 2.** AGY Hydrogen rewrote the
+  `desktop-equicord-update` skill with the final loader, seed and warm
+  baselines, the 2383 locator notes, the five-miss gate, `cargo audit`, and a
+  finish checklist. The Android `sleepy-android` skill was refreshed in its
+  repository. A second AGY audit returned PASS after fixing one malformed
+  command placeholder.
 - **Couchpotato publish, December 2.** The `desktop` branch and the mirror
   `desktop` branch are current. The shipped loader is `89f9e1fc…` (1,195,848
   bytes) and the seed is `086e843c…` (22,884 bytes, 26 results, key

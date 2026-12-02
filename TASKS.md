@@ -4,6 +4,14 @@ Updated: 2026-12-02
 
 ## Current requests
 
+- [ ] **Investigate desktop disk writes and look for memory/VRAM wins.** The
+  client now maps `89f9e1fc…`; a 60-second sample shows 24.3 MB of writes
+  (mostly `cache.sqlite`/WAL and the media cache), a 12.6 KB
+  `device_prefs.json` rewrite every ~61 s, and shader-cache writes. The loader
+  already redirects logs and skips the heartbeat saver. AGY Hydrogen xhigh
+  investigates safe reductions and whether loader-side hooks can lower anon
+  memory or texture VRAM; the work waits for the quota refresh. See the
+  [2383 note](discord/reference/desktop-2383-2026-12-02.md).
 - [x] **Prepare the loader for Phoenix 2383.** The GPUI child push is found
   from the call that takes the parent's children field, and the string element
   is found through the sibling that pushes onto the same list. The 2334

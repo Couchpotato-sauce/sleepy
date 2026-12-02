@@ -13,10 +13,10 @@ confirmation.
 | 4 | Remove unneeded desktop fixes, especially the scrollbar patch | Done | The 2334 binary has no `::-webkit-scrollbar` or `scrollbar-color:transparent` rule, so the patch and its two scans were removed. The seed and locator version were regenerated. |
 | 5 | Check whether the loader changes can improve VRAM or memory | Done with caveat | The loader makes no GPU allocation, so it cannot change VRAM; the wins are the smaller mapping, fewer startup allocations and one-pass filters. A live PSS/VRAM sample needs a client restart, which was not forced during a call. |
 | 6 | Audits last, with AGY | Done | Opus and Hydrogen reviewed the earlier changes; the final Hydrogen audit reviewed the formatter, fix necessity, unsafe code, OWASP, CWE and size. Its findings are in the [2383 note](desktop-2383-2026-12-02.md#post-audit-hardening). |
-| 7 | Hide server tags on Android | Done with caveat | The native matcher covers `tag-after-text`, profile, member, DM, guild and clan tag ids, and `ensureUserPrimaryGuild` stays null. The six JS stubs were already present. The rebuilt APK is not installed because no ADB device is connected. |
+| 7 | Hide server tags on Android | Done with caveat | The native matcher covers `tag-after-text`, profile, member, DM, guild and clan tag ids, and `ensureUserPrimaryGuild` stays null. The six JS stubs were already present. The rebuilt APK is installed over `com.discord` (`versionCode=358200`); a visual tag check remains. |
 | 8 | Fix the Android PIP black screen during calls | Done with caveat | The black screen was caused by the leftover blank-video patch, which replaced the video view with a plain `View`. The stock `VideoStreamViewManager` is restored, so PIP uses the client's surface. A device check is pending the phone install. |
 | 9 | Fix the Android channel-list freeze or crash during calls | Done with caveat | The sink keeps the reentrant UI lock, the panic guard, the 8192-id cap, bounded frame allocations and the `Op::Root` row reset. Stock Discord on Android 17 still has a GC and buffer-queue ANR; a crash trace is the remaining way to separate the causes. |
-| 10 | Use the phone sudo and no ADB | Done | The package rebuild used the supplied sudo credential. No ADB command was run, and the APK is left for phone signing. |
+| 10 | Use the phone sudo and no ADB | Done | The package rebuild used the supplied sudo credential. No ADB was used until the phone was connected later; the signed APK is now installed over `com.discord`. |
 | 11 | Crawl the Sunbird build domain with another DNS and check commits and PR #378 | Done | Cloudflare and Google DoH were used. The mirror still serves only 2334/2229/2233, and `update.sunbird.tools` reports desktop 2334. PR #378 is a plugin-only declutter UI change, not a build. See the [2383 note](desktop-2383-2026-12-02.md#availability-check). |
 | 12 | Try Discord's own auto-update to obtain 2383 | Done with caveat | A copied AppImage ran with the live store and session and logged `updater on=true phoenix=true`, but made no check or download in 120 seconds. The tester manifest is behind Cloudflare Access; the remaining trigger is the in-app action or a longer schedule. |
 | 13 | Audit the Android build and remove unneeded code and fixes | Done | The dropped device and call fixes, their options, manifest rows, `options.json` keys, unreferenced `.hasm` files, `core.py.bak`, `rightedge` and `verify-asks.py` are deleted. `core.py` drops from 6,195 to 4,207 lines. See the [cleanup note](https://github.com/Couchpotato-sauce/sleepy/blob/android/discord/reference/android-cleanup-2026-12-02.md). |
@@ -51,6 +51,7 @@ second copy does not change which hosts are blocked.
 | Desktop package | `df6a8256…`, 367,939,213 bytes |
 | Android unsigned APK | `f7822e04…`, 277,481,072 bytes |
 | Android aligned-signed APK | `4b88b91c…`, 278,670,771 bytes |
+| Android phone-signed APK | `3177ffbc…`, 278,973,872 bytes (installed) |
 | Android sink template | `2761351d…` (the APK carries the patched `c3301639…`) |
 
 ## Final audit

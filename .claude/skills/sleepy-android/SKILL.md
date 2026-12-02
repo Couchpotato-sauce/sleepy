@@ -1,86 +1,96 @@
 ---
 name: sleepy-android
-description: Builds, signs and installs Sleepy's patched Discord Android APK, including the native libplg sink, the AMOLED Sleepy settings activity, the system-font patch and on-device verification. Use when changing Android patches, native filters, the settings UI, APK resources, signing or phone verification.
+description: Builds, signs and verifies Sleepy's patched Discord 358.2 Alpha (358200) Android APK, including the native libplg.so sink, SLEEPY_JS_ONLY tag stubs, OkHttp blocklist, SleepySettingsActivity and system-font patch. Use when changing Android patches, native filters, settings UI, APK resources, signing or device verification.
 ---
 
 # Sleepy Android build
 
-Use this when changing the Android patch suite, the native sink, the settings
-activity or the APK. The target is Discord 357.4 Alpha (357204), arm64, with no
-JavaScript host.
+Builds and verifies Sleepy's patched Discord **358.2 Alpha (`358200`)** arm64 APK. Stock Discord plus Sleepy filters and privacy patches; no QuickJS host, no `.js` plugin bundle, and no dropped device/call workarounds. Run commands from the repository root.
 
-## Before you start
+## Hard rules
 
-- Read `AGENTS.md` for the hard rules and `CLAUDE.md` for the daily commands.
-- Never uninstall `com.discord`; install over it with the phone key.
-- Never print invoke frames, dispatch frames, headers, tokens, screenshots or
-  private chat content. Test writes against 404 paths only.
-- Keep the settings flat. A new filter gets one `quiet.json` key, not a service.
+- Read `AGENTS.md` and `CLAUDE.md` before editing.
+- **Never uninstall `com.discord`.** Sign with Sleepy Signer (`CN=sleepy`) on the phone and install over `com.discord` with `adb install -r` so login and the AndroidKeyStore key survive.
+- **Do not reintroduce dropped device/call fixes or their options**: blank video views, nonblocking EGL, stock-video-surface flag, lower capture, React Compiler, incoming-call avatar block, bound-surface release, intl strip, camera-fps log strip, lower media loglevel, right-edge back, camera mirror, foreground-service type, `patch_3541_experiments`, `patch_blocking_ota_recovery`, or message toast switches.
+- Video tiles and PIP use the stock `VideoStreamViewManager`. If an Android 17 DP11 HWUI `AutoBackendTextureRelease` RenderThread abort recurs, capture a device crash trace before changing anything.
+- Never log, print or commit invoke frames, dispatch frames, HTTP headers, tokens, screenshots or private chat content. Test `phoenix.discord` writes against 404 paths only.
+- Keep `quiet.json` flat and merged on save (preserving keys like `serverBoost`).
+
+## Current state (2026-12-02)
+
+- Target: **358.2 Alpha (`358200`)**.
+- Current built APKs:
+  - Unsigned: `discord-alpha-358.2-patched-unsigned.apk` — **277,481,072 bytes**, SHA-256 `f7822e04…`
+  - Aligned-signed (test key): `discord-alpha-358.2-patched-aligned-signed.apk` — **278,670,771 bytes**, SHA-256 `4b88b91c…`
+- **No ADB device is connected**, so phone signing (`CN=sleepy`) and device install are pending.
 
 ## Build checklist
 
-Copy this and check off each step:
-
-```
+```text
 Android progress:
-- [ ] 1. Build the native sink and helper dex
-- [ ] 2. Patch the decoded tree
-- [ ] 3. Build and verify the APK
-- [ ] 4. Sign and install on the phone
-- [ ] 5. Verify settings, logs and promo hiding
+- [ ] 1. Build libplg-arm64.so and helper dex (24 sink tests + clippy + cargo audit)
+- [ ] 2. Patch 358.2 tree (blocklist if-ltz/hostOf, 7 SLEEPY_JS_ONLY tag targets)
+- [ ] 3. Build APK and run smali-check.sh / check-no-js.sh / apksigner verify
+- [ ] 4. Sign with Sleepy Signer (CN=sleepy) and adb install -r when phone is connected
+- [ ] 5. Verify on device (versionCode=358200, logcat, SleepySettingsActivity)
+- [ ] 6. Finish: TASKS.md, CHANGELOG.md, gates, AGY audit (if requested), publish
 ```
 
-**Step 1: native sink**
+### 1. Native sink and helper dex
 
 ```sh
+# Set ANDROID_NDK to the r28c tree if the bundled NDK is not found.
 discord/tools/build-quiet.sh
+(cd discord/tools/phoenix-unlock/plugin && cargo audit)   # 31 locked crates
 ```
 
-The script copies `discord/patches/native/quiet-src` into the
-`phoenix-unlock` plugin workspace, applies `patches/native/hook-open-settings.patch`
-if needed, rebuilds `phx.Sleepy` from `patches/native/helper/Sleepy.java`, runs
-`cargo test -p quiet` and `cargo clippy -p quiet --no-deps -- -D warnings`,
-builds `aarch64-linux-android`, and writes
-`discord/patches/native/libplg-arm64.so`. Set `ANDROID_NDK`, `ANDROID_SDK` or
-`ANDROID_JAR` only when the bundled tools are elsewhere.
+`build-quiet.sh` syncs `discord/patches/native/quiet-src`, applies `patches/native/hook-open-settings.patch`, builds `phx.Sleepy` (`patches/native/helper/Sleepy.java`), runs **24 tests** (`cargo test -p quiet`) and `cargo clippy -p quiet --no-deps -- -D warnings`, compiles `aarch64-linux-android`, and writes `discord/patches/native/libplg-arm64.so`.
 
-**Step 2: patch the tree**
+Sink hardening in place: `Reader::need` checked addition, length-prefixed allocations bounded by `remaining()`, strict UTF-8 validation, `Op::Root` resets `SLEEPY_ROW` and `hidden`, reentrant UI lock, `catch_unwind` guard, 8192 hidden-node cap, `gateway::filter_event` checks all four UI flags before early return, `clean_urls` depth limit, `rename_sleepy_text` excludes `guild` ids, `quiet.json` capped at 1 MiB.
+
+### 2. Patch the 358.2 tree
 
 ```sh
-bash discord/scripts/02-patch.sh discord/build/357204
+# Use the tag-only pass for 358.2; the anonymous-function guard trusts the
+# numeric ids, and the other JS tables are not re-derived for this bundle.
+SLEEPY_JS_ONLY=GuildTagBadge,BaseGuildTagChiplet,GuildTagChiplet,VoiceGuildTagChiplet,useShouldDisplayGuildTag,shouldDisplayGuildTag,ensureUserPrimaryGuild \
+  bash discord/scripts/02-patch.sh discord/build/358200
+
+# The plain pass is only for a bundle whose JS tables were freshly remapped:
+# bash discord/scripts/02-patch.sh discord/build/358200
 ```
 
-This is idempotent. It runs the core, blocklist, phoenix, keychain,
-native-sink, settings and system-font scripts. `settings.py` compiles
-`SleepySettingsActivity.java` to `build/357204/out/classes4.dex`;
-`system-font.py` injects the helper call into the single Typeface resolver.
+The 7 verified `SLEEPY_JS_ONLY` tag targets on 358.2:
+- `GuildTagBadge` (`48186`), `BaseGuildTagChiplet` (`48187`), `GuildTagChiplet` (`48188`), `VoiceGuildTagChiplet` (`71781`) -> `null`
+- `useShouldDisplayGuildTag` (`47787`), `shouldDisplayGuildTag` (`47788`) -> `false`
+- `ensureUserPrimaryGuild` (`26628`) -> `null`
 
-**Step 3: build and verify**
+`blocklist.py` carries the `if-ltz` branch fix in `withoutQuery`, `pathOf` and `hostOf` (restoring all 81 `/api/` rules and preventing `StringIndexOutOfBoundsException`), authority-only host matching (53 hosts, one `bugsnag.com`), and application-list stats interceptor registration. `settings.py` compiles `SleepySettingsActivity.java` to `classes4.dex`; `system-font.py` hooks the single Typeface resolver.
+
+### 3. Build and validate APK
 
 ```sh
-bash discord/scripts/03-build.sh discord/build/357204 discord-alpha-357.4-patched
+bash discord/scripts/03-build.sh discord/build/358200 discord-alpha-358.2-patched
+discord/tools/smali-check.sh path/to/changed.smali
+discord/tools/check-no-js.sh discord/build/358200/out/discord-alpha-358.2-patched-aligned-signed.apk
 discord/tools/jre17/bin/java -jar discord/tools/apksigner/apksigner.jar \
   verify --print-certs \
-  discord/build/357204/out/discord-alpha-357.4-patched-aligned-signed.apk
+  discord/build/358200/out/discord-alpha-358.2-patched-aligned-signed.apk
 ```
 
-Expect `CN=Discord Patched`, zipalign, and v2/v3 signatures. The dex list must
-be exactly `classes.dex` through `classes4.dex`. `verify-stubs.py` reports
-15/392 on 357.4; that is a known Hermes remap gap, never report it as passing.
+Expect `CN=Discord Patched` on the aligned-signed build, zipalign, v2/v3 signatures, and `classes.dex`–`classes4.dex` only. Do **not** use `verify-stubs.py` as a gate until its target tables are re-derived for 358.2.
 
-**Step 4: sign on the phone**
+### 4. Phone sign and install (pending ADB)
 
 ```sh
 PATH=$HOME/.local/opt/platform-tools:$PATH \
   discord/tools/install-phone.sh \
-  discord/build/357204/out/discord-alpha-357.4-patched-unsigned.apk
+  discord/dist/discord-alpha-358.2-patched-unsigned.apk
 ```
 
-Sleepy Signer must be the local 3.15.9 build with `SignActivity`
-(`versionCode 31519`). The script checks `CN=sleepy` and runs `adb install -r`.
-The phone-signed copy lands in `discord/dist/`.
+Requires local Sleepy Signer 3.15.9 (`versionCode 31519`) with `SignActivity`. Checks `CN=sleepy`, pulls to `discord/dist/`, and runs `adb install -r` over `com.discord`.
 
-**Step 5: verify on device**
+### 5. Verify on device
 
 ```sh
 adb shell dumpsys package com.discord | grep -E 'versionCode|lastUpdateTime'
@@ -88,28 +98,32 @@ adb logcat -d -s PhoenixJS | tail -40
 adb shell am start -n com.discord/dev.sleepy.discord.SleepySettingsActivity
 ```
 
-Expect `quiet: system font active`, `quiet: collapsed N promotion node(s)`, and
-a working **Sleepy settings** row in Discord Settings. The activity page is
-AMOLED black with Discord-dark cards and a system-font switch.
+Expect `versionCode=358200`, `quiet: system font active`, `quiet: collapsed N promotion node(s)`, `quiet: blocked /...`, `quiet: N gateway events hooked`, and **Sleepy settings** opening the AMOLED activity.
 
 ## Where to change what
 
 | Change | File |
 | --- | --- |
-| Promo/upsell matching, haptics, pending counts, Sleepy row | `discord/patches/native/quiet-src/src/lib.rs` |
-| Gateway filters (ClearURLs, SilenceUsers, StickerBlocker, toasts) | `discord/patches/native/quiet-src/src/gateway.rs` |
-| Settings layout, colors, system-font helper | `discord/patches/settings/SleepySettingsActivity.java` |
-| In-app Sleepy row opener | `discord/patches/native/helper/Sleepy.java` |
-| Typeface resolver patch | `discord/patches/system-font.py` |
-| Dex and manifest assembly | `discord/patches/settings.py`, `discord/scripts/03-build.sh` |
+| UI-op, promo/tag matching, haptics, pending counts, Sleepy row | `discord/patches/native/quiet-src/src/lib.rs` |
+| Gateway filters (ClearURLs, SilenceUsers, StickerBlocker, cosmetics) | `discord/patches/native/quiet-src/src/gateway.rs` |
+| OkHttp blocklist (`withoutQuery`, `pathOf`, `hostOf`) | `discord/patches/blocklist.py` |
+| Settings layout, `quiet.json` merge, `AtomicReferenceArray` font cache | `discord/patches/settings/SleepySettingsActivity.java` |
+| In-app Sleepy row opener (`phx.Sleepy.openSettings`) | `discord/patches/native/helper/Sleepy.java` |
+| Typeface resolver, dex & manifest | `discord/patches/system-font.py`, `discord/patches/settings.py`, `discord/scripts/03-build.sh` |
 
-`matches_promo` matches exact accessibility ids, family prefixes and
-multi-word labels. Do not add a single-word label like `Shop`; it hides real
-channels. The Settings rows use single-word **ids** such as `Shop` and
-`Quests`, which is safe.
+`matches_promo` uses exact accessibility ids, family prefixes and multi-word labels only. Never add a single-word label like `Shop` (hides channels); exact Settings row **ids** (`shop`, `quests`, etc.) are safe.
+
+## Finish
+
+1. Update `TASKS.md` and `discord/CHANGELOG.md` (Keep a Changelog headings, one line per change, sentence case, second person; see `discord/reference/google-style.md`).
+2. Confirm all validation gates pass (`cargo test -p quiet` [24 tests], `cargo clippy -p quiet --no-deps -- -D warnings`, `cargo audit`, `smali-check.sh`, `check-no-js.sh`, `apksigner verify`), and state clearly if ADB/phone signing is still pending.
+3. When requested, run a final AGY audit (OWASP, CWE, RustSec, sink bounds/UTF-8/root-reset, smali branches, and doc-claim accuracy).
+4. Publish to Couchpotato using the provided PAT without echoing it; remove any temporary credential helper and keep no token in the tree.
 
 ## References
 
-- UI-op wire format, prop ids and press dispatch: [references/ui-ops.md](references/ui-ops.md)
-- Signing, logs and device failure modes: [references/on-device.md](references/on-device.md)
-- Changelog and docs style: `discord/reference/google-style.md`
+- [references/ui-ops.md](references/ui-ops.md)
+- [references/on-device.md](references/on-device.md)
+- `discord/reference/android-cleanup-2026-12-02.md`
+- `discord/reference/android-3582-video-tags-2026-12-02.md`
+- `discord/OPTIONS.md`

@@ -37,6 +37,11 @@ Updated: 2026-12-02 12:55 CET
 
 ## Delivered
 
+- **Skill refresh, December 2.** AGY Hydrogen rewrote the `sleepy-android`
+  skill for 358.2 (358200): the blocklist `if-ltz`/`hostOf` fix, the bounded
+  native sink, the seven `SLEEPY_JS_ONLY` tag targets, the current APK
+  hashes, the pending phone install, and a finish checklist. It also updated
+  the on-device and UI-op references. The final AGY audit returned PASS.
 - **Source cleanup and security pass, December 2.** The dropped custom device
   and call fixes are deleted from `core.py`, `manifest.json` and
   `options.json`, along with 1,988 lines of their code and comments, the

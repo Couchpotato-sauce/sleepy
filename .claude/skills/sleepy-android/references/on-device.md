@@ -2,27 +2,23 @@
 
 ## Paths and facts
 
-- Phone: Pixel 10 Pro, arm64, Discord 357.4 Alpha (`versionCode 357204`).
-- ADB: `$HOME/.local/opt/platform-tools/adb` (fallback
-  `$HOME/portable-tools/android-sdk/platform-tools/adb`).
-- Signer: local Sleepy 3.15.9 (`versionCode 31519`) with the external
-  `SignActivity`. A store build without it cannot sign.
-- Discord launcher: `com.discord/com.discord.main.MainActivity`. The Settings
-  deep link is `discord://app/settings`.
+- Phone: Pixel 10 Pro, arm64, Discord **358.2 Alpha (`versionCode 358200`)**.
+- Current build status (2026-12-02): **no ADB device connected**; phone signing is pending.
+  - Unsigned APK: `discord-alpha-358.2-patched-unsigned.apk` (`f7822e04…`, 277,481,072 bytes).
+  - Aligned-signed APK: `discord-alpha-358.2-patched-aligned-signed.apk` (`4b88b91c…`, 278,670,771 bytes).
+- ADB: `$HOME/.local/opt/platform-tools/adb` (fallback `$HOME/portable-tools/android-sdk/platform-tools/adb`).
+- Signer: local Sleepy 3.15.9 (`versionCode 31519`) with `SignActivity` (`CN=sleepy`). Store builds without `SignActivity` cannot sign.
+- Discord launcher: `com.discord/com.discord.main.MainActivity`; Settings deep link: `discord://app/settings`.
 
 ## Sign and install
 
 ```sh
 PATH=$HOME/.local/opt/platform-tools:$PATH \
   discord/tools/install-phone.sh \
-  discord/build/357204/out/discord-alpha-357.4-patched-unsigned.apk
+  discord/dist/discord-alpha-358.2-patched-unsigned.apk
 ```
 
-The script pushes to
-`/sdcard/Android/data/dev.sleepy.app/files/discord-unsigned.apk`, starts
-`dev.sleepy.app/.SignActivity`, waits for a stable file, checks `CN=sleepy`,
-pulls to `discord/dist/`, and runs `adb install -r`. Never uninstall
-`com.discord`; the phone key is not exportable.
+Pushes to `/sdcard/Android/data/dev.sleepy.app/files/discord-unsigned.apk`, launches `dev.sleepy.app/.SignActivity`, checks `CN=sleepy`, pulls to `discord/dist/`, and runs `adb install -r`. **Never uninstall `com.discord`**; the phone key is not exportable.
 
 ## Verify
 
@@ -33,17 +29,14 @@ adb shell am start -W -n com.discord/com.discord.main.MainActivity
 adb logcat -d -s PhoenixJS | tail -40
 ```
 
-Expected lines:
+Expect:
+- `versionCode=358200`
+- `quiet: system font active` (`classes4.dex` loaded and Typeface helper returned device font)
+- `quiet: collapsed N promotion node(s)` (UI-op matcher active)
+- `quiet: blocked /...` (host-call gate active)
+- `quiet: N gateway events hooked` (build id and `MESSAGE_CREATE` registry anchor matched)
 
-- `quiet: system font active` — `classes4.dex` loaded and the Typeface helper
-  returned the device font.
-- `quiet: collapsed N promotion node(s)` — the UI-op matcher hid upsells.
-- `quiet: blocked /...` — the host-call gate is active.
-- `quiet: N gateway events hooked` — the registry anchor matched.
-
-Check the Settings overview: `Shop` and `Quests` rows are gone, while
-`My Subscriptions` and `Gift Inventory` remain. A channel named `Shop` must
-still render; only the Settings row uses that exact accessibility id.
+Check Settings overview: `Shop` and `Quests` rows are hidden while `My Subscriptions` and `Gift Inventory` stay; a channel named `Shop` still renders.
 
 Open the activity directly:
 
@@ -52,24 +45,19 @@ adb shell am start -W -n com.discord/dev.sleepy.discord.SleepySettingsActivity
 adb shell uiautomator dump /sdcard/sleepy.xml
 ```
 
-The page is AMOLED black, has Privacy/Interface/Messages cards and a **Use the
-system font** switch.
-
-To exercise the in-app row, open `discord://app/settings`, scroll to **Sleepy
-settings**, press it, and expect `quiet: opened Sleepy settings` in logcat.
-Do not tap rows in private chats.
+Expect AMOLED black page, Privacy/Interface cards, **Use the system font** switch, and merged `quiet.json` writes preserving keys like `serverBoost`. To test the in-app row, open `discord://app/settings`, scroll to **Sleepy settings**, tap it, and expect `quiet: opened Sleepy settings` in logcat. Do not tap rows in private chats.
 
 ## Failure modes
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `adb shell` command returns quickly and the UI does not change | keyguard or notification shade | `adb shell wm dismiss-keyguard`; retry |
-| `cmd package resolve-activity` returns `ResolverActivity` | several launcher aliases | launch `com.discord/com.discord.main.MainActivity` |
-| `am start` says the activity does not exist | wrong alias or a stale package | use `com.discord/com.discord.main.MainActivity` |
-| `classes4.dex` already in the APK | a previous build was not cleared | `03-build.sh` clears the staging tree; delete the stale output |
-| no gateway filtering | host build id mismatch | check `native-sink.py` output and the `PHXPLUG-CONFIG2` anchor |
-| system font not active | helper call absent or classes4 missing | run `system-font.py` on the decoded tree, then rebuild |
-| promotion rows return | the matcher no longer sees the id | capture the node's `resource-id` with a UI dump; add the exact id |
+| `adb shell` returns quickly, UI unchanged | Keyguard or shade | `adb shell wm dismiss-keyguard`; retry |
+| `cmd package resolve-activity` returns `ResolverActivity` | Multiple launcher aliases | Launch `com.discord/com.discord.main.MainActivity` |
+| `classes4.dex` already in APK | Stale staging tree | `03-build.sh` checks `tree_manifest.py`; clear stale `out/` |
+| No gateway filtering | Host build id mismatch | Re-run `native-sink.py` against 358.2 `liblibdiscord_wasm_host.so` |
+| System font not active | Helper hook or `classes4.dex` missing | Run `system-font.py` and `settings.py`, then rebuild |
+| Server tags still visible | Unmatched native tag id or unpatched JS chip | Check UI dump id; verify `SLEEPY_JS_ONLY` 7 tag targets |
+| Video/PIP RenderThread abort | Android 17 DP11 HWUI `AutoBackendTextureRelease` | Capture device crash trace before adding any workaround |
+| Requests without `?` throw or `/api/` not blocked | Stale blocklist smali | Ensure `blocklist.py` has `if-ltz` and `hostOf` and passes `smali-check.sh` |
 
-`uiautomator dump` can report "could not get idle state" during a call or an
-animation. Wait and retry; do not guess coordinates.
+`uiautomator dump` can report "could not get idle state" during a call or animation; wait and retry instead of guessing coordinates.

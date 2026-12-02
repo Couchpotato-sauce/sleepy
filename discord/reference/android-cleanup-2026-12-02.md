@@ -73,7 +73,7 @@ tracker host no longer drops an unrelated request. The duplicate
   existing file on save, so `serverBoost` and future keys survive, and its
   styled-typeface cache is an `AtomicReferenceArray`.
 
-The sink passes 24 tests and Clippy, and `cargo audit` reports no
+The sink passes 25 tests and Clippy, and `cargo audit` reports no
 vulnerabilities in the 31 locked crates of the plugin workspace.
 
 ## PIP and the channel list
@@ -93,20 +93,57 @@ only way to separate the two for a specific event.
 ## Build
 
 The cleaned suite applies to a pristine 358.2 decode with 56 OK and 0 failed.
-On the build tree, `02-patch.sh` reports 83 applied, 51 skipped and 0 failed;
+On the build tree, `02-patch.sh` reports 82 applied, 52 skipped and 0 failed;
 core's final pass is 50 OK, and blocklist rebuilds 53 host and 81 API rules.
 
 | File | Size | SHA-256 |
 | --- | ---: | --- |
-| `discord-alpha-358.2-patched-unsigned.apk` | 277,481,072 | `f7822e04…` |
-| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,670,771 | `4b88b91c…` |
+| `discord-alpha-358.2-patched-unsigned.apk` | 277,434,172 | `40dd68c3…` |
+| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,617,523 | `23c8b5cf…` |
+| `discord-alpha-358.2-patched-phone-signed.apk` | 278,928,816 | `3c75346e…` |
 
-The sink source template is `2761351d…`; `native-sink.py` fills the build id
-and registry anchor, so the APK carries `libplg.so` as `c3301639…`.
+The sink source template is `03947dc4…`; `native-sink.py` fills the build id
+and registry anchor, so the APK carries `libplg.so` as `7e1b601d…`.
 
-ADB was connected after the build. `install-phone.sh` signed the unsigned
-file with Sleepy Signer (`CN=sleepy`), pulled
-`discord-alpha-358.2-patched-phone-signed.apk` (`3177ffbc…`, 278,973,872
+## Tag and decoration follow-up
+
+The first installed build still drew server/clan tags and profile decorations.
+AGY Hydrogen replaced the prefix-only matchers with token-normalized matching:
+
+- `matches_decoration` tokenizes ids on hyphen, underscore, camelCase and
+  letter-digit boundaries and matches `avatar decoration(s)`,
+  `profile decoration(s)`, `profile frame(s)`, `profile preview frame` and
+  `profile effect(s)`, including `nameplate`, `nameplateContainer`,
+  `nameplateStripe`, `nameplateText`, `avatar-decorationsContainer`,
+  `avatar-decoration-presets`, `profile-frames` and `profileEffectLayer`.
+- `matches_server_tag` matches `server tag(s)`, `guild tag(s)`,
+  `clan tag(s)`, `primary guild`, `tag after text`, `message header tag` and
+  any profile/member/DM/author container with a `tag` segment.
+- Ordinary `channel`, `topic`, `forum`, `chat`, `settings`, `unsaved`,
+  message-content/body/text and Settings-row surfaces are excluded.
+- `gateway.rs` also strips `avatar_decorations`, `nameplates`,
+  `nameplate_sku_id`, `profile_effects`, `profile_effect_sku_id`,
+  `profile_frames`, `profile_frame_sku_id` and `server_tag`, and its marker
+  pre-check includes `server_tag`.
+
+The sink tests grow from 24 to 25, and Clippy is clean. The rebuilt APK is
+installed; opening the own profile now logs `quiet: collapsed 5 promotion
+node(s)` (up from 3). A visual tag/decoration check remains for the user.
+
+Device sample after install (`dumpsys meminfo`, `dumpsys cpuinfo`,
+`am start -W`):
+
+| Measure | Value |
+| --- | ---: |
+| PSS | 255,597 kB |
+| RSS | 386,176 kB |
+| Swap PSS | 78,560 kB |
+| CPU | 8.7% (one sample) |
+| Cold start | 244 ms |
+
+ADB was connected after the build. `install-phone.sh` signed the latest
+unsigned file with Sleepy Signer (`CN=sleepy`), pulled
+`discord-alpha-358.2-patched-phone-signed.apk` (`3c75346e…`, 278,928,816
 bytes) into `dist/`, and installed it over `com.discord`. `dumpsys` reports
 `versionCode=358200`; startup logs show 89 gateway events, 2 message slots,
 19 cosmetic slots, the system font and Google Sans active, and the expected

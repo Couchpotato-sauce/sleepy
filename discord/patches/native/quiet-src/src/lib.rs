@@ -1256,43 +1256,127 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
         || starts_with_ignore_ascii_case(label, "nitro,")
 }
 
-/// Profile decoration surfaces on the user and guild profile pages.
-fn matches_decoration(props: &[(u16, Value)]) -> bool {
-    let aid = prop_str(props, ACCESSIBILITY_ID).unwrap_or_default();
-    [
-        "profile-avatar-decoration",
-        "profile-effect",
-        "profile-nameplate",
-        "profile-frame",
-        "guild-profile-effect",
-        "guild-profile-nameplate",
-        "guild-profile-frame",
-        "profile-preview-frame",
-    ]
-    .iter()
-    .any(|prefix| starts_with_ignore_ascii_case(aid, prefix))
+/// Splits an accessibility id on non-alphanumeric separators and camelCase or
+/// letter-digit boundaries into lowercase tokens so hyphen, underscore and
+/// camelCase ids match uniformly.
+fn tokenize_id(aid: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut prev: Option<char> = None;
+    let mut chars = aid.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if !ch.is_alphanumeric() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+            prev = Some(ch);
+            continue;
+        }
+        let next = chars.peek().copied();
+        let camel_split = ch.is_ascii_uppercase()
+            && (prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit())
+                || (prev.is_some_and(|p| p.is_ascii_uppercase())
+                    && next.is_some_and(|n| n.is_ascii_lowercase())));
+        let digit_split = ch.is_ascii_digit() && prev.is_some_and(|p| p.is_ascii_alphabetic());
+        if !current.is_empty() && (camel_split || digit_split) {
+            tokens.push(std::mem::take(&mut current));
+        }
+        current.push(ch.to_ascii_lowercase());
+        prev = Some(ch);
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
 }
 
-/// Server/guild tag surfaces on the profile page.
+fn eq_or_plural(token: &str, base: &str) -> bool {
+    token == base || token.strip_suffix('s') == Some(base)
+}
+
+fn has_token_seq(tokens: &[String], seq: &[&str], plural_last: bool) -> bool {
+    let Some((&last, prefix)) = seq.split_last() else {
+        return false;
+    };
+    tokens.windows(seq.len()).any(|window| {
+        let (head, tail) = window.split_at(prefix.len());
+        head.iter().zip(prefix).all(|(t, s)| t == s)
+            && if plural_last {
+                eq_or_plural(&tail[0], last)
+            } else {
+                tail[0] == last
+            }
+    })
+}
+
+/// Excludes ordinary chat, channel, topic, forum, settings and unsaved
+/// surfaces so decoration and server-tag rules cannot hide real navigation or
+/// editing UI.
+fn is_excluded_cosmetic_surface(tokens: &[String]) -> bool {
+    tokens.iter().any(|t| {
+        matches!(
+            t.as_str(),
+            "channel" | "topic" | "forum" | "chat" | "settings" | "unsaved"
+        )
+    }) || has_token_seq(tokens, &["message", "content"], false)
+        || has_token_seq(tokens, &["message", "body"], false)
+        || has_token_seq(tokens, &["message", "text"], false)
+}
+
+/// Profile decoration surfaces (avatar decorations, nameplates, frames and
+/// effects) across profile, guild-profile, preview and participant views.
+fn matches_decoration(props: &[(u16, Value)]) -> bool {
+    let aid = prop_str(props, ACCESSIBILITY_ID).unwrap_or_default();
+    if aid.is_empty()
+        || !["decoration", "nameplate", "frame", "effect"]
+            .iter()
+            .any(|hint| contains_ignore_ascii_case(aid, hint))
+    {
+        return false;
+    }
+    let tokens = tokenize_id(aid);
+    if is_excluded_cosmetic_surface(&tokens) {
+        return false;
+    }
+    tokens.iter().any(|t| eq_or_plural(t, "nameplate"))
+        || has_token_seq(&tokens, &["avatar", "decoration"], true)
+        || has_token_seq(&tokens, &["profile", "decoration"], true)
+        || has_token_seq(&tokens, &["profile", "frame"], true)
+        || has_token_seq(&tokens, &["profile", "preview", "frame"], true)
+        || has_token_seq(&tokens, &["preview", "profile", "frame"], true)
+        || has_token_seq(&tokens, &["profile", "effect"], true)
+        || has_token_seq(&tokens, &["profile", "preview", "effect"], true)
+        || has_token_seq(&tokens, &["preview", "profile", "effect"], true)
+}
+
+/// Server/guild/clan tag surfaces across profile, member, DM and
+/// message-author views.
 fn matches_server_tag(props: &[(u16, Value)]) -> bool {
     let aid = prop_str(props, ACCESSIBILITY_ID).unwrap_or_default();
-    [
-        "profile-server-tag",
-        "guild-profile-server-tag",
-        "profile-primary-guild",
-        "profile-guild-tag",
-        "shell-profile-server-tag",
-        "guild-tag-",
-        "guild_tag",
-        "clan-tag",
-        "clan_tag",
-        "member-guild-tag",
-        "member-server-tag",
-        "dm-guild-tag",
-        "tag-after-text",
-    ]
-    .iter()
-    .any(|prefix| starts_with_ignore_ascii_case(aid, prefix))
+    if aid.is_empty()
+        || (!contains_ignore_ascii_case(aid, "tag")
+            && !contains_ignore_ascii_case(aid, "primary"))
+    {
+        return false;
+    }
+    let tokens = tokenize_id(aid);
+    if is_excluded_cosmetic_surface(&tokens) {
+        return false;
+    }
+    if has_token_seq(&tokens, &["server", "tag"], true)
+        || has_token_seq(&tokens, &["guild", "tag"], true)
+        || has_token_seq(&tokens, &["clan", "tag"], true)
+        || has_token_seq(&tokens, &["primary", "guild"], false)
+        || has_token_seq(&tokens, &["tag", "after", "text"], false)
+        || has_token_seq(&tokens, &["message", "header", "tag"], true)
+    {
+        return true;
+    }
+    // Any profile, member, DM or author container carrying a `-tag` segment.
+    let surface_idx = tokens
+        .iter()
+        .position(|t| matches!(t.as_str(), "profile" | "member" | "dm" | "author"));
+    surface_idx.is_some_and(|idx| tokens[idx + 1..].iter().any(|t| eq_or_plural(t, "tag")))
 }
 
 /// Exact accessibility ids of the pending-request badges. The request rows and
@@ -1436,8 +1520,8 @@ fn filter_ops(batch: &[u8]) -> Action {
     let declutter = cfg.is_none_or(|config| config.declutter_ui);
     let pending = cfg.is_some_and(|config| config.hide_pending_counts);
     let haptics = cfg.is_some_and(|config| config.no_haptics);
-    let decorations = cfg.is_some_and(|config| config.hide_profile_decorations);
-    let server_tags = cfg.is_some_and(|config| config.hide_server_tags);
+    let decorations = cfg.is_none_or(|config| config.hide_profile_decorations);
+    let server_tags = cfg.is_none_or(|config| config.hide_server_tags);
     let sleepy_row = SLEEPY_ROW.load(Ordering::Acquire);
     if !declutter
         && !pending
@@ -1652,30 +1736,98 @@ mod tests {
 
     #[test]
     fn decoration_and_server_tag_matchers_cover_profile_ids() {
-        let decoration = vec![(
-            ACCESSIBILITY_ID,
-            Value::Str("profile-avatar-decoration".to_owned()),
-        )];
-        assert!(matches_decoration(&decoration));
-        let tag = vec![(
-            ACCESSIBILITY_ID,
-            Value::Str("guild-profile-server-tag".to_owned()),
-        )];
-        assert!(matches_server_tag(&tag));
+        let with_id = |id: &str| vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
         for id in [
-            "profile-guild-tag",
-            "guild-tag-badge",
-            "clan-tag-1",
-            "shell-profile-server-tag",
-            "member-guild-tag",
-            "tag-after-text",
+            "profile-avatar-decoration",
+            "avatar-decorationsContainer",
+            "avatar-decoration-presets",
+            "avatar_decorations",
+            "avatarDecoration",
+            "previewAvatarDecoration",
+            "nameplateContainer",
+            "nameplateStripe",
+            "nameplateText",
+            "nameplatePreviewContainer",
+            "nameplatePreviewWrapper",
+            "previewNameplate",
+            "profile-nameplate",
+            "guild-profile-nameplate",
+            "profile-frames",
+            "profile-frame",
+            "profile_frames",
+            "guild-profile-frame",
+            "profile-preview-frame",
+            "profile-effects",
+            "profileEffectLayer",
+            "profile-effect",
+            "profile_effects",
+            "guild-profile-effect",
         ] {
-            let tag = vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
-            assert!(matches_server_tag(&tag), "{id}");
+            assert!(matches_decoration(&with_id(id)), "decoration missed: {id}");
         }
-        let unrelated = vec![(ACCESSIBILITY_ID, Value::Str("channel-row".to_owned()))];
-        assert!(!matches_decoration(&unrelated));
-        assert!(!matches_server_tag(&unrelated));
+        for id in [
+            "profile-server-tag",
+            "guild-profile-server-tag",
+            "profile-primary-guild",
+            "profile-guild-tag",
+            "shell-profile-server-tag",
+            "guild-tag-badge",
+            "guild_tag",
+            "guildTag",
+            "clan-tag-1",
+            "clan_tag",
+            "clanTag",
+            "server_tag",
+            "server-tag",
+            "serverTagContainer",
+            "member-guild-tag",
+            "member-server-tag",
+            "member-tag-container",
+            "memberTag",
+            "profile-tag",
+            "profileTagContainer",
+            "dm-guild-tag",
+            "dm-tag",
+            "dmTagContainer",
+            "message-author-tag",
+            "messageAuthorServerTag",
+            "tag-after-text",
+            "tagAfterText",
+        ] {
+            assert!(matches_server_tag(&with_id(id)), "server tag missed: {id}");
+        }
+        for id in [
+            "channel-row",
+            "channel-topic-tag",
+            "channel-topic-tags",
+            "topic-tag",
+            "forum-tag",
+            "forum-tags",
+            "forum-post-tag",
+            "pillTagsContainer",
+            "chat-input",
+            "chat-message-nameplate",
+            "channel-nameplate",
+            "settings.profile",
+            "settings-profile-effects",
+            "settings-tag-row",
+            "message-content-1",
+            "message-content-server-tag",
+            "profile-name",
+            "profile-avatar",
+            "profile-stage",
+            "server-tag-unsaved",
+        ] {
+            assert!(!matches_decoration(&with_id(id)), "decoration hit: {id}");
+            assert!(!matches_server_tag(&with_id(id)), "server tag hit: {id}");
+        }
+        let settings_with_tag_text = vec![
+            (ACCESSIBILITY_ID, Value::Str("settings.notifications".to_owned())),
+            (ACCESSIBILITY_LABEL, Value::Str("Mention and tag alerts".to_owned())),
+            (TEXT, Value::Str("Notify on server tag mentions".to_owned())),
+        ];
+        assert!(!matches_decoration(&settings_with_tag_text));
+        assert!(!matches_server_tag(&settings_with_tag_text));
     }
 
     fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -1794,6 +1946,56 @@ mod tests {
             .unwrap();
         assert_eq!(prop_bool(props, HIDDEN), Some(true));
         assert_eq!(prop_f64(props, HEIGHT), Some(0.0));
+    }
+
+    #[test]
+    fn keeps_cosmetic_parent_containers_hidden_across_partial_updates() {
+        let _g = serial();
+        HIDDEN_NODES.lock().unwrap().clear();
+        let deco = Op::Create {
+            id: 10,
+            kind: "view".to_owned(),
+            props: vec![(
+                ACCESSIBILITY_ID,
+                Value::Str("avatar-decorationsContainer".to_owned()),
+            )],
+        };
+        let tag = Op::Create {
+            id: 11,
+            kind: "view".to_owned(),
+            props: vec![(ACCESSIBILITY_ID, Value::Str("server_tag".to_owned()))],
+        };
+        assert!(matches!(
+            super::filter_ops(&batch(&[deco, tag])),
+            Action::Replace(_)
+        ));
+        let updates = batch(&[
+            Op::Update {
+                id: 10,
+                props: vec![(HEIGHT, Value::F64(48.0))],
+            },
+            Op::Update {
+                id: 11,
+                props: vec![(WIDTH, Value::F64(64.0))],
+            },
+        ]);
+        let Action::Replace(out) = super::filter_ops(&updates) else {
+            panic!("the cosmetic updates were not hidden again");
+        };
+        let ops = decode_ops(&out).unwrap();
+        for id in [10, 11] {
+            let props = ops
+                .iter()
+                .find_map(|op| match op {
+                    Op::Update { id: node, props } if *node == id => Some(props),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(prop_bool(props, HIDDEN), Some(true));
+            assert_eq!(prop_bool(props, VISIBLE), Some(false));
+            assert_eq!(prop_f64(props, HEIGHT), Some(0.0));
+            assert_eq!(prop_f64(props, WIDTH), Some(0.0));
+        }
     }
 
     #[test]

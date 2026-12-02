@@ -206,15 +206,23 @@ fn filter_message(data: &[u8], config: &Config) -> Action {
 
 const DECORATION_KEYS: &[&str] = &[
     "avatar_decoration_data",
+    "avatar_decorations",
     "collectibles",
     "nameplate",
+    "nameplates",
+    "nameplate_sku_id",
     "profile_effect",
+    "profile_effects",
+    "profile_effect_sku_id",
     "theme_colors",
     "profile_frame",
+    "profile_frames",
+    "profile_frame_sku_id",
     "display_name_styles",
 ];
 const SERVER_TAG_KEYS: &[&str] = &[
     "primary_guild",
+    "server_tag",
     "guild_tag",
     "clan_tag",
     "clan_tag_update",
@@ -273,6 +281,7 @@ fn may_have_cosmetics(data: &[u8]) -> bool {
         b"theme_colors",
         b"profile_frame",
         b"primary_guild",
+        b"server_tag",
         b"guild_tag",
         b"clan_tag",
         b"premium_",
@@ -636,22 +645,31 @@ mod tests {
             "author": {
                 "id": "1",
                 "avatar_decoration_data": {"asset": "x"},
+                "avatar_decorations": [{"asset": "y"}],
                 "primary_guild": {"tag": "x"},
-                "guild_tag": "x"
+                "server_tag": {"tag": "x"},
+                "guild_tag": "x",
+                "profile_effect_sku_id": "2",
+                "profile_frame_sku_id": "3",
+                "nameplate_sku_id": "4"
             },
-            "member": {"user": {"collectibles": {"nameplate": {}}}},
+            "member": {"user": {"collectibles": {"nameplate": {}}, "profile_frames": [], "profile_effects": []}},
             "keep": true
         });
         let object = value.as_object_mut().unwrap();
-        assert!(strip_fields(
-            object,
-            &["avatar_decoration_data", "collectibles", "primary_guild", "guild_tag"],
-            0
-        ));
+        assert!(strip_fields(object, DECORATION_KEYS, 0));
+        assert!(strip_fields(object, SERVER_TAG_KEYS, 0));
         assert!(value["author"].get("avatar_decoration_data").is_none());
+        assert!(value["author"].get("avatar_decorations").is_none());
         assert!(value["author"].get("primary_guild").is_none());
+        assert!(value["author"].get("server_tag").is_none());
         assert!(value["author"].get("guild_tag").is_none());
+        assert!(value["author"].get("profile_effect_sku_id").is_none());
+        assert!(value["author"].get("profile_frame_sku_id").is_none());
+        assert!(value["author"].get("nameplate_sku_id").is_none());
         assert!(value["member"]["user"].get("collectibles").is_none());
+        assert!(value["member"]["user"].get("profile_frames").is_none());
+        assert!(value["member"]["user"].get("profile_effects").is_none());
         assert_eq!(value["keep"], true);
     }
 
@@ -665,6 +683,14 @@ mod tests {
                 assert!(!text.contains("primary_guild"));
             }
             _ => panic!("expected a replacement"),
+        }
+        let server_tag_only = br#"{"member":{"user":{"id":"2","server_tag":{"tag":"ABC"}}}}"#;
+        match filter_event(server_tag_only, &config()) {
+            Action::Replace(bytes) => {
+                let text = String::from_utf8(bytes).unwrap();
+                assert!(!text.contains("server_tag"));
+            }
+            _ => panic!("expected a replacement for server_tag"),
         }
     }
 

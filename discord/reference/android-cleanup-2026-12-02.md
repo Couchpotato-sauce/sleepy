@@ -102,12 +102,12 @@ The sink-only follow-up reports 65 applied, 26 skipped and 0 failed, and
 | --- | ---: | --- |
 | `discord-alpha-358.2-patched-unsigned.apk` | 277,594,264 | `352b9aee…` |
 | `discord-alpha-358.2-patched-aligned-signed.apk` | 278,781,363 | `05b1cd08…` |
-| `discord-alpha-358.2-patched-phone-signed.apk` | 278,994,352 | `c71fe653…` (installed) |
+| `discord-alpha-358.2-patched-phone-signed.apk` | 279,088,560 | `f23ed727…` (installed) |
 
 The sink source template is `4171f9b5…` (552,296 bytes); `native-sink.py`
 fills the build id and registry anchor, so the APK carries `libplg.so` as
-`7f1ff49c…`. The phone-signed row is still the second-pass build; the
-security-fix file is unsigned until ADB returns.
+`7f1ff49c…`. The phone-signed security-fix build `f23ed727…` is installed
+over `com.discord`.
 
 ## Tag and decoration follow-up
 

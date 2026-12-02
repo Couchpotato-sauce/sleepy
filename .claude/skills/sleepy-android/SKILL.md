@@ -22,7 +22,7 @@ Builds and verifies Sleepy's patched Discord **358.2 Alpha (`358200`)** arm64 AP
 - Current built APKs:
   - Unsigned: `discord-alpha-358.2-patched-unsigned.apk` — **277,594,264 bytes**, SHA-256 `352b9aee…`
   - Aligned-signed (test key): `discord-alpha-358.2-patched-aligned-signed.apk` — **278,781,363 bytes**, SHA-256 `05b1cd08…`
-- The phone still runs the second-pass phone-signed copy `c71fe653…` (278,994,352 bytes) over `com.discord`; the security-fix file is unsigned until ADB returns.
+- The phone runs the security-fix phone-signed copy `f23ed727…` (279,088,560 bytes) over `com.discord`; the cold-start sample is 183 ms with 381,017 kB PSS and no crash or ANR.
 
 ## Build checklist
 

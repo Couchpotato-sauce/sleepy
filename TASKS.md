@@ -14,9 +14,13 @@ Updated: 2026-12-02
   `6052ece8…` (22,761 bytes, key `19:24094da8…`) are installed; the running
   client keeps the old mapping until a restart, so restart only when not in a
   call. See the [2383 note](discord/reference/desktop-2383-2026-12-02.md#store-persist-coalescing).
-- [ ] **Finish the Android audit items.** The desktop security fixes are in
-  `c646fefe…`; the Android JNI/docs and performance proposals are the
-  remaining audit work. `claude-codex` is reserved by the user.
+- [x] **Address the final audit findings.** The desktop security items are
+  fixed in `c646fefe…`; the Android security, JNI, documentation and gate
+  items are fixed in the current APK. The performance audits' applied items
+  are linker GC/ICF and `memchr`; the unwind-strip proposal is rejected
+  because the panic guard now needs unwinding, and the custom hasher,
+  opt-level and nightly proposals are documented as not applied. The only
+  open item is the phone install and visual check, which waits for ADB.
 - [x] **Prepare the loader for Phoenix 2383.** The GPUI child push is found
   from the call that takes the parent's children field, and the string element
   is found through the sibling that pushes onto the same list. The 2334

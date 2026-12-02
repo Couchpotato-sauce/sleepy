@@ -13,7 +13,7 @@ confirmation.
 | 4 | Remove unneeded desktop fixes, especially the scrollbar patch | Done | The 2334 binary has no `::-webkit-scrollbar` or `scrollbar-color:transparent` rule, so the patch and its two scans were removed. The seed and locator version were regenerated. |
 | 5 | Check whether the loader changes can improve VRAM or memory | Done with caveat | The loader makes no GPU allocation, so it cannot change VRAM; the wins are the smaller mapping, fewer startup allocations and one-pass filters. A live PSS/VRAM sample needs a client restart, which was not forced during a call. |
 | 6 | Audits last, with AGY | Done | Opus and Hydrogen reviewed the earlier changes; the final Hydrogen audit reviewed the formatter, fix necessity, unsafe code, OWASP, CWE and size. Its findings are in the [2383 note](desktop-2383-2026-12-02.md#post-audit-hardening). |
-| 7 | Hide server tags on Android | Done with caveat | The native matcher covers `tag-after-text`, profile, member, DM, guild and clan tag ids, and `ensureUserPrimaryGuild` stays null. The six JS stubs were already present. The rebuilt APK is installed over `com.discord` (`versionCode=358200`); a visual tag check remains. |
+| 7 | Hide server tags on Android | Done with caveat | The native matcher covers `tag-after-text`, profile, member, DM, guild and clan tag ids, and `ensureUserPrimaryGuild` stays null. The six JS stubs were already present. The rebuilt APK is installed over `com.discord` (`versionCode=358200`); a token-normalized matcher now covers tags and decorations, and a visual check remains. |
 | 8 | Fix the Android PIP black screen during calls | Done with caveat | The black screen was caused by the leftover blank-video patch, which replaced the video view with a plain `View`. The stock `VideoStreamViewManager` is restored, so PIP uses the client's surface. A device check is pending the phone install. |
 | 9 | Fix the Android channel-list freeze or crash during calls | Done with caveat | The sink keeps the reentrant UI lock, the panic guard, the 8192-id cap, bounded frame allocations and the `Op::Root` row reset. Stock Discord on Android 17 still has a GC and buffer-queue ANR; a crash trace is the remaining way to separate the causes. |
 | 10 | Use the phone sudo and no ADB | Done | The package rebuild used the supplied sudo credential. No ADB was used until the phone was connected later; the signed APK is now installed over `com.discord`. |
@@ -27,6 +27,7 @@ confirmation.
 | 18 | Do the open size work | Done | The open iced-formatter item is closed: the loader no longer links the Intel formatter, and the 2383 builder search is `sigscan`-only. |
 | 19 | Check the `sunhook-lru` branch for anything useful | Done | The branch is a one-line `Cargo.lock` bump to `sunhook` `cddec7b`, a macOS-only shadowhook mark-cache change. It evicts the least recently used image marks, skips images without an `LC_UUID`, and takes its lock through `sh_safe`. It does not touch Linux or the loader. The eviction and unique-key lessons match the fixes already made here (oldest in-flight response evicted, locator cache keyed by build id), so nothing was ported. |
 | 20 | Verify this session's requests in a markdown file and audit the changes | Done | This file is the verification. The final audit and its result are recorded at the end. |
+| 21 | Measure desktop and mobile, and remove the remaining Android tags/decorations | Done with caveat | Desktop live PSS/RSS/VRAM and headless peak are recorded in the 2383 note; Android PSS/RSS/swap/CPU are in the cleanup note. AGY Hydrogen added token-normalized tag/decoration matching and extra gateway keys; the rebuilt APK is installed, but a visual tag/decoration check remains. |
 
 ## Why `bugsnag.com` was removed
 
@@ -49,10 +50,10 @@ second copy does not change which hosts are blocked.
 | Desktop loader | `89f9e1fc…`, 1,195,848 bytes |
 | Desktop seed | `086e843c…`, 22,884 bytes, 26 results, key `18:77bd0482…` |
 | Desktop package | `df6a8256…`, 367,939,213 bytes |
-| Android unsigned APK | `f7822e04…`, 277,481,072 bytes |
-| Android aligned-signed APK | `4b88b91c…`, 278,670,771 bytes |
-| Android phone-signed APK | `3177ffbc…`, 278,973,872 bytes (installed) |
-| Android sink template | `2761351d…` (the APK carries the patched `c3301639…`) |
+| Android unsigned APK | `40dd68c3…`, 277,434,172 bytes |
+| Android aligned-signed APK | `23c8b5cf…`, 278,617,523 bytes |
+| Android phone-signed APK | `3c75346e…`, 278,928,816 bytes (installed) |
+| Android sink template | `03947dc4…` (the APK carries the patched `7e1b601d…`) |
 
 ## Final audit
 

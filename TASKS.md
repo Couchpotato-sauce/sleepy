@@ -409,8 +409,11 @@ Updated: 2026-12-02
   in 4.12–5.27 ms under the same load. The package
   `discord-phoenix 0.1.0.2334-2` (`df6a8256…`) is
   installed system-wide and the rootless copy has the same loader and seed.
-  The 10 settings and launcher tests pass. The 2383 AppImage is not on the
-  public mirror yet; see the
+  The live client sample reports 342,128 kB RSS, 312,248 kB PSS, no swap and
+  1.29 GiB VRAM; it still maps the previous loader as `(deleted)`, so restart
+  to map `89f9e1fc…`. The headless new-loader peak is 65,008 kB. The 10
+  settings and launcher tests pass. The 2383 AppImage is not on the public
+  mirror yet; see the
   [2383 note](discord/reference/desktop-2383-2026-12-02.md).
 - December 1 pass: 81 debug workspace tests (7 hook, 12 sigs, 62 quiet) and
   19 release hook/signature tests pass; Clippy is clean with `-D warnings`.

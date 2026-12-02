@@ -29,7 +29,8 @@ Measured on December 2, 2026:
 | Dock launch overhead, migration pending | 5.0 s |
 | First seeded start, cold font cache | 182 ms |
 | Cold locator scan, no seed or cache | 1.14 s |
-| Desktop RSS / PSS / VRAM, logged-in sample (November 30) | 490 MB / 402 MB / 182 MiB |
+| Desktop RSS / PSS / VRAM, live sample (December 2, old loader mapping) | 342,128 kB / 312,248 kB / 1.29 GiB |
+| Android PSS / RSS / swap PSS, installed sample (December 2) | 255,597 kB / 386,176 kB / 78,560 kB |
 
 The cold scan runs only after a Discord update or a seed miss. A normal start
 reads the packed seed and does not scan the 460 MB binary. The loader locates

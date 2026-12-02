@@ -46,9 +46,8 @@ Updated: 2026-12-02 12:55 CET
   bounds frame allocations, resets the Sleepy row on a new root, caps
   `quiet.json`, and the settings save keeps `serverBoost`. The rebuilt APK is
   `f7822e04…` (277,481,072 bytes unsigned) and `4b88b91c…` (278,670,771
-  bytes aligned-signed). The `android` branch is published as `b54a57c`;
-  the mirror `android` branch points at the same tree. See the
-  [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
+  bytes aligned-signed). The `android` branch and the mirror `android` branch
+  are current. See the [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
 - **Tag and video follow-up, December 2.** The installed 358.2 bundle was
   confirmed to carry the six tag stubs and a null `ensureUserPrimaryGuild`;
   the visible tags therefore came from the native surfaces. The sink matcher

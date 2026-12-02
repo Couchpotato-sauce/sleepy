@@ -51,6 +51,18 @@ Updated: 2026-12-02 15:55 CET
 
 ## Delivered
 
+- **Final Android audits, December 2.** AGY Hydrogen xhigh reviewed security,
+  performance and unused code. The two high security findings are fixed:
+  `MESSAGE_CREATE`/`MESSAGE_UPDATE` are now registry-listened, and the sink
+  builds with `panic = "unwind"` with a gateway panic wrapper. The small fixes
+  are `quiet.json` 0600, the prop-count guard, the PayPal path rule with 49
+  host + 1 path + 81 API entries, and the reusable APK cache. The remaining
+  JNI and documentation items are recorded in the
+  [security audit](discord/reference/android-security-audit-2026-12-02.md);
+  the [performance](discord/reference/android-performance-audit-2026-12-02.md)
+  and [unused-code](discord/reference/android-unused-audit-2026-12-02.md)
+  reports are next.
+
 - **DM and channel-list tags hidden, December 2 (second pass).** Channel and
   chat containers no longer exempt their DM and channel-list subtrees, so tag
   pills and nameplates inside rows hide while message content, topics,

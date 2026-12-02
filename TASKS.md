@@ -15,8 +15,8 @@ Updated: 2026-12-02 15:55 CET
   voice or activity widgets. 43 tests pass and Clippy is clean. The APK is
   `e75a1a8d…` (277,515,668 bytes unsigned) / `b3629061…` (278,699,443 bytes
   test-signed); ADB is offline, so the phone still runs `c71fe653…`. The
-  final desktop and Android audits run with `claude-codex` because the AGY
-  quota is exhausted.
+  remaining desktop and Android audits wait for the AGY quota; `claude-codex`
+  is reserved by the user and must not be used without an explicit request.
 - [x] **Rebuild 358.2 with stock video and broader tag hiding.** The tree's
   blank-video workaround was still applied even though the option was off; it
   is replaced with the stock `VideoStreamViewManager`, so video and PIP use

@@ -241,9 +241,9 @@ activity is not exported, so that row is the supported launch path.
   offline. The phone still runs `c71fe653…` from the second pass, so the
   profile pop-out and profile-card visual check is pending.
 - The final desktop and Android audits are separate passes for performance,
-  unused code and OWASP/CWE. AGY reached its quota during the residual fix, so
-  the audits run with `claude-codex` in focused, separate sessions rather than
-  one prompt per platform.
+  unused code and OWASP/CWE. AGY reached its quota during the residual fix. The remaining audits wait for
+  the AGY reset and run as separate sessions; `claude-codex` is reserved by the
+  user and is not used.
 - `verify-stubs.py` still reads the old target tables; re-derive it for 358.2
   before using it as a gate.
 - The anonymous-function guard in `patch_js` trusts the numeric function id.

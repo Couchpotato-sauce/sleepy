@@ -28,7 +28,7 @@ confirmation.
 | 19 | Check the `sunhook-lru` branch for anything useful | Done | The branch is a one-line `Cargo.lock` bump to `sunhook` `cddec7b`, a macOS-only shadowhook mark-cache change. It evicts the least recently used image marks, skips images without an `LC_UUID`, and takes its lock through `sh_safe`. It does not touch Linux or the loader. The eviction and unique-key lessons match the fixes already made here (oldest in-flight response evicted, locator cache keyed by build id), so nothing was ported. |
 | 20 | Verify this session's requests in a markdown file and audit the changes | Done | This file is the verification. The final audit and its result are recorded at the end. |
 | 21 | Measure desktop and mobile, and remove the remaining Android tags/decorations | Done with caveat | Desktop live PSS/RSS/VRAM and headless peak are recorded in the 2383 note; Android PSS/RSS/swap/CPU are in the cleanup note. The second xhigh pass hides DM and channel-list tags and collapses the pill gap; the phone confirms both surfaces. The profile pop-out tag text and profile-card effects remain and are row 22. |
-| 22 | Hide the profile pop-out tag text and the profile-card effects, then audit desktop and Android separately | Pending AGY quota | The installed build (`c71fe653…`) removed DM and channel-list tags. The profile pop-out still draws the tag word after its icon is hidden, and the profile card still plays decorations, animations and effects. The fix uses Hydrogen xhigh when the quota refreshes. The final audits are separate desktop and Android passes for performance, unused code, OWASP and CWE, run with subagents and more than one prompt. |
+| 22 | Hide the profile pop-out tag text and the profile-card effects, then audit desktop and Android separately | Built, install pending ADB | The third pass scopes bare `Tag*` ids to server-tag surfaces, keeps bot/GIF/game/PayPal/stream-quality tags and short usernames, and hides card effects without hiding spinners, typing/voice or activity widgets. 43 tests pass; `e75a1a8d…` (277,515,668 bytes) is unsigned and `b3629061…` (278,699,443 bytes) is test-signed. AGY hit its quota, so the separate desktop and Android audits run with `claude-codex` in focused sessions. |
 
 ## Why `bugsnag.com` was removed
 
@@ -51,10 +51,10 @@ second copy does not change which hosts are blocked.
 | Desktop loader | `89f9e1fc…`, 1,195,848 bytes |
 | Desktop seed | `086e843c…`, 22,884 bytes, 26 results, key `18:77bd0482…` |
 | Desktop package | `df6a8256…`, 367,939,213 bytes |
-| Android unsigned APK | `1ca0cacd…`, 277,499,988 bytes |
-| Android aligned-signed APK | `0bfe5bfc…`, 278,683,059 bytes |
-| Android phone-signed APK | `c71fe653…`, 278,994,352 bytes (installed) |
-| Android sink template | `a4c867e0…`, 509,720 bytes (the APK carries `3ce4f1db…`) |
+| Android unsigned APK | `e75a1a8d…`, 277,515,668 bytes |
+| Android aligned-signed APK | `b3629061…`, 278,699,443 bytes |
+| Android phone-signed APK | `c71fe653…`, 278,994,352 bytes (installed; third pass pending ADB) |
+| Android sink template | `c7f33998…` (the APK carries `f1cc4d7b…`) |
 
 ## Final audit
 
@@ -72,8 +72,8 @@ lockfile, the git mirror commit ids, and the historical timing and network
 results. It flagged one stale `patch_blocking_ota_recovery` docstring mention
 and the `core.py` line count; both are corrected here (4,207 lines).
 
-The second Android pass is not covered by that audit. Its remaining profile
-pop-out and profile-card fixes and the final audits wait for the AGY quota.
-The audits run as separate desktop and Android passes with Hydrogen xhigh,
-multiple prompts and subagents, and cover performance, unused code, OWASP and
+The second Android pass was not covered by that audit. The third pass now
+builds the profile pop-out and profile-card fixes; the phone install waits for
+ADB. AGY hit its quota, so the final audits run with `claude-codex` as
+separate desktop and Android sessions for performance, unused code, OWASP and
 CWE.

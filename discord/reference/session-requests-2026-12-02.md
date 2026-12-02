@@ -27,7 +27,7 @@ confirmation.
 | 18 | Do the open size work | Done | The open iced-formatter item is closed: the loader no longer links the Intel formatter, and the 2383 builder search is `sigscan`-only. |
 | 19 | Check the `sunhook-lru` branch for anything useful | Done | The branch is a one-line `Cargo.lock` bump to `sunhook` `cddec7b`, a macOS-only shadowhook mark-cache change. It evicts the least recently used image marks, skips images without an `LC_UUID`, and takes its lock through `sh_safe`. It does not touch Linux or the loader. The eviction and unique-key lessons match the fixes already made here (oldest in-flight response evicted, locator cache keyed by build id), so nothing was ported. |
 | 20 | Verify this session's requests in a markdown file and audit the changes | Done | This file is the verification. The final audit and its result are recorded at the end. |
-| 21 | Measure desktop and mobile, and remove the remaining Android tags/decorations | Done with caveat | Desktop live PSS/RSS/VRAM and headless peak are recorded in the 2383 note; Android PSS/RSS/swap/CPU are in the cleanup note. AGY Hydrogen added token-normalized tag/decoration matching and extra gateway keys; the rebuilt APK is installed, but a visual tag/decoration check remains. |
+| 21 | Measure desktop and mobile, and remove the remaining Android tags/decorations | Done with caveat | Desktop live PSS/RSS/VRAM and headless peak are recorded in the 2383 note; Android PSS/RSS/swap/CPU are in the cleanup note. AGY Hydrogen xhigh added a bounded native UI tree, asset/id/hint matching and nested gateway stripping; the rebuilt APK is installed with 28 cosmetic slots and `collapsed 8` on the You surface, but a visual tag/decoration check remains. |
 
 ## Why `bugsnag.com` was removed
 
@@ -50,10 +50,10 @@ second copy does not change which hosts are blocked.
 | Desktop loader | `89f9e1fc…`, 1,195,848 bytes |
 | Desktop seed | `086e843c…`, 22,884 bytes, 26 results, key `18:77bd0482…` |
 | Desktop package | `df6a8256…`, 367,939,213 bytes |
-| Android unsigned APK | `40dd68c3…`, 277,434,172 bytes |
-| Android aligned-signed APK | `23c8b5cf…`, 278,617,523 bytes |
-| Android phone-signed APK | `3c75346e…`, 278,928,816 bytes (installed) |
-| Android sink template | `03947dc4…` (the APK carries the patched `7e1b601d…`) |
+| Android unsigned APK | `650466f4…`, 277,471,436 bytes |
+| Android aligned-signed APK | `b073a42d…`, 278,658,483 bytes |
+| Android phone-signed APK | `34518d58…`, 278,965,680 bytes (installed) |
+| Android sink template | `e878063d…` (the APK carries the patched `e514c586…`) |
 
 ## Final audit
 

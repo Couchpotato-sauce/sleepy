@@ -22,7 +22,7 @@ Builds and verifies Sleepy's native `LD_PRELOAD` loader (`libphoenix.so`) for th
 Desktop progress:
 - [ ] 1. Test, clippy and cargo audit
 - [ ] 2. Verify locators with check-fixture.sh (five known misses only)
-- [ ] 3. Build release loader (1,223,280 B) and regenerate seed if scans changed
+- [ ] 3. Build release loader (1,200,768 B) and regenerate seed if scans changed
 - [ ] 4. Install system package or rootless copy (never during a call)
 - [ ] 5. Verify logs and settings after user restarts
 - [ ] 6. Finish: TASKS.md, CHANGELOG.md, gates, AGY audit (if requested), publish
@@ -58,9 +58,9 @@ discord/desktop/source/build.sh
 ```
 
 Current 2334 baseline outputs:
-- Stripped `discord/desktop/native/libphoenix.so`: **1,223,280 bytes** (SHA-256 `fdc8e38c…`).
-- Packaged seed `discord/desktop/native/quiet-locators.json`: **22,958 bytes** (`a5329339…`), **26 results**, key `18:5a854af1…`.
-- Warm prepare: **5.28 ms** including the 136 µs store persist scan. Release profile builds deps at `opt-level = "z"` and `sleepy-quiet` at `s` (full `z` raised prepare to 17 ms). The store persist patch adds about 27 KB and 1.1 ms but cuts cache writes by 84% in the 120-second replay.
+- Stripped `discord/desktop/native/libphoenix.so`: **1,200,768 bytes** (SHA-256 `c646fefe…`).
+- Packaged seed `discord/desktop/native/quiet-locators.json`: **22,761 bytes** (`6052ece8…`), **26 results**, key `19:24094da8…`.
+- Warm prepare: **4.88 ms** including the 136 µs store persist scan. Release profile builds deps at `opt-level = "z"` and `sleepy-quiet` at `s` (full `z` raised prepare to 17 ms). The store persist and security changes leave the loader at 1,200,768 bytes and 4.88 ms warm; the store patch cut cache writes by 84% in the 120-second replay.
 - Size/speed baseline: custom x86 formatter (`crates/hook/src/x86.rs`) replaced iced's Intel formatter and `intel` feature; dead scrollbar patch and its scans are gone; 2383 `div_push_any`/`str_into_any` builder searches are `sigscan`-only.
 
 Regenerate `native/quiet-locators.json` whenever `phoenix-sigs` or a loader-local scan changes:
@@ -77,7 +77,7 @@ Note: the launcher copies the packaged seed only when the user cache is missing 
 # System package (installs /opt/discord-phoenix, /usr/bin/discord-phoenix, /usr/lib/discord-phoenix)
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-3-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2334-4-x86_64.pkg.tar.zst
 
 # Or rootless copy under ~/.local from repo root:
 discord/desktop/install-user.sh

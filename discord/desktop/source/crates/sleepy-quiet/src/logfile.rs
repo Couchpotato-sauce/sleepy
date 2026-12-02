@@ -12,7 +12,15 @@
 //! relative name opened through a directory descriptor is not redirected.
 
 use std::ffi::CStr;
-use std::os::raw::{c_char, c_int};
+use std::os::raw::{c_char, c_int, c_void};
+use std::sync::OnceLock;
+
+type Fopen = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut libc::FILE;
+const RTLD_NEXT: *mut c_void = -1isize as *mut c_void;
+
+unsafe extern "C" {
+   fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
 
 const DEV_NULL: &[u8] = b"/dev/null\0";
 
@@ -62,6 +70,40 @@ fn passthrough(dirfd: c_int, path: *const c_char, flags: c_int, mode: libc::mode
    unsafe { libc::syscall(libc::SYS_openat, dirfd, path, flags, mode) as c_int }
 }
 
+fn real_fopen(name: &'static [u8]) -> Option<Fopen> {
+   static FOPEN: OnceLock<Option<Fopen>> = OnceLock::new();
+   static FOPEN64: OnceLock<Option<Fopen>> = OnceLock::new();
+   let slot = if name == b"fopen\0" { &FOPEN } else { &FOPEN64 };
+   *slot.get_or_init(|| {
+      // SAFETY: RTLD_NEXT resolves the libc symbol after this object.
+      let ptr = unsafe { dlsym(RTLD_NEXT, name.as_ptr().cast::<c_char>()) };
+      if ptr.is_null() {
+         None
+      } else {
+         // SAFETY: dlopen/dlsym returned the real "fopen" symbol, whose C
+         // signature is the `Fopen` type.
+         Some(unsafe { std::mem::transmute::<*mut c_void, Fopen>(ptr) })
+      }
+   })
+}
+
+unsafe fn fopen_redirect(path: *const c_char, mode: *const c_char, name: &'static [u8]) -> *mut libc::FILE {
+   let Some(real) = real_fopen(name) else { return std::ptr::null_mut() };
+   if !crate::active() || path.is_null() {
+      // SAFETY: forwards the caller's valid fopen arguments.
+      return unsafe { real(path, mode) };
+   }
+   // SAFETY: the host passes a NUL-terminated path.
+   let text = unsafe { CStr::from_ptr(path) }.to_bytes();
+   if is_log_path(text) {
+      // SAFETY: /dev/null and the caller's mode are valid.
+      unsafe { real(DEV_NULL.as_ptr().cast::<c_char>(), mode) }
+   } else {
+      // SAFETY: forwards the caller's valid fopen arguments.
+      unsafe { real(path, mode) }
+   }
+}
+
 /// # Safety
 ///
 /// `path` must be null or a valid NUL-terminated C string, and `flags`/`mode`
@@ -95,6 +137,24 @@ pub unsafe extern "C" fn openat64(
       return fd;
    }
    passthrough(dirfd, path, flags, mode)
+}
+
+/// # Safety
+///
+/// `path` and `mode` follow the C library's `fopen` contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fopen(path: *const c_char, mode: *const c_char) -> *mut libc::FILE {
+   // SAFETY: forwards the caller's valid fopen arguments.
+   unsafe { fopen_redirect(path, mode, b"fopen\0") }
+}
+
+/// # Safety
+///
+/// Same contract as [`fopen`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fopen64(path: *const c_char, mode: *const c_char) -> *mut libc::FILE {
+   // SAFETY: forwards the caller's valid fopen arguments.
+   unsafe { fopen_redirect(path, mode, b"fopen64\0") }
 }
 
 #[cfg(test)]

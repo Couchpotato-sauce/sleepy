@@ -22,8 +22,8 @@ Measured on December 2, 2026:
 
 | Workload | Result |
 | --- | ---: |
-| Stripped loader size (loader `fdc8e38c…`) | 1,223,280 bytes (22.9% below 1,586,272) |
-| Warm loader prepare, new loader with the store persist scan | 5.28 ms |
+| Stripped loader size (loader `c646fefe…`) | 1,200,768 bytes (24.3% below 1,586,272) |
+| Warm loader prepare, new loader with the store persist scan | 4.88 ms |
 | Warm loader prepare, previous loader in the same session | median 4.17 ms (4.11–4.19 ms) |
 | Store persist write bench, 120 s synthetic replay | 24.4 MB → 3.86 MB (-84.2%) |
 | Dock launch overhead, migration marker present | 31 ms |

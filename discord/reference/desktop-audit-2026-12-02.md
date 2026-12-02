@@ -72,7 +72,9 @@ debounce to 120 seconds and the cache to 16,384 KiB; clean shutdown and the
 replay measured 60 commits down to 1, disk writes from 24.37 MB to 3.86 MB
 (-84.2%) and the final WAL from 8.36 MB to 3.85 MB. The trade-offs are up to
 120 seconds of cached-update loss on a hard crash, up to 16 MiB more SQLite
-cache, 27,432 more loader bytes and about 1.1 ms of warm prepare. It is gated
+cache, 27,432 more loader bytes and about 1.1 ms of warm prepare; the security
+cleanups later brought the shipped loader to 1,200,768 bytes and warm prepare
+to 4.88 ms. It is gated
 to Linux 2334; `SLEEPY_NO_STORE_COALESCE=1` opts out and
 `SLEEPY_STORE_PERSIST_SECS` sets the interval. The new loader and seed are
 installed under `~/.local`; the running client keeps the old mapping until the
@@ -138,21 +140,17 @@ Documentation corrections:
 - Seed copying is missing-or-older, not a content comparison.
 - Server-tag and reaction-image patches have explicit 2334 build-ID guards;
   the 2383 outcome is unverified for the others.
-- The shipped reduction is 133,152 bytes (10.0%); 107,280 bytes was an
-  intermediate comparison.
+- The current reduction is 128,232 bytes (9.7%); 133,152 and 107,280 were
+  earlier comparisons.
 - Describe `sigscan check` as an offline locator report, not a full runtime
   gate.
 
 ## Remaining audits
 
-The Codex five-hour window is at 100%, and `claude-codex` is reserved by the
-user, so no retry is queued there. AGY's quota refreshes sooner (about 21:49).
-The first AGY task after the reset is the cache-write root-cause fix; the
-remaining audits follow:
-
-- Desktop security and documentation accuracy.
-- Android performance and memory.
-- Android unused code and stale fixes.
-- Android security, OWASP/CWE and documentation accuracy.
-
-They run as separate AGY sessions, not one prompt.
+The desktop security findings were addressed in the `c646fefe…` loader: the
+null allocator guard, UI-detour panic guards, checked offline arithmetic,
+style interval checks, the low-pointer and PayPal path guards, the font temp
+cleanup, the settings-lock symlink check, the launcher ownership checks and
+the documentation corrections. The Android security, performance and unused
+reports were handled in the Android tree. No `claude-codex` retry is queued;
+the user reserves it.

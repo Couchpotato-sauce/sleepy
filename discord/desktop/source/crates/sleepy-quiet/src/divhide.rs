@@ -5,6 +5,7 @@
 //! `StyleRefinement.display` is set to `Display::None`, so GPUI removes the
 //! row from layout instead of leaving an empty painted slot.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
    OnceLock,
    atomic::{
@@ -106,7 +107,7 @@ const STAFF_PREFIXES: &[&[u8]] = &[
 
 /// `orbs-` and `quest-home` are separate so the `declutter.orbs` switch can
 /// own them without changing the row matcher.
-const ORB_PREFIXES: [&[u8]; 2] = [b"orbs-", b"quest-home"];
+const ORB_PREFIXES: [&[u8]; 1] = [b"orbs-"];
 
 fn starts_with_any(id: &[u8], prefixes: &[&[u8]]) -> bool {
    prefixes.iter().any(|prefix| id.starts_with(prefix))
@@ -925,17 +926,21 @@ unsafe fn handle(
    original: IdFn,
 ) -> *mut u8 {
    // Read the id before calling the original: the argument may be owned
-   // storage that the original moves into the returned Div.
-   let flags = if id_ptr.is_null() || id_len == 0 || id_len >= 64 {
-      IdFlags::default()
-   } else {
-      // SAFETY: Div::id's id argument is live for the duration of this call.
-      let id = unsafe { std::slice::from_raw_parts(id_ptr, id_len) };
-      classify(id)
-   };
+   // storage that the original moves into the returned Div. Keep a panic in
+   // our classification or style write from crossing the host's C boundary.
+   let flags = catch_unwind(AssertUnwindSafe(|| {
+      if id_ptr.is_null() || id_len == 0 || id_len >= 64 {
+         IdFlags::default()
+      } else {
+         // SAFETY: Div::id's id argument is live for the duration of this call.
+         let id = unsafe { std::slice::from_raw_parts(id_ptr, id_len) };
+         classify(id)
+      }
+   }))
+   .unwrap_or_default();
    // SAFETY: forwards Div::id's own arguments.
    let ret = unsafe { original(out, div, id_ptr, id_len) };
-   apply_style(ret, flags);
+   let _ = catch_unwind(AssertUnwindSafe(|| apply_style(ret, flags)));
    ret
 }
 
@@ -985,25 +990,28 @@ unsafe fn element_name<'a>(id: *const u8, image: &'a Image<'_>) -> Option<&'a [u
 }
 
 unsafe extern "C" fn detour_elem(out: *mut u8, div: *mut u8, id: *const u8) -> *mut u8 {
-   let image = IMAGE.load(Ordering::Acquire);
-   let (flags, named) = if id.is_null() || image.is_null() {
-      (IdFlags::default(), false)
-   } else {
-      // SAFETY: Div::id(ElementId) passes a live id struct, and `image` is
-      // the descriptor stored at install.
-      let name = unsafe { element_name(id, &*image) };
-      name.map_or_else(
-         || (IdFlags::default(), false),
-         |name| (classify(name), true),
-      )
-   };
+   let (flags, named) = catch_unwind(AssertUnwindSafe(|| {
+      let image = IMAGE.load(Ordering::Acquire);
+      if id.is_null() || image.is_null() {
+         (IdFlags::default(), false)
+      } else {
+         // SAFETY: Div::id(ElementId) passes a live id struct, and `image` is
+         // the descriptor stored at install.
+         let name = unsafe { element_name(id, &*image) };
+         name.map_or_else(
+            || (IdFlags::default(), false),
+            |name| (classify(name), true),
+         )
+      }
+   }))
+   .unwrap_or_else(|_| (IdFlags::default(), false));
    let original = *ORIGINAL_ELEM.wait();
    // SAFETY: forwards Div::id(ElementId)'s own arguments.
    let ret = unsafe { original(out, div, id) };
    // A non-name variant has no readable id, so leave its style alone rather
    // than writing the font onto an emoji or reaction element.
    if named {
-      apply_style(ret, flags);
+      let _ = catch_unwind(AssertUnwindSafe(|| apply_style(ret, flags)));
    }
    ret
 }

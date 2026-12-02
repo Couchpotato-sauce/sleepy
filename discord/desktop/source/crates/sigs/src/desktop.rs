@@ -1356,7 +1356,6 @@ pub struct Gpui {
    pub div_flex_col:     usize,
    pub div_style_mut:    usize,
    pub div_child_div:    usize,
-   pub div_child_button: usize,
    pub div_into_any:     usize,
    /// Only `sigscan` prints these; the runtime hooks do not read them.
    #[cfg(feature = "sigscan")]
@@ -1366,15 +1365,12 @@ pub struct Gpui {
    pub text_block:       usize,
    pub switch_new:       usize,
    pub switch_into_div:  usize,
-   pub button_new:       usize,
-   pub action_row:       usize,
    pub alloc_or_oom:     usize,
    /// Discord's `Switch` label, description and `on_change` setters, and a
    /// `Button::on_click`, which the layouts are read from.
    pub switch_label:     usize,
    pub switch_desc:      usize,
    pub switch_on_change: usize,
-   pub button_on_click:  usize,
 }
 
 /// The builders, from the Developer Mode row of page 16 and the
@@ -1434,7 +1430,6 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
          .then_some((at, calls))
       })
       .ok_or("ActionRow no longer calls div_new and flex first")?;
-   let action_row = after_btn[row_at].1;
    let div_into_any = after_btn
       .get(row_at + 1)
       .ok_or("Div::into_any_element not found after ActionRow")?
@@ -1448,12 +1443,11 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
       .ok_or("ActionRow builds one Div")?
       + 1;
    let div_child_div = ar_calls[second - 1].1;
-   let last_child = ar_calls
+   let _last_child = ar_calls
       .iter()
       .rposition(|&(_, callee)| callee == div_child_div)
       .filter(|&at| at > second + 1 && second >= 4)
       .ok_or("ActionRow no longer adds its children with div_child_div")?;
-   let div_child_button = ar_calls[last_child - 1].1;
    let text_block = ar_calls[second - 4].1;
    // Every style setter fetches the style first, so `div_style_mut` is the
    // first call most of the row's setters make.
@@ -1543,7 +1537,6 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
       div_flex_col: before_dev[2].1,
       div_style_mut,
       div_child_div,
-      div_child_button,
       div_into_any,
       #[cfg(feature = "sigscan")]
       div_push_any,
@@ -1552,13 +1545,10 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
       text_block,
       switch_new: after_dev[0].1,
       switch_into_div: after_dev[8].1,
-      button_new: after_btn[0].1,
-      action_row,
       alloc_or_oom,
       switch_label: after_dev[2].1,
       switch_desc: after_dev[5].1,
       switch_on_change,
-      button_on_click: after_btn[row_at - 1].1,
    })
 }
 

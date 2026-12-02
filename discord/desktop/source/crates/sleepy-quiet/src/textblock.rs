@@ -5,6 +5,7 @@
 //! `SharedString`s; when either says "Not Staff", the returned Div is set to
 //! `display: none`.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
    OnceLock,
    atomic::{
@@ -81,65 +82,74 @@ pub fn install(image: &Image<'static>) {
 }
 
 unsafe extern "C" fn detour(out: *mut u8, title: *const u8, subtitle: *const u8) -> *mut u8 {
-   let flags = config::flags();
-   // SAFETY: TextBlock::new passes live SharedStrings for this call.
-   let title_text = unsafe { crate::shared_string::bytes(title) };
-   // SAFETY: TextBlock::new passes live SharedStrings for this call.
-   let subtitle_text = unsafe { crate::shared_string::bytes(subtitle) };
-   let is_tag = flags.staff_tag
-      && [title_text, subtitle_text]
-         .into_iter()
-         .flatten()
-         .any(|text| {
-            let text = text.trim_ascii();
-            let text = text.strip_prefix(b"@").unwrap_or(text).trim_ascii();
-            text.eq_ignore_ascii_case(b"not staff")
-         });
-   let is_boost_label = flags.server_boost
-      && [title_text, subtitle_text]
-         .into_iter()
-         .flatten()
-         .any(|text| {
-            let text = text.trim_ascii();
-            text.eq_ignore_ascii_case(b"server boosts")
-               || text.eq_ignore_ascii_case(b"boost goal")
-               || text.eq_ignore_ascii_case(b"boost this server")
-         });
-   // On 2334 a desktop UI family has no color glyphs, and GPUI does not fall
-   // back reliably for an explicitly set family. Emoji labels keep the host
-   // font so reaction slots and suggestions stay visible; newer builds apply
-   // the system font so the client's glyph handling can be checked.
-   let is_emoji = flags.system_font
-      && EMOJI_EXEMPT.load(Ordering::Acquire)
-      && [title_text, subtitle_text]
-         .into_iter()
-         .flatten()
-         .any(contains_emoji);
-   if is_emoji && crate::divhide::ui_logging() {
-      use std::sync::atomic::{AtomicUsize, Ordering};
-      static LOGGED: AtomicUsize = AtomicUsize::new(0);
-      if LOGGED.fetch_add(1, Ordering::Relaxed) < 64 {
-         log::info!("ui text: emoji label keeps the host font");
+   let prep = catch_unwind(AssertUnwindSafe(|| {
+      let flags = config::flags();
+      // SAFETY: TextBlock::new passes live SharedStrings for this call.
+      let title_text = unsafe { crate::shared_string::bytes(title) };
+      // SAFETY: TextBlock::new passes live SharedStrings for this call.
+      let subtitle_text = unsafe { crate::shared_string::bytes(subtitle) };
+      let is_tag = flags.staff_tag
+         && [title_text, subtitle_text]
+            .into_iter()
+            .flatten()
+            .any(|text| {
+               let text = text.trim_ascii();
+               let text = text.strip_prefix(b"@").unwrap_or(text).trim_ascii();
+               text.eq_ignore_ascii_case(b"not staff")
+            });
+      let is_boost_label = flags.server_boost
+         && [title_text, subtitle_text]
+            .into_iter()
+            .flatten()
+            .any(|text| {
+               let text = text.trim_ascii();
+               text.eq_ignore_ascii_case(b"server boosts")
+                  || text.eq_ignore_ascii_case(b"boost goal")
+                  || text.eq_ignore_ascii_case(b"boost this server")
+            });
+      // On 2334 a desktop UI family has no color glyphs, and GPUI does not
+      // fall back reliably for an explicitly set family. Emoji labels keep the
+      // host font so reaction slots and suggestions stay visible; newer builds
+      // apply the system font so the client's glyph handling can be checked.
+      let is_emoji = flags.system_font
+         && EMOJI_EXEMPT.load(Ordering::Acquire)
+         && [title_text, subtitle_text]
+            .into_iter()
+            .flatten()
+            .any(contains_emoji);
+      if is_emoji && crate::divhide::ui_logging() {
+         use std::sync::atomic::{AtomicUsize, Ordering};
+         static LOGGED: AtomicUsize = AtomicUsize::new(0);
+         if LOGGED.fetch_add(1, Ordering::Relaxed) < 64 {
+            log::info!("ui text: emoji label keeps the host font");
+         }
       }
-   }
+      (flags, is_tag, is_boost_label, is_emoji)
+   }));
    let original = *ORIGINAL.wait();
    // SAFETY: forwards TextBlock::new's own arguments.
    let ret = unsafe { original(out, title, subtitle) };
-   if (is_tag || is_boost_label || (flags.system_font && !is_emoji)) && !ret.is_null() {
-      let style_mut = STYLE_MUT.load(Ordering::Acquire);
-      if style_mut != 0 {
-         // SAFETY: the Div was just built in `ret`.
-         let style = unsafe { std::mem::transmute::<usize, StyleMutFn>(style_mut)(ret) };
-         if !style.is_null() {
-            if is_tag || is_boost_label {
-               // SAFETY: `display` was read from this build's StyleRefinement.
-               unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
+   if let Ok((flags, is_tag, is_boost_label, is_emoji)) = prep {
+      let changed = (is_tag || is_boost_label || (flags.system_font && !is_emoji))
+         && !ret.is_null();
+      if changed {
+         let _ = catch_unwind(AssertUnwindSafe(|| {
+            let style_mut = STYLE_MUT.load(Ordering::Acquire);
+            if style_mut != 0 {
+               // SAFETY: the Div was just built in `ret`.
+               let style = unsafe { std::mem::transmute::<usize, StyleMutFn>(style_mut)(ret) };
+               if !style.is_null() {
+                  if is_tag || is_boost_label {
+                     // SAFETY: `display` was read from this build's StyleRefinement.
+                     unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
+                  }
+                  if flags.system_font && !is_emoji {
+                     // SAFETY: `style` is the live StyleRefinement this call returned.
+                     unsafe { font::apply(style) };
+                  }
+               }
             }
-            if flags.system_font && !is_emoji {
-               // SAFETY: `style` is the live StyleRefinement this call returned.
-               unsafe { font::apply(style) };
-            }
-         }
+         }));
       }
    }
    ret

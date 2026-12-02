@@ -10,14 +10,13 @@ Updated: 2026-12-02
   a 120-second replay cut disk writes from 24.37 MB to 3.86 MB (-84.2%) and
   the final WAL from 8.36 MB to 3.85 MB. Clean shutdown still flushes;
   `SLEEPY_NO_STORE_COALESCE=1` opts out and `SLEEPY_STORE_PERSIST_SECS` sets
-  the interval. The new loader `fdc8e38c…` (1,223,280 bytes) and seed
-  `a5329339…` (22,958 bytes, key `18:5a854af1…`) are installed; the running
+  the interval. The new loader `c646fefe…` (1,200,768 bytes) and seed
+  `6052ece8…` (22,761 bytes, key `19:24094da8…`) are installed; the running
   client keeps the old mapping until a restart, so restart only when not in a
   call. See the [2383 note](discord/reference/desktop-2383-2026-12-02.md#store-persist-coalescing).
-- [ ] **Finish the remaining audits.** Desktop security/docs and the Android
-  security, performance and unused-code audits are running as separate AGY
-  Hydrogen xhigh sessions now that the quota is back. `claude-codex` is
-  reserved by the user and must not be used without an explicit request.
+- [ ] **Finish the Android audit items.** The desktop security fixes are in
+  `c646fefe…`; the Android JNI/docs and performance proposals are the
+  remaining audit work. `claude-codex` is reserved by the user.
 - [x] **Prepare the loader for Phoenix 2383.** The GPUI child push is found
   from the call that takes the parent's children field, and the string element
   is found through the sibling that pushes onto the same list. The 2334
@@ -117,6 +116,19 @@ Updated: 2026-12-02
   [2383 note](discord/reference/desktop-2383-2026-12-02.md#optimization-pass).
 
 ## Delivered
+
+- **Desktop security hardening, December 2.** The security audit's Medium/Low
+  items are fixed: a null `alloc_or_oom` return aborts cleanly, the Div,
+  TextBlock, count and settings detours catch panics, the offline parsers use
+  checked shifts/additions, the style intervals are disjoint, cached empty
+  scans are rejected, `read_str` rejects low pointers, the PayPal logger uses
+  the path component, the font temp file is removed on rename failure, the
+  settings lock rejects a symlinked parent, `quietctl` coerces from defaults,
+  the launcher checks its app/loader/helper/seed directories and the 20-byte
+  ELF header, and the log sink also covers `fopen`/`fopen64`. The loader is
+  `c646fefe…` (1,200,768 bytes); the seed is `6052ece8…`; the
+  `0.1.0.2334-4` package is `0fa67cdb…` (367,942,195 bytes). Warm prepare is
+  4.88 ms.
 
 - **Final desktop audits, December 2.** `claude-codex` covered disk activity,
   memory/VRAM and unused code; AGY covered security/docs. The disk fix is
@@ -393,14 +405,14 @@ Updated: 2026-12-02
 
 ## Delivery
 
-- System package `discord-phoenix 0.1.0.2334-3` at `/opt/discord-phoenix`,
+- System package `discord-phoenix 0.1.0.2334-4` at `/opt/discord-phoenix`,
   with launcher `/usr/bin/discord-phoenix`, loader and seed under
   `/usr/lib/discord-phoenix`, and settings CLI
   `/usr/bin/discord-phoenix-quiet`.
-- User copy at `~/.local` with loader `fdc8e38c…` (1,223,280 bytes) and
-  seed `a5329339…` (22,958 bytes, 26 results, key `18:5a854af1…`) under
+- User copy at `~/.local` with loader `c646fefe…` (1,200,768 bytes) and
+  seed `6052ece8…` (22,761 bytes, 26 results, key `19:24094da8…`) under
   `~/.local/lib/discord-phoenix`; the dock entry Execs the system launcher.
-  The package `0e8e75ad…` (367,947,802 bytes) is installed system-wide. The
+  The package `0fa67cdb…` (367,942,195 bytes) is installed system-wide. The
   running client keeps its old `89f9e1fc…` loader mapping until a restart;
   do not restart during a call.
 - Public mirror: <https://github.com/Couchpotato-sauce/sleepy>.
@@ -427,10 +439,10 @@ Updated: 2026-12-02
   `str_into_any 0x161d8330`, so the 2383 shape work does not change 2334.
   `cargo test -p sleepy-quiet` reports 61 passed; Clippy is clean. The store
   persist scan reports `ok` on 2334 and the loader and seed are
-  `fdc8e38c…` (1,223,280 bytes) and `a5329339…` (22,958 bytes, 26 results, key
-  `18:5a854af1…`). A warm sandbox start prepared in 5.28 ms, including the
+  `c646fefe…` (1,200,768 bytes) and `6052ece8…` (22,761 bytes, 26 results, key
+  `19:24094da8…`). A warm sandbox start prepared in 4.88 ms, including the
   136 µs store persist scan; the previous loader prepared in 4.11–4.19 ms.
-  The package `discord-phoenix 0.1.0.2334-3` (`0e8e75ad…`, 367,947,802 bytes)
+  The package `discord-phoenix 0.1.0.2334-4` (`0fa67cdb…`, 367,942,195 bytes)
   is installed system-wide and the rootless copy has the same loader and
   seed. The store persist replay cut disk writes from 24.37 MB to 3.86 MB in
   120 seconds. The running client still maps `89f9e1fc…`, so restart when not

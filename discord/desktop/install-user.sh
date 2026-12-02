@@ -30,6 +30,9 @@ case "$data_home" in
   /*) ;;
   *) echo "unsafe XDG_DATA_HOME: not absolute" >&2; exit 1 ;;
 esac
+case "$data_home" in
+  *[!A-Za-z0-9._/-]*) echo "unsafe XDG_DATA_HOME: special characters" >&2; exit 1 ;;
+esac
 uid=$(id -u)
 # Check existing path components before creating or writing through them.
 for dir in "$HOME" "$prefix" "$prefix/lib" "$libdir" "$prefix/bin" \

@@ -308,7 +308,7 @@ unsafe fn read_str(raw: &RawVec) -> Option<&str> {
    if raw.len == 0 {
       return Some("");
    }
-   if raw.ptr.is_null() || raw.len > raw.cap || raw.len > 64 << 10 {
+   if raw.ptr.is_null() || (raw.ptr as usize) < 0x10000 || raw.len > raw.cap || raw.len > 64 << 10 {
       return None;
    }
    // SAFETY: host guarantees valid UTF-8 `String` bytes.

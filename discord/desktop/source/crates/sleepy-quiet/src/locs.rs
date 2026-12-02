@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 18;
+const VERSION: u32 = 19;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -159,6 +159,7 @@ fn seed_path() -> Option<PathBuf> {
 /// against the needle on load, so a stale entry falls back to a fresh scan.
 pub fn find_bytes(image: &Image<'_>, name: &'static str, needle: &[u8]) -> Vec<usize> {
    if let Some(found) = cached::<Vec<usize>>(name)
+      && !found.is_empty()
       && found
          .iter()
          .all(|&addr| image.read(addr, needle.len()) == Some(needle))
@@ -401,7 +402,7 @@ fn gpui_ok(image: &Image<'_>, gpui: &Gpui) -> bool {
       gpui.switch_desc,
       gpui.switch_on_change,
    ];
-   code.into_iter().all(|addr| image.is_code(addr))
+   code.into_iter().all(|addr| image.is_function(addr))
       && image.read(gpui.caller_loc, 1).is_some()
 }
 
@@ -411,20 +412,24 @@ fn style_ok(style: &StyleOffsets) -> bool {
       return false;
    }
    // Only the fields the loader reads are checked. A layout can move an
-   // unused field without disabling the Sleepy settings tab.
-   let offsets = [
-      style.font_family,
-      style.display,
-      style.gap[0],
-      style.gap[1],
+   // unused field without disabling the Sleepy settings tab. The intervals
+   // must be disjoint and inside the layout, not merely distinct offsets.
+   let fields = [
+      (style.display, 1usize),
+      (style.gap[0], 8),
+      (style.gap[1], 8),
+      (style.font_family, 24),
    ];
-   let mut sorted = offsets;
-   sorted.sort_unstable();
-   // Distinct fields never share an offset, and each one fits in the layout.
-   sorted.windows(2).all(|pair| pair[0] != pair[1])
-      && offsets.iter().all(|&offset| offset < bytes)
-      && style.font_family.is_multiple_of(8)
-      && style.font_family.saturating_add(24) <= bytes
+   let mut sorted = fields;
+   sorted.sort_unstable_by_key(|field| field.0);
+   sorted.iter().all(|&(offset, len)| {
+      offset.checked_add(len).is_some_and(|end| end <= bytes)
+   }) && sorted.windows(2).all(|pair| {
+      pair[0]
+         .0
+         .checked_add(pair[0].1)
+         .is_some_and(|end| end <= pair[1].0)
+   }) && style.font_family.is_multiple_of(8)
 }
 
 fn switch_ok(switch: &desktop::SwitchLayout) -> bool {

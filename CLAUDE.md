@@ -30,7 +30,7 @@ discord/desktop/install-user.sh
 # System package from the extracted tree
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-3-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2334-4-x86_64.pkg.tar.zst
 ```
 
 ## Layout
@@ -122,7 +122,7 @@ sudo pacman -U discord-phoenix-0.1.0.2334-3-x86_64.pkg.tar.zst
   place when the server sends the same positions in a different array order.
   The experiment `2025-12_voice_channel_hoisting` only styles the row, so the
   loader does not patch it.
-- The launcher enables the six Performance settings once and keeps
+- The launcher re-enforces the six Performance settings on idle launches when the `desktop.performance` object exists (deleting it opts out) and keeps
   `device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
   at `0600`.
 - The loader is Linux x86_64 only. Windows and macOS host paths are gone;
@@ -130,7 +130,7 @@ sudo pacman -U discord-phoenix-0.1.0.2334-3-x86_64.pkg.tar.zst
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saves about 56 KB but raises warm
   prepare to 17 ms; `s` keeps it around 5.3 ms. The stripped loader is
-  1,223,280 bytes; a small custom instruction formatter replaced the iced
+  1,200,768 bytes; a small custom instruction formatter replaced the iced
   Intel formatter and its `intel` feature.
 - The loader forces the settings store's dedicated heartbeat saver onto its
   stock early return, so `device_prefs.json` is not rewritten every few seconds
@@ -142,14 +142,15 @@ sudo pacman -U discord-phoenix-0.1.0.2334-3-x86_64.pkg.tar.zst
   to 16,384 KiB. Clean shutdown and a >20,000-item backlog still flush
   immediately; a hard crash can lose up to 120 s of cached updates, including
   drafts and local prefs. `SLEEPY_NO_STORE_COALESCE=1` opts out and
-  `SLEEPY_STORE_PERSIST_SECS` overrides the interval (1–3600). The patch adds
-  about 27 KB to the loader and ~1.1 ms to warm prepare.
+  `SLEEPY_STORE_PERSIST_SECS` overrides the interval (1–3600). The store patch and security cleanups leave the loader at 1,200,768 bytes and
+  warm prepare at 4.88 ms.
 - The `GuildBoostGoal` selector is forced to its own `None` path, which
   removes the Boost Goal row and card at the source; the card builder's
   `.flex()` otherwise resets the display after the ElementId hook.
-- Warm prepare with the packaged seed is 5.28 ms on this host; the seed
-  carries 26 results and a `18:5a854af1…` cache key. The previous loader
-  measured 4.11–4.19 ms; the store persist scan adds about 1.1 ms. The 2383
+- Warm prepare with the packaged seed is 4.88 ms on this host; the seed
+  carries 26 results and a `19:24094da8…` cache key. The previous loader
+  measured 4.11–4.19 ms; the store persist scan and security fixes add about
+  0.7 ms. The 2383
   `div_push_any`/`str_into_any` searches are `sigscan`-only; the runtime hooks
   never read them.
 - The launcher copies the packaged seed only when the cache is missing or

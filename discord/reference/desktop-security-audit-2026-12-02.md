@@ -1,9 +1,10 @@
 # Desktop security audit — 2026-12-02
 
-Raw read-only AGY Hydrogen xhigh audit. Verdict: FAIL. The high-severity
-Android issues found in the parallel audit are fixed separately; the desktop
-findings below are the audit as delivered. The store-persist fix landed after
-this audit and is not part of its verdict.
+Raw read-only AGY Hydrogen xhigh audit. Verdict: FAIL as delivered. The
+Medium/Low items in its short fix list were addressed in the `c646fefe…`
+loader and the `0.1.0.2334-4` package; this report is kept as the audit
+record. The store-persist fix landed after the audit and is not part of its
+verdict.
 
 **AUDIT: FAIL** — The loader passes `cargo audit` (0 advisories across 23 crates), all Rust/Python tests, and the 2334 `sigscan` check, and keeps private chat/token/header data out of logs and default `/dev/null` sinks, but the tree has unresolved documentation inaccuracies (stale `-2` package references, a stale loader size in [the source README](file:///home/sleepy/Documents/antigravity/quirky-noether/discord/desktop/source/README.md#L15-L16), removed scrollbar claims in [the desktop guide](file:///home/sleepy/Documents/antigravity/quirky-noether/discord/desktop/README.md#L137-L138), and a false `is_2334` claim in [the December 1 audit](file:///home/sleepy/Documents/antigravity/quirky-noether/discord/reference/desktop-audit-2026-12-01.md#L121-L122)) alongside open hardening gaps (`alloc_or_oom` null dereference, unchecked `aps2` shifts in offline `sigscan`, missing directory-owner checks in [discord-phoenix.sh](file:///home/sleepy/Documents/antigravity/quirky-noether/discord/desktop/arch/discord-phoenix.sh#L39-L53), and missing UI-detour `catch_unwind`).
 

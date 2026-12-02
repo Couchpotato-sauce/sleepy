@@ -258,7 +258,9 @@ def enable_performance(data: Path) -> None:
     # Imported preferences and older backups may predate the 0600 default.
     for target in (path, path.with_suffix(".json.pre-performance")):
         try:
-            os.chmod(target, 0o600, follow_symlinks=False)
+            mode = os.stat(target, follow_symlinks=False).st_mode & 0o777
+            if mode != 0o600:
+                os.chmod(target, 0o600, follow_symlinks=False)
         except (FileNotFoundError, NotImplementedError):
             pass
     field = "desktop.performance"
@@ -347,17 +349,18 @@ def default_at(dotted: str):
     return node
 
 
-def coerce(old, raw: str):
-    if isinstance(old, bool):
+def coerce(old, raw: str, default=None):
+    kind = default if default is not None and not isinstance(default, (dict, list)) else old
+    if isinstance(kind, bool):
         lowered = raw.lower()
         if lowered in ("on", "true", "yes", "1"):
             return True
         if lowered in ("off", "false", "no", "0"):
             return False
         raise SystemExit(f"expected on/off, got {raw!r}")
-    if isinstance(old, (int, float)):
+    if isinstance(kind, (int, float)):
         try:
-            return type(old)(raw)
+            return type(kind)(raw)
         except ValueError:
             raise SystemExit(f"expected a number, got {raw!r}")
     return raw
@@ -377,6 +380,8 @@ def main(argv: list[str]) -> int:
     if command in ("set", "toggle"):
         # Hold the same sibling lock as the in-app writer from read to replace.
         # The descriptor closes when this short-lived process exits.
+        if path.parent.is_symlink():
+            raise SystemExit("unsafe settings directory")
         path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         lock = path.with_name(path.name + ".lock")
         try:
@@ -431,7 +436,7 @@ def main(argv: list[str]) -> int:
             node[leaf] = default
         elif isinstance(default, dict):
             raise SystemExit(f"{argv[1]} is a section")
-        node[leaf] = coerce(node[leaf], argv[2])
+        node[leaf] = coerce(node[leaf], argv[2], default)
         save(path, config)
         value = json.dumps(node[leaf]) if isinstance(node[leaf], bool) else node[leaf]
         print(f"{argv[1]} = {value}")

@@ -6,7 +6,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Changed
 
-- The stripped loader is 105 KB smaller than the 2383-pass build and prepares in about 5.3 ms: a built-in instruction formatter replaces the iced Intel formatter, the 2383 builder search compiles only into `sigscan`, and the hot filters allocate less.
+- The stripped loader is 128 KB smaller than the 2383-pass build and prepares in about 4.9 ms: a built-in instruction formatter replaces the iced Intel formatter, the 2383 builder search compiles only into `sigscan`, and the hot filters allocate less.
 - Your cache database is written less often: the loader coalesces Phoenix's store persist flushes from 2 seconds to 120 seconds and enlarges the SQLite page cache, which cut disk writes by 84% in a 120-second replay. Clean shutdown still flushes; `SLEEPY_NO_STORE_COALESCE=1` keeps the stock behavior and `SLEEPY_STORE_PERSIST_SECS` sets the interval.
 - Science and tracking requests are dropped before their bodies are parsed when badge tracking is off.
 - The loader accepts Phoenix 2383's GPUI child-push and string-element shapes while keeping the 2334 locator results; see the [2383 note](reference/desktop-2383-2026-12-02.md).
@@ -19,7 +19,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - The loader hides ids through the `Div::id(ElementId)` path as well as the string variants.
 - Your first launch after installation uses a packaged locator seed to avoid a full scan.
 - You skip the font lookup on later launches until your font configuration changes.
-- Your launcher enables the six Performance settings once and discards app logs by default.
+- Your launcher re-enforces the six Performance settings on idle launches when the `desktop.performance` object exists; deleting it opts out. It discards app logs by default.
 
 ### Removed
 

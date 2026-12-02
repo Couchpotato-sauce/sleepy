@@ -36,9 +36,21 @@ if [ ! -x "$root/usr/bin/discord-phoenix" ]; then
   echo "discord-phoenix: missing $root/usr/bin/discord-phoenix" >&2
   exit 1
 fi
+safe_owned_dir() {
+  [ -d "$1" ] && [ ! -L "$1" ] &&
+    { [ "$(stat -c %u -- "$1" 2>/dev/null)" = "$(id -u)" ] ||
+      [ "$(stat -c %u -- "$1" 2>/dev/null)" = 0 ]; } &&
+    [ -z "$(find "$1" -maxdepth 0 -perm /022 -print 2>/dev/null)" ]
+}
+for dir in "$root" "$libdir"; do
+  if ! safe_owned_dir "$dir"; then
+    echo "discord-phoenix: unsafe app or loader directory: $dir" >&2
+    exit 1
+  fi
+done
 loader="$libdir/libphoenix.so"
 if [ ! -f "$loader" ] || [ -L "$loader" ] || [ ! -r "$loader" ] ||
-   [ "$(od -An -tx1 -N4 -- "$loader" 2>/dev/null | tr -d ' \n')" != 7f454c46 ]; then
+   [ "$(od -An -tx1 -N20 -- "$loader" 2>/dev/null | tr -d ' \n')" != 7f454c4602010100000000000000000003003e00 ]; then
   echo "discord-phoenix: $loader is missing or not an ELF loader" >&2
   exit 1
 fi
@@ -79,7 +91,11 @@ done
 # different build (2383) writes a newer cache; the next launch must keep it.
 seed_src="$libdir/quiet-locators.json"
 seed_dst="$base/cache/discord-phoenix/quiet-locators.json"
-if [ -f "$seed_src" ] && { [ ! -f "$seed_dst" ] || [ "$seed_src" -nt "$seed_dst" ]; }; then
+seed_uid=$(stat -c %u -- "$seed_src" 2>/dev/null)
+if [ -f "$seed_src" ] && [ ! -L "$seed_src" ] &&
+   { [ "$seed_uid" = "$(id -u)" ] || [ "$seed_uid" = 0 ]; } &&
+   [ -z "$(find "$seed_src" -maxdepth 0 -perm /022 -print 2>/dev/null)" ] &&
+   { [ ! -f "$seed_dst" ] || [ "$seed_src" -nt "$seed_dst" ]; }; then
   mkdir -p -- "${seed_dst%/*}" 2>/dev/null || true
   if safe_dir "${seed_dst%/*}"; then
     seed_tmp=$(mktemp "${seed_dst}.XXXXXX" 2>/dev/null) || seed_tmp=
@@ -164,7 +180,9 @@ if [ -f "$helper" ] && [ ! -L "$helper" ] && [ -x "$helper" ] &&
    [ -z "$(find "$helper_dir" -maxdepth 0 -perm /022 -print 2>/dev/null)" ]; then
   # The system helper is root-owned; a rootless one belongs to this user.
   helper_uid=$(stat -c %u -- "$helper" 2>/dev/null)
-  if [ "$helper_uid" = "$(id -u)" ] || [ "$helper_uid" = 0 ]; then
+  helper_dir_uid=$(stat -c %u -- "$helper_dir" 2>/dev/null)
+  if { [ "$helper_uid" = "$(id -u)" ] || [ "$helper_uid" = 0 ]; } &&
+     { [ "$helper_dir_uid" = "$(id -u)" ] || [ "$helper_dir_uid" = 0 ]; }; then
     safe_helper=1
   fi
 fi

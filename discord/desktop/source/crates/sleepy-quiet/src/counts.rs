@@ -7,6 +7,7 @@
 //! also decides whether the Message Requests row shows, so only its DM badge
 //! draws 0. The switches live under `hideCounts` in `quiet.json`.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
    OnceLock,
    atomic::{AtomicUsize, Ordering},
@@ -189,23 +190,30 @@ extern "C" fn badge<const N: usize>(
 ) -> *mut u8 {
    // The jump is written just before `BADGE` is set, all before Discord runs.
    let original = *BADGE[N].wait();
-   let hidden = if id.is_null() || id_len == 0 || id_len >= 64 {
-      false
-   } else {
-      // SAFETY: Phoenix passes the id as a live `&str`; the cap keeps a
-      // corrupt length from becoming an unbounded slice.
-      let id_bytes = unsafe { std::slice::from_raw_parts(id, id_len) };
-      let flags = config::flags();
-      id_bytes == FRIENDS_BADGE && flags.hide_friend_requests
-         || id_bytes == MESSAGE_REQUESTS_BADGE && flags.hide_message_requests
-   };
+   let hidden = catch_unwind(AssertUnwindSafe(|| {
+      if id.is_null() || id_len == 0 || id_len >= 64 {
+         false
+      } else {
+         // SAFETY: Phoenix passes the id as a live `&str`; the cap keeps a
+         // corrupt length from becoming an unbounded slice.
+         let id_bytes = unsafe { std::slice::from_raw_parts(id, id_len) };
+         let flags = config::flags();
+         id_bytes == FRIENDS_BADGE && flags.hide_friend_requests
+            || id_bytes == MESSAGE_REQUESTS_BADGE && flags.hide_message_requests
+      }
+   }))
+   .unwrap_or(false);
    let count = if hidden { 0 } else { count };
    // SAFETY: the trampoline runs the original with Phoenix's arguments.
    unsafe { original(out, id, id_len, count, cx, window) }
 }
 
 extern "C" fn friend_requests(store: *const u8) -> u32 {
-   if config::flags().hide_friend_requests {
+   let hide = catch_unwind(AssertUnwindSafe(|| {
+      config::flags().hide_friend_requests
+   }))
+   .unwrap_or(false);
+   if hide {
       return 0;
    }
    let original = *FRIEND_REQUESTS.wait();
@@ -216,19 +224,22 @@ extern "C" fn friend_requests(store: *const u8) -> u32 {
 extern "C" fn home_count(store: *const u8) -> u32 {
    // SAFETY: the trampoline runs the original with Phoenix's argument.
    let count = unsafe { (*HOME_COUNT.wait())(store) };
-   without_friend_requests(store, count)
+   catch_unwind(AssertUnwindSafe(|| without_friend_requests(store, count))).unwrap_or(count)
 }
 
 extern "C" fn tally(out: *mut u64, store: *const u8) -> *mut u64 {
    // SAFETY: the trampoline runs the original with Phoenix's arguments.
    let returned = unsafe { (*TALLY.wait())(out, store) };
-   if config::flags().hide_friend_requests {
-      // SAFETY: the original filled the counts `out` points to.
-      unsafe {
-         *out.add(TALLY_SUMMED) = (*out.add(TALLY_SUMMED)).saturating_add(*out.add(TALLY_INCOMING));
-         *out.add(TALLY_INCOMING) = 0;
+   let _ = catch_unwind(AssertUnwindSafe(|| {
+      if config::flags().hide_friend_requests {
+         // SAFETY: the original filled the counts `out` points to.
+         unsafe {
+            *out.add(TALLY_SUMMED) =
+               (*out.add(TALLY_SUMMED)).saturating_add(*out.add(TALLY_INCOMING));
+            *out.add(TALLY_INCOMING) = 0;
+         }
       }
-   }
+   }));
    returned
 }
 
@@ -247,7 +258,8 @@ fn without_friend_requests(store: *const u8, count: u32) -> u32 {
 /// answers it as `state | count << 32`.
 extern "C" fn home_badge(store: *const u8, state: u32, count: u32) -> u64 {
    let (state, count) = if state == STATE_COUNT {
-      let count = without_friend_requests(store, count);
+      let count = catch_unwind(AssertUnwindSafe(|| without_friend_requests(store, count)))
+         .unwrap_or(count);
       // Phoenix looks for unread DMs only when it counts nothing, so a dot
       // they would show is lost when only friend requests were counted.
       (if count == 0 { STATE_NONE } else { STATE_COUNT }, count)

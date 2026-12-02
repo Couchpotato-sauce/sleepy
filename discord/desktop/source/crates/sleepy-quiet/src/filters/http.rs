@@ -220,8 +220,11 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
       .map_or(authority, |(_, host)| host)
       .to_ascii_lowercase();
    let hostname = host.split(':').next().unwrap_or(&host).trim_end_matches('.');
+   let path = url.split_once("://").map_or(url, |(_, rest)| {
+      rest.find('/').map_or("", |at| &rest[at..])
+   });
    let paypal_logger = hostname == "www.paypal.com"
-      && clean_path(url).contains("/xoplatform/logger");
+      && clean_path(path).contains("/xoplatform/logger");
    let blocked = BLOCKED_HOSTS.iter().any(|blocked| {
       if blocked.contains('.') {
          hostname == *blocked

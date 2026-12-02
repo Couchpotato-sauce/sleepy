@@ -8,6 +8,7 @@
 //! The GPUI bindings resolve only `Div`, `TextBlock` and `Switch`; toggling a
 //! switch calls [`config::set_bool`].
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{
    ffi::c_void,
    mem::{MaybeUninit, size_of},
@@ -148,18 +149,26 @@ unsafe extern "C" fn section_detour(
    window: *mut c_void,
    cx: *mut c_void,
 ) -> *mut RawAnyElement {
-   let page = if host_state.is_null() {
-      u8::MAX
-   } else {
-      // SAFETY: `host_state` is Discord's live HostState for this render.
-      unsafe {
-         *host_state
-            .cast::<u8>()
-            .add(PAGE_OFFSET.load(Ordering::Acquire))
+   let page = catch_unwind(AssertUnwindSafe(|| {
+      if host_state.is_null() {
+         u8::MAX
+      } else {
+         // SAFETY: `host_state` is Discord's live HostState for this render.
+         unsafe {
+            *host_state
+               .cast::<u8>()
+               .add(PAGE_OFFSET.load(Ordering::Acquire))
+         }
       }
-   };
+   }))
+   .unwrap_or(u8::MAX);
    let preview = *PREVIEW.get_or_init(|| std::env::var_os("SLEEPY_SETTINGS_PREVIEW").is_some());
-   if !sret.is_null() && (page == PAGE || preview) && gpui::render_page(sret) {
+   let rendered = if !sret.is_null() && (page == PAGE || preview) {
+      catch_unwind(AssertUnwindSafe(|| gpui::render_page(sret))).unwrap_or(false)
+   } else {
+      false
+   };
+   if rendered {
       return sret;
    }
    let Some(original) = ORIGINAL.get().copied() else {
@@ -412,6 +421,10 @@ mod gpui {
          // SAFETY: Discord's `alloc_or_oom`; its `Rc::drop` frees this layout.
          unsafe {
             let raw = (self.sym.alloc_or_oom)(align_of::<RcInner>(), size_of::<RcInner>());
+            if raw.is_null() {
+               log::warn!("settings: alloc_or_oom returned null");
+               std::process::abort();
+            }
             let inner = raw.cast::<RcInner>();
             inner.write(RcInner {
                strong: 1,

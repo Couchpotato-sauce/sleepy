@@ -284,7 +284,9 @@ impl<'a> MachOFile<'a> {
                      image.segments.push(Segment {
                         addr,
                         bytes: Cow::Borrowed(
-                           data.get(start..start + length).ok_or_else(truncated)?,
+                           data
+                              .get(start..start.checked_add(length).ok_or_else(truncated)?)
+                              .ok_or_else(truncated)?,
                         ).into(),
                         executable: section.flags(endian).0 & instructions != 0,
                         writable: false,
@@ -333,12 +335,12 @@ impl<'a> MachOFile<'a> {
          for link in chain.fixups(endian, text, on_disk) {
             let (offset, fixup) = link.map_err(parse)?;
             let value = match fixup {
-               Fixup::Rebase(rebase) => text + rebase.target_offset,
+               Fixup::Rebase(rebase) => text.checked_add(rebase.target_offset).ok_or_else(truncated)?,
                _ => 0,
             };
             let at = usize::try_from(offset).map_err(address)?;
             bytes
-               .get_mut(at..at + 8)
+               .get_mut(at..at.checked_add(8).ok_or_else(truncated)?)
                .ok_or_else(truncated)?
                .copy_from_slice(&value.to_le_bytes());
          }
@@ -367,6 +369,11 @@ impl<'a> PeFile<'a> {
             source,
          }
       };
+      let truncated = || {
+         FileError::Truncated {
+            path: path.to_owned(),
+         }
+      };
 
       let pe = PeFile64::parse(data).map_err(parse)?;
       let machine = match pe.nt_headers().file_header().machine.get(LittleEndian) {
@@ -385,7 +392,8 @@ impl<'a> PeFile<'a> {
          .and_then(|dir| {
             let rva = usize::try_from(dir.virtual_address.get(LittleEndian)).ok()?;
             let len = usize::try_from(dir.size.get(LittleEndian)).ok()?;
-            (rva != 0 && len >= 12).then_some((image_base, image_base + rva, len))
+            let start = image_base.checked_add(rva)?;
+            (rva != 0 && len >= 12).then_some((image_base, start, len))
          });
 
       let mut segments = Vec::new();
@@ -399,7 +407,7 @@ impl<'a> PeFile<'a> {
          let vsize = u64::from(section.virtual_size.get(LittleEndian));
          let memsz = vsize.max(bytes.len() as u64);
          segments.push(Segment {
-            addr:       image_base + rva,
+            addr:       image_base.checked_add(rva).ok_or_else(truncated)?,
             bytes:      mapped(bytes, memsz)
                .map_err(|size| FileError::TooLarge {
                   path: path.to_owned(),
@@ -538,6 +546,9 @@ fn aps2(bytes: &[u8], relative: u32) -> Result<Vec<(usize, u64)>, &'static str> 
       loop {
          let (&byte, rest) = stream.split_first().ok_or("truncated APS2 stream")?;
          stream = rest;
+         if shift >= 64 {
+            return Err("APS2 varint is too long");
+         }
          value |= i64::from(byte & 0x7F) << shift;
          shift += 7;
          if byte & 0x80 == 0 {
@@ -570,21 +581,22 @@ fn aps2(bytes: &[u8], relative: u32) -> Result<Vec<(usize, u64)>, &'static str> 
 
       let mut info = if flags & BY_INFO != 0 { next()? } else { 0 };
       if flags & HAS_ADDEND != 0 && flags & BY_ADDEND != 0 {
-         addend += next()?;
+         addend = addend.checked_add(next()?).ok_or("addend overflow")?;
       }
 
       for _ in 0..group_size {
-         offset += if flags & BY_OFFSET_DELTA != 0 {
+         let delta = if flags & BY_OFFSET_DELTA != 0 {
             offset_delta
          } else {
             next()?
          };
+         offset = offset.checked_add(delta).ok_or("offset overflow")?;
 
          if flags & BY_INFO == 0 {
             info = next()?;
          }
          if flags & HAS_ADDEND != 0 && flags & BY_ADDEND == 0 {
-            addend += next()?;
+            addend = addend.checked_add(next()?).ok_or("addend overflow")?;
          }
          if info & 0xFFFF_FFFF == i64::from(relative) {
             let value = if flags & HAS_ADDEND != 0 { addend } else { 0 };

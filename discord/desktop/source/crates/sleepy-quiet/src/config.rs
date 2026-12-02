@@ -450,6 +450,11 @@ pub fn start_watcher() {
 fn lock_settings(path: &std::path::Path) -> Option<std::fs::File> {
    use std::os::fd::AsRawFd as _;
    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+   let parent = path.parent()?;
+   let parent_meta = std::fs::symlink_metadata(parent).ok()?;
+   if parent_meta.file_type().is_symlink() {
+      return None;
+   }
    let name = path.file_name()?.to_str()?;
    let file = std::fs::OpenOptions::new()
       .read(true)
@@ -502,6 +507,9 @@ pub fn set_bool(key: &str, value: bool) -> bool {
    let Some(map) = node.as_object_mut() else {
       return false;
    };
+   if matches!(map.get(*last), Some(serde_json::Value::Bool(existing)) if *existing == value) {
+      return true;
+   }
    map.insert((*last).to_owned(), serde_json::Value::Bool(value));
    let Ok(text) = serde_json::to_string_pretty(&root) else {
       return false;

@@ -201,7 +201,9 @@ fn write_cache(family: &str) {
       file.sync_all()
    };
    if write().is_ok() {
-      let _ = fs::rename(&tmp, &path);
+      if fs::rename(&tmp, &path).is_err() {
+         let _ = fs::remove_file(&tmp);
+      }
    } else {
       let _ = fs::remove_file(&tmp);
    }

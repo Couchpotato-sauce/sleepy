@@ -97,7 +97,7 @@ the stock menu previews, set `SLEEPY_NO_EMOJI_STATIC=1` before launch. See the
 The loader releases its temporary locator index and returns free allocator
 pages once at startup. The install ships a locator seed next to the loader, so
 the first start after an install is much shorter than a full scan (about
-3.7 ms when the font is already cached) instead of scanning the 460 MB
+5.3 ms when the font is already cached) instead of scanning the 460 MB
 binary; a cold fontconfig cache adds about 170 ms. The loader still
 revalidates every hit before using it.
 
@@ -119,7 +119,7 @@ Server tags is off. The loader discards the app's `perf-run.json` writes. It
 also forces the settings store's dedicated heartbeat saver onto its stock
 early return, so `device_prefs.json` is no longer rewritten about every 13
 seconds during a call; the heartbeat stays in memory and real settings still
-save. The launcher enables the six Performance settings once and keeps
+save. The launcher re-enforces the six Performance settings on idle launches when the `desktop.performance` object exists (deleting it opts out) and keeps
 `device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
 at `0600`.
 
@@ -131,11 +131,9 @@ interposers,
 `voice-logs/`, the crash queue and `perf-run.json` opens to `/dev/null`. Set
 `SLEEPY_LOG_PATH` to a file, or set `QUIET_STDERR=1`, when debugging. The
 SQLite store, the login files and the app locks still write; they are required
-for chat cache, login and single-instance locking. `device_prefs.json` now
-writes only when a real preference changes.
-
-The loader drops the hidden mana-html scrollbar declaration in memory so menus
-keep their default visibility; `SLEEPY_NO_SCROLLBAR_PATCH=1` opts out.
+for chat cache, login and single-instance locking. `device_prefs.json`
+writes when a real preference changes; the heartbeat saver is skipped, while
+the voice device-frecency value can still rewrite the file about once a minute.
 
 **H.265 fallback** (off by default) asks senders to negotiate H.264. It
 helps with H.265 keyframes that omit VPS, SPS or PPS, and it costs quality and
@@ -163,15 +161,15 @@ Regenerate `native/quiet-locators.json` when the signature sources or a
 loader-local scan change. Bump `locs::VERSION` for a loader-local scan change.
 Run the new loader once under `bwrap` with an empty cache and no network or
 display. Copy the regenerated seed into `native/quiet-locators.json` and
-reinstall. Leave your live cache in place: the launcher replaces a seed copy
-whose content differs, and the loader revalidates every hit before use.
+reinstall. Leave your live cache in place: the launcher replaces a seed copy that is
+missing or older, and the loader revalidates every hit before use.
 
 Build and install the system package from the extracted tree:
 
 ```sh
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-3-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2334-4-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at

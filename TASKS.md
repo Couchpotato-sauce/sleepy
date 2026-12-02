@@ -39,7 +39,7 @@ Updated: 2026-12-02 12:55 CET
 
 - **Source cleanup and security pass, December 2.** The dropped custom device
   and call fixes are deleted from `core.py`, `manifest.json` and
-  `options.json`, along with about 1,960 lines of their code and comments, the
+  `options.json`, along with 1,988 lines of their code and comments, the
   unreferenced `.hasm` files, `core.py.bak`, `rightedge` and `verify-asks.py`.
   The blocklist's inverted Dalvik branches and host matching are fixed, so
   the API rules work again; the masked-link warning is stock; the native sink

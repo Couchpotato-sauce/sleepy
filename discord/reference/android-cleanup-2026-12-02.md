@@ -35,7 +35,7 @@ They are gone now:
 - Files: `core.py.bak`, `__pycache__/`, `rightedge/RightEdgeBack.smali`, the
   16 unreferenced `.hasm` pairs and `tools/verify-asks.py`.
 
-The core script drops from 6,195 to 4,234 lines. The remaining options in
+The core script drops from 6,195 to 4,207 lines. The remaining options in
 `options.json` are the Sleepy features (promotions, mods, Super Reactions,
 stickers), the disabled user choices (list dividers, typing indicator, call
 idle, stream and video quality, masked-link warnings, blocked messages) and
@@ -101,7 +101,9 @@ core's final pass is 50 OK, and blocklist rebuilds 53 host and 81 API rules.
 | `discord-alpha-358.2-patched-unsigned.apk` | 277,481,072 | `f7822e04…` |
 | `discord-alpha-358.2-patched-aligned-signed.apk` | 278,670,771 | `4b88b91c…` |
 
-The sink template is `2761351d…`. No ADB device is connected, so the APK is
+The sink source template is `2761351d…`; `native-sink.py` fills the build id
+and registry anchor, so the APK carries `libplg.so` as `c3301639…`. No ADB
+device is connected, so the APK is
 not installed. Sign the unsigned file on the phone with Sleepy Signer
 (`CN=sleepy`) and install it over `com.discord`; never uninstall.
 

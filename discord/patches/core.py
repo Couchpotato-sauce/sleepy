@@ -2943,8 +2943,7 @@ def patch_crash_reporting_clinit(base):
     `.contains` on it) by building the same list from a zero-length array.
     `INSTANCE` is still created, so the call site is unaffected.
 
-    This is the same class of change as `patch_blocking_ota_recovery`: work that
-    a disabled feature still pays for, on the startup path.
+    This is work that a disabled feature still pays for on the startup path.
     """
     global ok, fail
     rel = "com/discord/crash_reporting/CrashReporting.smali"

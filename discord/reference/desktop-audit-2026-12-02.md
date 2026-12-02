@@ -129,8 +129,9 @@ Documentation corrections:
 ## Remaining audits
 
 The Codex five-hour window is at 100%, and `claude-codex` is reserved by the
-user, so no retry is queued there. AGY's quota refreshes sooner (about 21:49);
-the remaining audits wait for it:
+user, so no retry is queued there. AGY's quota refreshes sooner (about 21:49).
+The first AGY task after the reset is the cache-write root-cause fix; the
+remaining audits follow:
 
 - Desktop security and documentation accuracy.
 - Android performance and memory.

@@ -12,6 +12,13 @@ Updated: 2026-12-02
   fewer video streams or a smaller window, and skipping no-op REST parses;
   SQLite checkpoint changes and the Mesa cache disable are rejected. No patch
   is applied. See the [audit note](discord/reference/desktop-audit-2026-12-02.md).
+- [ ] **Reduce the constant cache writes at the cause.** A two-minute sample
+  shows about 9.5 MB/min of SQLite cache page churn; the media cache did not
+  grow and the loader files stayed untouched. `/dev/null` is rejected because
+  SQLite needs the DB and WAL. AGY will identify the writer and implement the
+  safest root-cause fix (RAM-backed store, store policy, or event filtering)
+  after the quota reset, then measure it. See the
+  [audit note](discord/reference/desktop-audit-2026-12-02.md).
 - [ ] **Finish the blocked audits.** Desktop security/docs and all three
   Android audits hit the Codex five-hour usage limit. The user reserves
   `claude-codex`, so no retry is queued there and it must not be used without

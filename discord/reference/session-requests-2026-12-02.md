@@ -28,8 +28,9 @@ confirmation.
 | 19 | Check the `sunhook-lru` branch for anything useful | Done | The branch is a one-line `Cargo.lock` bump to `sunhook` `cddec7b`, a macOS-only shadowhook mark-cache change. It evicts the least recently used image marks, skips images without an `LC_UUID`, and takes its lock through `sh_safe`. It does not touch Linux or the loader. The eviction and unique-key lessons match the fixes already made here (oldest in-flight response evicted, locator cache keyed by build id), so nothing was ported. |
 | 20 | Verify this session's requests in a markdown file and audit the changes | Done | This file is the verification. The final audit and its result are recorded at the end. |
 | 21 | Measure desktop and mobile, and remove the remaining Android tags/decorations | Done with caveat | Desktop live PSS/RSS/VRAM and headless peak are recorded in the 2383 note; Android PSS/RSS/swap/CPU are in the cleanup note. The second xhigh pass hides DM and channel-list tags and collapses the pill gap; the phone confirms both surfaces. The profile pop-out tag text and profile-card effects remain and are row 22. |
-| 22 | Hide the profile pop-out tag text and the profile-card effects, then audit desktop and Android separately | Built, install pending ADB | The third pass scopes bare `Tag*` ids to server-tag surfaces, keeps bot/GIF/game/PayPal/stream-quality tags and short usernames, and hides card effects without hiding spinners, typing/voice or activity widgets. 43 tests pass; `e75a1a8d…` (277,515,668 bytes) is unsigned and `b3629061…` (278,699,443 bytes) is test-signed. The desktop disk, memory and unused audits completed with `claude-codex`; the remaining desktop security and Android audits wait for the AGY reset. `claude-codex` is reserved by the user. |
+| 22 | Hide the profile pop-out tag text and the profile-card effects, then audit desktop and Android separately | Built, install pending ADB | The third pass scopes bare `Tag*` ids to server-tag surfaces, keeps bot/GIF/game/PayPal/stream-quality tags and short usernames, and hides card effects without hiding spinners, typing/voice or activity widgets. 43 tests pass; `7990ea30…` (277,584,432 bytes) is unsigned and `59e9d0de…` (278,773,171 bytes) is test-signed. The desktop disk, memory and unused audits completed with `claude-codex`; the final desktop security and Android audits ran with AGY (row 24). `claude-codex` is reserved by the user. |
 | 23 | Reduce the constant desktop cache writes at the cause | Done with caveat | AGY traced the 2-second persist debounce and 2,000 KiB SQLite cache. The loader now coalesces to 120 seconds and 16,384 KiB; a 120-second replay cut disk writes 24.37 MB to 3.86 MB (-84.2%) and the final WAL 8.36 to 3.85 MB. The loader and seed are installed in `~/.local` and the `0.1.0.2334-3` package; the running client keeps the old mapping until a restart, and do not restart during a call. |
+| 24 | Run the final desktop and Android audits and fix the findings | Done with caveat | AGY found two high Android issues: message events were never registry-listened, so message filters never ran, and `panic = "abort"` made the sink's `catch_unwind` a no-op. Both are fixed (listen calls, `panic = "unwind"`, gateway panic wrapper), along with `quiet.json` 0600, the prop-count overflow, the PayPal path rule and the APK reuse cache. The desktop security audit and the Android JNI/docs items remain open; `claude-codex` is reserved by the user. |
 
 ## Why `bugsnag.com` was removed
 
@@ -52,10 +53,10 @@ second copy does not change which hosts are blocked.
 | Desktop loader | `fdc8e38c…`, 1,223,280 bytes |
 | Desktop seed | `a5329339…`, 22,958 bytes, 26 results, key `18:5a854af1…` |
 | Desktop package | `0e8e75ad…`, 367,947,802 bytes (`0.1.0.2334-3`) |
-| Android unsigned APK | `e75a1a8d…`, 277,515,668 bytes |
-| Android aligned-signed APK | `b3629061…`, 278,699,443 bytes |
-| Android phone-signed APK | `c71fe653…`, 278,994,352 bytes (installed; third pass pending ADB) |
-| Android sink template | `c7f33998…` (the APK carries `f1cc4d7b…`) |
+| Android unsigned APK | `7990ea30…`, 277,584,432 bytes |
+| Android aligned-signed APK | `59e9d0de…`, 278,773,171 bytes |
+| Android phone-signed APK | `c71fe653…`, 278,994,352 bytes (installed; security-fix pass pending ADB) |
+| Android sink template | `dbb08b3e…`, 542,464 bytes (the APK carries `83246e25…`) |
 
 ## Final audit
 

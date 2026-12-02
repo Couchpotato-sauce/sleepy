@@ -118,6 +118,15 @@ Updated: 2026-12-02
 
 ## Delivered
 
+- **Final desktop audits, December 2.** `claude-codex` covered disk activity,
+  memory/VRAM and unused code; AGY covered security/docs. The disk fix is
+  applied and installed. The security audit found no high desktop issue, but
+  lists `alloc_or_oom` null, UI-detour `catch_unwind`, offline parser shifts,
+  launcher ownership checks and documentation drift as open. The raw report is
+  [the security audit](discord/reference/desktop-security-audit-2026-12-02.md);
+  the disk/memory/unused results are in the
+  [audit note](discord/reference/desktop-audit-2026-12-02.md).
+
 - **Skill refresh, December 2.** AGY Hydrogen rewrote the
   `desktop-equicord-update` skill with the final loader, seed and warm
   baselines, the 2383 locator notes, the five-miss gate, `cargo audit`, and a

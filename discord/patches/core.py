@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Core patch set for Discord 356.7 Alpha (versionCode 356207).
+"""Core patch set for Discord 358.2 Alpha (versionCode 358200).
 
-356.7 ships the Phoenix native client behind an access gate. The unlock stage
+358.2 ships the Phoenix native client behind an access gate. The unlock stage
 (``scripts/00-unlock.sh``) forces Phoenix on before this suite runs, so the
 Java and native patches here apply to the app that hosts both clients. The
 React Native JavaScript patches still apply to the bundled RN fallback, but
-Phoenix draws its own screens; see ``reference/phoenix-3567.md`` for what is
-visible on each client.
+Phoenix draws its own screens.
 
 Discord still ships an R8-obfuscated dex: class and method *names* that the
 suite used to rely on are gone for most internal code (React Native modules
@@ -79,10 +78,6 @@ def _load_options():
 OPTIONS = _load_options()
 
 
-def opt(key, default=None):
-    value = OPTIONS.get(key, default)
-    return value if value is not None else default
-
 
 def opt_bool(key, default):
     """Read a boolean option, rejecting a hand-edited non-boolean value."""
@@ -96,31 +91,7 @@ def opt_bool(key, default):
     return default
 
 
-# The 357.5 camera regression made the legacy media-scope, EGL-stats and
-# camera-stats edits off by default; the stock video path is kept.
-LEGACY_CALL_FIXES = opt_bool("DISCORD_LEGACY_CALL_FIXES", False)
 
-
-def opt_int(key, default, lo=None, hi=None):
-    """Read an integer option, falling back to the manifest default.
-
-    A hand-edited selection file is not a trusted code path: a negative
-    capture width or an enormous framerate would be written straight into the
-    media engine. Out-of-range values are refused rather than clamped, so a
-    mistake is visible in the log.
-    """
-    try:
-        value = int(OPTIONS.get(key, default))
-    except (TypeError, ValueError):
-        print(f"  [SKIP] option {key} is not an integer; using {default}")
-        return default
-    if lo is not None and value < lo or hi is not None and value > hi:
-        print(
-            f"  [SKIP] option {key}={value} is outside {lo}..{hi}; "
-            f"using {default}"
-        )
-        return default
-    return value
 
 ok = 0
 fail = 0
@@ -534,44 +505,43 @@ def patch_js(base):
 
     # function id -> name the decompiler prints for it (346.2 bundle).
     TARGETS = {
-"61326": "MobileShopButtonCoachmark",
-        "61326": "MobileShopButtonCoachmark",
-        "61325": "CollectiblesShopEntryButton",
-        "61325": "CollectiblesShopEntryButton",
-        "70203": "BalanceWidgetMenuWrapper",
-        "70203": "BalanceWidgetMenuWrapper",
-        "67376": "UserSettingsEditUserProfile",
-        "67376": "UserSettingsEditUserProfile",
-        "60896": "GiftPurchaseButton",
-        "54924": "OrbsPriceTag",
-        "54924": "OrbsPriceTag",
-        "63865": "AddToWishlistGrid",
-        "63865": "AddToWishlistGrid",
-        "59057": "ChatInputActionButtonGiftOrThread",
-        "59057": "ChatInputActionButtonGiftOrThread",
-        "60605": "QuestOrbsRewardModal",
-        "60605": "QuestOrbsRewardModal",
-        "50722": "NitroUpsellButton",
-        "50722": "NitroUpsellButton",
+"61647": "MobileShopButtonCoachmark",
+        "61647": "MobileShopButtonCoachmark",
+        "61646": "CollectiblesShopEntryButton",
+        "61646": "CollectiblesShopEntryButton",
+        "70499": "BalanceWidgetMenuWrapper",
+        "70499": "BalanceWidgetMenuWrapper",
+        "67698": "UserSettingsEditUserProfile",
+        "67698": "UserSettingsEditUserProfile",
+        "61217": "GiftPurchaseButton",
+        "55167": "OrbsPriceTag",
+        "55167": "OrbsPriceTag",
+        "64153": "AddToWishlistGrid",
+        "64153": "AddToWishlistGrid",
+        "59379": "ChatInputActionButtonGiftOrThread",
+        "59379": "ChatInputActionButtonGiftOrThread",
+        "60926": "QuestOrbsRewardModal",
+        "60926": "QuestOrbsRewardModal",
+        "50956": "NitroUpsellButton",
+        "50956": "NitroUpsellButton",
         # Logger.tsx - every non-error logging level. Only `warn` and `error`
         # are kept, so genuine problems still surface.
-        "77468": "logDangerously",
-        "77469": "log",
-        "77470": "verboseDangerously",
-        "77471": "verbose",
-        "77472": "info",
-        "77475": "trace",
-        "77477": "fileOnly",
+        "77967": "logDangerously",
+        "77475": "log",
+        "77969": "verboseDangerously",
+        "77970": "verbose",
+        "77478": "info",
+        "77481": "trace",
+        "77976": "fileOnly",
         # AnalyticsUtils.tsx - the `[Analytics]` debug reporters and the
         # central event tracker. `track` is what every feature calls to emit a
         # science event; it also samples CPU and memory per event via
         # expandEventProperties, so silencing it removes that cost too.
-        "25545": "debugLogEvent",
-        "25616": "trackNetworkAction",
-        "25608": "track",
+        "25682": "debugLogEvent",
+        "25753": "trackNetworkAction",
         # AppAnalyticsUtils.tsx - trackWithMetadata is the emitter behind the
         # forum/clickstream trackers (modules/forums/tracking/Tracking.tsx).
-        "37370": "trackWithMetadata",
+        "37541": "trackWithMetadata",
         # Found by cross-referencing NoTrack (maisymoe/strife), a Strife client
         # mod that no-ops the same surfaces from JS. These two are
         # AnalyticsActionHandlers, reached independently of `track`:
@@ -582,7 +552,6 @@ def patch_js(base):
         # Stubbing `track` does NOT neutralise either. NoTrack's third target,
         # submitLiveCrashReport, is already inert on Android: one body is a
         # promise stub already and the other is gated on isWindows().
-        "66464": "handleTrack",
         # --- Nitro upsell openers (Equicord's noNitroUpsell approach, adapted).
         # There is no single premium-upsell gate in this bundle: only
         # per-surface experiments (MobileStickerPickerUpsellRestyle,
@@ -595,20 +564,20 @@ def patch_js(base):
         #   openPremiumUpsellActionSheet  9 call sites, same shape
         # Both offsets are unique (the shared-body guard would refuse them
         # otherwise).
-        "49237": "openPremiumModal",
-        "50642": "openPremiumUpsellActionSheet",
+        "49471": "openPremiumModal",
+        "50876": "openPremiumUpsellActionSheet",
         # NitroUpsellButton - the inline "Get Nitro" button, 11 consumers
         # (GoLiveActionSheet, StickerDetail, TieredTenureBadge, MarketingBanner,
         # ShopNitroUpsellBanner, ...). Widest-reaching single component.
-        "50722": "NitroUpsellButton",
+        "50956": "NitroUpsellButton",
         # The gift buttons themselves. Stubbing NitroUpsellButton removed the
         # "Get Nitro" prompts but not the gift affordances - these are separate
         # components, and the chat-input one sits next to the message box.
-        "59064": "ChatInputActionButtonGift",
-        "59057": "ChatInputActionButtonGiftOrThread",
+        "59386": "ChatInputActionButtonGift",
+        "59379": "ChatInputActionButtonGiftOrThread",
         # 354.1 has one named GiftButton and one GiftPurchaseButton; the
         # React Compiler pair collapsed, so a single row each is enough.
-        "54936": "GiftButton",
+        "55179": "GiftButton",
         # --- Orbs, the quest currency. The real gate is
         # `useVirtualCurrencyMobileEnabled`, handled in OBJECT_FALSE_TARGETS
         # (it returns an object, so no boolean stub can express it, and it
@@ -620,36 +589,36 @@ def patch_js(base):
         # `canUseMoreQuestOrbs` is deliberately NOT stubbed: it is a
         # *Nitro-perk* check, and forcing it false resolves the multiplier
         # badge to UPSELL and ADDS upsell UI - the opposite of the intent.
-        "70202": "BalanceWidgetMenu",          # You-tab orb balance widget
+        "70498": "BalanceWidgetMenu",          # You-tab orb balance widget
         # 63908 BalanceWidgetMenuWrapper is already covered by the
         # 70917/70918 pair the structural walk added above; the stale
         # 348.2 id is dropped rather than left to skip forever.
-        "68511": "QuestHomeOrbShopCarousel",   # in-quest orb purchase carousel
+        "68804": "QuestHomeOrbShopCarousel",   # in-quest orb purchase carousel
         # DROPPED in 349.5 - `OrbsBalance`, `OrbsPriceTag` and `EditSection`
         # no longer exist anywhere in the bundle: no module path, no name
         # string, no function. Discord removed or renamed them, so there is
         # nothing left to hide. The orb gate itself is still handled, by the
         # `useVirtualCurrencyMobileEnabled` {enabled:false} stub, which is the
         # source rather than a screen.
-        "60605": "QuestOrbsRewardModal",
-        "60605": "QuestOrbsRewardModal",
+        "60926": "QuestOrbsRewardModal",
+        "60926": "QuestOrbsRewardModal",
         # --- Profile customization. `canUsePremiumProfileCustomization` looks
         # like the gate but covers one section of five, and the `*AbstractUI`
         # illustrations share a 99-way *live image* body that must not be
         # touched. The entry points are the lever.
         # (EditSection dropped - see above.)
-        "67376": "UserSettingsEditUserProfile",
+        "67698": "UserSettingsEditUserProfile",
         # --- Shop. No Shop tab exists to close (MainTabsConstants has only
         # guilds/icymi/notifications; RootNavigator has you/settings), so these
         # are the entry points and the screen itself.
-        "61325": "CollectiblesShopEntryButton",
-        "61325": "CollectiblesShopEntryButton",
-        "61326": "MobileShopButtonCoachmark",
-        "61326": "MobileShopButtonCoachmark",
-        "70546": "CollectiblesShopInternal",
-        "70546": "CollectiblesShopInternal",
-        "70544": "CollectiblesShopV2",
-        "70544": "CollectiblesShopV2",
+        "61646": "CollectiblesShopEntryButton",
+        "61646": "CollectiblesShopEntryButton",
+        "61647": "MobileShopButtonCoachmark",
+        "61647": "MobileShopButtonCoachmark",
+        "70860": "CollectiblesShopInternal",
+        "70860": "CollectiblesShopInternal",
+        "70858": "CollectiblesShopV2",
+        "70858": "CollectiblesShopV2",
         # --- Shop surfaces OUTSIDE the shop screen.
         #
         # 71380/71379 and 71382/71381 above are the shop *screen*, so everything
@@ -680,18 +649,18 @@ def patch_js(base):
         # Every id below is the `isReactCompilerEnabled() == false` branch (the
         # live one) with the compiled sibling listed too, so a flag flip cannot
         # bring any of them back.
-        "70541": "CollectiblesShopScreen",
-        "70541": "CollectiblesShopScreen",
-        "63459": "ShopThisLookActionSheet",
-        "63459": "ShopThisLookActionSheet",
-        "63474": "ShopThisLookMarketingCoachmark",
-        "63474": "ShopThisLookMarketingCoachmark",
-        "61171": "GameProfileShopCarousel",
-        "61171": "GameProfileShopCarousel",
+        "70855": "CollectiblesShopScreen",
+        "70855": "CollectiblesShopScreen",
+        "63748": "ShopThisLookActionSheet",
+        "63748": "ShopThisLookActionSheet",
+        "63764": "ShopThisLookMarketingCoachmark",
+        "63764": "ShopThisLookMarketingCoachmark",
+        "61492": "GameProfileShopCarousel",
+        "61492": "GameProfileShopCarousel",
         # --- Wishlist
-        "63865": "AddToWishlistGrid",
-        "63865": "AddToWishlistGrid",
-        "63866": "AddToWishlistItemCard",
+        "64153": "AddToWishlistGrid",
+        "64153": "AddToWishlistGrid",
+        "64154": "AddToWishlistItemCard",
         # --- Quests, in Settings.
         # 62298 stubs the *screen* the row navigates to, which is not what puts
         # the row on screen - the row stayed visible on device for exactly that
@@ -709,11 +678,9 @@ def patch_js(base):
         # unpatchable - offset 1fd3172 has exactly one function on it.
         # It is stubbed in FALSE_TARGETS below, not here: the harness compares
         # with `false ===`, so returning undefined would leave the row visible.
-        "68337": "QuestHomeSetting",
-        "68337": "QuestHomeSetting",
-        "22042": "handleFingerprint",
+        "68629": "QuestHomeSetting",
+        "68629": "QuestHomeSetting",
         # LogAggregator.tsx - feeds the debug panel's log buffer.
-        "20428": "report",
         # --- modules/app_analytics/AppAnalyticsManager.tsx
         # Verified dead by reading the bodies: `_trackStartSpeaking` builds a
         # 9-field object plus two `Object.assign` merges (getGameMetadata,
@@ -726,8 +693,8 @@ def patch_js(base):
         # i.e. every time someone in the call starts or stops talking, and
         # `_trackStartListening` alongside it. Both bodies are unique
         # (offset 2147d68 / 2147e54, one function each), and both return nothing.
-        "75521": "_trackStartSpeaking",
-        "75522": "_trackStartListening",
+        "75885": "_trackStartSpeaking",
+        "75886": "_trackStartListening",
         # The 60-second interval callback that keeps them firing for the whole
         # call. Its entire body is `_trackStartSpeaking(); _trackStartListening();`
         # - an Interval started on joining voice and stopped by `_reset()` on
@@ -747,56 +714,42 @@ def patch_js(base):
         # API on a timer and emits a breadcrumb every time. No-op'ing the
         # initialiser means the scheduler is never started, so the timer and
         # its listeners are never created.
-        "38980": "initSessionHeartbeatScheduler",
+        "39151": "initSessionHeartbeatScheduler",
         # QuestFetchManager.tsx - handlePostConnectionOpen installs the
         # recurring setInterval that refetches quests forever. The endpoints
         # are already blocked, so this is pure wasted timer + network churn.
-        "120046": "handlePostConnectionOpen",
+        "120058": "handlePostConnectionOpen",
         # SentryUtils.native.tsx - Sentry JS API surface.
-        "25437": "setUser",
-        "25438": "clearUser",
-        "25439": "setTags",
-        "25440": "setExtra",
-        "25441": "captureException",
-        "25442": "captureCrash",
-        "25443": "captureMessage",
-        "25444": "addFeatureFlag",
-        "25445": "addBreadcrumb",
-        "25447": "crash",
-        "25449": "triggerMemoryWarning",
-        "25450": "markCrashHandled",
+        "25579": "captureCrash",
+        "25586": "triggerMemoryWarning",
+        "25587": "markCrashHandled",
         # actions/SurveyActionCreators.tsx - the void half of the app-rating
         # survey: a dispatcher update plus an APP_NOTICE_* analytics event.
-        "70243": "overrideSurvey",
-        "70244": "surveyHide",
+        "70539": "overrideSurvey",
+        "70540": "surveyHide",
         # app-start-performance/AppStartPerformance.tsx - the recorders behind
         # `mark()`/`markAndLog()`, called at every startup milestone and on
         # every traced operation. Each one appends a formatted string to an
         # in-memory log; none of them return anything. The `time`/`timeAsync`
         # wrappers and the `isTracing` getter are left alone because callers
         # consume their results.
-        "20500": "resumeTracing",
-        "20501": "mark",
-        "20502": "markAndLog",
-        "20503": "addImportLogDetail",
-        "20504": "markWithDelta",
-        "20505": "markAt",
-        "20506": "addDetail",
-        "20509": "setServerTrace",
+        "20631": "resumeTracing",
+        "20633": "markAndLog",
+        "20634": "addImportLogDetail",
+        "20635": "markWithDelta",
+        "20636": "markAt",
+        "20637": "addDetail",
+        "20640": "setServerTrace",
         # modules/tti_analytics/TTITracker.tsx - records per-milestone timings
         # and import counts that are assembled into the startup analytics
         # payload. `measure`/`serialize*`/`time` return values and stay.
-        "20457": "recordStart",
-        "20459": "recordEnd",
-        "20469": "record",
-        "20461": "set",
+        "20588": "recordStart",
+        "20590": "recordEnd",
         # modules/resource_usage/MonitoringAgent.tsx - accumulates client
         # metrics and POSTs them to `/metrics/v2` on a 2-minute timer. That
         # endpoint was not blocked, so this was a live upload. `increment` is
         # called from ~25 modules.
-        "35894": "increment",
-        "35895": "distribution",
-        "35896": "_flush",
+        "36065": "increment",
         # metrics/MetricsAggregator.tsx, BrowserMetricsAggregator.tsx and
         # SessionFlusher.tsx were removed in 356.7: the bundle has no
         # captureAggregateMetrics, sanitizeMetricKey, getBucketKey or
@@ -806,16 +759,15 @@ def patch_js(base):
         # analytics/useTrackImpression.tsx - builds its own trackMaker and
         # posts to `/science` without going through AnalyticsUtils.track, so
         # the earlier stub did not cover it. Void; all callers discard.
-        "37702": "trackImpression",
+        "37873": "trackImpression",
         # Sentry's core addBreadcrumb (module 773). The Flux dispatcher adds a
         # breadcrumb for every action; with the DSN blank there is no egress,
         # but this stops the collection at the source.
-        "22909": "addBreadcrumb",
         # --- always-on sampling / startup work that only fed telemetry ---
         # websocketTelemetryHook: installs a patched global WebSocket whose
         # per-message handler JSON.parses every gateway frame a second time
         # and appends to the (disabled) telemetry ring.
-        "77365": "installWebsocketTelemetryHook",
+        "77864": "installWebsocketTelemetryHook",
         # ProcessUtils 1 Hz sampler retired: 354.1's anonymous replacement has
         # no structural match and the old id now names an unrelated function
         # (`monthsRegex`). Its only consumer was the telemetry ring, which is
@@ -831,24 +783,23 @@ def patch_js(base):
         # 112 bytes) was identified but never added.
         "89192": "sampleStats",  # video-effect / system-resource sampler
         # 5-minute voice-quality payload builder.
-        "88817": "_handleVoiceQualityPeriodicsStats",
+        "89347": "_handleVoiceQualityPeriodicsStats",
         # Gateway READY analytics: 58075 JSON.stringify's the whole READY
         # payload ~14 times on 1% of connects; 58073 walks every guild.
-        "64129": "logReadyPayloadReceived",
-        "64130": "getConnectionPath",
-        "64131": "getReadyPayloadByteSizeAnalytics",
-        "64132": "logGatewayConnected",
+        "64417": "logReadyPayloadReceived",
+        "64418": "getConnectionPath",
+        "64419": "getReadyPayloadByteSizeAnalytics",
+        "64420": "logGatewayConnected",
         # Per-request URL regexes + telemetry ring append.
-        "75324": "trackHttpRequest",
+        "75688": "trackHttpRequest",
         # AutoAnalytics navigator lifecycle -> trackWithMetadata/track.
-        "74221": "componentDidMount",
-        "74222": "componentDidUpdate",
+        "74227": "componentDidMount",
+        "74228": "componentDidUpdate",
         # MessageCacheStats recorders: write into an unbounded Map that is only
         # read by the stubbed analytics emitter.
-        "45659": "recordChannelFetchStart",
-        "45660": "recordChannelFetchedLocal",
-        "45661": "recordChannelFetchedNetwork",
-        "77321": "handleAppStateUpdate",
+        "45887": "recordChannelFetchStart",
+        "45888": "recordChannelFetchedLocal",
+        "45889": "recordChannelFetchedNetwork",
         # module_2: called by ~10k modules at import to fill a Set read only by
         # the stubbed TTITracker.
         # MemoryExperiment: module-scope 60s timer that never clears (the
@@ -858,7 +809,7 @@ def patch_js(base):
         # replacement could not be located structurally; retired rather than
         # guessed at. The 60 s timer only fed the stubbed tracker.
         # timerUtils: stringifies slow-timer records for the stubbed track.
-        "77407": "setupLibdiscoreTimersMonitor",
+        "77906": "setupLibdiscoreTimersMonitor",
         # net_stats/NetStats.tsx - the local sampler. Its network side is
         # already dead (submitEventsImmediately is stubbed), but it still wrote
         # to Storage every 5s, sampled the radio every 60s and accumulated
@@ -867,12 +818,12 @@ def patch_js(base):
         # no-op shape is safe — verified in the Hermes VM
         # (tools/hermes-test/harness-async.js). `getQueuedEvent` is a read whose
         # value is consumed and is left alone.
-        "38947": "handleAppStateChange",
-        "38948": "writeExistingEventStorage",
-        "38949": "track",
-        "38951": "f39936",
-        "38952": "f39937",
-        "38953": "f39938",
+        "38952": "handleAppStateChange",
+        "39119": "writeExistingEventStorage",
+        "38954": "track",
+        "38956": "f39936",
+        "38957": "f39937",
+        "38958": "f39938",
         # modules/promotions/PromotionsManager.tsx - POST_CONNECTION_OPEN
         # handler that fetches `/promotions` on every launch. No cache opcode,
         # so the no-op shape; its caller (the lifecycle manager) discards it.
@@ -887,7 +838,7 @@ def patch_js(base):
         # integrations (global error handlers, breadcrumbs, promise-rejection
         # tracking) are installed at all. `routingInstrumentation` is a separate
         # export and is unaffected.
-        "25457": "initSentry",
+        "25594": "initSentry",
     }
     # Promise-returning pollers and fetchers. Their callers do `fn().then(…)`
     # or `await fn()`, so `return undefined` would throw. This body returns a
@@ -918,16 +869,15 @@ def patch_js(base):
         # It returns a promise (early paths `return Promise.resolve()`, the
         # normal path returns the dispatcher's result), so it takes the promise
         # shape - an awaiting caller must still get a resolved promise.
-        "81118": "track",
 
         # actions/SurveyActionCreators.tsx - the app-rating survey poll. The
         # two fetch functions hit the network and emit analytics events; the
         # two void ones dispatch and emit an event.
-        "43976": "surveyFetch",
-        "70245": "surveySeen",
+        "44156": "surveyFetch",
+        "70541": "surveySeen",
         # storefront price/product/config fetchers. The shop is already 204'd at
         # the network layer; this removes the failed request and its handling.
-        "50218": "fetchSocialLayerStorefrontSkuForApplication",
+        "50452": "fetchSocialLayerStorefrontSkuForApplication",
         # actions/QuestActionCreators.tsx - the quest fetchers the UI calls on
         # a timer (useAdRefreshLoop / useQuestHooks poll every second while a
         # quest is active). The endpoints are already 204'd; this stops the
@@ -937,7 +887,7 @@ def patch_js(base):
         # discards the resolved value, so a resolved promise is shape-safe.
         # This is the chokepoint that also covers NetStats' direct submission
         # and the JankSessionManager events.
-        "81123": "submitEventsImmediately",
+        "81622": "submitEventsImmediately",
         # Storefront / quest fetchers, killed via the implementation each
         # exported trampoline forwards to rather than the export itself.
         # The exports are `function f() { return g.apply(this, arguments) }`,
@@ -946,21 +896,21 @@ def patch_js(base):
         # unrelated API calls (that is the bug that hung the app on its loading
         # screen). The `_`-prefixed implementations have unique bodies, so they
         # are the safe target. Every caller discards the promise.
-        "55709": "_maybeFetchProductsBySkuIds",
-        "54540": "_fetchStorefrontPricesForApplicationId",
-        "54541": "_fetchStorefrontPricesForSkuIds",
-        "50214": "_fetchSocialLayerStorefrontConfig",
-        "51144": "_fetchCurrentQuests",
-        "51145": "_sendHeartbeat",
-        "51154": "_fetchClaimedQuests",
-        "51155": "_fetchQuestToDeliver",
-        "51156": "_fetchEarnedQuestToDeliver",
-        "55713": "_maybeFetchCollectionsWithProducts",
+        "56040": "_maybeFetchProductsBySkuIds",
+        "54783": "_fetchStorefrontPricesForApplicationId",
+        "54784": "_fetchStorefrontPricesForSkuIds",
+        "50448": "_fetchSocialLayerStorefrontConfig",
+        "51379": "_fetchCurrentQuests",
+        "51149": "_sendHeartbeat",
+        "51389": "_fetchClaimedQuests",
+        "51390": "_fetchQuestToDeliver",
+        "51391": "_fetchEarnedQuestToDeliver",
+        "56044": "_maybeFetchCollectionsWithProducts",
         # CONNECTION_OPEN roots found by logging what the interceptor 204s at
         # runtime. Each of these fired on every launch without the user opening
         # anything, and each hits an already-blocked endpoint.
-        "48493": "fetchGuildAffinities",           # /users/@me/affinities/guilds
-        "42849": "subscribePlayerStateNotifications",  # api.spotify.com/me/player
+        "48727": "fetchGuildAffinities",           # /users/@me/affinities/guilds
+        "43020": "subscribePlayerStateNotifications",  # api.spotify.com/me/player
     }
     # Stubs that must return a number rather than undefined: a caller reads
     # `.length` of the result, or treats it as a boolean.
@@ -972,7 +922,7 @@ def patch_js(base):
         # (14889), found via the `PutByIdStrict ..., "useIsMobileQuestDock
         # VisibleToUser"` store rather than by name - the hook is no longer
         # named in the function table.
-        "68695": "useIsMobileQuestDockVisibleToUser",
+        "68991": "useIsMobileQuestDockVisibleToUser",
         # The Quest row in Settings. This is the route's own `usePredicate`
         # closure from `defs/native/QuestHomeSetting.tsx` (factory 14531), and
         # it must return exactly `false`: SettingHookHarness tests
@@ -980,7 +930,7 @@ def patch_js(base):
         # on screen. Stubbing *this* rather than `getIsEligibleForQuests` is the
         # whole point - the predicate is a unique 34-byte body, while the
         # function it calls is the unpatchable shared one.
-        "68334": "usePredicate",
+        "68340": "usePredicate",
         # The other two rows that carry the word "Quests" in Settings:
         #
         #   modules/user_settings/defs/native/UseDataForQuestsSetting.tsx
@@ -1014,7 +964,7 @@ def patch_js(base):
         # 37 bytes) so stubbing one stubs both; listing it too would add a
         # permanent `decompiler did not name it` SKIP on the second pass,
         # because by then the body it points at is already the stub.
-        "70658": "usePredicate",
+        "70664": "usePredicate",
         # --- Guild Shop (creator monetisation).
         #
         # `modules/creator_monetization/guild_shop/` holds only two modules, and
@@ -1030,11 +980,11 @@ def patch_js(base):
         # Every one of these is a boolean gate, so they take FALSE rather than
         # the NOOP shape: a strict `=== false` caller would not accept
         # `undefined`, and `return 0` is not `false` to one either.
-        "42693": "useGuildShopVisibleInGuild",
-        "42693": "useGuildShopVisibleInGuild",
-        "42694": "isGuildShopVisibleInGuild",
-        "42695": "useGuildShopPreviewVisible",
-        "42695": "useGuildShopPreviewVisible",
+        "42864": "useGuildShopVisibleInGuild",
+        "42864": "useGuildShopVisibleInGuild",
+        "42865": "isGuildShopVisibleInGuild",
+        "42866": "useGuildShopPreviewVisible",
+        "42866": "useGuildShopPreviewVisible",
         # --- Guild/clan tags, from the same plugin. The component nulls above
         # hide the chips; these two gates also stop the callers that *decide*
         # whether to build a tag row, so nothing is constructed at all.
@@ -1043,8 +993,8 @@ def patch_js(base):
         # hook returning a boolean. Both take FALSE - a strict `=== false`
         # caller would not accept the NOOP shape, and `return 0` is not `false`
         # to one either.
-        "47554": "shouldDisplayGuildTag",
-        "47553": "useShouldDisplayGuildTag",
+        "47788": "shouldDisplayGuildTag",
+        "47787": "useShouldDisplayGuildTag",
         # Billing / Nitro / boost / subscriptions. These four defs *already*
         # carry a `usePredicate`, so the row can be hidden by stubbing that
         # closure - no object surgery, exactly like the Quest row above and
@@ -1075,18 +1025,18 @@ def patch_js(base):
         # the store's own dispatch (11 refs, incl. `_dispatchWithLogging`),
         # not a telemetry sink. Cutting the gate leaves the bridge intact
         # and stops the collection.
-        "32534": "shouldCollectMetrics",
-        "68329": "usePredicate",                     # Gift Inventory
+        "32701": "shouldCollectMetrics",
+        "68335": "usePredicate",                     # Gift Inventory
         # Manage Subscriptions: 354.1 dropped the wrapper that used to carry
         # this name and passes `useHasPremiumSubscriptionToDisplay` straight
         # to the route. Stubbing that shared predicate would also hide the
         # You-tab banner and settings overview entries, so the row is left to
         # the route body edit in `manage_subs` instead.
-        "69124": "useHasGuildRoleSubscriptionsSetting",  # Server Subscriptions
+        "69420": "useHasGuildRoleSubscriptionsSetting",  # Server Subscriptions
         # Restore Subscription: body matches 348.2 exactly
         # (`useStateFromStores(...).verified && !isAndroid()`), now an RC pair.
         # 69609 is the *action* closure in that module - wrong target.
-        "69243": "useHasPremiumRestoreSubscriptionSetting",
+        "69539": "useHasPremiumRestoreSubscriptionSetting",
         # NOT PATCHABLE: `getIsEligibleForQuests` (348.5 id 52676) shares its
         # 37-byte body with six unrelated capability checks
         # (isPremiumGiftingSupported, isActionPickSupported,
@@ -1096,7 +1046,7 @@ def patch_js(base):
         # modules/slayer_storefront/SlayerStorefrontUtils.tsx
         #   Guild-sidebar GUILD_GAME_SHOP row (fn 66028 `JmpFalse L938`) and
         #   the canSeeGameShop / GAME_SHOP redirect.
-        "42428": "hasSocialLayerStorefront",
+        "42599": "hasSocialLayerStorefront",
         # modules/quests/.../QuestHooks.native.tsx
         #   The alternate quest-dock lever. `getIsEligibleForQuests` cannot be
         #   patched - its 37-byte body is byte-identical to six unrelated
@@ -1114,12 +1064,12 @@ def patch_js(base):
         #   comes over a local socket, not the network, and the client then
         #   broadcasts it in its presence - which is why other people still see
         #   the song. Reporting it unregistered means nothing to broadcast.
-        "42854": "fetchIsSpotifyProtocolRegistered",
+        "43025": "fetchIsSpotifyProtocolRegistered",
         # The track renderer. `isListeningOnSpotify` gates what *your* app
         # decides is a Spotify activity, but a friend's Spotify presence is
         # rendered by this component directly - which is why stubbing the gate
         # left other people's songs still visible.
-        "57440": "SpotifyTrack",
+        "57772": "SpotifyTrack",
     }
 
     ZERO_TARGETS = {
@@ -1129,7 +1079,7 @@ def patch_js(base):
         # unpatchable.
         # Resolved from the `PutByIdStrictLong ..., "useShouldShowQuests
         # ActivityPanelItem"` store in factory 10912.
-        "51129": "useShouldShowQuestsActivityPanelItem",
+        "51364": "useShouldShowQuestsActivityPanelItem",
         # modules/.../SpotifyUtils.tsx - the one real Spotify gate. Every one
         # of its 8 call sites tests it in an `if (...)`, so a falsy constant is
         # the correct shape. Blocking api.spotify.com is deliberate, so this
@@ -1139,11 +1089,11 @@ def patch_js(base):
         # The other half of the libdiscore telemetry gate - `return 0` makes
         # `shouldCollectMetrics()` false at the source rather than at the
         # consumer, and covers any other caller of the rate.
-        "32532": "getMetricsSampleRate",
-        "55022": "isListeningOnSpotify",
+        "32699": "getMetricsSampleRate",
+        "55265": "isListeningOnSpotify",
         # analytics/ZoomedInAnalyticsExperiment.tsx - falsy guarantees the
         # 500 ms TelemetryRing export loop can never start.
-        "27678": "isZoomedExperimentEnabled",
+        "27815": "isZoomedExperimentEnabled",
         # NOTE: pako's `deflate` (fn 58131) is deliberately NOT stubbed. Its
         # only telemetry use is GatewaySocket's identifyCompressedByteSize, but
         # it is the same function object `decodeImage.tsx` calls to encode
@@ -1163,7 +1113,7 @@ def patch_js(base):
         # 57119 as well - verified, and that is the desired outcome for both.
         # The shared-body guard refuses this by default, hence the SHARED_OK
         # entry above, which re-verifies the sharer set every run.
-        "35737": "useVirtualCurrencyMobileEnabled",
+        "35906": "useVirtualCurrencyMobileEnabled",
     }
     # React function components that should draw nothing.
     NULL_TARGETS = {
@@ -1180,8 +1130,8 @@ def patch_js(base):
         # 349.5: renamed to an anonymous memo() pair, but the body is
         # unchanged - `let thumbnailUrlOverride = arg0; ... arg0.skuId` - and
         # the pair is the module's `default` export.
-        "50367": "WrappedProfileEffect",
-        "50367": "WrappedProfileEffect",
+        "50601": "WrappedProfileEffect",
+        "50601": "WrappedProfileEffect",
 
         # --- The Wishlist *grid* on a profile.
         #
@@ -1227,11 +1177,11 @@ def patch_js(base):
         # stored as `"default"`. 68629 is the `false` branch (the live one) and
         # 68628 the compiled one; both are listed so a flag flip cannot bring
         # it back.
-        "68386": "QuestHome",
-        "68386": "QuestHome",
-        "63841": "UserProfileWishlistGrid",
-        "63860": "UserProfileWishlistSuggestionsGrid",
-        "63860": "UserProfileWishlistSuggestionsGrid",
+        "68678": "QuestHome",
+        "68678": "QuestHome",
+        "64129": "UserProfileWishlistGrid",
+        "64148": "UserProfileWishlistSuggestionsGrid",
+        "64148": "UserProfileWishlistSuggestionsGrid",
         # --- Collectible clutter, ported from the Revenge "declutter" plugin.
         #
         # Everything below was resolved by MODULE PATH + EXPORT SLOT, not by
@@ -1271,29 +1221,34 @@ def patch_js(base):
         #   native chat rows, which the plugin can only reach through its
         #   runtime native bridge and which no static JS edit could otherwise
         #   touch.
-        "27633": "parseAvatarDecorationData",
+        "27770": "parseAvatarDecorationData",
 
         # modules/collectibles/nameplates/native/Nameplate.tsx
-        "50380": "Nameplate",
+        "50614": "Nameplate",
         # modules/collectibles/profile_frames/native/ProfileFrame.tsx
-        "50424": "ProfileFrame",
-        # modules/guild_tag/native/GuildTag.tsx - default, GuildTagBadge and
-        # BaseGuildTagChiplet. All three are rendered as chips next to names.
-        "50906": "GuildTag",
-        "47952": "GuildTagBadge",
-        "47953": "BaseGuildTagChiplet",
-        # modules/guild_tag/native/VoiceGuildTag.tsx - 354.1 only ships the
-        # chiplet, which is the part that draws.
-        "71467": "VoiceGuildTagChiplet",
+        "50658": "ProfileFrame",
+        # modules/guild_tag/native/GuildTag.tsx - default (GuildTagChiplet),
+        # GuildTagBadge and BaseGuildTagChiplet. All three are rendered as
+        # chips next to names. 357.6 ids resolved from the module factory.
+        "48188": "GuildTagChiplet",
+        "48186": "GuildTagBadge",
+        "48187": "BaseGuildTagChiplet",
+        # modules/guild_tag/native/VoiceGuildTag.tsx - only the chiplet draws.
+        "71781": "VoiceGuildTagChiplet",
+        # modules/guild_tag/GuildTagUtils - the shared user record's tag
+        # normalizer. Nulling it removes `primaryGuild` from every user record,
+        # so tags drawn outside the four chip components (member rows,
+        # profiles, DM rows) have no data to render.
+        "26628": "ensureUserPrimaryGuild",
         # --- 354.1 Hexagon campaign (2026-09-hexagon-campaign-client).
         # Its two experiment gates share their tiny bodies with unrelated
         # config readers, so the components are stubbed instead. Each name is
         # campaign-specific; the general theme carousel and font picker are
         # deliberately untouched.
-        "69798": "HexagonCampaignAppIconSection",
-        "67440": "UserProfileHexagonCampaignDisplayNameStyleEditButton",
-        "67435": "HexagonCampaignDisplayNameStylePromo",
-        "68521": "HexagonCampaignSheet",
+        "70094": "HexagonCampaignAppIconSection",
+        "67740": "UserProfileHexagonCampaignDisplayNameStyleEditButton",
+        "67735": "HexagonCampaignDisplayNameStylePromo",
+        "68814": "HexagonCampaignSheet",
     }
     # Hooks whose callers iterate the result. See EMPTY_ARRAY_HASM.
     EMPTY_ARRAY_TARGETS = {
@@ -1302,8 +1257,8 @@ def patch_js(base):
         # `[]` is this hook's own existing return on two of its paths
         # (`if (null == arg0) return [];` and `if (badges == null) badges = [];`),
         # so it is a shape every caller already handles rather than a new one.
-        "50420": "useBadges",
-        "50420": "useBadges",
+        "50654": "useBadges",
+        "50654": "useBadges",
     }
     # --- The rest of sleepy's Discord switch set, re-derived for this
     # bundle. These are whole-function constant stubs from sleepy's
@@ -1312,225 +1267,219 @@ def patch_js(base):
     # generated tables are keyed by this bundle's function ids so the
     # remap tools update them on a version bump like every other table.
     SLEEPY_TARGETS = {
-        "33856": "BadgesCoachmarkBindings",
-        "36772": "applyVideoQualityMode",
-        "42320": "hideInlineGuildCapUpsell",
-        "49331": "openPremiumPlanSelectionActionSheet",
-        "50639": "handleShowUpsellAlert",
-        "50793": "handleShowEmojiUpsellAlert",
-        "55799": "openSocialLayerStorefrontUnsupportedOnMobileAlert",
-        "55801": "openSocialLayerStorefrontProductDetailsModal",
-        "55802": "closeSocialLayerStorefrontProductDetailsModal",
-        "55803": "openSocialLayerStorefrontGiftModal",
-        "53574": "openFavoritesGuildLimitUpsell",
-        "50966": "OrbsBadgeCoachmark",
-        "50969": "TieredTenureBadgeCoachmark",
-        "57124": "openGroupDMNitroCapLimitSheet",
-        "57127": "navigateToNitroHomePage",
-        "57130": "showChatGDMUpsellActionSheet",
-        "58989": "openGroupDMNitroCapInfoActionSheet",
-        "60313": "dismissUpsellCTA",
-        "50736": "openScheduledMessagesLimitUpsell",
-        "63657": "NoProgressGraphic",
-        "54923": "PriceTag",
-        "67446": "openCustomizeBadgesSheet",
-        "70148": "openPasskeyUpsell",
-        "70149": "openPasskeyUpsellPromoSheet",
-        "71559": "BoostProgressBarCoachmark",
-        "71560": "GuildPowerupsBoostToUnlockCoachmark",
-        "75630": "openDmSettingsUpsellModal",
+        "34023": "BadgesCoachmarkBindings",
+        "36943": "applyVideoQualityMode",
+        "42491": "hideInlineGuildCapUpsell",
+        "49565": "openPremiumPlanSelectionActionSheet",
+        "50873": "handleShowUpsellAlert",
+        "51027": "handleShowEmojiUpsellAlert",
+        "56130": "openSocialLayerStorefrontUnsupportedOnMobileAlert",
+        "56132": "openSocialLayerStorefrontProductDetailsModal",
+        "56133": "closeSocialLayerStorefrontProductDetailsModal",
+        "56134": "openSocialLayerStorefrontGiftModal",
+        "53816": "openFavoritesGuildLimitUpsell",
+        "51201": "OrbsBadgeCoachmark",
+        "51204": "TieredTenureBadgeCoachmark",
+        "57456": "openGroupDMNitroCapLimitSheet",
+        "57459": "navigateToNitroHomePage",
+        "57462": "showChatGDMUpsellActionSheet",
+        "59311": "openGroupDMNitroCapInfoActionSheet",
+        "60634": "dismissUpsellCTA",
+        "50970": "openScheduledMessagesLimitUpsell",
+        "63945": "NoProgressGraphic",
+        "55166": "PriceTag",
+        "67746": "openCustomizeBadgesSheet",
+        "70444": "openPasskeyUpsell",
+        "70445": "openPasskeyUpsellPromoSheet",
+        "71873": "BoostProgressBarCoachmark",
+        "71874": "GuildPowerupsBoostToUnlockCoachmark",
+        "75994": "openDmSettingsUpsellModal",
     }
     SLEEPY_NULL_TARGETS = {
-        "33855": "BadgesCoachmarkRiveInner",
-        "39409": "StageBoostingActionSheet",
-        "39419": "PremiumGuildSubscribeModal",
-        "60106": "GuildBoostingSubscribeButton",
-        "49238": "PremiumModal",
-        "49336": "PremiumPlanSelectionActionSheet",
-        "49335": "PremiumPlanSelectionActionSheetCTA",
-        "49338": "PremiumPlanSelectionActionSheetWithOrderCTX",
-        "49385": "PremiumPlanActionSheetHeader",
-        "50560": "DoubleTapNitroAlert",
-        "47954": "GuildTagChiplet",
-        "54673": "SlayerStorefrontItemCard",
-        "50644": "PremiumUpsellHero",
-        "50645": "PremiumUpsellActionSheet",
-        "50677": "ScheduledMessageNitroUpsellBar",
-        "49236": "SuperReactionCoachmarkActionSheet",
-        "60907": "PremiumUpsellTooltipActionSheet",
-        "50794": "RoleSubscriptionEmojiUpsellAlert",
-        "50750": "GlobalEmojiUpsell",
-        "50751": "AnimatedEmojiUpsell",
-        "50752": "PremiumGuildIdentityUpsell",
-        "50753": "CustomProfilesUpsell",
-        "50754": "CustomAppIconsUpsell",
-        "50755": "LongerMessageUpsell",
-        "50756": "GuildCapUpsell",
-        "50757": "UploadUpsell",
-        "50758": "PremiumUpsellAlert",
-        "50816": "EmojiPickerListPremiumSearchUpsell",
-        "50837": "PremiumFeatureUpsell",
-        "53839": "StickersPremiumUpsellAlert",
-        "53847": "StickerPickerPremiumSearchUpsell",
-        "55813": "SocialLayerStorefrontProductDetailsModal",
-        "55814": "WrappedSocialLayerStorefrontProductDetailsModal",
-        "55830": "SocialLayerStorefrontGiftModal",
-        "55833": "SocialLayerStorefrontGiftPurchaseSection",
-        "55035": "LeaderboardWinnerBadge",
-        "53575": "FavoritesGuildUpsellSheet",
-        "53577": "PromoSheet",
-        "50965": "OrbsBadgeCoachmarkImg",
-        "51032": "BadgeDetailsSheetContent",
-        "51033": "BadgeDetailsPage",
-        "51034": "BadgeDetailsSheet",
-        "57125": "GroupDMNitroCapLimitSheet",
-        "57131": "ChatGDMUpsellActionSheet",
-        "58990": "GroupDMNitroCapInfoActionSheet",
-        "59066": "PremiumAnimatedGiftButton",
-        "59613": "EmojiPremiumUpsell",
-        "59620": "ChannelAutocompleteEmojiUpsell",
-        "60104": "GuildPowerupsBoostButton",
-        "60261": "GuildDirectoryNicknameUpsell",
-        "60262": "GuildDirectoryNicknameUpsellModal",
-        "55835": "SocialLayerStorefrontProductSelfPurchaseSuccessModal",
-        "55836": "SocialLayerStorefrontProductGiftPurchaseSuccessModal",
-        "55849": "SocialLayerStorefrontWishlistItemCard",
-        "60960": "GroupDMNitroCapCoachmark",
-        "50721": "NitroLimitUpsellBar",
-        "63659": "BadgeDirectoryNuxCoachmark",
-        "54913": "FractionalNitroPreview",
-        "54930": "ShopNitroUpsellPromoSheet",
-        "55751": "NitroAcquiredHeader",
-        "55752": "FractionalNitroCollectedActionSheet",
-        "55757": "UnlockWithNitroButton",
-        "49948": "NitroOrbsDeliveredModal",
-        "50091": "PremiumPlanWhatYouLoseActionSheet",
-        "50132": "NitroHomeHeader",
-        "50135": "PremiumNitroHome",
-        "60712": "PremiumMarketingPage",
-        "60791": "PremiumMarketingFloatingSubscribeButton",
-        "60818": "PremiumGroupEducationActionSheet",
-        "60821": "NitroCreditEducationActionSheet",
-        "60826": "GuildBoostingUpsell",
-        "60832": "PremiumSubscriptionPricingUpsell",
-        "60835": "PremiumSubscriptionUpsell",
-        "60836": "BoostPurchaseNitroBanner",
-        "60858": "PremiumPlanSelectYearlyUpsellModal",
-        "60876": "OutboundPromotionCard",
-        "60878": "OutboundPromotionClaimAlert",
-        "65344": "ContactSyncUpsellCTA",
-        "67387": "UserProfileUpsellButton",
-        "67447": "BadgeVisibilityMenu",
-        "67451": "CustomizeBadgesSheet",
-        "67453": "UserProfileUpsellCard",
-        "67557": "PreviewNitroCard",
-        "67558": "GetNitroCard",
-        "67560": "UserProfilePremiumUpsellCard",
-        "67534": "UserProfileFloatingUpsell",
-        "67575": "PasswordlessUpsell",
-        "68053": "ProfileToActivityUpsellActionSheet",
-        "68056": "BaseUpsellActionSheet",
-        "68244": "XboxTwoWayLinkUpsell",
-        "68246": "OneWayToTwoWayLinkUpsell",
-        "68247": "PlayStationTwoWayLinkUpsell",
-        "69350": "SettingsAppearanceChannelListPreviewNitroUpsellComponent",
-        "69351": "SettingsAppearanceChannelListPreviewNitroUpsell",
-        "69557": "VideoUploadQualityNitroUpsell",
-        "70151": "PasswordlessUpsellPromoSheet",
-        "70184": "PremiumTrialOfferActionSheetContent",
-        "67539": "UserProfileTryItOutGetPremiumUpsell",
-        "70811": "ActivityPrivacyUpsellActionSheet",
-        "71726": "GuildRoleSubscriptionsUpsellActionSheet",
-        "71727": "IAPUpsellActionSheet",
-        "71728": "GenericUpsellActionSheet",
-        "71729": "CreatorMonetizationOnboardingV2UpsellActionSheet",
-        "71730": "GuildRoleSubscriptionTierTemplateUpsellActionSheet",
-        "71747": "GuildUpsellChannelList",
-        "71757": "GameCommunityMultiGuildUpsellCard",
-        "74120": "GroupDMNitroCapBanner",
-        "74321": "BadgeCustomizationProfileCoachmark",
-        "74328": "YouExpiringTrialOfferCard",
-        "74674": "AppIconsCoachmarkActionSheet",
-        "74675": "GiftingPromotionCoachmarkActionSheet",
-        "70235": "PremiumMarketingMomentActionSheet",
-        "74687": "PremiumDiscountOfferActionSheetContent",
-        "74691": "HasBadgeCoachmark",
-        "74692": "NewBadgeCoachmark",
-        "74693": "GiftingBadgesCoachmarkActionSheet",
-        "74696": "CollectiblesMobileAnnouncementActionSheet",
-        "74698": "NitroFileUploadAnnouncementPromoSheet",
-        "74700": "NitroFileUploadUpsellPromoSheet",
-        "72244": "PremiumSoundboardFeatureUpsell",
-        "75116": "VoicePanelGamesSection",
-        "75631": "DmSettingsUpsellActionSheet",
-        "76508": "GuildSettingsServerTagUpsellCard",
-        "77001": "GuildPremiumRoleSubscribeButton",
-        "69058": "QuestDockWithVisibilityContext",
-        "74902": "QuestActivityButton",
-        "63315": "GuildBoostingMarketingPersistentCta",
-        "60037": "GuildPowerupsBoostInfo",
-        "60812": "BoostedGuildTierProgressCircle",
-        "63317": "GuildBoostingMarketingCtaBar",
-        "71672": "GuildPowerupsChannelRowIndicator",
-        "71673": "GuildPowerupsCoachmarkHost",
-        "71674": "GuildPowerupsCoachmark",
-        "71675": "GuildPowerupsChannelRow",
-        "71677": "GuildPowerupsProgressBar",
-        "76200": "renderBoostProgressBar",
-        "71354": "HappeningNow",
-        "47731": "VoicePanelAudioConsoleSection",
-        "75188": "VoicePanelFloatingCTAContainer",
-        "71669": "ConjureChannelRow",
-        "72129": "ConjureYouBarButton",
-        "38793": "useDisplayNameStyles",
-        "65646": "ContextMenuDivider",
-        "41093": "FormSeparator",
-        "61351": "FormSeparator",
-        "69165": "FormSeparator",
-        "70601": "ListItemSeparator",
-        "68506": "ItemSeparator",
-        "71402": "DottedLineSeparator",
-        "77043": "SectionSeparator",
-        "74003": "MessageVerticalSeparator",
-        "74004": "MediaVerticalSeparator",
-        "74005": "CardVerticalSeparator",
-        "53679": "AutocompleteFormDivider",
-        "72033": "GuildsBarSeparator",
-        "72031": "GuildsBarHomeDrawerSeparator",
-        "68477": "QuestHomeBounties",
-        "59112": "JumpToPresentButton",
-        "44490": "Divider",
-        "72041": "GuildsBarEmptyNUX",
+        "34022": "BadgesCoachmarkRiveInner",
+        "39580": "StageBoostingActionSheet",
+        "39590": "PremiumGuildSubscribeModal",
+        "60428": "GuildBoostingSubscribeButton",
+        "49472": "PremiumModal",
+        "49570": "PremiumPlanSelectionActionSheet",
+        "49569": "PremiumPlanSelectionActionSheetCTA",
+        "49572": "PremiumPlanSelectionActionSheetWithOrderCTX",
+        "49619": "PremiumPlanActionSheetHeader",
+        "50794": "DoubleTapNitroAlert",
+        "54916": "SlayerStorefrontItemCard",
+        "50878": "PremiumUpsellHero",
+        "50879": "PremiumUpsellActionSheet",
+        "50911": "ScheduledMessageNitroUpsellBar",
+        "49470": "SuperReactionCoachmarkActionSheet",
+        "61228": "PremiumUpsellTooltipActionSheet",
+        "51028": "RoleSubscriptionEmojiUpsellAlert",
+        "50984": "GlobalEmojiUpsell",
+        "50985": "AnimatedEmojiUpsell",
+        "50986": "PremiumGuildIdentityUpsell",
+        "50987": "CustomProfilesUpsell",
+        "50988": "CustomAppIconsUpsell",
+        "50989": "LongerMessageUpsell",
+        "50990": "GuildCapUpsell",
+        "50991": "UploadUpsell",
+        "50992": "PremiumUpsellAlert",
+        "51050": "EmojiPickerListPremiumSearchUpsell",
+        "51071": "PremiumFeatureUpsell",
+        "54082": "StickersPremiumUpsellAlert",
+        "54090": "StickerPickerPremiumSearchUpsell",
+        "56144": "SocialLayerStorefrontProductDetailsModal",
+        "56145": "WrappedSocialLayerStorefrontProductDetailsModal",
+        "56161": "SocialLayerStorefrontGiftModal",
+        "56164": "SocialLayerStorefrontGiftPurchaseSection",
+        "55278": "LeaderboardWinnerBadge",
+        "53817": "FavoritesGuildUpsellSheet",
+        "53819": "PromoSheet",
+        "51200": "OrbsBadgeCoachmarkImg",
+        "51267": "BadgeDetailsSheetContent",
+        "51268": "BadgeDetailsPage",
+        "51269": "BadgeDetailsSheet",
+        "57457": "GroupDMNitroCapLimitSheet",
+        "57463": "ChatGDMUpsellActionSheet",
+        "59312": "GroupDMNitroCapInfoActionSheet",
+        "59388": "PremiumAnimatedGiftButton",
+        "59935": "EmojiPremiumUpsell",
+        "59942": "ChannelAutocompleteEmojiUpsell",
+        "60426": "GuildPowerupsBoostButton",
+        "60582": "GuildDirectoryNicknameUpsell",
+        "60583": "GuildDirectoryNicknameUpsellModal",
+        "56166": "SocialLayerStorefrontProductSelfPurchaseSuccessModal",
+        "56167": "SocialLayerStorefrontProductGiftPurchaseSuccessModal",
+        "56180": "SocialLayerStorefrontWishlistItemCard",
+        "61281": "GroupDMNitroCapCoachmark",
+        "50955": "NitroLimitUpsellBar",
+        "63947": "BadgeDirectoryNuxCoachmark",
+        "55156": "FractionalNitroPreview",
+        "55173": "ShopNitroUpsellPromoSheet",
+        "56082": "NitroAcquiredHeader",
+        "56083": "FractionalNitroCollectedActionSheet",
+        "56088": "UnlockWithNitroButton",
+        "50182": "NitroOrbsDeliveredModal",
+        "50325": "PremiumPlanWhatYouLoseActionSheet",
+        "50366": "NitroHomeHeader",
+        "50369": "PremiumNitroHome",
+        "61033": "PremiumMarketingPage",
+        "61112": "PremiumMarketingFloatingSubscribeButton",
+        "61139": "PremiumGroupEducationActionSheet",
+        "61142": "NitroCreditEducationActionSheet",
+        "61147": "GuildBoostingUpsell",
+        "61153": "PremiumSubscriptionPricingUpsell",
+        "61156": "PremiumSubscriptionUpsell",
+        "61157": "BoostPurchaseNitroBanner",
+        "61179": "PremiumPlanSelectYearlyUpsellModal",
+        "61197": "OutboundPromotionCard",
+        "61199": "OutboundPromotionClaimAlert",
+        "65632": "ContactSyncUpsellCTA",
+        "67629": "UserProfileUpsellButton",
+        "67747": "BadgeVisibilityMenu",
+        "67751": "CustomizeBadgesSheet",
+        "67753": "UserProfileUpsellCard",
+        "67852": "PreviewNitroCard",
+        "67853": "GetNitroCard",
+        "67855": "UserProfilePremiumUpsellCard",
+        "67832": "UserProfileFloatingUpsell",
+        "67867": "PasswordlessUpsell",
+        "68345": "ProfileToActivityUpsellActionSheet",
+        "68348": "BaseUpsellActionSheet",
+        "68536": "XboxTwoWayLinkUpsell",
+        "68538": "OneWayToTwoWayLinkUpsell",
+        "68539": "PlayStationTwoWayLinkUpsell",
+        "69646": "SettingsAppearanceChannelListPreviewNitroUpsellComponent",
+        "69647": "SettingsAppearanceChannelListPreviewNitroUpsell",
+        "69853": "VideoUploadQualityNitroUpsell",
+        "70447": "PasswordlessUpsellPromoSheet",
+        "70480": "PremiumTrialOfferActionSheetContent",
+        "67834": "UserProfileTryItOutGetPremiumUpsell",
+        "71125": "ActivityPrivacyUpsellActionSheet",
+        "72040": "GuildRoleSubscriptionsUpsellActionSheet",
+        "72041": "IAPUpsellActionSheet",
+        "72042": "GenericUpsellActionSheet",
+        "72043": "CreatorMonetizationOnboardingV2UpsellActionSheet",
+        "72044": "GuildRoleSubscriptionTierTemplateUpsellActionSheet",
+        "72061": "GuildUpsellChannelList",
+        "72071": "GameCommunityMultiGuildUpsellCard",
+        "74484": "GroupDMNitroCapBanner",
+        "74685": "BadgeCustomizationProfileCoachmark",
+        "74692": "YouExpiringTrialOfferCard",
+        "75038": "AppIconsCoachmarkActionSheet",
+        "75039": "GiftingPromotionCoachmarkActionSheet",
+        "70531": "PremiumMarketingMomentActionSheet",
+        "75051": "PremiumDiscountOfferActionSheetContent",
+        "75055": "HasBadgeCoachmark",
+        "75056": "NewBadgeCoachmark",
+        "75057": "GiftingBadgesCoachmarkActionSheet",
+        "75060": "CollectiblesMobileAnnouncementActionSheet",
+        "75062": "NitroFileUploadAnnouncementPromoSheet",
+        "75064": "NitroFileUploadUpsellPromoSheet",
+        "72562": "PremiumSoundboardFeatureUpsell",
+        "75480": "VoicePanelGamesSection",
+        "75995": "DmSettingsUpsellActionSheet",
+        "76910": "GuildSettingsServerTagUpsellCard",
+        "77500": "GuildPremiumRoleSubscribeButton",
+        "69354": "QuestDockWithVisibilityContext",
+        "75266": "QuestActivityButton",
+        "63603": "GuildBoostingMarketingPersistentCta",
+        "60359": "GuildPowerupsBoostInfo",
+        "61133": "BoostedGuildTierProgressCircle",
+        "63605": "GuildBoostingMarketingCtaBar",
+        "71986": "GuildPowerupsChannelRowIndicator",
+        "71987": "GuildPowerupsCoachmarkHost",
+        "71988": "GuildPowerupsCoachmark",
+        "71989": "GuildPowerupsChannelRow",
+        "71991": "GuildPowerupsProgressBar",
+        "76570": "renderBoostProgressBar",
+        "71668": "HappeningNow",
+        "47965": "VoicePanelAudioConsoleSection",
+        "75552": "VoicePanelFloatingCTAContainer",
+        "71983": "ConjureChannelRow",
+        "72447": "ConjureYouBarButton",
+        "38964": "useDisplayNameStyles",
+        "65934": "ContextMenuDivider",
+        "41098": "FormSeparator",
+        "70915": "ListItemSeparator",
+        "68512": "ItemSeparator",
+        "71716": "DottedLineSeparator",
+        "77542": "SectionSeparator",
+        "74367": "MessageVerticalSeparator",
+        "74368": "MediaVerticalSeparator",
+        "74369": "CardVerticalSeparator",
+        "53922": "AutocompleteFormDivider",
+        "72351": "GuildsBarSeparator",
+        "72349": "GuildsBarHomeDrawerSeparator",
+        "68770": "QuestHomeBounties",
+        "59434": "JumpToPresentButton",
+        "72359": "GuildsBarEmptyNUX",
     }
     SLEEPY_FALSE_TARGETS = {
-        "24849": "disableActivityHostLeftNitroUpsell",
-        "33811": "ageEligibleForPremiumUpsell",
-        "42453": "isOnSocialLayerStorefrontPage",
-        "49391": "useShouldShowPremiumTrialUserSettingsAvatarBadge",
-        "63430": "useIsShopThisLookMobileEnabled",
-        "47934": "isPlayingGameActivity",
-        "50641": "maybeOpenPremiumUpsellActionSheet",
-        "55018": "isGameActivity",
-        "71733": "useIsGuildEligibleForRoleSubscriptionsUpsell",
-        "74327": "useShouldShowExpiringTrialOfferCard",
-        "48320": "useShouldDisplaySpoilerObscurity",
-        "56573": "useIsMessageSwipeActionsEnabled",
-        "68691": "useIsMobileQuestDockRenderedBase",
-        "57413": "shouldShowEmojiRow",
-        "48588": "useICYMIEnabled",
-        "71609": "getChannelListSectionHasFooterDivider",
+        "24986": "disableActivityHostLeftNitroUpsell",
+        "33978": "ageEligibleForPremiumUpsell",
+        "42624": "isOnSocialLayerStorefrontPage",
+        "49625": "useShouldShowPremiumTrialUserSettingsAvatarBadge",
+        "63719": "useIsShopThisLookMobileEnabled",
+        "48168": "isPlayingGameActivity",
+        "50875": "maybeOpenPremiumUpsellActionSheet",
+        "55261": "isGameActivity",
+        "72047": "useIsGuildEligibleForRoleSubscriptionsUpsell",
+        "74691": "useShouldShowExpiringTrialOfferCard",
+        "48554": "useShouldDisplaySpoilerObscurity",
+        "56904": "useIsMessageSwipeActionsEnabled",
+        "68987": "useIsMobileQuestDockRenderedBase",
+        "57745": "shouldShowEmojiRow",
+        "48822": "useICYMIEnabled",
+        "71923": "getChannelListSectionHasFooterDivider",
     }
     SLEEPY_TRUE_TARGETS = {
-        "48319": "computeGlobalSpoilerDisplay",
-        "43737": "isLinkTrusted",
-        "57172": "isLinkTrusted",
+        "48553": "computeGlobalSpoilerDisplay",
     }
     SLEEPY_ZERO_TARGETS = {
-        "68693": "useMobileQuestDockHeight",
-        "71349": "getMessagesItemHappeningNowHeight",
+        "68989": "useMobileQuestDockHeight",
+        "71663": "getMessagesItemHappeningNowHeight",
     }
     SLEEPY_EMPTY_ARRAY_TARGETS = {
-        "58598": "useTypingUserIdsForDisplay",
+        "58920": "useTypingUserIdsForDisplay",
     }
     SLEEPY_ALL_IDS = set()
 
@@ -1764,6 +1713,19 @@ def patch_js(base):
                 (fn, name, "emptyarray")
                 for fn, name in SLEEPY_EMPTY_ARRAY_TARGETS.items()
             ]
+        # SLEEPY_JS_ONLY restricts the stub pass to the named components. It
+        # exists for builds that must not touch the broad re-mapped tables:
+        # the named targets are re-verified by decompiling them before the
+        # edit, so a smaller set is a smaller blast radius. Format:
+        # `SLEEPY_JS_ONLY=GuildTagChiplet,GuildTagBadge`.
+        only = {
+            name.strip()
+            for name in os.environ.get("SLEEPY_JS_ONLY", "").split(",")
+            if name.strip()
+        }
+        if only:
+            work = [item for item in work if item[1] in only]
+            print(f"  [INFO] SLEEPY_JS_ONLY: {len(work)} target(s) selected")
         ids_by_kind = {}
         for fn, _name, kind in work:
             ids_by_kind.setdefault(kind, set()).add(fn)
@@ -2736,15 +2698,14 @@ def patch_interceptor_registration(base):
     registration sites are moved.
     """
     global ok, fail
-    # 356.7: the stats interceptor is `ie/e`; the OkHttpClient.Builder is
-    # `g90/h0`; its application list is `c` and its network list is `d`.
-    # Two clients (pb/c, af/o) still add the interceptor to `d`, where a
-    # synthetic 204 without proceed() is fatal. Move those registrations.
-    # The counts are checked first: a file that uses the network list for
-    # another interceptor as well is not safe to rewrite wholesale.
-    interceptor = "Lie/e;"
-    network = "Lg90/h0;->d:Ljava/util/ArrayList;"
-    application = "Lg90/h0;->c:Ljava/util/ArrayList;"
+    # 358.2: the stats interceptor is `ke/e`; the OkHttpClient.Builder is
+    # `j90/e0`. Its `a(Lj90/z;)V` adds to the application list `c`, and its
+    # `b(Lj90/z;)V` adds to the network list `d`. Two clients still call `b`,
+    # where a synthetic 204 without proceed() is fatal. Rewrite only the `b`
+    # call that receives a freshly built `ke/e`, by register.
+    interceptor = "Lke/e;"
+    builder = "Lj90/e0;"
+    ctor = re.compile(r"new-instance ([vp]\d+), Lke/e;")
     patched = 0
     already = 0
     for d in smali_dirs(base):
@@ -2760,21 +2721,29 @@ def patch_interceptor_registration(base):
                     s = rd(p)
                 except (OSError, UnicodeDecodeError):
                     continue
-                if interceptor not in s or "new-instance" not in s:
+                if interceptor not in s or builder not in s:
                     continue
-                if application in s and network not in s:
-                    already += 1
-                    continue
-                if network not in s:
-                    continue
-                if s.count(network) != 1:
-                    print(
-                        f"  [SKIP] {name}: network list used "
-                        f"{s.count(network)} times; refusing to rewrite"
+                letters = []
+                for m in ctor.finditer(s):
+                    reg = re.escape(m.group(1))
+                    add = re.search(
+                        rf"invoke-virtual \{{[^}}]*\b{reg}\b[^}}]*\}}, "
+                        rf"Lj90/e0;->([ab])\(Lj90/z;\)V",
+                        s[m.end(): m.end() + 800],
                     )
+                    if add is None:
+                        continue
+                    if add.group(1) == "a":
+                        already += 1
+                        continue
+                    letters.append(m.end() + add.start(1))
+                if not letters:
                     continue
-                wr(p, s.replace(network, application))
-                patched += 1
+                chars = list(s)
+                for at in letters:
+                    chars[at] = "a"
+                wr(p, "".join(chars))
+                patched += len(letters)
                 print(
                     "  [OK] interceptor registration moved to the "
                     f"application list ({name})"
@@ -2794,759 +2763,14 @@ def patch_interceptor_registration(base):
         )
 
 
-def patch_js_body_edits(base):
-    """Rewrite the *bodies* of bundle functions, rather than stubbing them.
 
-    `patch_js` can only replace a whole function with one of three stub shapes.
-    Some wins need a surgical edit instead — remove a call, keep everything
-    around it — which is what this does: emit HASM, edit the text, reassemble.
-    Hermes branch targets in HASM are labels (`Jmp L346`), so instruction counts
-    may change freely; the assembler recomputes offsets. The one hard rule is
-    the usual one — the body must fit the function header's existing frame and
-    inline-cache region, since `patch-function` rewrites the body only.
 
-    Currently one edit: the gateway IDENTIFY byte-size metrics.
 
-    They are dead. `xref` on either name finds only two references — the
-    constructor's `DefineOwnById` and this function's `PutByIdStrict` — and no
-    reader. Their only consumers were the gateway byte-size analytics the suite
-    already stubs. Computing them cost a `JSON.stringify` of the entire IDENTIFY
-    payload followed by a full `pako.deflate` of the result, and then the code
-    sends the *object* — both the string and the deflated buffer were thrown
-    away. That runs on every gateway connect and reconnect, i.e. every network
-    transition and every background/foreground cycle, at the moment the socket
-    is coming up.
 
-    The edit keeps the two property writes (the analytics object may be
-    serialised wholesale, so the shape is preserved) and reports 0.
 
-    The target is located by string xref rather than by function id, so it
-    survives a version bump.
-    """
-    global ok, fail
-    tool = find_tool("hermes-decomp")
-    bundle = os.path.join(base, "assets/index.android.bundle")
-    if tool is None or not os.path.exists(bundle):
-        print("  [SKIP] bundle body edits (no tool or bundle)")
-        return
 
-    # `run` is a closure inside patch_js, so define our own here.
-    def run(*args):
-        return subprocess.run(
-            [tool, *args], capture_output=True, text=True, timeout=900
-        )
 
-    xref = run("xref", "--query", "identifyCompressedByteSize", bundle).stdout
-    candidates = re.findall(r"Function (\d+) \(", xref)
-    target = None
-    for cand in candidates:
-        dis = run("disasm", "--function", cand, bundle).stdout
-        # The *writer*, not the class constructor that merely defines the
-        # field. Both mention the name, so require the store to be on the
-        # same line — the constructor's is a DefineOwnById.
-        if re.search(
-            r"PutByIdStrict.*\"identifyCompressedByteSize\"", dis
-        ):
-            target = cand
-            break
-    if target is None:
-        print("  [SKIP] IDENTIFY byte-size edit (target not found)")
-        return
 
-    with tempfile.TemporaryDirectory() as td:
-        hasm = os.path.join(td, "identify.hasm")
-        run("emit-hasm", "--function", target, "-o", hasm, bundle)
-        if not os.path.exists(hasm):
-            print("  [FAIL] IDENTIFY byte-size edit: emit-hasm produced nothing")
-            fail += 1
-            return
-        lines = rd(hasm).split("\n")
-        try:
-            stringify = next(
-                i for i, l in enumerate(lines) if '"stringify"' in l
-            )
-            json_line = max(
-                i for i, l in enumerate(lines[:stringify]) if '"JSON"' in l
-            )
-            end = next(
-                i
-                for i, l in enumerate(lines)
-                if i > stringify and "identifyCompressedByteSize" in l
-            )
-        except ValueError:
-            print("  [FAIL] IDENTIFY byte-size edit: block not found")
-            fail += 1
-            return
-
-        keep = lines[end].split("PutByIdStrict", 1)[0].rstrip()
-        indent = keep[: len(keep) - len(keep.lstrip())] or "    "
-        replacement = [
-            f"{indent}LoadFromEnvironment r12, r8, 0",
-            f"{indent}LoadConstUInt8 r11, 0",
-            f"{indent}"
-            f'PutByIdStrict r12, r11, 1, "identifyUncompressedByteSize"',
-            f"{indent}LoadFromEnvironment r12, r8, 0",
-            f"{indent}LoadConstUInt8 r11, 0",
-            f"{indent}"
-            f'PutByIdStrict r12, r11, 2, "identifyCompressedByteSize"',
-        ]
-        lines[json_line : end + 1] = replacement
-        # The assembler rejects `#` comments.
-        out = "\n".join(
-            l for l in lines if not l.lstrip().startswith("#")
-        )
-        wr(hasm, out)
-
-        tmp = os.path.join(td, "edited.bundle")
-        r = run(
-            "patch-function", bundle, "--function", target,
-            "--hasm", hasm, "-o", tmp,
-        )
-        if not os.path.exists(tmp):
-            print(
-                f"  [FAIL] IDENTIFY byte-size edit: "
-                f"{r.stderr.strip().splitlines()[-1][:110] if r.stderr.strip() else 'assemble failed'}"
-            )
-            fail += 1
-            return
-
-        chk = run("decompile", "--function", target, tmp).stdout
-        if (
-            "stringify" in chk
-            or "deflate" in chk
-            or "identifyCompressedByteSize = 0" not in chk
-        ):
-            print("  [FAIL] IDENTIFY byte-size edit: verification failed")
-            fail += 1
-            return
-        shutil.copy2(tmp, bundle)
-        ok += 1
-        print(
-            f"  [OK] IDENTIFY byte-size edit: JSON.stringify + pako.deflate "
-            f"removed from the gateway connect path (fn {target})"
-        )
-
-
-def patch_foreground_service_type(base):
-    """Keep a call's foreground service on a microphone type when backgrounded.
-
-    `ForegroundServiceUtilsKt.startForegroundCompat` promotes the service by
-    walking a *chain* of foreground-service types, trying each until one is
-    accepted:
-
-        for (int type : buildServiceTypeChain(notificationType, context)) {
-            try { service.startForeground(id, notification, type); return; }
-            catch (SecurityException e) { /* try the next one */ }
-        }
-
-    `buildServiceTypeChain` only offers the microphone type when
-
-        isTelecomBarAvailable() || AppLifecycle.isForegrounded()
-
-    holds — and `isTelecomBarAvailable()` is literally
-
-        public static final boolean isTelecomBarAvailable() { return isMetaQuest(); }
-
-    i.e. "is this a Meta Quest". On a phone that is always false, so the
-    condition collapses to "the app is currently foregrounded". The moment the
-    user backgrounds the app mid-call (or the screen locks), the microphone and
-    camera types drop out of the chain, and the list unconditionally ends with
-
-        add(FOREGROUND_SERVICE_TYPE_DATA_SYNC)   // 1
-
-    so the running call service is re-promoted as **dataSync, not microphone**.
-    Android only grants background microphone access to a service holding the
-    microphone type, so audio capture is cut while the service — and therefore
-    the ongoing-call notification — carries on running. That is a direct
-    match for "the call drops but the notification still says connected".
-
-    The fix forces the eligibility flag true, so the microphone type is offered
-    whenever the permissions are actually held. It is fail-safe because of the
-    chain's own fallback: if the system refuses, the loop moves on and lands on
-    dataSync exactly as it does today. The catch is widened from
-    SecurityException to Exception so that a refusal arriving as
-    ForegroundServiceStartNotAllowedException (an IllegalStateException, and so
-    not caught today) falls through instead of escaping.
-
-    Confirm on-device with `adb logcat -s ForegroundService`, which prints
-    "Attempting to promote service with type: ..." for each attempt.
-    """
-    global ok, fail
-    print("=== FOREGROUND SERVICE TYPE (call survives backgrounding) ===")
-    # 354.1 folded `ForegroundServiceUtilsKt` into androidx core's
-    # `ServiceCompat`-shaped helper. The chain is still built in
-    # `B(...)`: it reads an eligibility flag into v16, then adds microphone
-    # (0x80) and camera (0x40) to the candidate list only when that flag is
-    # true. Forcing v16 true after its computation keeps the same fix.
-    # Locate by the promotion log string first. `androidx/core/view/i1` still
-    # exists in 356.7, but the promotion code moved to `a7/e`; preferring the
-    # old path silently edited the wrong class.
-    path = find_smali_with(
-        base,
-        "Attempting to promote service with type: ",
-        "foreground service promotion",
-        unique=True,
-    )
-    if path is None:
-        path = sfile(base, "androidx/core/view/i1.smali")
-        if not os.path.exists(path):
-            return
-    s = rd(path)
-    # The method name moved from `B` to `M` in 356.7. Match the descriptor
-    # instead; it is the promotion entry point and stays stable.
-    m = re.search(
-        r"^\.method public static final [\w$]+\("
-        r"Lcom/discord/foreground_service/ForegroundService;"
-        r"Lcom/discord/foreground_service/ForegroundService;"
-        r"Landroid/app/Notification;\)V$",
-        s,
-        re.M,
-    )
-    if not m:
-        print("  [SKIP] foreground promotion method not found (shape changed?)")
-        return
-    marker = m.group(0)
-    a = m.start()
-    e = s.index(".end method", a) + len(".end method")
-    body = s[a:e]
-    if "Patch: treat the app as eligible" in body:
-        print("  [SKIP] FGS eligibility already widened")
-        return
-    anchor = "    :goto_2\n"
-    if anchor not in body:
-        print("  [FAIL] FGS eligibility anchor not found")
-        fail += 1
-        return
-    ins = body.index(anchor) + len(anchor)
-    body = (
-        body[:ins]
-        + "    # Patch: treat the app as eligible so the microphone/camera\n"
-        + "    # types stay in the chain while backgrounded. The chain's own\n"
-        + "    # fallback still lands on dataSync if the system refuses.\n"
-        + "    const/16 v16, 0x1\n\n"
-        + body[ins:]
-    )
-    # Any refusal - including ForegroundServiceStartNotAllowedException, an
-    # IllegalStateException - falls through to the next candidate. Only the
-    # catch directive is widened; the method's own SecurityException throws
-    # are not part of this change.
-    ncatch = body.count(".catch Ljava/lang/SecurityException;")
-    body = body.replace(
-        ".catch Ljava/lang/SecurityException;", ".catch Ljava/lang/Exception;"
-    )
-    wr(path, s[:a] + body + s[e:])
-    ok += 1
-    print(
-        "  [OK] FGS eligibility forced true; "
-        f"{ncatch} refusal catch(es) widened to Exception"
-    )
-    if ncatch == 0:
-        print(
-            "  [WARN] no SecurityException catch blocks were found; "
-            "the fallback widening did not apply"
-        )
-
-
-DISCORD_EGL_NONBLOCKING = opt_bool("DISCORD_EGL_NONBLOCKING", True)
-DISCORD_STOCK_VIDEO_SURFACE = opt_bool("DISCORD_STOCK_VIDEO_SURFACE", False)
-DISCORD_BLANK_VIDEO_VIEWS = opt_bool("DISCORD_BLANK_VIDEO_VIEWS", True)
-
-
-def patch_incoming_call_nonblocking(base):
-    """Take the network wait off the UI thread when a call arrives.
-
-    See DISCORD_INCOMING_CALL_NO_BLOCK for the why. `fetchImage` is a suspend
-    function whose three callers all sit inside `IncomingCallActivity`'s
-    coroutines and simply pass its value up to the coroutine that does
-    `ImageView.setImageBitmap(check-cast Bitmap, result)`.
-
-    Returning null without suspending is a valid completion for a suspend
-    function: the caller compares the result against `COROUTINE_SUSPENDED` and
-    otherwise treats it as the value. null casts to Bitmap and
-    `setImageBitmap(null)` clears the view, so nothing dereferences it.
-    """
-    global ok, fail
-    rel = "com/discord/notifications/renderer/IncomingCallActivity.smali"
-    p = sfile(base, rel)
-    if not os.path.exists(p):
-        print(f"  [FAIL] {rel} missing")
-        fail += 1
-        return
-    s = rd(p)
-    # The suspend helper's continuation type is R8-renamed per build
-    # (`Lb10/j;` in 354.1, `Lx40/i;` in 356.7). Match the descriptor with a
-    # wildcard continuation rather than the concrete type.
-    m = re.search(
-        r"^\.method public static final [\w$]+\("
-        r"Lcom/discord/notifications/renderer/IncomingCallActivity;"
-        r"Ljava/lang/String;L[^;]+;\)Ljava/lang/Object;$",
-        s,
-        re.M,
-    )
-    if m:
-        marker = m.group(0)
-    else:
-        marker = (
-            ".method private final fetchImage("
-            "Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-        )
-        if marker not in s:
-            print("  [SKIP] incoming-call image fetch not found (shape changed?)")
-            return
-    a = s.index(marker)
-    e = s.index(".end method", a) + len(".end method")
-    if "Patch: no network wait" in s[a:e]:
-        print("  [OK] incoming-call image fetch already non-blocking")
-        return
-    wr(p, s[:a] + f"""{marker}
-    .locals 1
-
-    # Patch: no network wait. Returning null without suspending is a valid
-    # completion; the caller casts it to Bitmap (null casts fine) and clears
-    # the ImageView with it. Removes the Fresco init + network round-trip that
-    # `runBlocking` on the main thread was waiting for.
-    const/4 v0, 0x0
-
-    return-object v0
-.end method""" + s[e:])
-    ok += 1
-    print(
-        "  [OK] incoming call no longer blocks the UI thread on an image fetch"
-    )
-
-
-def patch_video_egl_main_thread_block(base):
-    """Remove the UI-thread block in `EglRenderer.init()` without leaking contexts.
-
-    The ANR (real, traced through `dumpsys dropbox`):
-
-        TextureViewEglRenderer.initialize <- VideoStreamTextureView.init
-          <- attachToStream <- startRenderingStream <- applyStreamId
-          <- VideoStreamViewManager.onAfterUpdateTransaction   (UI thread)
-        Subject: executing service .foreground_service.ForegroundService, waited 20001ms
-
-    `init()` used `ThreadUtils.invokeAtFrontUninterruptibly`, which posts to the
-    render thread and **blocks the caller** until EGL context creation finishes.
-    One parking of the UI thread per video tile.
-
-    THE BLOCK IS NOT ARBITRARY - IT MAINTAINS AN ORDERING INVARIANT, and the
-    first attempt at this patch broke that invariant and crashed the app:
-
-        release() jumps the queue:
-            renderThreadHandler.postAtFrontOfQueue(cleanup)   // frees eglBase
-            renderThreadHandler.post(quitLooper)              // BACK of queue
-
-        and cleanup is null-guarded:
-            if (eglBase != null) { eglBase.detachCurrent(); eglBase.release(); }
-            eglBase = null;
-
-    While `init()` blocks, `eglBase` is always assigned before any `release()`
-    can be scheduled. With a plain `post` it is not: detach a tile before the
-    render thread reaches the create message and the queue becomes
-
-        [ cleanup(front) ] [ create ] [ quit ]
-
-    so cleanup finds `eglBase == null`, skips the free, and then **create runs
-    and builds an EGL context nothing will ever release**. One leaked context
-    per tile torn down in that window - 242 of them, until `eglCreateContext`
-    failed with EGL_BAD_ALLOC (0x3003) and the exception was fatal on the render
-    thread.
-
-    So this patch does both halves:
-
-    1. `invokeAtFrontUninterruptibly` -> `Handler.post`, which is what removes
-       the UI-thread block; and
-    2. a released-guard at the top of the create lambda, which is what makes
-       that safe. `release()` sets `renderThreadHandler = null`, so that field
-       is an exact "already released" indicator, and reading it from the lambda
-       is a direct field access because the lambda lives inside `EglRenderer`.
-
-    The guard needs no cooperation from the renderer's consumers:
-    `EglSurfaceCreation.run()` already returns early on a null `eglBase`, so a
-    skipped create simply produces no surface instead of dereferencing null.
-
-    The trade this makes: previously a failure inside EGL creation was captured
-    on the render thread and rethrown on the UI thread by
-    `invokeAtFrontUninterruptibly`; now it stays on the render thread. That is
-    only reachable if EGL creation fails, which is what the leak caused - and
-    the leak is what this fixes.
-
-    Not verified on a real multi-participant call: that needs a second person.
-    """
-    global ok, fail
-    path = sfile(base, "com/discord/media/engine/video/egl_renderer/EglRenderer.smali")
-    if not os.path.exists(path):
-        # 354.1 removed Discord's EglRenderer fork; the stock WebRTC renderer
-        # has different init/teardown code, so this edit must be re-derived
-        # before it can be re-enabled. Do not guess at it.
-        print(
-            "  [SKIP] Discord's EglRenderer fork removed in 354.1 - the "
-            "non-blocking init edit needs re-derivation"
-        )
-        return
-    src = rd(path)
-    if "Patch: released-guard" in src:
-        print("  [SKIP] EglRenderer init already non-blocking and guarded")
-        return
-
-    marker = (
-        "invoke-static {v4, v3}, Lorg/webrtc/ThreadUtils;->"
-        "invokeAtFrontUninterruptibly(Landroid/os/Handler;Ljava/lang/Runnable;)V"
-    )
-    n = src.count(marker)
-    if n != 1:
-        print(f"  [SKIP] EglRenderer.init: expected 1 blocking call, found {n}")
-        return
-
-    sig = (
-        ".method private static final init$lambda$10$lambda$9("
-        "Lcom/discord/media/engine/video/egl_renderer/EglRenderer;J)V\n"
-        "    .locals 0\n"
-    )
-    if src.count(sig) != 1:
-        print("  [SKIP] EglRenderer: create lambda shape changed")
-        return
-
-    src = src.replace(
-        "    " + marker,
-        "    # Patch: post instead of blocking the UI thread. Safe only because\n"
-        "    # of the released-guard added to the create lambda below.\n"
-        "    invoke-virtual {v4, v3}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z",
-        1,
-    )
-    src = src.replace(
-        sig,
-        ".method private static final init$lambda$10$lambda$9("
-        "Lcom/discord/media/engine/video/egl_renderer/EglRenderer;J)V\n"
-        "    .locals 1\n\n"
-        "    # Patch: released-guard. `release()` nulls renderThreadHandler and\n"
-        "    # jumps its cleanup to the FRONT of this queue, so a create still\n"
-        "    # pending further back would otherwise build an EGL context after\n"
-        "    # cleanup already ran - and nothing would ever free it.\n"
-        "    iget-object v0, p0, Lcom/discord/media/engine/video/egl_renderer/"
-        "EglRenderer;->renderThreadHandler:Landroid/os/Handler;\n\n"
-        "    if-nez v0, :egl_create\n\n"
-        "    return-void\n\n"
-        "    :egl_create\n",
-        1,
-    )
-    wr(path, src)
-    ok += 1
-    print(
-        "  [OK] EglRenderer.init no longer blocks the UI thread, and the create "
-        "lambda skips when the renderer was already released"
-    )
-
-
-def patch_video_surface_direct_renderer(base):
-    """Optionally force the stock (frames) video renderer.
-
-    Off by default. Forcing `useSurfaceDirectRenderer=false` on Android 17
-    DP11 wedged the renderer during a call with a video tile: HWUI logged
-    `dequeueBuffer failed, error = -110; switching to fallback` every 4 s,
-    each frame took one dequeue timeout, and the system raised an input
-    dispatch ANR. The experiment path (WebRTC's EGLRenderer drawing into the
-    TextureView SurfaceTexture) did not stall in the previous capture. The
-    stock path still creates a Surface from a connected SurfaceTexture, so
-    it does not remove the `Surface::createEvilTwin` warnings either. Set
-    `DISCORD_STOCK_VIDEO_SURFACE=True` only to compare renderer paths.
-
-    A previously patched tree is restored when the option is off, so the
-    build does not keep the forced value after the option is turned back.
-    """
-    global ok, fail
-    rel = "com/discord/media/engine/video/VideoStreamViewManager.smali"
-    path = sfile(base, rel)
-    old = "    invoke-virtual {p1, p2}, Ldg/i;->setUseSurfaceDirectRenderer(Z)V"
-    new = (
-        "    # Patch: stock TextureView path. The direct-surface experiment\n"
-        "    # reconnects a SurfaceTexture while the old consumer is still\n"
-        "    # connected (Surface::createEvilTwin), which is the deferred-layer\n"
-        "    # abort path. Stock TextureView rendering is enough for call video.\n"
-        "    const/4 p2, 0x0\n\n"
-        + old
-    )
-    if not DISCORD_STOCK_VIDEO_SURFACE:
-        if os.path.exists(path):
-            s = rd(path)
-            if new in s:
-                wr(path, s.replace(new, old, 1))
-                print("  [OK] video surface experiment restored")
-                return
-        print("  [OK] video surface direct renderer experiment kept")
-        return
-    if not os.path.exists(path):
-        print(f"  [SKIP] {rel} missing; video surface experiment left alone")
-        return
-    s = rd(path)
-    marker = ".method public setUseSurfaceDirectRenderer(Ldg/i;Z)V"
-    a = s.find(marker)
-    if a < 0:
-        print("  [SKIP] VideoStreamViewManager.setUseSurfaceDirectRenderer moved")
-        return
-    e = s.index(".end method", a)
-    body = s[a:e]
-    if "# Patch: stock TextureView path" in body:
-        print("  [OK] video surface direct renderer already forced off")
-        return
-    if old not in body:
-        print("  [SKIP] the setter body changed; video renderer left alone")
-        return
-    wr(path, s[:a] + body.replace(old, new, 1) + s[e:])
-    ok += 1
-    print("  [OK] video tiles use the stock TextureView path")
-
-
-def patch_blank_video_views(base):
-    """Replace the TextureView video surface with a plain View.
-
-    Android 17 DP11 (blazer:17/DP11.261030.003) aborts the RenderThread when
-    HWUI releases Discord's video TextureView layer:
-
-        Fatal signal 6 in RenderThread
-        Abort message: AutoBackendTextureRelease.cpp Invalid GrBackendTexture
-        #05 DeferredLayerUpdater::apply
-
-    The other renderer path (forcing `useSurfaceDirectRenderer=false`) wedges
-    the window buffer queue instead (`dequeueBuffer failed, error = -110`
-    every 4 s, then an input-dispatch ANR), so both Discord renderers end in a
-    black screen on this ROM. Every video and stream tile goes through
-    `VideoStreamViewManager` and `dg.i`, a TextureView. This patch creates a
-    plain `android.view.View` in the view manager's bridge and makes the
-    manager's view hooks no-ops for it, so no TextureView, SurfaceTexture or
-    HWUI video layer is ever created. Audio, chat and the rest of the client
-    are unaffected; video tiles render blank until the ROM or Discord fixes
-    the layer release. Set `DISCORD_BLANK_VIDEO_VIEWS=False` and re-decode to
-    test a newer client.
-    """
-    global ok, fail
-    rel = "com/discord/media/engine/video/VideoStreamViewManager.smali"
-    path = sfile(base, rel)
-    print("=== BLANK VIDEO VIEWS (Android 17 TextureView abort workaround) ===")
-    if not os.path.exists(path):
-        print(f"  [SKIP] {rel} missing; video views left alone")
-        return
-    s = rd(path)
-    marker = "# Patch: blank video views"
-    if not DISCORD_BLANK_VIDEO_VIEWS:
-        if marker in s:
-            print(
-                "  [WARN] the tree still has blank video views; re-decode the "
-                "base to restore the TextureView"
-            )
-        else:
-            print("  [OK] video views left as the TextureView")
-        return
-    if marker in s:
-        print("  [OK] video views already blank")
-        return
-
-    def replace_method(decl, body):
-        nonlocal s
-        a = s.find(decl)
-        if a < 0:
-            return False
-        e = s.find(".end method", a)
-        if e < 0:
-            return False
-        e += len(".end method")
-        s = s[:a] + decl + body + ".end method" + s[e:]
-        return True
-
-    patched = True
-    create = (
-        ".method public bridge synthetic createViewInstance("
-        "Lcom/facebook/react/uimanager/i0;)Landroid/view/View;"
-    )
-    patched &= replace_method(
-        create,
-        "\n    .locals 1\n\n"
-        f"    {marker}\n"
-        "    new-instance v0, Landroid/view/View;\n\n"
-        "    invoke-direct {v0, p1}, Landroid/view/View;-><init>("
-        "Landroid/content/Context;)V\n\n"
-        "    return-object v0\n",
-    )
-
-    def guarded(decl, invoke):
-        body = (
-            "\n    .locals 1\n\n"
-            f"    {marker}\n"
-            "    instance-of v0, p1, Ldg/i;\n\n"
-            "    if-nez v0, :video_view\n\n"
-            "    return-void\n\n"
-            "    :video_view\n"
-            "    check-cast p1, Ldg/i;\n\n"
-            f"    {invoke}\n\n"
-            "    return-void\n"
-        )
-        return replace_method(decl, body)
-
-    patched &= guarded(
-        ".method public bridge synthetic onAfterUpdateTransaction("
-        "Landroid/view/View;)V",
-        "invoke-virtual {p0, p1}, Lcom/discord/media/engine/video/"
-        "VideoStreamViewManager;->onAfterUpdateTransaction(Ldg/i;)V",
-    )
-    patched &= guarded(
-        ".method public bridge synthetic onDropViewInstance("
-        "Landroid/view/View;)V",
-        "invoke-virtual {p0, p1}, Lcom/discord/media/engine/video/"
-        "VideoStreamViewManager;->onDropViewInstance(Ldg/i;)V",
-    )
-    patched &= guarded(
-        ".method public bridge synthetic setStreamId("
-        "Landroid/view/View;Ljava/lang/String;)V",
-        "invoke-virtual {p0, p1, p2}, Lcom/discord/media/engine/video/"
-        "VideoStreamViewManager;->setStreamId(Ldg/i;Ljava/lang/String;)V",
-    )
-    patched &= guarded(
-        ".method public bridge synthetic setUseSurfaceDirectRenderer("
-        "Landroid/view/View;Z)V",
-        "invoke-virtual {p0, p1, p2}, Lcom/discord/media/engine/video/"
-        "VideoStreamViewManager;->setUseSurfaceDirectRenderer(Ldg/i;Z)V",
-    )
-    if not patched:
-        fail += 1
-        print("  [FAIL] a video manager method changed; views left alone")
-        return
-    wr(path, s)
-    ok += 1
-    print("  [OK] video tiles create a plain View; no TextureView layer")
-
-
-def patch_jank_measurement(base):
-    """Stop Discord measuring its own jank. It only ever fed analytics.
-
-    `dumpsys gfxinfo` on a live call, 2026-09-28:
-
-        Total frames rendered : 5616
-        Janky frames          : 313 (5.57%)
-        50th/90th/95th/99th   : 7 / 19 / 29 / 57 ms
-        90th GPU percentile   : 2 ms
-        Number Slow UI thread : 298
-
-    The GPU is idle (2 ms) while the frame is 19 ms at the 90th percentile, and
-    298 slow-UI-thread frames out of 5616 matches the 5.57% jank figure almost
-    exactly. So nearly all jank is work on the UI thread, not rendering.
-
-    Three of that work's sources are Discord's own instrumentation, and every
-    one of them is dead weight in this build because the analytics they feed are
-    already disabled (`track`, `submitEventsImmediately`, Sentry, the whole
-    `jank_stats` report chain):
-
-      * `FrameMetricsAggregator.initialize(Window)` installs a
-        `Window.OnFrameMetricsAvailableListener` - a callback Android invokes
-        with a `FrameMetrics` object **on every single frame**, processed on the
-        main thread. This is the one that costs per-frame time.
-      * `JankStatsAggregator.initialize(Window)` installs androidx's JankStats
-        overlay on the same window.
-      * `JankSessionRecorder.init(Context)` starts session recording at
-        application startup, which accumulates into `JankRecordStore` and writes
-        SharedPreferences.
-
-    All three are `init`/`initialize` entry points whose return value nobody
-    reads, so the no-op shape is exact. Nothing user-visible depends on them:
-    they produce `JankReport`/`ScreenJankBucket` records that only the disabled
-    reporting path consumed.
-
-    Expected effect: removes per-frame main-thread work. NOT yet measured - the
-    before numbers above are from the build without this patch, and the after
-    numbers need the same call conditions to be comparable.
-    """
-    global ok, fail
-    retired = 0
-    for rel, marker, label in [
-        (
-            "com/discord/jank_stats/FrameMetricsAggregator.smali",
-            ".method public final initialize(Landroid/view/Window;)V",
-            "FrameMetricsAggregator.initialize (per-frame FrameMetrics listener)",
-        ),
-        (
-            "com/discord/jank_stats/JankStatsAggregator.smali",
-            ".method public final initialize(Landroid/view/Window;)V",
-            "JankStatsAggregator.initialize (androidx JankStats overlay)",
-        ),
-        (
-            "com/discord/jank_stats/JankSessionRecorder.smali",
-            ".method public final init(Landroid/content/Context;)V",
-            "JankSessionRecorder.init (session recording + SharedPreferences)",
-        ),
-    ]:
-        if not os.path.exists(sfile(base, rel)):
-            retired += 1
-            continue
-        noop(sfile(base, rel), marker, label)
-    if retired:
-        print(
-            f"  [SKIP] {retired} jank recorder(s) removed in 354.1 "
-            "(their JS consumers are already stubbed)"
-        )
-
-
-def patch_blocking_ota_recovery(base):
-    """Stop `ActivityDelegate` blocking the UI thread on OTA recovery.
-
-    `ActivityDelegate.onCreate$lambda$2` runs on the UI thread, during activity
-    creation, and does:
-
-        if (!latch.await(30, SECONDS)) {          // app load not finished
-            Log.e("ActivityDelegate", "App load still waiting ... after 30s");
-            captureException(...);
-            latch.await();                        // and now wait forever
-        }
-        runBlockingOtaRecovery();
-
-    and `runBlockingOtaRecovery` does `BundleUpdater.checkForUpdate().get()` -
-    an unbounded `Future.get()` - whenever `needsBlockingOtaRecovery()` is true.
-    That predicate is just `CrashReporting.isCrashedLastRun()`:
-
-        needsBlockingOtaRecovery() == (Boolean) isCrashedLastRun()
-
-    So the whole path arms itself **after a crash**, which is exactly when the
-    user is trying to reopen the app. And with this patch set the OTA host is
-    pointed at a non-resolving domain, so the `checkForUpdate()` future has to
-    wait out a network timeout before `get()` returns - on the UI thread, in
-    onCreate.
-
-    Forcing the predicate false is safe *because* of the OTA patch: the app is
-    already pinned to the APK's bundle, so there is no scenario where a
-    blocking OTA check could do anything except delay startup. It removes the
-    unbounded `Future.get()` without touching the latch logic.
-
-    Left alone deliberately: the second, untimed `latch.await()` above it. That
-    one only runs when app load has *already* failed to complete in 30 s, and
-    bounding it would let the activity continue against a half-initialised
-    runtime - a different failure, not obviously a better one.
-    """
-    global ok, fail
-    rel = "com/discord/react_activities/ActivityDelegate.smali"
-    p = sfile(base, rel)
-    if not os.path.exists(p):
-        print(f"  [SKIP] {rel} not found")
-        return
-    s = rd(p)
-    marker = ".method private final needsBlockingOtaRecovery()Z"
-    if marker not in s:
-        print("  [SKIP] needsBlockingOtaRecovery not found (shape changed?)")
-        return
-    a = s.index(marker)
-    e = s.index(".end method", a) + len(".end method")
-    body = s[a:e]
-    if "const/4 v0, 0x0" in body and "isCrashedLastRun" not in body:
-        print("  [SKIP] blocking OTA recovery already disarmed")
-        return
-    wr(p, s[:a] + f"""{marker}
-    .locals 1
-
-    const/4 v0, 0x0
-
-    return v0
-.end method""" + s[e:])
-    print(
-        "  [OK] ActivityDelegate.needsBlockingOtaRecovery -> false "
-        "(no unbounded Future.get() on the UI thread after a crash)"
-    )
 
 
 def patch_external_browser(base):
@@ -3778,260 +3002,10 @@ def patch_crash_reporting_clinit(base):
     )
 
 
-def patch_react_compiler_flag(base):
-    """Force `isReactCompilerEnabled()` to true, selecting the compiled path.
-
-    See DISCORD_REACT_COMPILER above for what this is and why it is off by
-    default.
-
-    The target is found structurally rather than by id. The closure id changes
-    every release, and there is no name to match either: `isReactCompilerEnabled`
-    is an *export property*, and the function itself is anonymous in the
-    function table. What is stable is the module path, so: xref
-    `modules/react_compiler/ReactCompilerGating.tsx` to its factory, walk the
-    factory body for the CreateClosure that feeds the
-    `PutByIdStrict ..., "isReactCompilerEnabled"` store, and stub that.
-
-    The stub is `LoadConstTrue; Ret` - the same shape `isReactCompilerBuild()`
-    already returns in this bundle (`return true`), so no caller sees a shape
-    it does not already handle.
-    """
-    if not DISCORD_REACT_COMPILER:
-        print(
-            "  [SKIP] React Compiler left on the experiment default "
-            "(2026-09-react-compiler-mobile = false)"
-        )
-        return
-    tool = find_tool("hermes-decomp")
-    bundle = os.path.join(base, "assets/index.android.bundle")
-    if tool is None or not os.path.exists(bundle):
-        print("  [FAIL] hermes-decomp or the JS bundle is missing")
-        fail += 1
-        return
-
-    def run(*args):
-        return subprocess.run(
-            [tool, *args], capture_output=True, text=True, timeout=900
-        )
-
-    path = "modules/react_compiler/ReactCompilerGating.tsx"
-    xr = run("xref", "--query", path, bundle).stdout
-    facs = re.findall(r"^\s*Function (\d+)", xr, re.M)
-    if len(facs) != 1:
-        print(f"  [FAIL] {len(facs)} factories reference {path}")
-        fail += 1
-        return
-    factory = facs[0]
-
-    pending, target = None, None
-    for line in run("disasm", "--function", factory, bundle).stdout.splitlines():
-        m = re.search(
-            r"CreateClosure(?:LongIndex)?\s+r\d+,\s*r\d+,\s*(\d+)", line
-        )
-        if m:
-            pending = m.group(1)
-            continue
-        # The store immediately follows the closure it publishes.
-        if pending and "PutByIdStrict" in line and '"isReactCompilerEnabled"' in line:
-            target = pending
-            break
-    if target is None:
-        print("  [FAIL] no CreateClosure feeds the isReactCompilerEnabled export")
-        fail += 1
-        return
-
-    with tempfile.TemporaryDirectory() as td:
-        stub = os.path.join(td, "rc.hasm")
-        with open(stub, "w", encoding="utf-8") as f:
-            f.write("0000  LoadConstTrue r0\n0001  Ret r0\n")
-        tmp = os.path.join(td, "rc.hbc")
-        r = run(
-            "patch-function", "--function", target, "--hasm", stub,
-            "--output", tmp, bundle,
-        )
-        if not os.path.exists(tmp):
-            msg = (r.stderr.strip().splitlines() or ["assemble failed"])[-1]
-            print(f"  [FAIL] {msg[:110]}")
-            fail += 1
-            return
-        chk = run("decompile", "--function", target, tmp).stdout
-        if "return true;" not in chk:
-            print("  [FAIL] React Compiler gate did not take")
-            fail += 1
-            return
-        shutil.copy2(tmp, bundle)
-        ok += 1
-        print(
-            f"  [OK] React Compiler forced ON (fn {target}, from {path}) - "
-            "Settings > Advanced should now read Enabled"
-        )
 
 
-def patch_bound_surface_release(base):
-    """Give `SurfaceEglRenderer.surfaceDestroyed` a bounded UI-thread wait.
-
-    See DISCORD_BOUND_SURFACE_RELEASE for what this is and why it is off.
-
-    The change is one call: the one-arg `awaitUninterruptibly(CountDownLatch)`
-    becomes the timed `awaitUninterruptibly(CountDownLatch, long)` that already
-    lives in ThreadUtils. `v0`/`v1` are free at that point - `v0` held the
-    Runnable, which `releaseEglSurface` has already consumed - so the `long`
-    fits in the frame's existing `.locals 2` with no register growth.
-    """
-    if not DISCORD_BOUND_SURFACE_RELEASE:
-        print(
-            "  [SKIP] surfaceDestroyed keeps its unbounded UI-thread wait - "
-            "set DISCORD_BOUND_SURFACE_RELEASE=True to bound it"
-        )
-        return
-    rel = "smali_classes4/org/webrtc/SurfaceEglRenderer.smali"
-    p = sfile(base, rel)
-    if not os.path.exists(p):
-        print(f"  [SKIP] {rel} not found")
-        return
-    s = rd(p)
-    old = (
-        "    invoke-static {p1}, Lorg/webrtc/ThreadUtils;->"
-        "awaitUninterruptibly(Ljava/util/concurrent/CountDownLatch;)V"
-    )
-    new = (
-        f"    const-wide/16 v0, 0x{SURFACE_RELEASE_TIMEOUT_MS:x}\n"
-        "\n"
-        "    invoke-static {p1, v0, v1}, Lorg/webrtc/ThreadUtils;->"
-        "awaitUninterruptibly(Ljava/util/concurrent/CountDownLatch;J)Z\n"
-        "\n"
-        "    move-result v0"
-    )
-    if new in s:
-        print("  [SKIP] surfaceDestroyed wait already bounded")
-        return
-    if s.count(old) != 1:
-        print(
-            f"  [SKIP] expected exactly 1 unbounded wait in surfaceDestroyed, "
-            f"found {s.count(old)}"
-        )
-        return
-    wr(p, s.replace(old, new, 1))
-    print(
-        f"  [OK] surfaceDestroyed UI-thread wait bounded to "
-        f"{SURFACE_RELEASE_TIMEOUT_MS} ms (was unbounded)"
-    )
 
 
-def patch_media_callback_visibility(base):
-    """Make swallowed media-engine callback failures visible in logcat.
-
-    Every media callback wrapper in `MediaEngine` wraps the JS handler in
-    try/catch and, on Throwable, builds a RuntimeException and hands it to
-    `CrashReporting.captureException` — then returns normally. So a JS handler
-    that throws (for a ping timeout, an MLS failure, a video frame, a
-    speaking-state change) aborts *that callback* and nothing else happens.
-    No reconnect, no teardown, no trace.
-
-    With crash reporting gated inert, that report goes nowhere, so the failure
-    is completely invisible. This is a real candidate for "the call died but
-    the notification still says connected": the notification is driven by
-    gateway voice state, so if the media callback that would have torn the
-    connection down throws, nothing updates.
-
-    This rewrites the `captureException` call in each of those catch blocks to
-    a `Log.e(tag, msg, throwable)` instead. It is a **diagnostic, not a fix** —
-    it changes no behaviour beyond making the failure observable:
-
-        adb logcat -s MediaEngineCB
-
-    The three registers the original used for `captureException$default`'s
-    trailing (boolean, int, Object) arguments are constants loaded immediately
-    before the call, i.e. scratch, and the fourth is the Throwable — so the
-    rewrite needs no new registers and cannot overflow the frame.
-    """
-    print("=== MEDIA CALLBACK VISIBILITY (diagnostic) ===")
-    # 354.1's media callbacks no longer route failures through
-    # CrashReporting.captureException, so there is nothing to re-point at
-    # logcat. The media engine itself is `NativeEngine`.
-    path = sfile(base, "com/discord/media/engine/MediaEngine.smali")
-    if not os.path.exists(path):
-        print("  [SKIP] MediaEngine callbacks no longer report to Sentry")
-        return
-    s = rd(path)
-    if "MediaEngineCB" in s:
-        print("  [SKIP] media callback logging already installed")
-        return
-
-    call = re.compile(
-        r"(?m)^(?P<indent>\s*)invoke-static \{(?P<ops>[^}]*)\}, "
-        r"Lcom/discord/crash_reporting/CrashReporting;->captureException\$default"
-        r"\(Lcom/discord/crash_reporting/CrashReporting;Ljava/lang/Throwable;ZILjava/lang/Object;\)V\s*$"
-    )
-    count = 0
-
-    def sub(m):
-        nonlocal count
-        ops = [o.strip() for o in m.group("ops").split(",")]
-        if len(ops) != 5:
-            return m.group(0)
-        # ops = [instance, throwable, boolean, int, object]
-        inst, th, b, i, o = ops
-        count += 1
-        ind = m.group("indent")
-        return (
-            f"{ind}# Patch: surface the swallowed failure instead of dropping it.\n"
-            f"{ind}sget-object {i}, Lcom/discord/logging/Log;->INSTANCE:Lcom/discord/logging/Log;\n\n"
-            f'{ind}const-string {b}, "MediaEngineCB"\n\n'
-            f'{ind}const-string {o}, "media engine native callback threw"\n\n'
-            f"{ind}invoke-virtual {{{i}, {b}, {o}, {th}}}, "
-            f"Lcom/discord/logging/Log;->e(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)V"
-        )
-
-    s2 = call.sub(sub, s)
-    if not count:
-        print("  [FAIL] no media callback catch blocks matched")
-        fail += 1
-        return
-    wr(path, s2)
-    ok_global = count
-    print(
-        f"  [OK] {ok_global} media callback catch block(s) now log to "
-        f"'MediaEngineCB' (adb logcat -s MediaEngineCB)"
-    )
-
-
-# Camera capture request. Lowering this saves real power - 640x360 @ 24 is 4x
-# fewer pixels than 1280x720 @ 30 - but it CANNOT be changed on its own, and
-# doing so crashes the app the instant the camera starts.
-#
-# `VideoQualityManager.getVideoQuality` builds a PAIR:
-#     obj.capture = { width, height, framerate }        <- the camera feed
-#     obj.encode  = { ...ladder.getResolution(...) }    <- the encoder
-# and the ladder is derived from `options.videoBudget`, which is 1280x720. So
-# the encoder is configured for up to 1280x720 while the camera would deliver
-# 640x360 - an invalid pair, because the media engine has to upscale from the
-# capture to the encode, and it aborts rather than do that. Confirmed on
-# device: camera on -> instant crash.
-#
-# To take this, lower `videoBudget` (buffer 1245 / the ladder consumer) and the
-# bitrate alongside the capture so all three stay consistent, and verify on
-# hardware before trusting it. Left off until that is done.
-DISCORD_LOWER_CAPTURE = opt_bool("DISCORD_LOWER_CAPTURE", False)
-CAPTURE_WIDTH = opt_int("DISCORD_CAPTURE_WIDTH", 640, 2, 7680)
-CAPTURE_HEIGHT = opt_int("DISCORD_CAPTURE_HEIGHT", 360, 2, 4320)
-CAPTURE_FRAMERATE = opt_int("DISCORD_CAPTURE_FRAMERATE", 24, 1, 120)
-
-# React Compiler (new in 349.5), off by default. See patch_react_compiler_flag.
-#
-# 349.5 is the first build Discord compiles with the React Compiler, and it
-# ships BOTH variants of every component behind a runtime experiment:
-#
-#     memo(isReactCompilerEnabled() ? (() => {compiled}) : (() => {uncompiled}))
-#
-# The experiment is `2026-09-react-compiler-mobile` with `defaultValue = false`,
-# so a stock client always runs the *uncompiled* branch and the ~27k generated
-# functions that came with it are dead weight. Forcing the gate on is the same
-# class of change as the other toggles here: it is a real, observable switch
-# (Settings > Advanced shows a "React Compiler" row that reads Enabled/Disabled)
-# but it selects a code path Discord has not shipped to users yet, so it is
-# opt-in and needs a device pass before it can be called an improvement.
-DISCORD_REACT_COMPILER = opt_bool("DISCORD_REACT_COMPILER", False)
 
 # Open every web link in the system browser instead of in-app. ON by default.
 #
@@ -4049,644 +3023,18 @@ DISCORD_REACT_COMPILER = opt_bool("DISCORD_REACT_COMPILER", False)
 # safe - it is a routing change, not a new code path.
 EXTERNAL_BROWSER = opt_bool("EXTERNAL_BROWSER", True)
 
-# Stop an incoming call blocking the interface thread. ON by default.
-#
-# `IncomingCallActivity` runs THREE nested `runBlocking` calls on the main
-# thread - `initView` (called from `onCreate`), and `configureActions` and
-# `configureUser` inside its coroutine. Behind them, `fetchImage` does
-#
-#     FrescoModuleDiscord.Companion.initializeFresco(context)     <- image pipeline, disk I/O
-#     FrescoFetchDecodedImageKt.fetchDecodedImage(...)            <- SUSPENDING NETWORK FETCH
-#
-# so the main thread is parked on a network round-trip every time a call
-# arrives, plus a cold image-pipeline construction on the first one. That is
-# the freeze reported when a call comes in.
-#
-# The fix stubs the suspend function `fetchImage` to return null. The callers
-# already handle that: they hand the result to `check-cast ... Bitmap` (null
-# casts fine) and then `ImageView.setImageBitmap(null)`, which clears the view.
-# The caller's NAME is still shown - only the avatar is dropped.
-#
-# The alternative - keeping the avatar - means a `withContext(Dispatchers.IO)`
-# hop inside a suspend function, which is a real restructure of the coroutine
-# state machine, not a stub. Not worth it for an avatar on a screen you look at
-# for two seconds.
-#
-# Fresco is NOT lost: `NotificationRenderer` and `FrescoModuleDiscord` both
-# initialize it on the normal startup path, so this only removes the redundant
-# blocking init from the incoming-call path.
-DISCORD_INCOMING_CALL_NO_BLOCK = opt_bool("DISCORD_INCOMING_CALL_NO_BLOCK", True)
-
-# Bound the UI-thread wait in `SurfaceEglRenderer.surfaceDestroyed`.
-#
-# `surfaceDestroyed` is a SurfaceHolder.Callback, so it runs on the UI thread.
-# It asserts that, posts the EGL-surface release to the render thread, and then
-# blocks on a CountDownLatch with NO timeout:
-#
-#     checkIsOnMainThread();
-#     CountDownLatch latch = new CountDownLatch(1);
-#     releaseEglSurface(latch::countDown);
-#     ThreadUtils.awaitUninterruptibly(latch);      // <- unbounded, on the UI thread
-#
-# That is stock upstream WebRTC, and it is deliberate: the method must not
-# return until the EGL surface is released, or the surface can be torn down
-# while the render thread is still drawing into it. But it also means that if
-# the render thread is wedged - which is exactly the state during a call that
-# has already failed - the UI thread blocks behind it and the app ANRs.
-#
-# The flag switches the unbounded wait for the timed overload that already
-# exists in this same class (`awaitUninterruptibly(CountDownLatch, long)`),
-# with a 2 s ceiling. The ordering guarantee still holds in every normal case
-# (the release completes in microseconds); only the pathological case changes,
-# from "UI thread hangs until the ANR watchdog fires" to "UI thread gives up
-# and the release finishes late".
-#
-# OFF by default because that last sentence is a real behaviour change: an
-# early return narrows, but does not remove, the window upstream blocks to
-# close. Needs a device pass on join/leave/rotate/background before it can be
-# called an improvement rather than a different bug.
-DISCORD_BOUND_SURFACE_RELEASE = opt_bool("DISCORD_BOUND_SURFACE_RELEASE", False)
-SURFACE_RELEASE_TIMEOUT_MS = opt_int(
-    "DISCORD_SURFACE_RELEASE_TIMEOUT_MS", 2000, 0, 60000
-)
 
 
-# Remove the per-module, per-locale intl cache from res/raw.
-#
-# Measured on the 349.5 build: 1741 files, 23.63 MB uncompressed / 7.26 MB
-# compressed in the APK, covering 52 namespaces (one per module) x 31 locales,
-# with one catalog per locale per namespace.
-#
-# The names decode. `cache_intl_<base64(namespace).lower()>_<locale>messages
-# <md5>compiledmessages.jsona`, where the namespace base64 is lowercased and
-# padding-stripped: `aw50ba` = base64("intl"), and that one namespace alone is
-# 21.40 MB of the 23.63. The remaining 51 are 2.22 MB between them.
-#
-# What they contain is the actual translated UI text, e.g.
-#     {"hPBScv":["Dismiss pop-up window"],"ZqK0uI":["Pop-up Window"], ...}
-#
-# Why removal looks safe:
-#   * NOTHING statically references them. Not one smali method, not a native
-#     library, not the Hermes bundle. The resource ids in R$raw.smali are used
-#     by no code - verified by taking an actual id (0x7f120005) and grepping
-#     every smali file for it; the only hit is its own declaration.
-#   * Discord ships an explicit res/raw/keep.xml listing all 1741 of them.
-#     A statically-referenced resource does not need a keep rule - the
-#     shrinker already sees the reference - so the presence of that list is
-#     itself evidence the lookup is by *constructed name*.
-#   * There is no `en`/`enus` catalog at all; only `engb`. So an en-US client
-#     (the default) already runs with no catalog for its own locale, which
-#     means the fall-back-to-source path exists and is exercised today.
-#
-# Why this is a flag at all: the failure mode if something does resolve one at
-# runtime is a `Resources.NotFoundException` - a crash, not a degraded string.
-# Turned ON at the user's request (2026-10-03) with English kept, so the only
-# unverified thing in this build is the non-English catalogs. If the app fails
-# to start or shows blank text, set this back to False and rebuild - that is
-# the whole revert.
-DISCORD_STRIP_INTL = opt_bool("DISCORD_STRIP_INTL", True)
-# Locales to KEEP when DISCORD_STRIP_INTL is on. Default is English only:
-#   * it is the only locale whose text is also in the bundle as source,
-#   * it costs 0.63 MB of the 23.63, so keeping it gives up ~3% of the win,
-#   * and it removes the worst case (a locale whose catalog is missing AND
-#     whose source strings are not inlined) for the locale most likely in use.
-# Set to set() to remove everything, or add locales to keep them.
-_keep_locales = opt("DISCORD_KEEP_LOCALES", "engb")
-if not isinstance(_keep_locales, str):
-    print("  [SKIP] DISCORD_KEEP_LOCALES is not a string; keeping engb")
-    _keep_locales = "engb"
-INTL_KEEP_LOCALES = {
-    x.strip() for x in _keep_locales.split(",") if x.strip()
-}
 
 
-def patch_strip_intl_cache(base):
-    """Drop res/raw/cache_intl_* for locales outside INTL_KEEP_LOCALES.
-
-    This used to delete every catalog. That is the same instruction count for
-    English users and strictly worse for anyone else, so it now keeps a set.
-    See the DISCORD_STRIP_INTL comment for what these files are and why
-    removing them looks safe.
-    """
-    print("=== INTL CACHE ===")
-    global ok, fail
-    if not DISCORD_STRIP_INTL:
-        n = 0
-        d = os.path.join(base, "res", "raw")
-        if os.path.isdir(d):
-            n = sum(1 for f in os.listdir(d) if f.startswith("cache_intl"))
-        r = subprocess.run(
-            ["du", "-sh", os.path.join(base, "res", "raw")],
-            capture_output=True, text=True,
-        ).stdout.split()[0] if os.path.isdir(d) else "?"
-        print(f"  [SKIP] {n} cache_intl file(s) present ({r} in res/raw) - "
-              f"set DISCORD_STRIP_INTL=True to remove")
-        return
-
-    raw = os.path.join(base, "res", "raw")
-    # cache_intl_<base64(ns)>_<locale>messages<md5>compiledmessages.jsona
-    name_re = re.compile(
-        r"^cache_intl_([^_]+)_([a-z0-9]+?)messages([0-9a-f]{32})"
-        r"compiledmessages\.jsona$"
-    )
-    removed, kept, freed = [], [], 0
-    if os.path.isdir(raw):
-        for f in sorted(os.listdir(raw)):
-            if not f.startswith("cache_intl"):
-                continue
-            m = name_re.match(f)
-            # Anything that does not parse is left alone: a name we do not
-            # understand is not a name we should delete.
-            if not m or m.group(2) in INTL_KEEP_LOCALES:
-                kept.append(f)
-                continue
-            freed += os.path.getsize(os.path.join(raw, f))
-            os.remove(os.path.join(raw, f))
-            removed.append(os.path.splitext(f)[0])
-
-    gone = set(removed)
-    for rel, pat in (
-        ("com/discord/R$raw.smali",
-         r"^\.field public static (cache_intl\w*):I = 0x[0-9a-f]+\n"),
-        ("res/values/public.xml",
-         r'^\s*<public type="raw" name="(cache_intl\w*)" id="0x[0-9a-f]+" />\n'),
-    ):
-        fp = os.path.join(base, rel)
-        if not os.path.exists(fp):
-            continue
-        src = rd(fp)
-        src2 = re.sub(
-            pat,
-            lambda m: "" if m.group(1) in gone else m.group(0),
-            src, flags=re.M,
-        )
-        if src2 != src:
-            wr(fp, src2)
-
-    # keep.xml is Discord's own resource-shrinker keep-list and lists every
-    # catalog by name. Left stale it names 1741 resources that no longer
-    # exist; regenerate it against what survived so aapt does not have to
-    # reconcile a keep-list with missing entries.
-    kp = os.path.join(raw, "keep.xml")
-    if os.path.exists(kp) and removed:
-        src = rd(kp)
-        if "<resources" in src:
-            body = ",".join(f"@raw/{os.path.splitext(f)[0]}" for f in kept)
-            wr(kp, '<resources xmlns:tools="http://schemas.android.com/tools" '
-                    f'tools:keep="{body}" />\n')
-
-    print(
-        f"  [OK] removed {len(removed)} intl cache file(s), "
-        f"{freed / 1e6:.1f} MB uncompressed; kept {len(kept)} "
-        f"({', '.join(sorted(INTL_KEEP_LOCALES)) or 'none'})"
-    )
 
 
-def patch_video_capture_resolution(base):
-    """Lower the camera capture request to save power.
-
-    `VideoQualityManager.getVideoQuality` builds the object the native engine
-    reads the capture size from:
-
-        obj.capture = { width:  options.videoCapture.width,
-                        height: options.videoCapture.height,
-                        framerate: options.videoCapture.framerate }
-
-    `options` comes from `defaultVideoQualityOptions`, whose `videoCapture` is
-    serialized into an *object buffer* (buffer 1245) - not an immediate, so the
-    numbers cannot be swapped as operands. Clamping them here instead edits
-    only the three value-producing chains, replacing each
-
-        GetByIdShort r6, r4, 2, "options"
-        GetById      r6, r6, 10, "videoCapture"
-        GetByIdShort r6, r6, 11, "width"
-
-    with a single constant load into the same register. The object, its shape,
-    the slot indices, the register set and the control flow are all unchanged:
-    no environment store is touched (which is what crashed the 347.5 IDENTIFY
-    edit), the body only shrinks, and fewer `GetById` uses means less inline
-    cache pressure, not more.
-    """
-    print("=== CAMERA CAPTURE RESOLUTION (off by default) ===")
-    global ok, fail
-    if not DISCORD_LOWER_CAPTURE:
-        print(
-            "  [SKIP] capture left at 1280x720 - lowering it alone makes "
-            "capture < encode and crashes the camera; set "
-            "DISCORD_LOWER_CAPTURE=True only after lowering videoBudget too"
-        )
-        return
-    tool = find_tool("hermes-decomp")
-    bundle = os.path.join(base, "assets/index.android.bundle")
-    if tool is None or not os.path.exists(bundle):
-        print("  [SKIP] hermes-decomp or bundle missing")
-        return
-
-    def run(*a):
-        return subprocess.run([tool, *a], capture_output=True, text=True, timeout=900)
-
-    # Locate by name, not by id: ids shift every release.
-    target = None
-    for line in run("dump", "--kind", "functions", bundle).stdout.split("\n"):
-        parts = line.split()
-        if len(parts) >= 3 and " ".join(parts[1:-2]) == "getVideoQuality":
-            target = parts[0]
-            break
-    if target is None:
-        print("  [SKIP] getVideoQuality not found")
-        return
-
-    with tempfile.TemporaryDirectory() as td:
-        hasm = os.path.join(td, "vq.hasm")
-        run("emit-hasm", "--function", target, "-o", hasm, bundle)
-        if not os.path.exists(hasm):
-            print("  [FAIL] emit-hasm produced nothing")
-            fail += 1
-            return
-        lines = rd(hasm).split("\n")
-        # find the three chains that read options.videoCapture.<field>
-        idx = [i for i, l in enumerate(lines) if '"videoCapture"' in l]
-        if len(idx) < 3:
-            print(f"  [SKIP] capture block not found ({len(idx)} videoCapture reads)")
-            return
-        if any("LoadConstInt r6, %d" % CAPTURE_WIDTH in l for l in lines):
-            print("  [SKIP] capture resolution already lowered")
-            return
-        # each chain is 3 lines: options -> videoCapture -> field; keep the
-        # PutOwnBySlotIdx that follows and replace the three reads with a load
-        try:
-            for want_field, value, opcode in (
-                ("width", CAPTURE_WIDTH, "LoadConstInt"),
-                ("height", CAPTURE_HEIGHT, "LoadConstInt"),
-                ("framerate", CAPTURE_FRAMERATE, "LoadConstInt"),
-            ):
-                j = next(
-                    i
-                    for i, l in enumerate(lines)
-                    if f'"{want_field}"' in l and i > 0 and '"videoCapture"' in lines[i - 1]
-                )
-                lines[j - 2 : j + 1] = [f"{opcode} r6, {value}"]
-        except StopIteration:
-            print("  [FAIL] capture chain shape changed")
-            fail += 1
-            return
-        out = "\n".join(l for l in lines if not l.lstrip().startswith("#"))
-        wr(hasm, out)
-
-        tmp = os.path.join(td, "vq.bundle")
-        r = run("patch-function", bundle, "--function", target, "--hasm", hasm, "-o", tmp)
-        if not os.path.exists(tmp):
-            msg = r.stderr.strip().splitlines()[-1][:110] if r.stderr.strip() else "assemble failed"
-            print(f"  [FAIL] {msg}")
-            fail += 1
-            return
-        chk = run("decompile", "--function", target, tmp).stdout
-        if (
-            f"width: {CAPTURE_WIDTH}" not in chk
-            or f"height: {CAPTURE_HEIGHT}" not in chk
-            or f"framerate: {CAPTURE_FRAMERATE}" not in chk
-        ):
-            print("  [FAIL] verification failed - capture values did not take")
-            fail += 1
-            return
-        shutil.copy2(tmp, bundle)
-        ok += 1
-        print(
-            f"  [OK] camera capture lowered to "
-            f"{CAPTURE_WIDTH}x{CAPTURE_HEIGHT} @ {CAPTURE_FRAMERATE} fps (fn {target})"
-        )
 
 
-MEDIA_SCOPE_INJECTION_V3 = (
-    "    # Patch: supervised media scope. A plain Job cancelled every media\n"
-    "    # call on the first failure and rethrew it to the process handler;\n"
-    "    # the supervisor keeps siblings alive and the handler consumes it.\n"
-    # 357.3: h80/r1 = SupervisorJobImpl (extends h80/d1 = JobImpl),
-    # i80/b = AndroidExceptionPreHandler, y40/g = CoroutineContext.
-    "    new-instance v0, Lh80/r1;\n\n"
-    "    invoke-direct {v0}, Lh80/d1;-><init>()V\n\n"
-    "    invoke-interface {v1, v0}, Ly40/g;->g0(Ly40/g;)Ly40/g;\n\n"
-    "    move-result-object v1\n\n"
-    "    new-instance v0, Li80/b;\n\n"
-    "    invoke-direct {v0}, Li80/b;-><init>()V\n\n"
-    "    invoke-interface {v1, v0}, Ly40/g;->g0(Ly40/g;)Ly40/g;\n\n"
-    "    move-result-object v1\n\n"
-)
 
 
-def patch_camera_mirror(base):
-    """Force the local video tile's mirror flag off.
-
-    `VideoTiles.v(JJZ)` is the synthetic forwarder to
-    `nativeVideoTileSetMirror`. Discord sets the preview mirror for the local
-    camera through it (the React Native `mirrored` prop reaches the same
-    method). Forcing the boolean argument to 0 gives an unmirrored preview.
-    The outgoing stream is not touched; it was never mirrored.
-    """
-    global ok, fail
-    path = sfile(base, "com/discord/media/VideoTiles.smali")
-    if not os.path.exists(path):
-        print("  [SKIP] VideoTiles.smali missing")
-        return
-    s = rd(path)
-    if "Patch: unmirror camera preview" in s:
-        print("  [OK] camera preview mirror already off")
-        return
-    call = (
-        "    invoke-static {p0, p1, p2, p3, p4}, "
-        "Lcom/discord/media/VideoTiles;->nativeVideoTileSetMirror(JJZ)V"
-    )
-    # The synthetic forwarder's name is R8-assigned and changes every build
-    # (`v` in 354.1/356.7, `q` in 357.3). Locate it by the native call it makes
-    # instead of by name.
-    start = end = -1
-    for m in re.finditer(r"(?m)^\.method[^\n]*\(JJZ\)V[^\n]*$", s):
-        e = s.find(".end method", m.start())
-        if e >= 0 and call in s[m.start():e]:
-            start, end = m.start(), e
-            break
-    if start < 0:
-        print("  [FAIL] mirror forwarder (JJZ)V not found")
-        fail += 1
-        return
-    body = s[start:end]
-    if call not in body:
-        print("  [FAIL] mirror forwarder body changed")
-        fail += 1
-        return
-    body = body.replace(
-        call,
-        "    # Patch: unmirror camera preview.\n"
-        "    const/4 p4, 0x0\n\n" + call,
-        1,
-    )
-    wr(path, s[:start] + body + s[end:])
-    print("  [OK] camera preview mirror forced off")
-    ok += 1
 
 
-def patch_right_edge_back(base):
-    """Add a right-edge swipe-to-back gesture to the host activity.
-
-    Android's system back gesture is supposed to work from both edges, but
-    Phoenix's own right-edge swipe handling wins on several screens. This adds
-    a small touch filter at the start of MainActivity.dispatchTouchEvent: a
-    horizontal swipe that starts in the right 240 px and travels at least
-    150 px left clicks the visible Back / Navigate up control. A swipe that is
-    mostly vertical is released back to the app.
-    """
-    global ok, fail
-    src = os.path.join(HERE, "rightedge", "RightEdgeBack.smali")
-    if not os.path.exists(src):
-        print("  [SKIP] right-edge back helper source missing")
-        return
-    dst = os.path.join(
-        base, "smali", "com", "discord", "nativeapp", "RightEdgeBack.smali"
-    )
-    helper = rd(src)
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    if not os.path.exists(dst) or rd(dst) != helper:
-        wr(dst, helper)
-
-    path = sfile(base, "com/discord/nativeapp/MainActivity.smali")
-    if not os.path.exists(path):
-        print("  [SKIP] MainActivity.smali missing")
-        return
-    s = rd(path)
-    if "Lcom/discord/nativeapp/RightEdgeBack;->a" in s:
-        print("  [OK] right-edge back gesture already installed")
-        return
-    marker = ".method public final dispatchTouchEvent(Landroid/view/MotionEvent;)Z"
-    start = s.find(marker)
-    if start < 0:
-        print("  [SKIP] MainActivity.dispatchTouchEvent not found")
-        return
-    locals_at = s.find(".locals 3", start)
-    if locals_at < 0:
-        print("  [FAIL] dispatchTouchEvent locals not found")
-        fail += 1
-        return
-    cut = s.find("\n", locals_at) + 1
-    injection = (
-        "\n    invoke-static {p0, p1}, "
-        "Lcom/discord/nativeapp/RightEdgeBack;->"
-        "a(Landroid/app/Activity;Landroid/view/MotionEvent;)Z\n\n"
-        "    move-result v0\n\n"
-        "    if-eqz v0, :cond_right_edge_pass\n\n"
-        "    const/4 v0, 0x1\n\n"
-        "    return v0\n\n"
-        "    :cond_right_edge_pass\n"
-    )
-    wr(path, s[:cut] + injection + s[cut:])
-    print("  [OK] right-edge back gesture installed")
-    ok += 1
-
-
-def patch_media_scope_supervisor(base):
-    """Give the media engine a supervisor scope and an exception handler.
-
-    354.1 builds `appScope` as `CoroutineScope(dispatcher)` with only the
-    dispatcher in the context, so `CoroutineScope(context)` installs a plain
-    Job. The first child exception cancels all 64 media launch sites, and a
-    plain Job does not handle the exception: it reaches the uncaught-exception
-    handler on the media thread and kills the process.
-
-    A SupervisorJob alone keeps siblings alive but still rethrows the failing
-    child, so this adds both elements. 357.3 renamed the coroutine packages but
-    kept the shape: `h80/r1` is SupervisorJobImpl (extends `h80/d1` JobImpl),
-    `i80/b` is the AndroidExceptionPreHandler, and `y40/g` is CoroutineContext.
-    357.5 moved the scope factory from `h80/y` to `h80/z`; the anchor below
-    follows it. This edit is off by default now; the stock scope is the safe
-    path after the 357.5 camera regression.
-    """
-    print("=== MEDIA SCOPE (supervisor + handler) ===")
-    if not LEGACY_CALL_FIXES:
-        print("  [SKIP] legacy call fixes off - stock media scope is kept")
-        return
-    global ok, fail
-    path = sfile(base, "com/discord/media/engine/MediaEngineModule.smali")
-    if not os.path.exists(path):
-        print("  [FAIL] MediaEngineModule.smali missing")
-        fail += 1
-        return
-    missing = [
-        rel
-        for rel in (
-            "h80/r1.smali",
-            "h80/d1.smali",
-            "i80/b.smali",
-            "h80/z.smali",
-            "m80/d.smali",
-            "y40/g.smali",
-        )
-        if not os.path.exists(sfile(base, rel))
-    ]
-    if missing:
-        print(
-            "  [SKIP] media-scope supervisor targets moved in 357.3 "
-            f"({', '.join(missing)}); needs re-derivation"
-        )
-        return
-    s = rd(path)
-    if "Patch: supervised media scope" in s:
-        print("  [OK] media scope already supervised")
-        return
-    marker = (
-        ".method public constructor <init>("
-        "Lcom/facebook/react/bridge/ReactApplicationContext;)V"
-    )
-    if marker not in s:
-        print("  [FAIL] MediaEngineModule constructor not found")
-        fail += 1
-        return
-    a = s.index(marker)
-    e = s.index(".end method", a) + len(".end method")
-    body = s[a:e]
-    anchor = "    invoke-static {v1}, Lh80/z;->b(Ly40/g;)Lm80/d;"
-    if anchor not in body:
-        print("  [FAIL] media scope factory anchor not found")
-        fail += 1
-        return
-    body = body.replace(anchor, MEDIA_SCOPE_INJECTION_V3 + anchor, 1)
-    wr(path, s[:a] + body + s[e:])
-    ok += 1
-    print("  [OK] appScope is supervised and has an exception handler")
-
-    # The second media-engine scope is gone from 356.7: `cd/o` is now an
-    # unrelated lambda class. The appScope above covers the 64 media launch
-    # sites; a new internal scope will need its own anchor if it reappears.
-
-DISCORD_STRIP_CAMERA_FPS_LOG = opt_bool(
-    "DISCORD_STRIP_CAMERA_FPS_LOG", True
-)
-
-
-def patch_webrtc_camera_log_spam(base):
-    """Drop the per-2s fps log build in WebRTC's CameraStatistics. Safe version.
-
-    `CameraVideoCapturer$CameraStatistics$1.run()` reposts itself every 2000 ms
-    for the whole camera session. Each tick computes the frame rate, builds a
-    `StringBuilder`, and hands it to `org.webrtc.Logging.d` - which, with no
-    loggable injected, falls through to `java.util.logging` and builds a SECOND
-    StringBuilder before writing a logcat line nobody reads. Two allocations
-    and a log write, every 2 s per camera, for the duration of every video
-    call. The output is discarded, so the cost is pure waste.
-
-    WHY THIS IS THE SAFE VERSION, AND THE EARLIER ONE WAS NOT
-    ---------------------------------------------------------
-    This patch was written once before, removed the same block, and **crashed
-    the app the instant the camera opened**:
-
-        VerifyError: Verifier rejected class CameraVideoCapturer$CameraStatistics$1:
-        run() failed to verify: [0x29] register v1 has type Undefined
-        but expected String
-
-    The reason is one register, and it is not obvious from the block being
-    deleted. `run()` has three `Logging` call sites:
-
-        119  const-string v1, "CameraStatistics"
-        123  invoke-static {v1, v0}, Logging;->d(...)      <- the fps line
-        ...
-        205  const-string v0, "Camera freezed."
-        209  invoke-static {v1, v0}, Logging;->e(...)      <- REUSES v1 as the tag
-
-    Line 209 never reloads the tag - it relies on the `const-string` at 119
-    still having executed. So deleting the block *including* that const-string
-    leaves `v1` undefined on every path that reaches the freeze-detection
-    branch, and ART rejects the class **at load**, which `CameraStatistics.
-    <init>` triggers the moment the camera opens.
-
-    The earlier reasoning - "it cannot fire before 2 s because of postDelayed" -
-    constrained when `run()` EXECUTES, not when the class is VERIFIED. That is
-    what made this look safe and cost four builds.
-
-    So this version keeps the `const-string v1, "CameraStatistics"` and removes
-    only the string construction and the log call between it. Checked before
-    writing it, not after:
-
-    * `v1` is still a String at 209 - every path there runs 119 first. The only
-      labels in the method are `:cond_0`, `:cond_1` and `:cond_2`, all *after*
-      the removed range, so nothing branches into it.
-    * `v2` is reassigned at 153/156 and again at 181 before each use; the
-      `const-string v2, "Camera fps: "` was its only read.
-    * `v0` holds the fps int from the computation and is reassigned at 128.
-    * There is no back-edge - the 2 s repeat is a `postDelayed`, not a loop.
-
-    The frame counter, the frozen-camera detection and the `onCameraFreezed`
-    callbacks are untouched. The fps *computation* above the removed block is
-    left in place as well: it is a few float ops on scratch registers, and
-    leaving it keeps this edit to the smallest possible span.
-    """
-    print("=== WEBRTC CAMERA STATS LOG ===")
-    if not LEGACY_CALL_FIXES:
-        print("  [SKIP] legacy call fixes off - stock camera stats log is kept")
-        return
-    global ok, fail
-    if not DISCORD_STRIP_CAMERA_FPS_LOG:
-        print("  [SKIP] DISCORD_STRIP_CAMERA_FPS_LOG=False")
-        return
-    path = sfile(
-        base, "org/webrtc/CameraVideoCapturer$CameraStatistics$1.smali"
-    )
-    if not os.path.exists(path):
-        print("  [SKIP] CameraStatistics$1.smali missing")
-        return
-    src = rd(path)
-    if "Patch: fps log removed" in src:
-        print("  [OK] CameraStatistics fps-log build already removed")
-        return
-    m = re.search(r"^\.method public run\(\)V.*?^\.end method", src, re.M | re.S)
-    if not m:
-        print("  [FAIL] CameraStatistics$1.run() not found")
-        fail += 1
-        return
-    body = m.group(0)
-    start = body.find("new-instance v1, Ljava/lang/StringBuilder;")
-    tag = body.find('const-string v1, "CameraStatistics"')
-    end = body.find(
-        "invoke-static {v1, v0}, "
-        "Lorg/webrtc/Logging;->d(Ljava/lang/String;Ljava/lang/String;)V"
-    )
-    if start < 0 or tag < 0 or end < 0 or not (start < tag < end):
-        print("  [FAIL] fps-log block not found (shape changed?)")
-        fail += 1
-        return
-    end_line = body.find("\n", end) + 1
-    replacement = (
-            "    # Patch: fps log removed - the string was built every 2 s per\n"
-        "    # camera and written to a sink nobody reads. The tag constant\n"
-        "    # below is KEPT: the freeze-detection branch further down reuses\n"
-        "    # v1 as its tag without reloading it, and deleting it fails ART\n"
-        "    # verification at class load (see the docstring).\n"
-        '    const-string v1, "CameraStatistics"\n'
-    )
-    # `start` points at `new-instance`, not at the line start, so the original
-    # line's indentation is still in the prefix - strip it or the first comment
-    # line renders with eight spaces.
-    newbody = body[:start].rstrip(" ") + replacement + body[end_line:]
-    new_src = src[: m.start()] + newbody + src[m.end():]
-
-    # The assertion that matters: the tag must survive, the fps build and its
-    # log call must not, and the freeze-detection branch must be intact.
-    if "Lorg/webrtc/Logging;->d" in newbody:
-        print("  [FAIL] the fps log call survived the edit")
-        fail += 1
-        return
-    if 'const-string v1, "CameraStatistics"' not in newbody:
-        print("  [FAIL] the tag constant was removed - this is the edit that "
-              "crashes the camera on open")
-        fail += 1
-        return
-    if "onCameraFreezed" not in newbody or "Camera freezed." not in newbody:
-        print("  [FAIL] freeze detection did not survive the edit")
-        fail += 1
-        return
-    wr(path, new_src)
-    ok += 1
-    print(
-        "  [OK] CameraStatistics fps-log build removed "
-        "(freeze detection and the shared log tag kept)"
-    )
 
 
 def patch_sentry_native_libs(base):
@@ -4845,89 +3193,7 @@ def patch_sentry_breadcrumb_facade(base):
     )
 
 
-# The native engine's log level. 0 is NOT a Discord constant - only
-# LOGLEVEL_DEBUG (1) and LOGLEVEL_DEFAULT (2) are defined - and it is passed
-# straight into `nativeCreateInstance` with no validation. The patch's own
-# docstring flagged it as unproven; it is now the prime suspect for the
-# instant camera crash. Off until it can be tested on hardware.
-DISCORD_LOWER_MEDIA_LOGLEVEL = opt_bool("DISCORD_LOWER_MEDIA_LOGLEVEL", False)
 
-
-def patch_media_log_level(base):
-    """Drop the native media engine's log level.
-
-    `MediaEngine.getEngine` constructs the native engine as
-    `new NativeEngine(context, 2)`, and `NativeEngine` labels those values
-    `LOGLEVEL_DEBUG = 1` / `LOGLEVEL_DEFAULT = 2` before passing the int
-    straight into `nativeCreateInstance(ctx, egl, logLevel, offloadAdmControls)`.
-
-    Level 2 is not quiet. On a device capture the media engine emitted ~700
-    lines per session at INFO, and the loudest is emitted **once per
-    participant per second**:
-
-        [default] Inbound stats for user: 245606353391976449, audio ssrc: 30740,
-        packets received: 1855, lost: 0, ... resolution: 0 x 0, freeze ...
-
-    That is ~400 characters per user per second written to the system log
-    buffer from a media thread. Two reasons to want it gone:
-
-      * **Privacy** — it puts Discord user IDs (snowflakes) of everyone in the
-        call into logcat, where any process with log access can read them.
-        For a build whose whole point is not leaking data, that is the wrong
-        default.
-      * **Cost** — continuous logcat writes from the audio/video threads
-        during a call, on a device already shown to be resource-starved in
-        calls (`reference/voicecall-freeze.md`).
-
-    The change sets the argument to 0. **0 is not a named constant** — Discord
-    only defines 1 and 2 — so the semantics of "below DEBUG" are inferred, not
-    documented. It is the conventional encoding for "no logging", but it is
-    not proven, so this is deliberately easy to revert: delete the call from
-    `main()`. Validate with a real call: `adb logcat --pid=$(pidof com.discord)`
-    should go quiet during a call, and audio/video must still work.
-    """
-    print("=== MEDIA ENGINE LOG LEVEL (off by default) ===")
-    if not DISCORD_LOWER_MEDIA_LOGLEVEL:
-        print(
-            "  [SKIP] native log level left at LOGLEVEL_DEFAULT (2). Passing 0 "
-            "is an UNDOCUMENTED value straight into nativeCreateInstance and is "
-            "the prime suspect for the instant camera crash - see "
-            "reference/camera-crash.md"
-        )
-        return
-    # 354.1 builds the engine in `cd/o`; the class name is R8 output, but the
-    # `new NativeEngine(context, 2)` shape and its `const/4 v3, 0x2` are not.
-    path = sfile(base, "cd/o.smali")
-    if not os.path.exists(path):
-        print("  [SKIP] native engine construction site not found")
-        return
-    s = rd(path)
-    if "Patch: silence the native media engine" in s:
-        print("  [SKIP] media log level already lowered")
-        return
-    old = """    iget-object v2, p0, Lcom/discord/media/engine/MediaEngine;->context:Landroid/content/Context;
-
-    .line 57
-    .line 58
-    const/4 v3, 0x2
-
-    .line 59
-    invoke-direct {v1, v2, v3}, Lcom/discord/native/engine/NativeEngine;-><init>(Landroid/content/Context;I)V"""
-    new = """    iget-object v2, p0, Lcom/discord/media/engine/MediaEngine;->context:Landroid/content/Context;
-
-    .line 57
-    .line 58
-    # Patch: silence the native media engine - level 2 logs per-user inbound
-    # stats every second, including user IDs.
-    const/4 v3, 0x0
-
-    .line 59
-    invoke-direct {v1, v2, v3}, Lcom/discord/native/engine/NativeEngine;-><init>(Landroid/content/Context;I)V"""
-    if old not in s:
-        print("  [SKIP] NativeEngine construction anchor not found")
-        return
-    wr(path, s.replace(old, new, 1))
-    print("  [OK] native media engine log level 2 -> 0 (quiet during calls)")
 
 
 def patch_call_path_overhead(base):
@@ -4993,128 +3259,13 @@ def patch_call_path_overhead(base):
             "V",
             "",
         ),
-        # One EglRenderer per rendered video sink, each on its own HandlerThread,
-        # each reposting this every 4 s *unconditionally and forever*. Upstream
-        # WebRTC stops after the first rendered frame; this fork does not. Every
-        # tick builds a DecimalFormat, two average-time strings and two
-        # StringBuilders, and the result goes to org.webrtc.Logging.d, which
-        # nothing in the app ever enables (no caller of enableLogToDebugOutput).
-        # So the whole cost is discarded. In a group video call this scales with
-        # the number of visible tiles.
-        (
-            # 354.1 dropped Discord's EglRenderer fork; the stock WebRTC
-            # renderer keeps the same 4-second stats callback.
-            "org/webrtc/EglRenderer.smali",
-            ".method private logStatistics()V",
-            "EglRenderer.logStatistics (4 s self-reposting stats timer per video tile)",
-            "V",
-            "",
-        ),
     ]:
-        if label.startswith("EglRenderer.logStatistics") and not LEGACY_CALL_FIXES:
-            print("  [SKIP] EglRenderer.logStatistics - legacy call fixes off")
-            continue
         target = sfile(base, rel)
         if not os.path.exists(target):
             print(f"  [SKIP] {label}: target removed in 354.1")
             continue
         noop(target, marker, label, ret=ret, retval=retval)
 
-
-def patch_3541_experiments(base):
-    """Pin the native experiment arms 354.1 moved out of NativeExperiments.
-
-    354.1 removes `com.discord.native_experiments.NativeExperiments` and
-    resolves the same experiments through `me.l`'s lazy fields, whose
-    initialisers are the `me.j` switch. Pinning that switch restores the arms
-    the 349.5 suite selected: RMLE treatment 3 (the accumulated-raw-props,
-    props-reconciliation and pull-model mounting mode), Fresco 1 (the 70%
-    cache-reduction arm), Hermes 1, ChatMosaic 1 (shared pool), and
-    JankPerScreen 0 (CONTROL, which turns per-screen jank tracking off).
-    """
-    global ok, fail
-    path = sfile(base, "me/j.smali")
-    if not os.path.exists(path):
-        return False
-    s = rd(path)
-    if "Patch: 354.1 experiment pins" in s:
-        print("  [OK] 354.1 native experiments already pinned")
-        return True
-    marker = ".method public final invoke()Ljava/lang/Object;"
-    if marker not in s:
-        print("  [SKIP] 354.1 experiment switch (me/j invoke not found)")
-        return True
-    start = s.index(marker)
-    end = s.index(".end method", start)
-    body = s[start:end]
-    required = (
-        "iget v0, p0, Lme/j;->d:I",
-        "iget-object v5, p0, Lme/j;->e:Lme/l;",
-        "    packed-switch v0, :pswitch_data_0",
-    )
-    missing = [line for line in required if line not in body]
-    if missing:
-        print(
-            "  [SKIP] 354.1 experiment switch shape changed: "
-            + "; ".join(missing)
-        )
-        return True
-
-    dispatch = """    # Patch: 354.1 experiment pins. Case 0 is the RMLE mounting mode;
-    # 1-4 are Hermes, Fresco, ChatMosaic and JankPerScreen.
-    sparse-switch v0, :pinned_switch_data
-
-    packed-switch v0, :pswitch_data_0"""
-    body = body.replace(
-        "    packed-switch v0, :pswitch_data_0", dispatch, 1
-    )
-
-    pinned = """
-    :pinned_rmle
-    const/4 v0, 0x3
-    invoke-static {v0}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-    move-result-object v0
-    return-object v0
-
-    :pinned_hermes
-    sget-object v0, Lme/d;->c:Lme/e;
-    return-object v0
-
-    :pinned_fresco
-    const/4 v0, 0x1
-    const/16 v1, 0xc
-    invoke-static {v0, v1}, Lme/c;->a(II)Lme/c;
-    move-result-object v0
-    return-object v0
-
-    :pinned_chatmosaic
-    new-instance v0, Lme/b;
-    const/4 v1, 0x1
-    invoke-direct {v0, v1, v1}, Lme/b;-><init>(IZ)V
-    return-object v0
-
-    :pinned_jank
-    sget-object v0, Lme/g;->b:Lme/h;
-    return-object v0
-
-    :pinned_switch_data
-    .sparse-switch
-        0x0 -> :pinned_rmle
-        0x1 -> :pinned_hermes
-        0x2 -> :pinned_fresco
-        0x3 -> :pinned_chatmosaic
-        0x4 -> :pinned_jank
-    .end sparse-switch
-
-    :pswitch_data_0"""
-    body = body.replace("    :pswitch_data_0", pinned, 1)
-    wr(path, s[:start] + body + s[end:])
-    ok += 1
-    print(
-        "  [OK] 354.1 experiments pinned: RMLE 3, Fresco 1, Hermes 1, "
-        "ChatMosaic 1, JankPerScreen CONTROL"
-    )
-    return True
 
 
 def main():
@@ -5308,9 +3459,14 @@ def main():
 .end method""",
             "RNSentryModuleImpl screenshot capture -> none (latch settled)",
         )
-        noop_sig(
+        # 357.6 moved the hint type from `Lio/sentry/x0;` to
+        # `Lio/sentry/w0;`, and the two-argument descriptor is now shared by
+        # the `j` bridge and the lambda it forwards to. Target the named
+        # lambda so the bridge call cannot keep emitting breadcrumbs.
+        noop(
             impl,
-            "(Lcom/facebook/react/bridge/ReadableMap;Lio/sentry/x0;)V",
+            ".method private static synthetic lambda$addBreadcrumb$6"
+            "(Lcom/facebook/react/bridge/ReadableMap;Lio/sentry/w0;)V",
             "RNSentryModuleImpl breadcrumb lambda -> no-op",
         )
 
@@ -5749,11 +3905,16 @@ def main():
     patch_js_sentry_dsn(base)
 
     print("=== JS TELEMETRY / LOGGING (Hermes bytecode) ===")
-    patch_js(base)
-    print("=== JS OPTIONAL UI / BEHAVIOUR (Hermes bytecode) ===")
-    patch_js_extra(base)
-    print("=== JS FEATURE REMOVAL (body edits, not stubs) ===")
-    patch_js_feature_removal(base)
+    js_only = bool(os.environ.get("SLEEPY_JS_ONLY"))
+    if os.environ.get("SLEEPY_SKIP_JS") == "1" and not js_only:
+        print("  [SKIP] Hermes stub tables disabled for this build")
+    else:
+        patch_js(base)
+        if not js_only:
+            print("=== JS OPTIONAL UI / BEHAVIOUR (Hermes bytecode) ===")
+            patch_js_extra(base)
+            print("=== JS FEATURE REMOVAL (body edits, not stubs) ===")
+            patch_js_feature_removal(base)
 
     print("=== JS DIAGNOSTIC POLLS (NetStats / RN Sentry bridge) ===")
     # `modules/network/NetStats.android.tsx` polls the native module every few
@@ -6018,235 +4179,11 @@ def main():
         print("  [SKIP] EmojiCompat initializer observer not found")
 
     patch_call_path_overhead(base)
-    patch_jank_measurement(base)
-    patch_media_callback_visibility(base)
-    patch_media_log_level(base)
-    # This one was written, documented and *never called* - it sat in the file
-    # as dead code while `verify-asks.py` reported the check passing on a build
-    # that did not contain it. Wiring it in is the whole fix; the body below is
-    # unchanged. Any patch added to this file must be added to this list, which
-    # is what `verify-asks.py` should have been checking all along.
-    patch_media_scope_supervisor(base)
-    patch_camera_mirror(base)
-    patch_right_edge_back(base)
-    # Patches that are implemented but must stay OFF, called through their flag
-    # rather than left uncalled. The log then states their state on every
-    # build. This is not tidiness: `patch_media_scope_supervisor` above sat in
-    # this file with no caller at all, and `verify-asks.py` reported its check
-    # passing on a build that did not contain it. A flag nothing consults looks
-    # exactly like that, and so does a call someone deleted. Calling them makes
-    # "off" a thing the build says out loud.
-    for label, enabled, flag, fn, why in [
-        (
-            "Remove the camera frame-rate log",
-            DISCORD_STRIP_CAMERA_FPS_LOG and LEGACY_CALL_FIXES,
-            "DISCORD_LEGACY_CALL_FIXES",
-            patch_webrtc_camera_log_spam,
-            "the fps string was built every 2 s per camera and written to a sink "
-            "nobody reads. The tag constant the freeze-detection branch reuses "
-            "is KEPT - removing it is what failed ART verification at class "
-            "load and crashed the camera on open (reference/camera-crash.md)",
-        ),
-        (
-            "Lower video call resolution",
-            DISCORD_LOWER_CAPTURE,
-            "DISCORD_LOWER_CAPTURE",
-            patch_video_capture_resolution,
-            "capture and encode are built as a pair from the same budget; "
-            "lowering capture alone makes capture < encode and the engine "
-            "aborts rather than upscale (confirmed on device)",
-        ),
-        (
-            "Create video surfaces off the main thread",
-            DISCORD_EGL_NONBLOCKING,
-            "DISCORD_EGL_NONBLOCKING",
-            patch_video_egl_main_thread_block,
-            "now pairs `post` with a released-guard in the create lambda, so "
-            "no EGL context can be built after teardown. The earlier "
-            "`post`-only version leaked a context per early-detached tile until "
-            "eglCreateContext failed with EGL_BAD_ALLOC. See "
-            "reference/anr-audit-3485.md.",
-        ),
-        (
-            "Blank the video views (Android 17 TextureView abort)",
-            DISCORD_BLANK_VIDEO_VIEWS,
-            "DISCORD_BLANK_VIDEO_VIEWS",
-            patch_blank_video_views,
-            "the Android 17 DP11 HWUI release of Discord's video TextureView "
-            "layer aborts in AutoBackendTextureRelease with an invalid "
-            "GrBackendTexture, and the stock frames path wedges the window "
-            "buffer queue; a plain View creates no layer at all",
-        ),
-        (
-            "Use the stock video TextureView path",
-            DISCORD_STOCK_VIDEO_SURFACE,
-            "DISCORD_STOCK_VIDEO_SURFACE",
-            patch_video_surface_direct_renderer,
-            "the 2026-03-surface-direct-renderer experiment reconnects a "
-            "TextureView Surface while its old consumer is connected "
-            "(Surface::createEvilTwin); forcing the prop false keeps the stock "
-            "path that older builds used for call video",
-        ),
-        (
-            "Remove unused translations",
-            DISCORD_STRIP_INTL,
-            "DISCORD_STRIP_INTL",
-            patch_strip_intl_cache,
-            "the per-module, per-locale translated-message catalogs: 23.0 of "
-            "23.6 MB uncompressed, keeping only "
-            f"{', '.join(sorted(INTL_KEEP_LOCALES)) or 'nothing'}. Nothing "
-            "statically references them and Discord keeps them from the "
-            "shrinker with an explicit keep.xml - which is itself evidence the "
-            "lookup is by constructed name. Unverified on device: the tell is "
-            "that the app starts and still shows text",
-        ),
-        (
-            "Stop an incoming call blocking the interface thread",
-            DISCORD_INCOMING_CALL_NO_BLOCK,
-            "DISCORD_INCOMING_CALL_NO_BLOCK",
-            patch_incoming_call_nonblocking,
-            "three nested runBlocking calls on the main thread, with Fresco init "
-            "and a suspending network image fetch behind them - the freeze "
-            "reported when a call arrives. Costs the caller's avatar on the "
-            "incoming-call screen; the name is still shown",
-        ),
-        (
-            "Cap the video surface teardown wait",
-            DISCORD_BOUND_SURFACE_RELEASE,
-            "DISCORD_BOUND_SURFACE_RELEASE",
-            patch_bound_surface_release,
-            "`SurfaceEglRenderer.surfaceDestroyed` runs on the UI thread and "
-            "blocks on a latch with no timeout, waiting for the render thread "
-            "to release the EGL surface. Stock upstream, and deliberate - but "
-            "it means a wedged render thread hangs the UI thread instead of "
-            "failing the call. Bounding it trades ANR risk for a narrow "
-            "ordering race, so it wants a device pass on join/leave/rotate",
-        ),
-        (
-            "React Compiler",
-            DISCORD_REACT_COMPILER,
-            "DISCORD_REACT_COMPILER",
-            patch_react_compiler_flag,
-            "349.5 ships every component twice and picks between them with "
-            "`isReactCompilerEnabled()`; the experiment behind it "
-            "(2026-09-react-compiler-mobile) defaults to false, so the compiled "
-            "half has never run for a real user. Forcing it on switches every "
-            "component in the app at once - a genuine perf lever (the compiler "
-            "auto-memoises, which is exactly what the jank numbers were about) "
-            "but one that wants a device pass, not a default",
-        ),
-    ]:
-        if enabled:
-            fn(base)
-        else:
-            print(f"=== {label} ===")
-            print(f"  [SKIP] {flag}=False - {why}")
-    # The video renderer patch must also run when the option is off, so a tree
-    # that was built with the forced stock path gets restored.
-    patch_video_surface_direct_renderer(base)
     patch_sentry_breadcrumb_facade(base)
     patch_sentry_native_libs(base)
-    patch_foreground_service_type(base)
-    # DISABLED: this hand-edited Hermes body segfaults the app.
-    #   SIGSEGV / SEGV_MAPERR, null deref, in libhermesvm.so on the JS thread,
-    #   reached from RuntimeScheduler_Modern::performMicrotaskCheckpoint ~1 s
-    #   after launch — i.e. in the bundle, not in smali.
-    # The edit itself assembles and round-trips (asm-check), decompiles to
-    # exactly the intended JavaScript, and leaves the function/string/
-    # identifier tables untouched — and it still crashes. The likely cause is
-    # a closure slot that a *nested* closure reads: the original stored the
-    # serialised payload in environment slot 14, my replacement stopped
-    # writing it, and a nested closure's access to that slot does not appear
-    # in the outer function's disassembly, which is where I checked.
-    # Removing a dead JSON.stringify + pako.deflate per gateway connect is not
-    # worth a startup crash, so it is off until it can be validated in a
-    # Hermes VM rather than on a phone.
-    # patch_js_body_edits(base)
 
     print("=== PERF EXPERIMENTS ===")
-    pinned = patch_3541_experiments(base)
-    p = sfile(base, "com/discord/native_experiments/NativeExperiments.smali")
-    if not pinned and os.path.exists(p):
-        s = rd(p)
-        # Every experiment NativeExperiments exposes, not just the first
-        # three. Treatment 1 is the fast/cheap arm for Fresco, Hermes and
-        # ChatMosaic; for JankPerScreen treatment 0 is CONTROL, which is the
-        # one that switches per-screen jank tracking off
-        # (`isPerScreenEnabled()` is true only for TREATMENT).
-        for name, settings, label, treatment in [
-            (
-                "frescoCacheExperimentSettings_delegate$lambda$2",
-                "FrescoMemoryCacheExperimentSettings",
-                "Fresco",
-                1,
-            ),
-            (
-                "hermesOccupancyTargetExperimentSettings_delegate$lambda$1",
-                "HermesOccupancyTargetExperimentSettings",
-                "Hermes",
-                1,
-            ),
-            (
-                "chatMosaicSharedPoolExperimentSettings_delegate$lambda$3",
-                "ChatMosaicSharedPoolExperimentSettings",
-                "ChatMosaic",
-                1,
-            ),
-            (
-                "jankPerScreenExperimentSettings_delegate$lambda$4",
-                "JankPerScreenExperimentSettings",
-                "JankPerScreen (per-screen jank tracking OFF)",
-                0,
-            ),
-        ]:
-            marker = f".method private static final {name}(Lcom/discord/libdiscore/LibdiscoreModuleClass$LibdiscoreModule;)Lcom/discord/native_experiments/{settings};"
-            if marker in s:
-                a = s.index(marker)
-                e = s.index(".end method", a) + len(".end method")
-                bs = settings.replace("Settings", "Bootstrap")
-                new = f"""{marker}
-    .locals 2
-    sget-object v0, Lcom/discord/native_experiments/{bs};->INSTANCE:Lcom/discord/native_experiments/{bs};
-    const/4 p0, 0x{treatment}
-    invoke-virtual {{v0, p0}}, Lcom/discord/native_experiments/{bs};->fromTreatmentId(I)Lcom/discord/native_experiments/{settings};
-    move-result-object p0
-    return-object p0
-.end method"""
-                s = s[:a] + new + s[e:]
-                print(f"  [OK] {label}: treatment {treatment} forced")
-            else:
-                print(f"  [SKIP] {label} experiment (marker not found)")
-
-        # mountingMode is a bare int, and it drives four React Native Fabric
-        # flags at once:
-        #     enableAccumulatedUpdatesInRawPropsAndroid() { return mode >= 2; }
-        #     enablePropsUpdateReconciliationAndroid()    { return mode >= 2; }
-        #     usePullModelOnAndroid()                     { return mode == 3; }
-        #     useSilenceErrorSMMViewNotFound()            { return mode == 1; }
-        # We already force the first three true individually, which is only
-        # self-consistent at mode 3 — so pin the experiment to 3 as well and
-        # let the flag methods follow from it. Cheaper and it cannot drift out
-        # of sync with the individual patches.
-        marker = ".method private static final mountingModeExperiment_delegate$lambda$0(Lcom/discord/libdiscore/LibdiscoreModuleClass$LibdiscoreModule;)I"
-        if marker in s:
-            a = s.index(marker)
-            e = s.index(".end method", a) + len(".end method")
-            new = f"""{marker}
-    .locals 1
-    const/4 p0, 0x3
-    return p0
-.end method"""
-            s = s[:a] + new + s[e:]
-            print(
-                "  [OK] mountingMode forced to 3 "
-                "(pull model + accumulated raw props + props reconciliation)"
-            )
-        else:
-            print("  [SKIP] mountingMode experiment (marker not found)")
-
-        wr(p, s)
-    elif not pinned:
-        print("  [SKIP] NativeExperiments.smali missing")
+    print("  [SKIP] experiment pins dropped - stock experiments are kept")
 
     print("=== FCM / NOTIFICATIONS ===")
     print(

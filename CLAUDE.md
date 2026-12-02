@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Sleepy patches the Discord Android client with a native Rust sink. The target
-is Discord 357.6 Alpha (357206) on arm64. Read `AGENTS.md` for the hard rules;
+is Discord 358.2 Alpha (358200) on arm64. Read `AGENTS.md` for the hard rules;
 this file is the fast path for daily work.
 
 ## Non-negotiables
@@ -28,15 +28,15 @@ this file is the fast path for daily work.
 # Native sink, helper dex, tests and lint
 discord/tools/build-quiet.sh
 
-# APK from the decoded 357.6 tree
-discord/scripts/02-patch.sh discord/build/357206
-discord/scripts/03-build.sh discord/build/357206 \
-  discord-alpha-357.6-patched
+# APK from the decoded 358.2 tree
+discord/scripts/02-patch.sh discord/build/358200
+discord/scripts/03-build.sh discord/build/358200 \
+  discord-alpha-358.2-patched
 
 # Phone signing and install over the existing app
 PATH=$HOME/.local/opt/platform-tools:$PATH \
   discord/tools/install-phone.sh \
-  discord/dist/discord-alpha-357.6-patched-unsigned.apk
+  discord/dist/discord-alpha-358.2-patched-unsigned.apk
 ```
 
 `02-patch.sh` runs `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`,
@@ -70,11 +70,11 @@ PATH=$HOME/.local/opt/platform-tools:$PATH \
 - The activity writes `quiet.json` atomically. The Google Sans switch is read
   once per process by `SleepySettingsActivity.systemFontTypeface`; it loads
   `/product/fonts/GoogleSans-Regular.ttf` with a Flex fallback.
-- Video tiles render through a plain `View` while
-  `DISCORD_BLANK_VIDEO_VIEWS` is on (default). Android 17 DP11 aborts the
-  RenderThread in `AutoBackendTextureRelease` when HWUI releases Discord's
-  video TextureView layer; forcing the stock frames path wedges the window
-  buffer queue. Audio calls, chat and the rest of the UI are unaffected.
+- Video tiles use the stock `VideoStreamViewManager`; the blank-view and EGL
+  workarounds are removed from the patch source. Android 17 DP11 can still
+  abort the RenderThread in `AutoBackendTextureRelease` when HWUI releases
+  Discord's video TextureView layer. If that returns, capture a device trace
+  before restoring a workaround.
 - Notifications are Discord's own. The sink does not show in-app toasts or
   hook `READY`/`RELATIONSHIP_ADD`.
 - `03-build.sh` keys apktool's staging tree to `tools/tree_manifest.py`; an
@@ -92,7 +92,7 @@ discord/tools/smali-check.sh <file.smali>
 discord/tools/check-no-js.sh <apk>
 ```
 
-On device: check `versionCode=357206`, `adb logcat -s PhoenixJS`, the
+On device: check `versionCode=358200`, `adb logcat -s PhoenixJS`, the
 `quiet: system font active` line, `quiet: collapsed N promotion node(s)`, and
 that **Settings > Sleepy settings** opens the AMOLED activity.
 

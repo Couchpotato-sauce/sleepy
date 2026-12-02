@@ -7,7 +7,7 @@ lives), the media download client, the bundle updater and Fresco. Requests whose
 URL matches a tracking / monetisation entry are answered with a synthetic HTTP
 204 instead of being sent.
 
-In 357.3 the recorder is `ke/e`, and its method forwards to `tj/b.b(chain, stats)`.
+In 358.2 the recorder is `ke/e`, and its method forwards to `tj/b.b(chain, stats)`.
 Patched by rewriting `ke/e.a`, so the change stays in one place even though the
 stats helper is shared. The interceptor interface (`j90/a0`) now takes the
 Chain interface (`j90/z`), so the body casts the chain to the concrete
@@ -114,7 +114,6 @@ HOST_BLOCKLIST = [
     "segment.io",
     "quantserve.com",
     "scorecardresearch.com",
-    "bugsnag.com",
 ]
 
 # API path patterns: matched only on Discord API URLs (those containing
@@ -247,31 +246,30 @@ DEFAULT_BASE = os.path.join(
 )
 
 
-# 357.3 ships an R8-obfuscated OkHttp. These are the descriptors this version
+# 358.2 ships an R8-obfuscated OkHttp. These are the descriptors this version
 # actually uses; every one is verified below before anything is written.
 OKHTTP = {
-    # 357.6 renames the chain proceed method to E0; Request is i0, Protocol
-    # h0, Response o0 and Headers x. The Builder split is gone from the
-    # profile because the interceptor only needs the Response constructor.
-    "response": "j90/o0",
+    # 358.2: Response is j90/n0, Request j90/h0, Protocol j90/g0, URL j90/x,
+    # Headers j90/w. The chain is still o90/e and its proceed method E0.
+    "response": "j90/n0",
     "response_ctor": (
-        "(Lj90/i0;Lj90/h0;Ljava/lang/String;ILj90/w;Lj90/x;"
-        "Lj90/q0;Lj90/o0;Lj90/o0;Lj90/o0;JJLn90/e;)V"
+        "(Lj90/h0;Lj90/g0;Ljava/lang/String;ILj90/v;Lj90/w;Lj90/p0;"
+        "Lj90/n0;Lj90/n0;Lj90/n0;JJLn90/e;)V"
     ),
-    "protocol": "j90/h0",
+    "protocol": "j90/g0",
     "protocol_field": "i",          # HTTP_1_1
-    "request": "j90/i0",
+    "request": "j90/h0",
     "request_url_field": "a",
-    "request_url_field_type": "Lj90/y;",
-    "url": "j90/y",
-    "headers": "j90/x",
+    "request_url_field_type": "Lj90/x;",
+    "url": "j90/x",
+    "headers": "j90/w",
     "chain": "o90/e",
-    "chain_field": "w",             # Lj90/i0; (Request)
-    "chain_proceed": "E0",          # E0(Request)Response on 357.6
+    "chain_field": "w",             # Lj90/h0; (Request)
+    "chain_proceed": "E0",          # E0(Request)Response
     "interceptor": "ke/e",
     "interceptor_method": "a",
     "interceptor_modifiers": "public final",
-    "interceptor_desc": "(Lj90/z;)Lj90/o0;",
+    "interceptor_desc": "(Lj90/y;)Lj90/n0;",
     # The interceptor method takes the Chain *interface*, so the body must
     # cast the argument before reading the RealInterceptorChain request field.
     "chain_cast": True,
@@ -409,10 +407,26 @@ def build_interceptor(profile):
         "    invoke-static {v2}, Lcom/discord/resource_usage/BlockedResponse;"
         "->withoutQuery(Ljava/lang/String;)Ljava/lang/String;",
         "    move-result-object v2",
+        "    # v3 = the authority only, so a path or search term that names a",
+        "    # blocked host is not mistaken for that host.",
+        "    invoke-static {v2}, Lcom/discord/resource_usage/BlockedResponse;"
+        "->hostOf(Ljava/lang/String;)Ljava/lang/String;",
+        "    move-result-object v3",
         "    invoke-static {v2}, Lcom/discord/resource_usage/BlockedResponse;"
         "->pathOf(Ljava/lang/String;)Ljava/lang/String;",
         "    move-result-object v0",
         "",
+    ]
+    # Host rules run before v3 is reused for the API-URL flag.
+    for entry in HOST_BLOCKLIST:
+        lines += [
+            f'    const-string v4, "{entry}"',
+            "    invoke-virtual {v3, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
+            "    move-result v4",
+            "    if-nez v4, :block",
+            "",
+        ]
+    lines += [
         "    # v3 = is this a Discord API URL?",
         '    const-string v4, "/api/"',
         "    invoke-virtual {v0, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
@@ -427,14 +441,6 @@ def build_interceptor(profile):
         "    :not_proxied",
         "",
     ]
-    for entry in HOST_BLOCKLIST:
-        lines += [
-            f'    const-string v4, "{entry}"',
-            "    invoke-virtual {v2, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
-            "    move-result v4",
-            "    if-nez v4, :block",
-            "",
-        ]
     for i, entry in enumerate(API_BLOCKLIST):
         lines += [
             f'    const-string v4, "{entry}"',
@@ -510,7 +516,7 @@ def build_helper(profile):
     const/16 v0, 0x3f
     invoke-virtual {{p0, v0}}, Ljava/lang/String;->indexOf(I)I
     move-result v0
-    if-gez v0, :done
+    if-ltz v0, :done
     const/4 v1, 0x0
     invoke-virtual {{p0, v1, v0}}, Ljava/lang/String;->substring(II)Ljava/lang/String;
     move-result-object p0
@@ -525,7 +531,7 @@ def build_helper(profile):
     const-string v0, "://"
     invoke-virtual {{p0, v0}}, Ljava/lang/String;->indexOf(Ljava/lang/String;)I
     move-result v0
-    if-gez v0, :noscheme
+    if-ltz v0, :noscheme
     add-int/lit8 v0, v0, 0x3
     goto :search
     :noscheme
@@ -534,12 +540,38 @@ def build_helper(profile):
     const/16 v1, 0x2f
     invoke-virtual {{p0, v1, v0}}, Ljava/lang/String;->indexOf(II)I
     move-result v0
-    if-gez v0, :root
+    if-ltz v0, :root
     invoke-virtual {{p0, v0}}, Ljava/lang/String;->substring(I)Ljava/lang/String;
     move-result-object v0
     return-object v0
     :root
     const-string v0, "/"
+    return-object v0
+.end method
+
+.method public static hostOf(Ljava/lang/String;)Ljava/lang/String;
+    .locals 3
+
+    # The authority starts after the scheme and ends at the first slash,
+    # query or fragment. A string with no scheme has no authority.
+    const-string v0, "://"
+    invoke-virtual {{p0, v0}}, Ljava/lang/String;->indexOf(Ljava/lang/String;)I
+    move-result v0
+    if-ltz v0, :none
+    add-int/lit8 v0, v0, 0x3
+    const/16 v1, 0x2f
+    invoke-virtual {{p0, v1, v0}}, Ljava/lang/String;->indexOf(II)I
+    move-result v1
+    if-ltz v1, :no_slash
+    invoke-virtual {{p0, v0, v1}}, Ljava/lang/String;->substring(II)Ljava/lang/String;
+    move-result-object v0
+    return-object v0
+    :no_slash
+    invoke-virtual {{p0, v0}}, Ljava/lang/String;->substring(I)Ljava/lang/String;
+    move-result-object v0
+    return-object v0
+    :none
+    const-string v0, ""
     return-object v0
 .end method
 """

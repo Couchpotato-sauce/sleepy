@@ -21,7 +21,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import org.json.JSONObject;
 
 /**
@@ -45,7 +47,8 @@ public final class SleepySettingsActivity extends Activity {
     /** 0 unknown, 1 on, 2 off. Read once per process; restart to apply. */
     private static volatile int systemFontState;
     private static volatile Typeface googleSans;
-    private static final Typeface[] STYLED = new Typeface[4];
+    private static final AtomicReferenceArray<Typeface> STYLED =
+            new AtomicReferenceArray<>(4);
 
     private boolean declutterUi;
     private boolean blockAnalytics;
@@ -292,7 +295,10 @@ public final class SleepySettingsActivity extends Activity {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[512];
             int n;
-            while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+            while ((n = in.read(buffer)) > 0) {
+                out.write(buffer, 0, n);
+                if (out.size() > 1 << 20) throw new IOException("quiet.json is too large");
+            }
             return new JSONObject(out.toString("UTF-8"));
         } catch (Exception ignored) {
             return new JSONObject();
@@ -337,10 +343,16 @@ public final class SleepySettingsActivity extends Activity {
         }
         int key = (style | (italic ? Typeface.ITALIC : 0))
                 & (Typeface.BOLD | Typeface.ITALIC);
-        Typeface styled = STYLED[key];
+        Typeface styled = STYLED.get(key);
         if (styled == null) {
-            styled = Typeface.create(base, key);
-            STYLED[key] = styled;
+            // Two render threads may race here; both results are equivalent,
+            // and the first one to land is kept.
+            Typeface created = Typeface.create(base, key);
+            if (STYLED.compareAndSet(key, null, created)) {
+                styled = created;
+            } else {
+                styled = STYLED.get(key);
+            }
         }
         return styled;
     }
@@ -392,7 +404,9 @@ public final class SleepySettingsActivity extends Activity {
      * a single rename(2) and replaces the previous file.
      */
     private void save() {
-        JSONObject json = new JSONObject();
+        // Start from the file so keys this page does not show, such as
+        // serverBoost, survive a save.
+        JSONObject json = read(this);
         try {
             json.put("declutterUi", declutterToggle.isChecked());
             json.put("blockAnalytics", analyticsToggle.isChecked());

@@ -134,6 +134,12 @@ fn load_config() -> Config {
         "/data/user/0/com.discord/files/quiet.json",
         "/data/data/com.discord/files/quiet.json",
     ] {
+        let Ok(meta) = std::fs::metadata(path) else {
+            continue;
+        };
+        if meta.len() > 1 << 20 {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(path) else {
             continue;
         };
@@ -471,8 +477,11 @@ impl<'a> Reader<'a> {
             depth: 0,
         }
     }
+    fn remaining(&self) -> usize {
+        self.data.len().saturating_sub(self.at)
+    }
     fn need(&self, n: usize) -> Result<(), &'static str> {
-        if self.at + n > self.data.len() {
+        if self.at.checked_add(n).is_none_or(|end| end > self.data.len()) {
             Err("ui-op frame underflow")
         } else {
             Ok(())
@@ -516,7 +525,10 @@ impl<'a> Reader<'a> {
     }
     fn str(&mut self, len: usize) -> Result<String, &'static str> {
         self.need(len)?;
-        let v = String::from_utf8_lossy(&self.data[self.at..self.at + len]).into_owned();
+        let bytes = &self.data[self.at..self.at + len];
+        let v = std::str::from_utf8(bytes)
+            .map_err(|_| "ui-op string is not UTF-8")?
+            .to_owned();
         self.at += len;
         Ok(v)
     }
@@ -550,7 +562,7 @@ impl<'a> Reader<'a> {
                 if !(0..=1 << 16).contains(&n) {
                     return Err("bad array length");
                 }
-                let mut items = Vec::with_capacity(n as usize);
+                let mut items = Vec::with_capacity((n as usize).min(self.remaining()));
                 for _ in 0..n {
                     let tag = self.u8()?;
                     items.push(self.value(tag)?);
@@ -562,7 +574,8 @@ impl<'a> Reader<'a> {
                 if !(0..=1 << 16).contains(&n) {
                     return Err("bad object length");
                 }
-                let mut items = Vec::with_capacity(n as usize);
+                let mut items =
+                    Vec::with_capacity((n as usize).min(self.remaining() / 3));
                 for _ in 0..n {
                     let key = self.u16()?;
                     let tag = self.u8()?;
@@ -576,7 +589,8 @@ impl<'a> Reader<'a> {
                 if !(0..=1 << 16).contains(&n) {
                     return Err("bad map length");
                 }
-                let mut items = Vec::with_capacity(n as usize);
+                let mut items =
+                    Vec::with_capacity((n as usize).min(self.remaining() / 6));
                 for _ in 0..n {
                     let len = self.i32()?;
                     if !(0..=1 << 20).contains(&len) {
@@ -593,7 +607,7 @@ impl<'a> Reader<'a> {
                 if !(0..=1 << 20).contains(&n) {
                     return Err("bad words length");
                 }
-                let mut words = Vec::with_capacity(n as usize);
+                let mut words = Vec::with_capacity((n as usize).min(self.remaining() / 4));
                 for _ in 0..n {
                     words.push(self.i32()?);
                 }
@@ -602,7 +616,7 @@ impl<'a> Reader<'a> {
             12 => {
                 let list = self.i32()?;
                 let n = self.u16()?;
-                let mut set = Vec::with_capacity(n as usize);
+                let mut set = Vec::with_capacity((n as usize).min(self.remaining() / 6));
                 for _ in 0..n {
                     set.push((self.u16()?, self.i32()?));
                 }
@@ -613,7 +627,7 @@ impl<'a> Reader<'a> {
     }
     fn props(&mut self) -> Result<Vec<(u16, Value)>, &'static str> {
         let n = self.u16()?;
-        let mut props = Vec::with_capacity(n as usize);
+        let mut props = Vec::with_capacity((n as usize).min(self.remaining() / 3));
         for _ in 0..n {
             let key = self.u16()?;
             let tag = self.u8()?;
@@ -752,7 +766,7 @@ fn decode_ops(batch: &[u8]) -> Result<Vec<Op>, &'static str> {
                 if !(0..=1 << 20).contains(&n) {
                     return Err("bad children count");
                 }
-                let mut ids = Vec::with_capacity(n as usize);
+                let mut ids = Vec::with_capacity((n as usize).min(r.remaining() / 4));
                 for _ in 0..n {
                     ids.push(r.i32()?);
                 }
@@ -763,7 +777,7 @@ fn decode_ops(batch: &[u8]) -> Result<Vec<Op>, &'static str> {
                 if !(0..=1 << 20).contains(&n) {
                     return Err("bad delete count");
                 }
-                let mut ids = Vec::with_capacity(n as usize);
+                let mut ids = Vec::with_capacity((n as usize).min(r.remaining() / 4));
                 for _ in 0..n {
                     ids.push(r.i32()?);
                 }
@@ -787,7 +801,7 @@ fn decode_ops(batch: &[u8]) -> Result<Vec<Op>, &'static str> {
                 if !(0..=1 << 20).contains(&n) {
                     return Err("bad motion count");
                 }
-                let mut words = Vec::with_capacity(n as usize);
+                let mut words = Vec::with_capacity((n as usize).min(r.remaining() / 4));
                 for _ in 0..n {
                     words.push(r.i32()?);
                 }
@@ -799,7 +813,7 @@ fn decode_ops(batch: &[u8]) -> Result<Vec<Op>, &'static str> {
                 if !(0..=1 << 16).contains(&n) {
                     return Err("bad edit count");
                 }
-                let mut edits = Vec::with_capacity(n as usize);
+                let mut edits = Vec::with_capacity((n as usize).min(r.remaining() / 12));
                 for _ in 0..n {
                     let keep = r.i32()?;
                     let del = r.i32()?;
@@ -807,7 +821,7 @@ fn decode_ops(batch: &[u8]) -> Result<Vec<Op>, &'static str> {
                     if !(0..=1 << 16).contains(&m) {
                         return Err("bad insert count");
                     }
-                    let mut ins = Vec::with_capacity(m as usize);
+                    let mut ins = Vec::with_capacity((m as usize).min(r.remaining() / 4));
                     for _ in 0..m {
                         ins.push(r.i32()?);
                     }
@@ -1266,6 +1280,16 @@ fn matches_server_tag(props: &[(u16, Value)]) -> bool {
         "profile-server-tag",
         "guild-profile-server-tag",
         "profile-primary-guild",
+        "profile-guild-tag",
+        "shell-profile-server-tag",
+        "guild-tag-",
+        "guild_tag",
+        "clan-tag",
+        "clan_tag",
+        "member-guild-tag",
+        "member-server-tag",
+        "dm-guild-tag",
+        "tag-after-text",
     ]
     .iter()
     .any(|prefix| starts_with_ignore_ascii_case(aid, prefix))
@@ -1348,7 +1372,7 @@ fn rename_sleepy_text(props: &mut [(u16, Value)]) -> bool {
     // can also contain "phoenix" or "early access"; only the settings row's
     // copy is renamed.
     if in_message(aid, label)
-        || ["channel", "user", "profile", "member", "avatar"]
+        || ["channel", "user", "profile", "member", "avatar", "guild"]
             .iter()
             .any(|part| contains_ignore_ascii_case(aid, part))
     {
@@ -1486,6 +1510,9 @@ fn filter_ops(batch: &[u8]) -> Action {
             Op::Root { .. } => {
                 // A new tree can reuse ids; stale collapse decisions must go.
                 hidden.clear();
+                if SLEEPY_ROW.swap(-1, Ordering::AcqRel) != -1 {
+                    hook::jni::listen(hook::jni::DISPATCH, -1);
+                }
             }
             _ => {}
         }
@@ -1508,7 +1535,9 @@ fn filter_ops(batch: &[u8]) -> Action {
     if !changed {
         Action::Pass
     } else {
-        info!("quiet: collapsed {collapsed} promotion node(s)");
+        if collapsed > 0 {
+            info!("quiet: collapsed {collapsed} promotion node(s)");
+        }
         Action::Replace(encode_ops(&ops))
     }
 }
@@ -1633,6 +1662,17 @@ mod tests {
             Value::Str("guild-profile-server-tag".to_owned()),
         )];
         assert!(matches_server_tag(&tag));
+        for id in [
+            "profile-guild-tag",
+            "guild-tag-badge",
+            "clan-tag-1",
+            "shell-profile-server-tag",
+            "member-guild-tag",
+            "tag-after-text",
+        ] {
+            let tag = vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
+            assert!(matches_server_tag(&tag), "{id}");
+        }
         let unrelated = vec![(ACCESSIBILITY_ID, Value::Str("channel-row".to_owned()))];
         assert!(!matches_decoration(&unrelated));
         assert!(!matches_server_tag(&unrelated));

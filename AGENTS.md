@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Sleepy patches the Discord Android client with a native Rust sink. The target
-is Discord 357.6 Alpha (357206) on arm64. There is no JavaScript runtime and no
+is Discord 358.2 Alpha (358200) on arm64. There is no JavaScript runtime and no
 plugin catalog. Read this file before changing anything.
 
 ## Hard rules
@@ -41,11 +41,11 @@ plugin catalog. Read this file before changing anything.
 
 ```sh
 discord/tools/build-quiet.sh
-discord/scripts/02-patch.sh discord/build/357206
-discord/scripts/03-build.sh discord/build/357206 discord-alpha-357.6-patched
+discord/scripts/02-patch.sh discord/build/358200
+discord/scripts/03-build.sh discord/build/358200 discord-alpha-358.2-patched
 PATH=$HOME/.local/opt/platform-tools:$PATH \
   discord/tools/install-phone.sh \
-  discord/dist/discord-alpha-357.6-patched-unsigned.apk
+  discord/dist/discord-alpha-358.2-patched-unsigned.apk
 ```
 
 `build-quiet.sh` copies the sink source into the phoenix-unlock workspace,
@@ -74,7 +74,7 @@ copy lands in `discord/dist/`.
 
 ## Device facts
 
-- Phone: Pixel 10 Pro, Discord 357.6 Alpha (357206), arm64.
+- Phone: Pixel 10 Pro, Discord 358.2 Alpha (358200), arm64.
 - ADB: `$HOME/.local/opt/platform-tools/adb` or
   `$HOME/portable-tools/android-sdk/platform-tools/adb`.
 - Settings: `dev.sleepy.discord.SleepySettingsActivity` (launcher label

@@ -3,8 +3,8 @@
   "app": {
     "package": "com.discord",
     "name": "Discord",
-    "version": "357.6 - Alpha",
-    "version_code": 357206
+    "version": "358.2 - Alpha",
+    "version_code": 358200
   },
   "categories": [
     {
@@ -129,26 +129,6 @@
       "type": "core",
       "default": true,
       "risk": "safe"
-    },
-    {
-      "id": "call-stability",
-      "name": "Keep calls alive and responsive",
-      "summary": "Foreground-service type and call-path fixes are applied. The legacy media-scope, EGL-stats and camera-stats edits are off by default.",
-      "category": "calls",
-      "type": "core",
-      "default": true,
-      "risk": "device-test"
-    },
-    {
-      "id": "legacy-call-fixes",
-      "name": "Legacy call fixes",
-      "summary": "Applies the old media-scope supervisor, EGL stats and camera-stats edits. Off keeps the stock video path.",
-      "category": "calls",
-      "type": "option",
-      "option": "DISCORD_LEGACY_CALL_FIXES",
-      "default": false,
-      "risk": "experimental",
-      "notes": "Off after the 357.6 camera regression. Enable only to test the old call-stability edits; the stock video path is used otherwise."
     },
     {
       "id": "startup-cleanup",
@@ -290,94 +270,6 @@
       "default": false,
       "risk": "warning",
       "notes": "React Native only; Phoenix draws its own message list."
-    },
-    {
-      "id": "create-video-surfaces-off-thread",
-      "name": "Create video surfaces off the main thread",
-      "summary": "Stops a video tile from freezing the interface while its EGL surface starts.",
-      "category": "calls",
-      "type": "option",
-      "option": "DISCORD_EGL_NONBLOCKING",
-      "default": true,
-      "risk": "device-test",
-      "notes": "Pairs the off-thread post with a released-guard, so a tile closed mid-start cannot leak an EGL context. Retired for 356.7: Discord's EglRenderer fork is gone, so the option has no effect until the edit is re-derived."
-    },
-    {
-      "id": "incoming-call-no-block",
-      "name": "Stop incoming calls freezing the interface",
-      "summary": "Draws the incoming-call screen immediately instead of waiting on a network avatar fetch.",
-      "category": "calls",
-      "type": "option",
-      "option": "DISCORD_INCOMING_CALL_NO_BLOCK",
-      "default": true,
-      "risk": "device-test",
-      "notes": "Costs the caller's avatar on that screen; the name still shows. Keeping the avatar needs a background-thread restructure."
-    },
-    {
-      "id": "bound-surface-release",
-      "name": "Cap the video surface teardown wait",
-      "summary": "Bounds the UI-thread wait when a video tile closes, so a stuck render thread cannot hang the interface.",
-      "category": "calls",
-      "type": "option",
-      "option": "DISCORD_BOUND_SURFACE_RELEASE",
-      "default": false,
-      "risk": "device-test",
-      "notes": "Trades ANR risk for a narrow ordering race. Test join, leave, rotate, and backgrounding during a call."
-    },
-    {
-      "id": "lower-capture-resolution",
-      "name": "Lower video capture resolution",
-      "summary": "Requests 640x360 at 24 fps instead of 1280x720 at 30 fps.",
-      "category": "calls",
-      "type": "option",
-      "option": "DISCORD_LOWER_CAPTURE",
-      "default": false,
-      "risk": "experimental",
-      "notes": "Do not enable alone: capture and encode share one budget, and lowering capture without the encoder budget crashes the camera on open."
-    },
-    {
-      "id": "react-compiler",
-      "name": "React Compiler components",
-      "summary": "Runs Discord's compiled component variants instead of the uncompiled ones.",
-      "category": "interface",
-      "type": "option",
-      "option": "DISCORD_REACT_COMPILER",
-      "default": false,
-      "risk": "experimental",
-      "notes": "Selects a code path Discord has not shipped to users. It also brings back the Wishlist and Board profile tabs. React Native only."
-    },
-    {
-      "id": "strip-unused-translations",
-      "name": "Remove unused translations",
-      "summary": "Deletes translation catalogs for languages the app never loads, cutting several MB from the download.",
-      "category": "media",
-      "type": "option",
-      "option": "DISCORD_STRIP_INTL",
-      "default": true,
-      "risk": "device-test",
-      "notes": "Keeps British English. If text is blank or the app fails to start, turn this off and rebuild."
-    },
-    {
-      "id": "camera-fps-log",
-      "name": "Remove the camera frame-rate log",
-      "summary": "Stops the video engine building a log line every two seconds per camera for a sink nothing reads.",
-      "category": "build",
-      "type": "option",
-      "option": "DISCORD_STRIP_CAMERA_FPS_LOG",
-      "default": false,
-      "risk": "device-test",
-      "notes": "Only applies when Legacy call fixes is on. The tag constant used by freeze detection is kept; removing it previously crashed the camera on open."
-    },
-    {
-      "id": "media-engine-log-level",
-      "name": "Quiet the media engine logs",
-      "summary": "Passes a non-debug log level to the native voice and video engine.",
-      "category": "build",
-      "type": "option",
-      "option": "DISCORD_LOWER_MEDIA_LOGLEVEL",
-      "default": false,
-      "risk": "experimental",
-      "notes": "The value is undocumented and is a suspect for the instant camera crash. Leave it off unless testing."
     }
   ]
 }

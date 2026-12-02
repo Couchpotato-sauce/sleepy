@@ -164,7 +164,7 @@ fn filter_message(data: &[u8], config: &Config) -> Action {
             }
             if let Some(Value::Array(embeds)) = object.get_mut("embeds") {
                 for embed in embeds {
-                    changed |= clean_urls(embed);
+                    changed |= clean_urls(embed, 0);
                 }
             }
         }
@@ -225,7 +225,11 @@ const SERVER_TAG_KEYS: &[&str] = &[
 /// arrive constantly, and most of them carry none of these fields, so the
 /// JSON parse only runs when there is something to remove.
 fn filter_event(data: &[u8], config: &Config) -> Action {
-    if !config.hide_profile_decorations && !config.hide_server_tags {
+    if !config.hide_profile_decorations
+        && !config.hide_server_tags
+        && !config.server_boost
+        && !config.declutter_ui
+    {
         return Action::Pass;
     }
     if !may_have_cosmetics(data) {
@@ -421,7 +425,10 @@ fn strip_fields(object: &mut serde_json::Map<String, Value>, keys: &[&str], dept
 
 /// Cleans every `url`-shaped string in an embed object, including the nested
 /// thumbnail, image, video, author, provider and footer objects.
-fn clean_urls(value: &mut Value) -> bool {
+fn clean_urls(value: &mut Value, depth: u8) -> bool {
+    if depth > 8 {
+        return false;
+    }
     match value {
         Value::Object(object) => {
             let mut changed = false;
@@ -436,14 +443,14 @@ fn clean_urls(value: &mut Value) -> bool {
                         continue;
                     }
                 }
-                changed |= clean_urls(child);
+                changed |= clean_urls(child, depth + 1);
             }
             changed
         }
         Value::Array(items) => {
             let mut changed = false;
             for item in items {
-                changed |= clean_urls(item);
+                changed |= clean_urls(item, depth + 1);
             }
             changed
         }

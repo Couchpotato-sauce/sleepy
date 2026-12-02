@@ -19,10 +19,28 @@ Write entries for the reader, not for the author:
 
 ### Changed
 
-- **The APK is rebased on Discord 357.6 Alpha (357206).** The native sink
-  targets the new host build (`14c6c56e…`) and registry anchor; the telemetry,
-  blocklist and keychain patches are re-derived for the new dex and host
-  library.
+- **The dropped device and call fixes are removed from the patch sources.** Their functions, options, manifest rows and build keys no longer ship, so the tree is closer to stock Discord plus the Sleepy plugins.
+- **The blocklist matches host rules on the authority and the API flag on the path.** See the [cleanup note](reference/android-cleanup-2026-12-02.md).
+- **The rebuilt 358.2 APK is `f7822e04…` unsigned and `4b88b91c…` aligned-signed.** No ADB device is connected, so phone signing is still pending.
+- **The 358.2 build uses the stock video surface again.** The blank-video and
+  EGL workarounds are off, so video tiles and PIP use Discord's own
+  `TextureView` renderer. If the Android 17 DP11 layer release returns, the
+  blank-video switch is the stable fallback. See the
+  [video and tag note](reference/android-3582-video-tags-2026-12-02.md).
+- **The native sink is rebuilt from the current source.** The APK carries the
+  reentrant UI lock, the panic guard and the 8192-id hidden-node cap.
+- **The APK is rebased on Discord 358.2 Alpha (358200).** The native sink
+  targets the new host build; the telemetry, blocklist and keychain patches
+  are re-derived for the new dex and host library. The suite reports 66
+  applied and 0 failed.
+- **The custom device and call fixes are dropped.** Camera mirror, right-edge
+  back, foreground-service type, incoming-call image fetch, video surface and
+  EGL workarounds, capture resolution, surface teardown, React Compiler,
+  experiment pins and translation stripping are no longer applied. See the
+  [358.2 note](reference/android-3582-2026-12-01.md).
+- **The stats interceptor is registered on the application list.** Two 358.2
+  clients added it to the network list, where the blocklist's synthetic 204
+  would throw; both calls now use the application-list adder.
 - **The Sleepy settings activity has no launcher icon.** It stays reachable
   from Discord's Settings row.
 - **The Android build reuses unchanged outputs.** An unchanged tree reuses the
@@ -31,15 +49,24 @@ Write entries for the reader, not for the author:
 
 ### Fixed
 
+- **Requests without a query string no longer throw in the blocklist, and API rules work again.** The response helper's branches were inverted, so `/api/` was never recognised.
+- **A tracking host named in a path or search term no longer drops an unrelated request.** Host rules read the authority, not the whole URL.
+- **The Sleepy settings save keeps `serverBoost` and other keys it does not show.** It merges the existing file instead of writing a fresh object.
+- **A new UI tree clears the Sleepy settings row binding.** A reused view id can no longer open the Sleepy settings page from a normal tap.
+- **Server tags no longer draw after message text or on the native member, DM
+  and profile tag surfaces.** The native matcher covers the `tag-after-text`,
+  `profile-guild-tag`, `shell-profile-server-tag`, `guild-tag`, `clan-tag`,
+  `member-*` and `dm-*` ids, and the shared user record's tag normalizer stays
+  null. See the [video and tag note](reference/android-3582-video-tags-2026-12-02.md).
+- **Server tag chips no longer draw in the guild-tag components.** The 358.2
+  GuildTagBadge, BaseGuildTagChiplet, GuildTagChiplet and
+  VoiceGuildTagChiplet components return null, the two display gates return
+  false, and the gateway field strip stays. See the
+  [tag note](reference/android-tags-2026-12-01.md).
 - **Android scrolling no longer freezes the interface or aborts the app.**
   The UI lock is reentrant, so a nested UI batch cannot deadlock the thread
   against itself, and a native filter failure forwards the frame instead of
   aborting the process. The hidden-node set is capped at 8192 ids.
-- **Android video no longer crashes the app with a black screen.**
-  `DISCORD_BLANK_VIDEO_VIEWS` (on by default) replaces the video TextureView
-  with a plain view, which avoids the Android 17 DP11 HWUI layer-release abort.
-  Audio calls, chat and the rest of the client are unaffected; video tiles
-  render blank until the ROM or Discord fixes the layer release.
 - **Profile decorations and server tags are hidden on Android member lists and
   profiles.** The gateway filter strips the cosmetic fields from READY, guild,
   member-list, presence, voice, relationship and channel events, not only
@@ -65,11 +92,8 @@ Write entries for the reader, not for the author:
   applyOps batches take the same lock as the invoke path, collapsed promo rows
   stay collapsed across partial updates, and hidden nodes no longer get an
   opacity layer.
-- **Video tiles keep Discord's direct renderer.** Forcing the stock
-  TextureView path (`DISCORD_STOCK_VIDEO_SURFACE`) wedged the renderer during
-  a call. The option is off by default.
 - **The Android APK is staged unsigned.** Sign
-  `discord-alpha-357.6-patched-unsigned.apk` with Sleepy Signer before
+  `discord-alpha-358.2-patched-unsigned.apk` with Sleepy Signer before
   installing it over `com.discord`.
 
 ### Removed
@@ -88,6 +112,10 @@ Write entries for the reader, not for the author:
   pathname.
 - **Oversized gateway payloads and response bodies are forwarded unparsed.**
   The Android bridge caps a payload at 16 MiB.
+- **The blocklist API rules apply again.** The response helper misread every path as non-API, so the rules never matched.
+- **A malformed UI frame cannot reserve memory before EOF.** Length-prefixed allocations are bounded by the bytes remaining, and invalid UTF-8 is rejected.
+- **A failed signing step no longer leaves an old signed APK for the next build to reuse.** The build writes its signed-output stamp only after signing succeeds.
+- **`cargo audit` reports no vulnerabilities in the 31 locked sink crates.**
 
 ## [357.5.0-2] - 2026-11-28
 

@@ -1,21 +1,80 @@
 # Android — task board
 
-Updated: 2026-11-29 20:45 CET
+Updated: 2026-12-02 11:45 CET
 
 ## Current requests
 
-- [ ] **Rebuild and sign the 357.6 APK.** Run `discord/tools/build-quiet.sh`,
-      `02-patch.sh` and `03-build.sh`, then install over `com.discord` with
-      Sleepy Signer. Check `versionCode=357206` and the `CN=sleepy`
-      certificate.
+- [x] **Rebuild 358.2 with stock video and broader tag hiding.** The tree's
+  blank-video workaround was still applied even though the option was off; it
+  is replaced with the stock `VideoStreamViewManager`, so video and PIP use
+  the client's own surface. The native tag matcher now covers the profile,
+  member, DM and `tag-after-text` ids, and the sink was rebuilt with the
+  reentrant UI lock, panic guard and hidden-node cap. See the
+  [video and tag note](discord/reference/android-3582-video-tags-2026-12-02.md).
+- [ ] **Sign and install the rebuilt 358.2 APK on the phone.** No ADB device
+  is connected. Sign `dist/discord-alpha-358.2-patched-unsigned.apk`
+  (`f7822e04…`) with Sleepy Signer (`CN=sleepy`) and install it over
+  `com.discord`; do not uninstall. Keep the old phone-signed APK as the
+  fallback. If a call or PIP black-screens and the RenderThread aborts,
+  restore the stock `VideoStreamViewManager` decode and rebuild; the
+  blank-video switch is gone from this source tree.
+- [x] **Sign and install the rebuilt 358.2 APK.** `tools/install-phone.sh`
+      signed the unsigned file with Sleepy Signer, verified `CN=sleepy`, and
+      installed it over `com.discord`. `dumpsys` reports `versionCode=358200`
+      and `versionName=358.0 - Alpha`. The phone-signed copy is in `dist/`.
+      See the [358.2 note](discord/reference/android-3582-2026-12-01.md).
 - [ ] **Verify the settings activity and system font on device.** Open
       **Settings > Sleepy settings**, toggle Google Sans, restart, and check
       `quiet: system font active` in `adb logcat -s PhoenixJS`.
-- [ ] **Keep `verify-stubs.py` honest.** It reports 27/392 on 357.6 because of
-      a pre-existing Hermes remap gap. Do not treat it as a passing gate.
+- [ ] **Re-derive `verify-stubs.py` for 358.2.** It still reads the old target
+      tables. `verify-asks.py` was deleted because it checked dropped fixes.
+- [x] **Remove the dropped custom-fix code from the patch sources.** The
+      dropped call/device functions, their options, manifest entries and
+      `options.json` keys are gone; the unreferenced `.hasm` files, the
+      `core.py.bak` backup, the `rightedge` smali and the stale
+      `verify-asks.py` are deleted. See the
+      [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
 
 ## Delivered
 
+- **Source cleanup and security pass, December 2.** The dropped custom device
+  and call fixes are deleted from `core.py`, `manifest.json` and
+  `options.json`, along with 1,600 lines of their code and comments, the
+  unreferenced `.hasm` files, `core.py.bak`, `rightedge` and `verify-asks.py`.
+  The blocklist's inverted Dalvik branches and host matching are fixed, so
+  the API rules work again; the masked-link warning is stock; the native sink
+  bounds frame allocations, resets the Sleepy row on a new root, caps
+  `quiet.json`, and the settings save keeps `serverBoost`. The rebuilt APK is
+  `f7822e04…` (277,481,072 bytes unsigned) and `4b88b91c…` (278,670,771
+  bytes aligned-signed). See the
+  [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
+- **Tag and video follow-up, December 2.** The installed 358.2 bundle was
+  confirmed to carry the six tag stubs and a null `ensureUserPrimaryGuild`;
+  the visible tags therefore came from the native surfaces. The sink matcher
+  now covers `profile-guild-tag`, `shell-profile-server-tag`, `guild-tag-`,
+  `guild_tag`, `clan-tag`, `clan_tag`, `member-guild-tag`,
+  `member-server-tag`, `dm-guild-tag` and `tag-after-text`. The 358.2 tree's
+  leftover blank-video patch is removed and the stock
+  `VideoStreamViewManager` is restored, so PIP uses the client's own video
+  surface. The native sink was rebuilt with NDK r28c (24 tests, Clippy clean)
+  and carries the reentrant UI lock, panic guard and 8192-id cap. The unsigned
+  APK is `1c5d8823…` (277,579,304 bytes) and the aligned-signed copy is
+  `a3ef492b…` (278,764,979 bytes); the bundled bundle is `58b2f8f3…` and
+  `libplg.so` is `65de7feb…`. Phone signing and install are pending because no
+  ADB device is connected. See the
+  [video and tag note](discord/reference/android-3582-video-tags-2026-12-02.md).
+- **Rebase to 358.2, December 1.** The APK is stock Discord 358200 plus the
+  Sleepy plugins, the server-tag stubs, and the Sentry, telemetry and
+  analytics removal. The custom device and call fixes are dropped. The patch
+  suite reports 66 applied and 0 failed; core's final pass is 50 OK. The two
+  network-list interceptor registrations are moved to the application list.
+  See the [358.2 note](discord/reference/android-3582-2026-12-01.md).
+- **Server tags on 357.6, December 1.** Re-derived the GuildTag component and
+  display-gate ids from the bundle's Metro factories: 48182, 48183, 48184,
+  71775, 47783 and 47784. The component stubs and gates now apply; the stale
+  ids are removed. The Sentry breadcrumb patch follows the `w0` hint type.
+  The APK is rebuilt and the tag stubs are verified in the final bundle. See
+  the [tag note](discord/reference/android-tags-2026-12-01.md).
 - **Android-only branch.** The desktop loader, docs and skill are no longer
   part of this tree. Desktop work lives on the separate `desktop` branch.
 - **Native sink on 357.6.** The Rust `libplg.so` replaces the QuickJS host,
@@ -36,17 +95,47 @@ Updated: 2026-11-29 20:45 CET
 
 ## Delivery
 
-- APK: `discord/dist/discord-alpha-357.6-patched-unsigned.apk` for phone
-  signing, and the aligned-signed copy in the same directory.
-- Install over `com.discord`; never uninstall.
+- APK: `discord/build/358200/out/discord-alpha-358.2-patched-unsigned.apk`
+  (`f7822e04…`, 277,481,072 bytes) for phone signing,
+  `discord/build/358200/out/discord-alpha-358.2-patched-aligned-signed.apk`
+  (`4b88b91c…`, 278,670,771 bytes) from the local test key, and the older
+  phone-signed `dist/discord-alpha-358.2-patched-phone-signed.apk` as the
+  fallback.
+- The new APK is not installed yet: no ADB device is connected. Sign the
+  unsigned file on the phone with Sleepy Signer (`CN=sleepy`) and install it
+  over `com.discord`; never uninstall.
 - Reports:
-  [`discord/reference/android-3576-rebase-2026-11-29.md`](discord/reference/android-3576-rebase-2026-11-29.md),
+  [`discord/reference/android-cleanup-2026-12-02.md`](discord/reference/android-cleanup-2026-12-02.md),
+  [`discord/reference/android-3582-video-tags-2026-12-02.md`](discord/reference/android-3582-video-tags-2026-12-02.md),
+  [`discord/reference/android-3582-2026-12-01.md`](discord/reference/android-3582-2026-12-01.md),
+  [`discord/reference/android-tags-2026-12-01.md`](discord/reference/android-tags-2026-12-01.md),
   [`discord/reference/android-build-cache-2026-11-28.md`](discord/reference/android-build-cache-2026-11-28.md).
 
 ## Validation
 
-- `cargo test -p quiet`: 24 passed.
-- `cargo clippy -p quiet --no-deps -- -D warnings`: clean.
+- December 2 cleanup pass: 83 applied, 51 skipped, 0 failed; core's final
+  pass is 50 OK. The cleaned tree also applies to a pristine 358.2 decode with
+  56 OK and 0 failed. `build-quiet.sh` reports 24 sink tests and Clippy clean.
+  Blocklist rebuilds 53 host and 81 API entries, and both generated smali
+  files assemble. The packaged bundle returns `null` for
+  48186/48187/48188/71781/26628 and `false` for 47787/47788; the tree has no
+  blank-video marker and the stock `VideoStreamViewManager`; the packaged
+  `libplg.so` template is `2761351d…`. No ADB device is connected, so the new
+  APK is not installed.
+- December 1 pass: 66 applied, 38 skipped, 0 failed. Core's final pass is
+  50 OK; blocklist rebuilds 54 host and 81 API entries; the Phoenix host
+  patches report 8 OK.
+- `apksigner verify` reports the local build certificate on the aligned-signed
+  copy; the phone signature is applied by Sleepy Signer when the new unsigned
+  file is signed on the phone.
+- The packaged bundle returns `null` for 48186/48187/48188/71781/26628 and
+  `false` for 47787/47788.
+- The packaged `liblibdiscord_wasm_host.so` has the telemetry flag cleared,
+  `client_telemetry` forced to the disabled branch and the logcat PLT
+  returning 0.
+- The December 1 unsigned APK was `5d9b0397…` (277,630,548 bytes) and the
+  test-signed copy `ee8cfbeb…`; the December 2 files replace both unsigned
+  copies in `discord/dist/`. The phone-signed copy is still the December 1
+  build until the new file is signed on the phone.
 - `adb logcat -s PhoenixJS` shows the gateway hook count, filter install and
   system-font lines.
-- `verify-stubs.py`: 27/392 on 357.6, documented above.

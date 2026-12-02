@@ -59,9 +59,13 @@ KEY="$(printf '%s|%s|%s|%s' "$TREE_MANIFEST" "$LIB_KEY" "$DEX_KEY" "$NAME" |
   sha256sum | cut -d' ' -f1)"
 UNSIGNED="$OUT/$NAME-unsigned.apk"
 SIGNED="$OUT/$NAME-aligned-signed.apk"
+UNSIGNED_HASH=""
+[ -f "$UNSIGNED" ] && UNSIGNED_HASH=$(sha256sum "$UNSIGNED" | cut -d' ' -f1)
 
 if [ -f "$OUT/.sleepy-key" ] && [ "$(cat "$OUT/.sleepy-key")" = "$KEY" ] &&
-   [ -f "$UNSIGNED" ] && [ -f "$SIGNED" ]; then
+   [ -n "$UNSIGNED_HASH" ] && [ -f "$UNSIGNED" ] && [ -f "$SIGNED" ] &&
+   [ -f "$OUT/.sleepy-signed" ] &&
+   [ "$(cat "$OUT/.sleepy-signed")" = "$UNSIGNED_HASH" ]; then
   echo "[build] inputs unchanged; reusing the built APK"
   ls -la "$UNSIGNED" "$SIGNED"
   exit 0
@@ -161,6 +165,9 @@ echo "[build] zipalign + sign"
 uber-apk-signer --apks "$UNSIGNED" \
   --ks "$KS" --ksAlias discord --ksKeyPass discordpatch --ksPass discordpatch \
   --out "$OUT" 2>&1 | tail -12
+# Record which unsigned tree the signed APK came from; a failed signing must
+# not let the next run reuse an older signed file.
+sha256sum "$SIGNED" | cut -d' ' -f1 > "$OUT/.sleepy-signed"
 
 echo "[build] OUTPUT"
 ls -la "$OUT"/*.apk

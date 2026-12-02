@@ -2,9 +2,7 @@
 """List, change, and document the build's patch options.
 
 The manifest (``patches/manifest.json``) is the source of truth for the patch
-list and toggle defaults. Five advanced values (capture size, framerate,
-surface timeout, and kept locales) remain constants in ``core.py`` and are not
-exposed here. The CLI writes a selection file, and ``docs`` regenerates
+list and toggle defaults. The CLI writes a selection file, and ``docs`` regenerates
 ``OPTIONS.md``. That is the same model ReVanced uses for patch options,
 without needing a manager app.
 

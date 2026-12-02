@@ -7,9 +7,11 @@ jar. The Phoenix unlock stage needs `node`, because
 [phoenix-unlock](https://github.com/mantikafasi/phoenix-unlock)'s patcher is
 JavaScript.
 
-Current build: **Discord 357.6 Alpha (357206)**, release 357.6.0-2. It runs Discord's Phoenix
+Current build: **Discord 358.2 Alpha (358200)**. It runs Discord's Phoenix
 native client, unlocked with phoenix-unlock. See [`CHANGELOG.md`](CHANGELOG.md)
-for what changed and [`OPTIONS.md`](OPTIONS.md) for the build options.
+for what changed and [`OPTIONS.md`](OPTIONS.md) for the build options. The
+357.6 paths and measurements later in this file are history; the current tree
+is `build/358200`.
 
 Phoenix is a native Rust client; the React Native client is still bundled. The
 privacy, network and call patches edit the Android host app and its shared
@@ -245,12 +247,10 @@ APK cannot install over it. The signed copy is
   fallback, but they do not change Phoenix. Ten surgical RN body edits are
   retired because the bundle drifted. See
   [`reference/phoenix-3573.md`](reference/phoenix-3573.md).
-- The media scope is the stock one: the supervisor and exception-handler edit
-  is off by default after the 357.6 camera regression. Set
-  `DISCORD_LEGACY_CALL_FIXES=on` to restore the legacy media-scope, EGL-stats
-  and camera-stats edits.
-- The camera frame-rate log patch is off by default; it only applies with the
-  legacy call fixes.
+- The media scope is the stock one. The legacy media-scope, EGL-stats and
+  camera-stats edits, and their options, are removed after the 357.6 camera
+  regression.
+- The camera frame-rate log patch is removed with the legacy call fixes.
 - One optional JavaScript patch is skipped for 357.6: outgoing typing
   suppression. Its string-only target resolves to thousands of candidate
   functions, so the suite skips it instead of guessing. Phoenix silent typing

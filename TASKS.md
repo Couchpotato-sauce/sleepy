@@ -104,6 +104,11 @@ Updated: 2026-12-02
 
 ## Delivered
 
+- **Couchpotato publish, December 2.** The `desktop` branch is `d99ae8f`;
+  the mirror `desktop` branch points at the same commit. The shipped loader
+  is `89f9e1fc…` (1,195,848 bytes) and the seed is `086e843c…` (22,884
+  bytes, 26 results, key `18:77bd0482…`). The package is `df6a8256…`
+  (367,939,213 bytes).
 - **2383 readiness, emoji switch and Performance merge, December 2.** The
   GPUI locator finds the child push by its parent-field write and the string
   element through the sibling that pushes onto the same list, which covers

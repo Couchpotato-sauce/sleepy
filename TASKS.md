@@ -4,14 +4,18 @@ Updated: 2026-12-02
 
 ## Current requests
 
-- [ ] **Investigate desktop disk writes and look for memory/VRAM wins.** The
-  client now maps `89f9e1fc…`; a 60-second sample shows 24.3 MB of writes
-  (mostly `cache.sqlite`/WAL and the media cache), a 12.6 KB
-  `device_prefs.json` rewrite every ~61 s, and shader-cache writes. The loader
-  already redirects logs and skips the heartbeat saver. AGY Hydrogen xhigh
-  investigates safe reductions and whether loader-side hooks can lower anon
-  memory or texture VRAM; the work waits for the quota refresh. See the
-  [2383 note](discord/reference/desktop-2383-2026-12-02.md).
+- [x] **Investigate desktop disk writes and look for memory/VRAM wins.** The
+  `claude-codex` audits found the 24.3 MB/min goes to `cache.sqlite`/WAL and
+  the media cache; the WAL is a normal generation, not a rewrite. The loader
+  has no direct VRAM path and its file mappings are about 412 kB PSS. Safe
+  candidates are duplicate voice-frecency/launcher/`quiet.json` no-op writes,
+  fewer video streams or a smaller window, and skipping no-op REST parses;
+  SQLite checkpoint changes and the Mesa cache disable are rejected. No patch
+  is applied. See the [audit note](discord/reference/desktop-audit-2026-12-02.md).
+- [ ] **Finish the blocked audits.** Desktop security/docs and all three
+  Android audits hit the Codex five-hour usage limit (primary 5h at 100%,
+  resets about 4h12m after 19:10). They are queued as separate
+  `claude-codex` sessions for the reset; the AGY quota is also exhausted.
 - [x] **Prepare the loader for Phoenix 2383.** The GPUI child push is found
   from the call that takes the parent's children field, and the string element
   is found through the sibling that pushes onto the same list. The 2334

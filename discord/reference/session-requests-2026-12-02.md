@@ -13,7 +13,7 @@ confirmation.
 | 4 | Remove unneeded desktop fixes, especially the scrollbar patch | Done | The 2334 binary has no `::-webkit-scrollbar` or `scrollbar-color:transparent` rule, so the patch and its two scans were removed. The seed and locator version were regenerated. |
 | 5 | Check whether the loader changes can improve VRAM or memory | Done with caveat | The loader makes no GPU allocation, so it cannot change VRAM; the wins are the smaller mapping, fewer startup allocations and one-pass filters. A live PSS/VRAM sample needs a client restart, which was not forced during a call. |
 | 6 | Audits last, with AGY | Done | Opus and Hydrogen reviewed the earlier changes; the final Hydrogen audit reviewed the formatter, fix necessity, unsafe code, OWASP, CWE and size. Its findings are in the [2383 note](desktop-2383-2026-12-02.md#post-audit-hardening). |
-| 7 | Hide server tags on Android | Done with caveat | The native matcher covers `tag-after-text`, profile, member, DM, guild and clan tag ids, and `ensureUserPrimaryGuild` stays null. The six JS stubs were already present. The rebuilt APK is installed over `com.discord` (`versionCode=358200`); a token-normalized matcher now covers tags and decorations, and a visual check remains. |
+| 7 | Hide server tags on Android | Done with caveat | The structural matcher hides tags in DM rows and the channel list. The profile pop-out still shows the tag word after its icon is hidden, and profile-card effects still play; these are the open follow-up in row 22. |
 | 8 | Fix the Android PIP black screen during calls | Done with caveat | The black screen was caused by the leftover blank-video patch, which replaced the video view with a plain `View`. The stock `VideoStreamViewManager` is restored, so PIP uses the client's surface. A device check is pending the phone install. |
 | 9 | Fix the Android channel-list freeze or crash during calls | Done with caveat | The sink keeps the reentrant UI lock, the panic guard, the 8192-id cap, bounded frame allocations and the `Op::Root` row reset. Stock Discord on Android 17 still has a GC and buffer-queue ANR; a crash trace is the remaining way to separate the causes. |
 | 10 | Use the phone sudo and no ADB | Done | The package rebuild used the supplied sudo credential. No ADB was used until the phone was connected later; the signed APK is now installed over `com.discord`. |
@@ -27,7 +27,8 @@ confirmation.
 | 18 | Do the open size work | Done | The open iced-formatter item is closed: the loader no longer links the Intel formatter, and the 2383 builder search is `sigscan`-only. |
 | 19 | Check the `sunhook-lru` branch for anything useful | Done | The branch is a one-line `Cargo.lock` bump to `sunhook` `cddec7b`, a macOS-only shadowhook mark-cache change. It evicts the least recently used image marks, skips images without an `LC_UUID`, and takes its lock through `sh_safe`. It does not touch Linux or the loader. The eviction and unique-key lessons match the fixes already made here (oldest in-flight response evicted, locator cache keyed by build id), so nothing was ported. |
 | 20 | Verify this session's requests in a markdown file and audit the changes | Done | This file is the verification. The final audit and its result are recorded at the end. |
-| 21 | Measure desktop and mobile, and remove the remaining Android tags/decorations | Done with caveat | Desktop live PSS/RSS/VRAM and headless peak are recorded in the 2383 note; Android PSS/RSS/swap/CPU are in the cleanup note. AGY Hydrogen xhigh added a bounded native UI tree, asset/id/hint matching and nested gateway stripping; the rebuilt APK is installed with 28 cosmetic slots and `collapsed 8` on the You surface, but a visual tag/decoration check remains. |
+| 21 | Measure desktop and mobile, and remove the remaining Android tags/decorations | Done with caveat | Desktop live PSS/RSS/VRAM and headless peak are recorded in the 2383 note; Android PSS/RSS/swap/CPU are in the cleanup note. The second xhigh pass hides DM and channel-list tags and collapses the pill gap; the phone confirms both surfaces. The profile pop-out tag text and profile-card effects remain and are row 22. |
+| 22 | Hide the profile pop-out tag text and the profile-card effects, then audit desktop and Android separately | Pending AGY quota | The installed build (`c71fe653…`) removed DM and channel-list tags. The profile pop-out still draws the tag word after its icon is hidden, and the profile card still plays decorations, animations and effects. The fix uses Hydrogen xhigh when the quota refreshes. The final audits are separate desktop and Android passes for performance, unused code, OWASP and CWE, run with subagents and more than one prompt. |
 
 ## Why `bugsnag.com` was removed
 
@@ -50,10 +51,10 @@ second copy does not change which hosts are blocked.
 | Desktop loader | `89f9e1fc…`, 1,195,848 bytes |
 | Desktop seed | `086e843c…`, 22,884 bytes, 26 results, key `18:77bd0482…` |
 | Desktop package | `df6a8256…`, 367,939,213 bytes |
-| Android unsigned APK | `650466f4…`, 277,471,436 bytes |
-| Android aligned-signed APK | `b073a42d…`, 278,658,483 bytes |
-| Android phone-signed APK | `34518d58…`, 278,965,680 bytes (installed) |
-| Android sink template | `e878063d…` (the APK carries the patched `e514c586…`) |
+| Android unsigned APK | `1ca0cacd…`, 277,499,988 bytes |
+| Android aligned-signed APK | `0bfe5bfc…`, 278,683,059 bytes |
+| Android phone-signed APK | `c71fe653…`, 278,994,352 bytes (installed) |
+| Android sink template | `a4c867e0…`, 509,720 bytes (the APK carries `3ce4f1db…`) |
 
 ## Final audit
 
@@ -70,3 +71,9 @@ hash (the APK's patched `libplg.so` is `c3301639…`), the Android `cargo audit`
 lockfile, the git mirror commit ids, and the historical timing and network
 results. It flagged one stale `patch_blocking_ota_recovery` docstring mention
 and the `core.py` line count; both are corrected here (4,207 lines).
+
+The second Android pass is not covered by that audit. Its remaining profile
+pop-out and profile-card fixes and the final audits wait for the AGY quota.
+The audits run as separate desktop and Android passes with Hydrogen xhigh,
+multiple prompts and subagents, and cover performance, unused code, OWASP and
+CWE.

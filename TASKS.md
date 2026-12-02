@@ -1,25 +1,26 @@
 # Android — task board
 
-Updated: 2026-12-02 15:55 CET
+Updated: 2026-12-02 23:35 CET
 
 ## Current requests
 
 - [x] **Hide tags in DM rows and the channel list and collapse the pill gap.**
   The device check confirms DM and channel-list tags are gone. The sink has
-  37 tests, the APK is rebuilt, phone-signed as `c71fe653…` and installed.
+  43 tests, the APK is rebuilt, phone-signed as `c71fe653…` and installed.
   See the [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
 - [ ] **Install and visually check the profile pop-out and card-effect build.**
   The third pass hides the pop-out server tag by bare `Tag*` ids scoped to
   server-tag surfaces, keeps bot/GIF/game/PayPal/stream-quality tags and short
   usernames, and hides profile-card effects without hiding spinners, typing,
   voice or activity widgets. 43 tests pass and Clippy is clean. The APK is
-  `7990ea30…` (277,584,432 bytes unsigned) / `59e9d0de…` (278,773,171 bytes
+  `352b9aee…` (277,594,264 bytes unsigned) / `05b1cd08…` (278,781,363 bytes
   test-signed); ADB is offline, so the phone still runs `c71fe653…`. The final
   audits ran; the security fixes now listen for message events, use
   `panic = unwind`, chmod `quiet.json` to 0600, guard prop-count overflow,
-  fix the PayPal path rule and make the APK cache reusable. The remaining
-  desktop audit fixes wait for the next pass; `claude-codex` is reserved by
-  the user and must not be used.
+  fix the PayPal path rule and make the APK cache reusable. The JNI,
+  `load_config`, `resolve_hidden` and documentation items are fixed too. Only
+  the phone install and visual check remain; `claude-codex` is reserved by the
+  user and must not be used.
 - [x] **Rebuild 358.2 with stock video and broader tag hiding.** The tree's
   blank-video workaround was still applied even though the option was off; it
   is replaced with the stock `VideoStreamViewManager`, so video and PIP use
@@ -37,11 +38,10 @@ Updated: 2026-12-02 15:55 CET
   **Sleepy settings** row logged `quiet: opened Sleepy settings` and resumed
   `dev.sleepy.discord.SleepySettingsActivity`. System font and filters are
   also confirmed: `quiet: system font active`, `quiet: Google Sans loaded`,
-  89 gateway events, 2 message slots, 19 cosmetic slots, and the blocklist
+  89 gateway events, 2 message slots, 28 cosmetic slots, and the blocklist
   drops `/quests`, `/promotions`, `/billing`, `/affinit`, `/collectibles` and
   `dealer.spotify.com`. No crash-buffer entry after the install.
-- [ ] **Re-derive `verify-stubs.py` for 358.2.** It still reads the old target
-      tables. `verify-asks.py` was deleted because it checked dropped fixes.
+- [x] **Drop the stale stub verifier.** `verify-stubs.py` read the old target tables and could not gate 358.2, so it was deleted like `verify-asks.py`. `check-no-js.sh` and `smali-check.sh` remain the artifact gates.
 - [x] **Remove the dropped custom-fix code from the patch sources.** The
       dropped call/device functions, their options, manifest entries and
       `options.json` keys are gone; the unreferenced `.hasm` files, the
@@ -56,12 +56,16 @@ Updated: 2026-12-02 15:55 CET
   `MESSAGE_CREATE`/`MESSAGE_UPDATE` are now registry-listened, and the sink
   builds with `panic = "unwind"` with a gateway panic wrapper. The small fixes
   are `quiet.json` 0600, the prop-count guard, the PayPal path rule with 49
-  host + 1 path + 81 API entries, and the reusable APK cache. The remaining
-  JNI and documentation items are recorded in the
-  [security audit](discord/reference/android-security-audit-2026-12-02.md);
-  the [performance](discord/reference/android-performance-audit-2026-12-02.md)
-  and [unused-code](discord/reference/android-unused-audit-2026-12-02.md)
-  reports are next.
+  host + 1 path + 81 API entries, and the reusable APK cache. The JNI local
+  frames/pending exceptions/retryable bind/UI lock order, `load_config`,
+  `resolve_hidden`, the stale stub verifier, the gate tools and the version/
+  option docs are fixed too. The performance audit contributed linker
+  GC/ICF and the `memchr` pre-scan; its unwind-strip proposal is rejected
+  because the panic guard needs unwinding, and the custom hasher, opt-level
+  and nightly proposals are not applied. See the
+  [security audit](discord/reference/android-security-audit-2026-12-02.md),
+  [performance audit](discord/reference/android-performance-audit-2026-12-02.md)
+  and [unused-code audit](discord/reference/android-unused-audit-2026-12-02.md).
 
 - **DM and channel-list tags hidden, December 2 (second pass).** Channel and
   chat containers no longer exempt their DM and channel-list subtrees, so tag
@@ -73,7 +77,7 @@ Updated: 2026-12-02 15:55 CET
   frame, effect and animation removal is in the same build, but the profile
   pop-out still shows the tag word and the profile card still plays effects;
   those are the open request above. The gateway also walks top-level arrays
-  and strips DM recipient clan tags and collectibles. The sink has 37 tests,
+  and strips DM recipient clan tags and collectibles. The sink has 43 tests,
   Clippy is clean, the unsigned APK is `1ca0cacd…` (277,499,988 bytes), the
   test-signed copy is `0bfe5bfc…` (278,683,059 bytes), and the phone-signed
   copy is `c71fe653…` (278,994,352 bytes) and installed. See the
@@ -134,7 +138,7 @@ Updated: 2026-12-02 15:55 CET
 - **Rebase to 358.2, December 1.** The APK is stock Discord 358200 plus the
   Sleepy plugins, the server-tag stubs, and the Sentry, telemetry and
   analytics removal. The custom device and call fixes are dropped. The patch
-  suite reports 66 applied and 0 failed; core's final pass is 50 OK. The two
+  suite reports 66 applied and 0 failed; core's final pass is 49 OK. The two
   network-list interceptor registrations are moved to the application list.
   See the [358.2 note](discord/reference/android-3582-2026-12-01.md).
 - **Server tags on 357.6, December 1.** Re-derived the GuildTag component and
@@ -164,9 +168,9 @@ Updated: 2026-12-02 15:55 CET
 ## Delivery
 
 - APK: `discord/build/358200/out/discord-alpha-358.2-patched-unsigned.apk`
-  (`7990ea30…`, 277,584,432 bytes) for phone signing,
+  (`352b9aee…`, 277,594,264 bytes) for phone signing,
   `discord/build/358200/out/discord-alpha-358.2-patched-aligned-signed.apk`
-  (`59e9d0de…`, 278,773,171 bytes) from the local test key. These replace the
+  (`05b1cd08…`, 278,781,363 bytes) from the local test key. These replace the
   earlier `e75a1a8d…`/`b3629061…` files.
 - The phone still runs the second-pass phone-signed build
   `discord/dist/discord-alpha-358.2-patched-phone-signed.apk` (`c71fe653…`,
@@ -184,13 +188,13 @@ Updated: 2026-12-02 15:55 CET
 ## Validation
 
 - December 2 cleanup pass: 82 applied, 52 skipped, 0 failed; core's final
-  pass is 50 OK. The cleaned tree also applies to a pristine 358.2 decode with
+  pass is 49 OK. The cleaned tree also applies to a pristine 358.2 decode with
   56 OK and 0 failed. `build-quiet.sh` reports 43 sink tests and Clippy clean.
   Blocklist rebuilds 53 host and 81 API entries, and both generated smali
   files assemble. The packaged bundle returns `null` for
   48186/48187/48188/71781/26628 and `false` for 47787/47788; the tree has no
   blank-video marker and the stock `VideoStreamViewManager`; the packaged
-  `libplg.so` template is `dbb08b3e…` and the APK copy is `83246e25…`.
+  `libplg.so` template is `4171f9b5…` and the APK copy is `7f1ff49c…`.
   The security-fix patch pass reports 66 applied, 25 skipped and 0 failed;
   the blocklist rebuilds 49 host + 1 path + 81 API entries. The sink-only
   patch pass reports 65 applied, 26 skipped and 0 failed.

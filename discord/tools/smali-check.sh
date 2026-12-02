@@ -37,8 +37,9 @@ fi
 # Accept either a direct path, or <base-dir> <relative.smali>.
 if [ "$#" -eq 2 ]; then
     FILE=""
-    for d in smali smali_classes2 smali_classes3 smali_classes4; do
-        if [ -f "$1/$d/$2" ]; then FILE="$1/$d/$2"; break; fi
+    for d in "$1"/smali "$1"/smali_classes*; do
+        [ -d "$d" ] || continue
+        if [ -f "$d/$2" ]; then FILE="$d/$2"; break; fi
     done
     [ -n "$FILE" ] || { echo "[smali-check] not found under any smali dir: $2" >&2; exit 2; }
 else

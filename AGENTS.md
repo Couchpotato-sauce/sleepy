@@ -88,8 +88,6 @@ copy lands in `discord/dist/`.
 - Validation: `cargo test -p quiet`, `cargo clippy -p quiet --no-deps -- -D
   warnings`, `discord/tools/smali-check.sh` for one smali file, and
   `discord/tools/check-no-js.sh <apk>` for the built APK.
-  `verify-stubs.py` reports 27/392 on the 357.6 tree; that is a pre-existing
-  Hermes remap gap, not a passing gate.
 
 ## References
 

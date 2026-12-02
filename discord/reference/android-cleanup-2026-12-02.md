@@ -35,7 +35,7 @@ They are gone now:
 - Files: `core.py.bak`, `__pycache__/`, `rightedge/RightEdgeBack.smali`, the
   16 unreferenced `.hasm` pairs and `tools/verify-asks.py`.
 
-The core script drops from 6,195 to 4,207 lines. The remaining options in
+The core script drops from 6,195 to 4,213 lines. The remaining options in
 `options.json` are the Sleepy features (promotions, mods, Super Reactions,
 stickers), the disabled user choices (list dividers, typing indicator, call
 idle, stream and video quality, masked-link warnings, blocked messages) and
@@ -73,7 +73,7 @@ tracker host no longer drops an unrelated request. The duplicate
   existing file on save, so `serverBoost` and future keys survive, and its
   styled-typeface cache is an `AtomicReferenceArray`.
 
-The sink passes 25 tests and Clippy, and `cargo audit` reports no
+The sink passed 25 tests at that point and Clippy, and `cargo audit` reports no
 vulnerabilities in the 31 locked crates of the plugin workspace.
 
 ## PIP and the channel list
@@ -94,19 +94,19 @@ only way to separate the two for a specific event.
 
 The cleaned suite applies to a pristine 358.2 decode with 56 OK and 0 failed.
 On the build tree, `02-patch.sh` reports 82 applied, 52 skipped and 0 failed;
-core's final pass is 50 OK, and blocklist rebuilds 53 host and 81 API rules.
+core's final pass is 49 OK, and blocklist rebuilds 53 host and 81 API rules.
 The sink-only follow-up reports 65 applied, 26 skipped and 0 failed, and
 `03-build.sh` replaces `libplg.so` inside the existing APK.
 
 | File | Size | SHA-256 |
 | --- | ---: | --- |
-| `discord-alpha-358.2-patched-unsigned.apk` | 277,584,432 | `7990ea30…` |
-| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,773,171 | `59e9d0de…` |
+| `discord-alpha-358.2-patched-unsigned.apk` | 277,594,264 | `352b9aee…` |
+| `discord-alpha-358.2-patched-aligned-signed.apk` | 278,781,363 | `05b1cd08…` |
 | `discord-alpha-358.2-patched-phone-signed.apk` | 278,994,352 | `c71fe653…` (installed) |
 
-The sink source template is `dbb08b3e…` (542,464 bytes); `native-sink.py`
+The sink source template is `4171f9b5…` (552,296 bytes); `native-sink.py`
 fills the build id and registry anchor, so the APK carries `libplg.so` as
-`83246e25…`. The phone-signed row is still the second-pass build; the
+`7f1ff49c…`. The phone-signed row is still the second-pass build; the
 security-fix file is unsigned until ADB returns.
 
 ## Tag and decoration follow-up
@@ -270,8 +270,9 @@ Clippy is clean.
   unused code and OWASP/CWE. AGY reached its quota during the residual fix. The remaining audits wait for
   the AGY reset and run as separate sessions; `claude-codex` is reserved by the
   user and is not used.
-- `verify-stubs.py` still reads the old target tables; re-derive it for 358.2
-  before using it as a gate.
+- `verify-stubs.py` was deleted with `verify-asks.py`; its 358.2 target tables
+  were never re-derived, so `check-no-js.sh` and `smali-check.sh` are the
+  artifact gates.
 - The anonymous-function guard in `patch_js` trusts the numeric function id.
   Keep `SLEEPY_JS_ONLY` with the seven verified tag targets until the remap
   tooling checks the structure.

@@ -19,7 +19,11 @@ def main() -> int:
     root = os.path.abspath(sys.argv[1])
     digest = hashlib.sha256()
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d != "build")
+        # Skip only the top-level apktool output, not a package named build/.
+        if dirpath == root:
+            dirnames[:] = sorted(d for d in dirnames if d != "build")
+        else:
+            dirnames[:] = sorted(dirnames)
         for name in sorted(filenames):
             path = os.path.join(dirpath, name)
             rel = os.path.relpath(path, root)

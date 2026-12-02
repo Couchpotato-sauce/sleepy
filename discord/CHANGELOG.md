@@ -19,6 +19,7 @@ Write entries for the reader, not for the author:
 
 ### Changed
 
+- **The `:sleepy` settings process no longer relies on a `MainApplication` guard.** The 358.2 tree has no `:sleepy` branch in `attachBaseContext`; the activity runs in its own process and the settings row opens it directly.
 - **The dropped device and call fixes are removed from the patch sources.** Their functions, options, manifest rows and build keys no longer ship, so the tree is closer to stock Discord plus the Sleepy plugins.
 - **The blocklist matches host rules on the authority and the API flag on the path.** See the [cleanup note](reference/android-cleanup-2026-12-02.md).
 - **The rebuilt 358.2 APK is installed on the phone.** Sleepy Signer signed it with the phone key (`CN=sleepy`) and `adb install -r` kept `com.discord`; the phone-signed copy is `c71fe653…` (278,994,352 bytes). The local test-key build is `0bfe5bfc…` (278,683,059 bytes).
@@ -49,6 +50,10 @@ Write entries for the reader, not for the author:
 
 ### Fixed
 
+- **The native bridge frees its JNI local references and retries a failed registration.** Reflection runs in a local frame, pending exceptions are checked between calls, the guest host is stored once under a lock, and `NATIVE_BOUND` is set only after `RegisterNatives` succeeds.
+- **UI batches and Java apply calls take the UI lock before filtering.** A concurrent batch can no longer invert the tree order between Rust and `UIManager`.
+- **`quiet.json` is read through a bounded `File::open` handle, not a metadata-then-read pair.** A file that changes between the calls cannot exceed the 1 MiB cap.
+- **The settings gate tools follow the current tree.** `smali-check.sh` discovers every `smali*` directory, `tree_manifest.py` skips only the top-level `build/`, and `check-no-js.sh` also rejects `.mjs` and `.cjs`.
 - **Message events now reach the native filters.** The gateway install listens for `MESSAGE_CREATE` and `MESSAGE_UPDATE`, so link cleanup, silenced authors and blocked stickers run again.
 - **The native panic guard works in release builds.** The sink builds with `panic = "unwind"` and the gateway filter catches a panic and forwards the frame instead of aborting the app.
 - **`quiet.json` is written with mode 0600.** The settings activity sets the mode before the rename.

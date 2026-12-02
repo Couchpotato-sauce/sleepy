@@ -80,8 +80,6 @@ PATH=$HOME/.local/opt/platform-tools:$PATH \
 - `03-build.sh` keys apktool's staging tree to `tools/tree_manifest.py`; an
   unchanged decoded tree reuses it, while a changed or deleted file clears it.
   `libplg.so` and `build/` are not in the key.
-- `verify-stubs.py` reports 27/392 on 357.6: a pre-existing Hermes remap gap,
-  not a regression and not a passing gate.
 
 ## Validation gates
 

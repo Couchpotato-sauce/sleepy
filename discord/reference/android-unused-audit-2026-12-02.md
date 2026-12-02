@@ -1,7 +1,10 @@
 # Android unused-code audit — 2026-12-02
 
-Raw read-only AGY Hydrogen xhigh audit. The build-cache bug it found was
-fixed in commit 11742cc; the remaining items are the audit as delivered.
+Raw read-only AGY Hydrogen xhigh audit. The build-cache bug is fixed; the stale
+`verify-stubs.py` was deleted; `smali-check.sh` discovers every `smali*` dir,
+`tree_manifest.py` skips only the top-level `build/`, and `check-no-js.sh` also
+rejects `.mjs`/`.cjs`. The version, option and test-count docs are aligned. The
+report below is the audit as delivered.
 
 Read-only audit of `/home/sleepy/Documents/antigravity/sleepy-android` completed with no workspace edits, no APK builds, and no private data printed.
 

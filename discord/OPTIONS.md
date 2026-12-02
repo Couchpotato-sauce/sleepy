@@ -50,10 +50,10 @@ What the app shows and how it opens links.
 
 | Patch | Default | Current | Risk | Option |
 | --- | --- | --- | --- | --- |
-| Open links in your browser | On | On | safe | `EXTERNAL_BROWSER` |
+| Open links in your browser | Off | Off | safe | `EXTERNAL_BROWSER` |
 | Quiet Super Reactions | On | On | safe | `DISCORD_QUIET_SUPER_REACTIONS` |
-| Hide list dividers | On | On | safe | `DISCORD_HIDE_LIST_DIVIDERS` |
-| Skip masked link warnings | On | On | warning | `DISCORD_SKIP_MASKED_LINK_WARNINGS` |
+| Hide list dividers | Off | Off | safe | `DISCORD_HIDE_LIST_DIVIDERS` |
+| Skip masked link warnings | Off | Off | warning | `DISCORD_SKIP_MASKED_LINK_WARNINGS` |
 | Show blocked users' messages | Off | Off | warning | `DISCORD_SHOW_BLOCKED_MESSAGES` |
 
 ### Sleepy mod set
@@ -71,8 +71,8 @@ Animations, uploads, streams, and translations.
 | Patch | Default | Current | Risk | Option |
 | --- | --- | --- | --- | --- |
 | Static sticker previews | On | On | safe | `DISCORD_STATIC_STICKERS` |
-| Higher stream quality | On | On | warning | `DISCORD_BETTER_STREAM_QUALITY` |
-| Higher video upload quality | On | On | warning | `DISCORD_BETTER_VIDEO_QUALITY` |
+| Higher stream quality | Off | Off | warning | `DISCORD_BETTER_STREAM_QUALITY` |
+| Higher video upload quality | Off | Off | warning | `DISCORD_BETTER_VIDEO_QUALITY` |
 
 ## Core patches
 
@@ -125,7 +125,7 @@ The idle disconnect still runs on Discord's servers; this only removes the React
 
 #### Open links in your browser
 
-`EXTERNAL_BROWSER` · default **on** · currently **on** · safe
+`EXTERNAL_BROWSER` · default **off** · currently **off** · safe
 
 Web links open in your default browser instead of Discord's in-app tab.
 
@@ -141,7 +141,7 @@ React Native only; Phoenix draws its own reactions.
 
 #### Hide list dividers
 
-`DISCORD_HIDE_LIST_DIVIDERS` · default **on** · currently **on** · safe
+`DISCORD_HIDE_LIST_DIVIDERS` · default **off** · currently **off** · safe
 
 Removes the thin separator lines between settings and other list rows.
 
@@ -149,7 +149,7 @@ Cosmetic. The divider component is replaced with a null renderer; the rows thems
 
 #### Skip masked link warnings
 
-`DISCORD_SKIP_MASKED_LINK_WARNINGS` · default **on** · currently **on** · warning
+`DISCORD_SKIP_MASKED_LINK_WARNINGS` · default **off** · currently **off** · warning
 
 Opens masked links without Discord's destination warning.
 
@@ -171,7 +171,7 @@ React Native only; Phoenix draws its own message list.
 
 Applies the rest of sleepy's Discord switches: games and activity declutter, extra upsells and trials, message cards, spoilers, swipe actions and more.
 
-Whole-function constant stubs re-derived from sleepy's 353.2.0 catalog against the 357.3 bundle. React Native only; Phoenix draws its own screens. The silent-typing part is also enforced natively for Phoenix by patches/phoenix.py.
+Whole-function constant stubs re-derived from sleepy's 353.2.0 catalog against the 358.2 bundle. React Native only; Phoenix draws its own screens. The silent-typing part is also enforced natively for Phoenix by patches/phoenix.py.
 
 ### Media & data
 
@@ -185,7 +185,7 @@ React Native only; Phoenix draws its own sticker previews.
 
 #### Higher stream quality
 
-`DISCORD_BETTER_STREAM_QUALITY` · default **on** · currently **on** · warning
+`DISCORD_BETTER_STREAM_QUALITY` · default **off** · currently **off** · warning
 
 Reports the Nitro high and mid stream tiers as available.
 
@@ -193,7 +193,7 @@ Discord can reject the tier on its side. This does not grant an entitlement; it 
 
 #### Higher video upload quality
 
-`DISCORD_BETTER_VIDEO_QUALITY` · default **on** · currently **on** · warning
+`DISCORD_BETTER_VIDEO_QUALITY` · default **off** · currently **off** · warning
 
 Reports the increased video upload quality tier as available. Upload limits are unchanged.
 

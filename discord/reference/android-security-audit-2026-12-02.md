@@ -1,9 +1,11 @@
 # Android security audit — 2026-12-02
 
-Raw read-only AGY Hydrogen xhigh audit. Verdict: FAIL. The two high issues
-(message listeners and panic guard) and the small fixes were applied in commit
-11742cc; the JNI and documentation items below remain open. The report below is
-the audit as delivered.
+Raw read-only AGY Hydrogen xhigh audit. Verdict: FAIL as delivered. All code
+items are fixed in the current sink: message listeners and the panic guard,
+JNI local frames/pending exceptions/retryable bind/UI lock order, `quiet.json`
+0600 and `File::open` bounds, `w_props` and `resolve_hidden`, the PayPal path
+rule, and the documentation/gate alignment. The report below is the audit as
+delivered.
 
 Read-only security, privacy, gate, and documentation audit of `/home/sleepy/Documents/antigravity/sleepy-android`. No files were modified, no APK was built, and no private frames, headers, tokens, IDs, screenshots, or chat content are printed.
 

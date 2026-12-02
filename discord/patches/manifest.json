@@ -170,7 +170,7 @@
       "option": "DISCORD_SLEEPY_MODS",
       "default": true,
       "risk": "warning",
-      "notes": "Whole-function constant stubs re-derived from sleepy's 353.2.0 catalog against the 357.3 bundle. React Native only; Phoenix draws its own screens. The silent-typing part is also enforced natively for Phoenix by patches/phoenix.py."
+      "notes": "Whole-function constant stubs re-derived from sleepy's catalog against the 358.2 bundle. React Native only; Phoenix draws its own screens. The silent-typing part is also enforced natively for Phoenix by patches/phoenix.py."
     },
     {
       "id": "quiet-super-reactions",

@@ -9,9 +9,9 @@ apk=$1
 [ -f "$apk" ] || { echo "missing $apk" >&2; exit 1; }
 
 listing=$(unzip -Z1 "$apk")
-if printf '%s\n' "$listing" | grep -Eiq '(^|/)(libplg\.js\.so|.*quickjs.*|.*rquickjs.*|.*\.js)$'; then
+if printf '%s\n' "$listing" | grep -Eiq '(^|/)(libplg\.js\.so|.*quickjs.*|.*rquickjs.*|.*\.(js|mjs|cjs))$'; then
   echo "JavaScript host or plugin file found in $apk" >&2
-  printf '%s\n' "$listing" | grep -Ei '(^|/)(libplg\.js\.so|.*quickjs.*|.*rquickjs.*|.*\.js)$' >&2
+  printf '%s\n' "$listing" | grep -Ei '(^|/)(libplg\.js\.so|.*quickjs.*|.*rquickjs.*|.*\.(js|mjs|cjs))$' >&2
   exit 1
 fi
 if ! printf '%s\n' "$listing" | grep -q '^lib/arm64-v8a/libplg\.so$'; then

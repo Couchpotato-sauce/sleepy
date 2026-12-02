@@ -11,4 +11,5 @@ crate-type = ["cdylib"]
 hook = { path = "../hook" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+memchr = "2"
 sigs = { path = "../sigs" }

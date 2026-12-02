@@ -1,6 +1,6 @@
 # Android performance audit — 2026-12-02
 
-Raw read-only AGY Hydrogen xhigh audit. No code changed; proposals only.
+Raw read-only AGY Hydrogen xhigh audit. Applied from it: linker `--gc-sections`/`--icf=safe`/`-O2` and the `memchr` pre-scan. Rejected: stripping unwind tables, because the sink now uses `panic = "unwind"` for the panic guard. Not applied: the custom FxHasher, profile opt-level change and nightly build-std proposal.
 
 Read-only performance and memory audit of the Sleepy Android native sink (`libplg.so`). No files were modified, no APK was built, and no private data is included.
 

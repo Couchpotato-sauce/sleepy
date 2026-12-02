@@ -12,6 +12,7 @@ mod gateway;
 
 use std::{
     collections::{HashMap, HashSet},
+    io::Read,
     sync::{
         LazyLock, Mutex, OnceLock, PoisonError,
         atomic::{AtomicI32, Ordering},
@@ -193,15 +194,18 @@ fn load_config() -> Config {
         "/data/user/0/com.discord/files/quiet.json",
         "/data/data/com.discord/files/quiet.json",
     ] {
-        let Ok(meta) = std::fs::metadata(path) else {
+        let Ok(file) = std::fs::File::open(path) else {
             continue;
         };
-        if meta.len() > 1 << 20 {
+        let mut text = String::new();
+        if file
+            .take((1 << 20) + 1)
+            .read_to_string(&mut text)
+            .is_err()
+            || text.len() > 1 << 20
+        {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
         let file = serde_json::from_str::<FileConfig>(&text).unwrap_or_default();
         return Config {
             declutter_ui: file.declutter_ui.unwrap_or(defaults.declutter_ui),
@@ -3619,8 +3623,8 @@ impl UiTree {
                     for c in children {
                         if seen.insert(c) {
                             candidates.push(c);
+                            stack.push((c, depth + 1));
                         }
-                        stack.push((c, depth + 1));
                     }
                 }
             }
@@ -4876,18 +4880,18 @@ mod tests {
         ] {
             assert!(matches_decoration(&img(uri)), "decoration uri missed: {uri}");
         }
-        assert!(matches_decoration(&vec![(
+        assert!(matches_decoration(&[(
             SRC,
             Value::Str(
                 "https://cdn.discordapp.com/assets/collectibles/nameplates/nameplates/1/asset.webm"
                     .to_owned()
             )
         )]));
-        assert!(matches_decoration(&vec![(
+        assert!(matches_decoration(&[(
             ARTBOARD,
             Value::Str("profile_frame_1".to_owned())
         )]));
-        assert!(matches_decoration(&vec![(
+        assert!(matches_decoration(&[(
             REFERENCED_ASSETS,
             Value::Map(vec![(
                 "fx".to_owned(),
@@ -4901,15 +4905,15 @@ mod tests {
         ] {
             assert!(matches_server_tag(&img(uri)), "tag uri missed: {uri}");
         }
-        assert!(matches_server_tag(&vec![(
+        assert!(matches_server_tag(&[(
             ACCESSIBILITY_LABEL,
             Value::Str("Server Tag: CAT".to_owned())
         )]));
-        assert!(matches_server_tag(&vec![(
+        assert!(matches_server_tag(&[(
             ACCESSIBILITY_HINT,
             Value::Str("Tap to inspect guild tag".to_owned())
         )]));
-        assert!(matches_decoration(&vec![(
+        assert!(matches_decoration(&[(
             ACCESSIBILITY_LABEL,
             Value::Str("Avatar decoration: Sakura".to_owned())
         )]));
@@ -4952,11 +4956,11 @@ mod tests {
             assert!(!matches_server_tag(&props), "tag hit native id: {id}");
         }
         // Plain chat text or DM presence labels must never match.
-        assert!(!matches_server_tag(&vec![(
+        assert!(!matches_server_tag(&[(
             TEXT,
             Value::Str("Server Tag: CAT".to_owned())
         )]));
-        assert!(!matches_decoration(&vec![(
+        assert!(!matches_decoration(&[(
             ACCESSIBILITY_LABEL,
             Value::Str("Nameplate, Online".to_owned())
         )]));

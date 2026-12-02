@@ -29,7 +29,7 @@ discord/
   dist/                  built, signed APKs (archive/ holds older versions)
   build/
     signing.keystore     the key every build is signed with
-    357206/              per-version working tree (apk, decompiled, out)
+    358200/              per-version working tree (apk, decompiled, out)
   patches/               the patch suite — the source of truth
     manifest.json        patch metadata and option defaults
     hasm/                before/after images for Hermes body edits
@@ -63,7 +63,6 @@ unlock stage.
 | `asc` | portable [droidasc](https://github.com/MG1937/ASC) — whole-APK reference search, runs from a venv in `tools/` |
 | `telemetry_audit.py` | every app-level call site into a telemetry sink, across all dex |
 | `remap_hermes.py` | re-map the Hermes target IDs in `patches/core.py` for a new bundle |
-| `verify-stubs.py` | check the stubs landed, in the *built APK* rather than in the patcher's report |
 | `patches.py` | list, set, and document build options; `edit` is an interactive selector |
 | `phoenix-unlock.sh` | fetch the pinned phoenix-unlock checkout and run its Phoenix APK patcher (needs `node`) |
 | `node` | JavaScript runtime; used only by the unlock stage |
@@ -82,7 +81,6 @@ tools/remap_by_module.py apply <new>.bundle --map /tmp/map.json \
 tools/merge_remap.py --names /tmp/remap_name.json \
     --struct /tmp/remap_struct.json --conflict name --write
 tools/telemetry_audit.py <apk>          # what still reaches a telemetry sink
-tools/verify-stubs.py <built>.apk       # gate: exit code is the failure count
 ```
 
 `tools/phoenix-unlock.sh` pins the upstream commit in the script. Move that pin
@@ -142,8 +140,9 @@ notification system and sounds. The Settings overview's `Shop`, `Quests`,
 `Nitro`, `Premium`, `Orbs`, `Wishlist`,
 `Boost` and `Boosts` rows are hidden; `My Subscriptions` and `Gift Inventory`
 stay. Server Boosts, the Boost tab and the Guild Shop surfaces are also hidden.
-The native Settings screen's Phoenix row becomes **Sleepy settings**, and the
-launcher entry still opens the same activity. The activity is AMOLED black and
+The native Settings screen's Phoenix row becomes **Sleepy settings**, and that
+row opens the activity; the activity is `exported="false"` and has no launcher
+icon of its own. The activity is AMOLED black and
 writes `quiet.json`; the filters read it at process start. The Interface
 section has **Hide server tags**, **Hide profile decorations** and
 **Silent typing** switches; the first two are on by default.
@@ -187,7 +186,7 @@ Every script is idempotent and prints `[OK]` / `[SKIP]` / `[FAIL]` per
 target, so a Discord version bump tells you exactly which hook moved.
 
 The APK to install is `build/<ver>/out/*-aligned-signed.apk`; `dist/` holds
-the current 357.6 copy. A build signed with `build/signing.keystore` cannot
+the current 358.2 copies. A build signed with `build/signing.keystore` cannot
 update an existing Discord signed by the phone's AndroidKeyStore key. With ADB
 connected, run `tools/install-phone.sh`: it pushes the unsigned APK to Sleepy
 Signer, waits for the signed output, checks `CN=sleepy`, and installs over
@@ -195,7 +194,7 @@ Signer, waits for the signed output, checks `CN=sleepy`, and installs over
 
 ## Performance
 
-Measured on the 357.6 tree:
+Measured on an earlier 357.6 tree; the current tree is 358.2:
 
 | Workload | Result |
 | --- | ---: |

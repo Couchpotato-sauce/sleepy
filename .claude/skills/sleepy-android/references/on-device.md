@@ -43,7 +43,7 @@ The settings activity is `android:exported="false"`, so `adb shell am start -n c
 
 If a UI dump is needed, use `adb shell uiautomator dump /sdcard/sleepy.xml` and read only the Sleepy row bounds; do not print private message or channel text.
 
-Expect an AMOLED black page, Privacy/Interface cards, the **Use the system font** switch, and merged `quiet.json` writes preserving keys like `serverBoost`.
+Expect an AMOLED black page, Privacy/Interface cards, the **Use Google Sans** switch, and merged `quiet.json` writes preserving keys like `serverBoost`.
 
 ## Failure modes
 

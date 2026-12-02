@@ -1,8 +1,8 @@
 # Android source and reproducibility
 
 This branch contains the Sleepy Android modification source. It does not
-redistribute Discord's APK or splits; provide your own copy of Discord 357.6
-Alpha (357206), arm64.
+redistribute Discord's APK or splits; provide your own copy of Discord 358.2
+Alpha (358200), arm64.
 
 ## What is here
 
@@ -18,7 +18,7 @@ Alpha (357206), arm64.
 
 ## Required external material
 
-- Discord 357.6 Alpha (357206) arm64 APK and splits.
+- Discord 358.2 Alpha (358200) arm64 APK and splits.
 - JDK, Android SDK build tools and an NDK for `aarch64-linux-android`.
 - `node` for the pinned phoenix-unlock patcher used by `00-unlock.sh`.
 - Sleepy Signer on the phone for the final `CN=sleepy` signature.
@@ -52,7 +52,7 @@ separate, untested change and can break a stock code path.
 ## Verify
 
 ```sh
-discord/tools/check-no-js.sh discord/dist/discord-alpha-357.6-patched-unsigned.apk
+discord/tools/check-no-js.sh discord/dist/discord-alpha-358.2-patched-unsigned.apk
 ```
 
 The check fails if the APK contains `libplg.js.so`, a QuickJS/rquickjs

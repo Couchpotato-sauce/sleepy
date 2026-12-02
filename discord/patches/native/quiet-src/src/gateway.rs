@@ -331,9 +331,9 @@ fn may_have_cosmetics(data: &[u8]) -> bool {
         b"CREATOR_STORE",
         b"CREATOR_MONETIZATION",
     ];
-    MARKERS.iter().any(|needle| {
-        data.windows(needle.len()).any(|window| window == *needle)
-    })
+    MARKERS
+        .iter()
+        .any(|needle| memchr::memmem::find(data, needle).is_some())
 }
 
 /// The guild's boost state, set to what an unboosted server reports, and the

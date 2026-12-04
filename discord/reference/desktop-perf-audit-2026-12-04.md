@@ -387,6 +387,10 @@ touched.
   directories, the shipped seed and `SLEEPY_SYSTEM_FONT`): prepare **3.81 ms
   median** (3.65–4.29 ms), and cosmetic asset patching **165 µs median**
   (149–183 µs), down from 922 µs before the single batch.
+- Live desktop after installing `2498-7`: RSS **355,232 kB**, PSS **338,639
+  kB**, anonymous 106,496 kB, swap 0; process VRAM/GTT **70,056/2,052 KiB**;
+  board VRAM **589,960 KiB** of 15.92 GiB; loader prepare **3.55 ms** at the
+  latest start.
 - Package: `0.1.0.2498-7`, 365,018,178 bytes, SHA-256
   `a8743b316c25894e432891d4b343ba42bb3ccda1d63fc96986dc9cff32742403`; not
   installed.

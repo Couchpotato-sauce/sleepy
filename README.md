@@ -18,9 +18,9 @@ runtime: no QuickJS, no `.js` plugins, no webview, and no daemon.
 
 ## Performance
 
-The loader size and December 4 sandbox rows are current; other performance
-numbers are historical samples from December 2–3, 2026. The launcher skip
-measurement is from the December 4 stub harness. See the
+The loader size and December 4 sandbox/live rows are current; other
+performance numbers are historical samples from December 2–3, 2026. The
+launcher skip measurement is from the December 4 stub harness. See the
 [2498 release verification](discord/reference/codex-final-2026-12-04.md) and
 the [loader optimization note](discord/reference/desktop-perf-audit-2026-12-04.md)
 for artifact hashes.
@@ -42,6 +42,8 @@ for artifact hashes.
 | Cold locator scan, no seed or cache | 1.14 s |
 | Desktop RSS / PSS / VRAM, live `c646fefe…` (idle) | 376,872 kB / 351,189 kB / 69,936 KiB (1.36 GiB board) |
 | Desktop RSS / PSS / VRAM, live `c646fefe…` (active) | 407,644 kB / 383,334 kB / 113,892 KiB |
+| Desktop RSS / PSS / VRAM, live `fe7cf2fe…` (idle) | 355,232 kB / 338,639 kB / 70,056 KiB (589,960 KiB / 0.56 GiB board) |
+| Live loader prepare at desktop start, `fe7cf2fe…` | 3.55 ms (latest start) |
 | Android PSS / RSS / swap, installed sample (December 2) | 381,017 kB / 559,628 kB / 0 kB; 58,056 kB GL mtrack; 183 ms cold start |
 
 The cold scan runs only after a Discord update or a seed miss. A normal start
@@ -82,6 +84,12 @@ cleanly across the loader, Phoenix, and the GPU driver:
 | `libphoenix.so` + trampolines + patched COW | 1,180 + 44 + 148 kB PSS | — | Loader (`0` VRAM) |
 | Process VRAM / GTT (`amdgpu` `fdinfo`) | 69,936–69,952 / 2,052 KiB | 113,892 / 2,052 KiB | Phoenix (`wgpu` / Rive) |
 | Board VRAM (`mem_info_vram_used`, 15.92 GiB total) | 1,425,680 KiB (1.36 GiB) | 1,436,636 KiB | Compositor, browser, desktop apps |
+
+On the 2498-7 loader (`fe7cf2fe…`), the settled post-READY idle sample
+measured RSS 355,232 kB, PSS 338,639 kB, anonymous 106,496 kB, swap 0;
+process VRAM/GTT 70,056/2,052 KiB; board VRAM used 589,960 KiB of 15.92 GiB.
+The loader prepared in 3.55 ms at that start. The active row above is the
+previous-loader session; no active re-measurement was taken.
 
 Detailed `smaps` totals in the idle breakdown came from a 364,804 kB RSS /
 338,983 kB PSS (`92,528 kB` anon, `246,454 kB` file) snapshot right after the

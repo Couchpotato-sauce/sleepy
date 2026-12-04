@@ -9,11 +9,16 @@ Updated: 2026-12-04
   certificate. The unlock, decode, native sink and patch suite pass (70 applied,
   0 failed), and the unsigned APK is staged at `discord/dist/`. See the
   [358204 rebase note](discord/reference/android-358204-2026-12-04.md).
-- [ ] **Phone-sign, install, and visually verify 358204.** ADB lists no phone.
-  Check your profile, the profile pop-out, the member list, the DM header, and
-  message authors with both cosmetic switches on, then verify the preserved
-  tags, media, activity, and message content. The 358.3 visual checklist
-  carries over.
+- [x] **Phone-sign and install 358204.** ADB connected to the Pixel 10 Pro;
+  Sleepy Signer signed `discord-alpha-358.4-patched-phone-signed.apk`
+  (`28e955ab…`, 267,173,729 bytes) with `CN=sleepy` and the installed key;
+  `adb install -r` kept `com.discord` at `versionCode=358204` (last update
+  2026-12-04 20:23). See the
+  [358204 rebase note](discord/reference/android-358204-2026-12-04.md).
+- [ ] **Visually verify 358204.** Check your profile, the profile pop-out, the
+  member list, the DM header, and message authors with both cosmetic switches
+  on, then verify the preserved tags, media, activity, and message content.
+  The 358.3 visual checklist carries over.
 - [x] **Rebase to Discord 358203 and validate the unsigned APK.** Started and
   staged December 3. The rebase fixes the moved Leyline bridge and opcode,
   clears matched gateway cosmetics, and guards the native chat author binder.

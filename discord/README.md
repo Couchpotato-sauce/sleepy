@@ -7,7 +7,7 @@ jar. The Phoenix unlock stage needs `node`, because
 [phoenix-unlock](https://github.com/mantikafasi/phoenix-unlock)'s patcher is
 JavaScript.
 
-Current build target: **Discord 358.4 Alpha (358204)**, arm64. You can build an aligned unsigned APK from `build/358204`; phone signing and visual validation are pending. See the [rebase note](reference/android-358204-2026-12-04.md), [changelog](CHANGELOG.md), and [build options](OPTIONS.md).
+Current build target: **Discord 358.4 Alpha (358204)**, arm64. The phone-signed APK is installed over `com.discord`; visual validation is pending. See the [rebase note](reference/android-358204-2026-12-04.md), [changelog](CHANGELOG.md), and [build options](OPTIONS.md).
 
 Phoenix is a native Rust client; the React Native client is still bundled. The
 privacy, network and call patches edit the Android host app and its shared

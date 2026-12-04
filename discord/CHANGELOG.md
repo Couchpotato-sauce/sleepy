@@ -19,6 +19,7 @@ Write entries for the reader, not for the author:
 ### Changed
 
 - **You can build for Discord 358.4 Alpha (`358204`) on arm64.** The tracker base and splits verify, the patch suite applies 70 targets with no failures, and the unsigned APK is ready for Sleepy Signer.
+- **Your 358.4 APK is phone-signed and installed.** Sleepy Signer used the phone's `CN=sleepy` key, and `adb install -r` kept `com.discord` and its data at `versionCode=358204`; visual checks are pending.
 - **Your network blocklist follows the 358.4 OkHttp rename.** All four stats interceptors sit on the application list again.
 - **Your native telemetry and log patches follow the 358.4 host layout.** The new instruction addresses are verified byte for byte before writing.
 - **Your UI filters keep working on 358.4.** The Leyline bridge, the version 1 wire format, and opcode 11 (`revive`) match the new tree; the sink decoder is unchanged.

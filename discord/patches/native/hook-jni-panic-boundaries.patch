@@ -1,0 +1,535 @@
+--- a/plugin/hook/src/jni.rs	2026-12-03 10:53:21.871628472 +0100
++++ b/plugin/hook/src/jni.rs	2026-12-03 10:53:21.874643838 +0100
+@@ -11,6 +11,7 @@
+ pub use jni_sys;
+ use jni_sys::*;
+ use std::ffi::{c_char, c_int, c_void, CStr};
++use std::panic::{catch_unwind, AssertUnwindSafe};
+ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicUsize, Ordering::Relaxed};
+ use std::sync::{Mutex, OnceLock};
+ 
+@@ -35,15 +36,58 @@
+ static SAVED: OnceLock<Table> = OnceLock::new();
+ static PATCH_LOCK: Mutex<()> = Mutex::new(());
+ 
++fn log_once(flag: &AtomicBool, msg: &str) {
++    if !flag.swap(true, Relaxed) {
++        #[cfg(not(test))]
++        crate::warn!("{msg}");
++        #[cfg(test)]
++        let _ = msg;
++    }
++}
++
++fn lock_or_recover<'a, T>(m: &'a Mutex<T>, flag: &AtomicBool, msg: &str) -> std::sync::MutexGuard<'a, T> {
++    match m.lock() {
++        Ok(g) => g,
++        Err(poisoned) => {
++            log_once(flag, msg);
++            poisoned.into_inner()
++        }
++    }
++}
++
++/// Returns a JNI function pointer from the table, or logs once and returns None.
++pub unsafe fn jni_fn<T: Copy>(slot: Option<T>, flag: &AtomicBool, msg: &str) -> Option<T> {
++    if slot.is_some() {
++        slot
++    } else {
++        log_once(flag, msg);
++        None
++    }
++}
++
++unsafe fn saved_table(env: *mut JNIEnv) -> *const JNINativeInterface_ {
++    SAVED.get().map(|t| &t.0 as *const JNINativeInterface_)
++        .unwrap_or_else(|| *(env as *const *const JNINativeInterface_))
++}
++
+ /// The original (unfiltered) JNI table.
+ pub unsafe fn table(env: *mut JNIEnv) -> &'static JNINativeInterface_ {
+-    SAVED.get().map(|t| &t.0).unwrap_or_else(|| &**(env as *const *const JNINativeInterface_))
++    &*saved_table(env)
+ }
+ 
+-/// `jcall!(env, FindClass, name)`: call a JNI function through the unfiltered table.
++/// Calls a JNI function through the unfiltered table. If the table slot is
++/// missing, logs once and returns `Default::default()` so FFI boundaries never
++/// panic on an unexpected null function pointer.
+ #[macro_export]
+ macro_rules! jcall {
+-    ($env:expr, $f:ident $(, $a:expr)* $(,)?) => { ($crate::jni::table($env).$f.unwrap())($env $(, $a)*) };
++    ($env:expr, $f:ident $(, $a:expr)* $(,)?) => {{
++        static _MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++        let _tbl = $crate::jni::table($env);
++        match $crate::jni::jni_fn(_tbl.$f, &_MISSING, concat!("bridge: missing JNI fn ", stringify!($f))) {
++            Some(_f) => _f($env $(, $a)*),
++            None => Default::default(),
++        }
++    }};
+ }
+ 
+ extern "C" {
+@@ -53,6 +97,7 @@
+ 
+ pub fn vm() -> *mut JavaVM {
+     static VM: AtomicPtr<JavaVM> = AtomicPtr::new(std::ptr::null_mut());
++    static VM_GET_ERR: AtomicBool = AtomicBool::new(false);
+     let v = VM.load(Relaxed);
+     if !v.is_null() { return v; }
+     type F = unsafe extern "system" fn(*mut *mut JavaVM, jsize, *mut jsize) -> jint;
+@@ -62,7 +107,10 @@
+             let h = dlopen(c"libnativehelper.so".as_ptr(), 2);
+             if !h.is_null() { f = dlsym(h, c"JNI_GetCreatedJavaVMs".as_ptr()); }
+         }
+-        if f.is_null() { return v; }
++        if f.is_null() {
++            log_once(&VM_GET_ERR, "bridge: JNI_GetCreatedJavaVMs unavailable");
++            return v;
++        }
+         let (mut vm, mut n): (*mut JavaVM, jsize) = (std::ptr::null_mut(), 0);
+         if std::mem::transmute::<*mut c_void, F>(f)(&mut vm, 1, &mut n) == JNI_OK && n > 0 { VM.store(vm, Relaxed); }
+         vm
+@@ -71,17 +119,25 @@
+ 
+ /// JNIEnv of the current thread, attaching it if needed (attached threads stay attached).
+ pub unsafe fn env() -> Option<*mut JNIEnv> {
++    static ENV_ERR: AtomicBool = AtomicBool::new(false);
+     let vm = vm();
+     if vm.is_null() { return None; }
+     let mut env: *mut c_void = std::ptr::null_mut();
+-    if ((**vm).GetEnv.unwrap())(vm, &mut env, JNI_VERSION_1_6) == JNI_OK { return Some(env as *mut JNIEnv); }
+-    (((**vm).AttachCurrentThread.unwrap())(vm, &mut env, std::ptr::null_mut()) == JNI_OK).then_some(env as *mut JNIEnv)
++    let vtable = &**vm;
++    let get_env = jni_fn(vtable.GetEnv, &ENV_ERR, "bridge: JavaVM.GetEnv unavailable")?;
++    if get_env(vm, &mut env, JNI_VERSION_1_6) == JNI_OK { return Some(env as *mut JNIEnv); }
++    let attach = jni_fn(vtable.AttachCurrentThread, &ENV_ERR, "bridge: JavaVM.AttachCurrentThread unavailable")?;
++    (attach(vm, &mut env, std::ptr::null_mut()) == JNI_OK).then_some(env as *mut JNIEnv)
+ }
+ 
+ /// Detach before a thread we attached exits (ART aborts on exit while attached).
+ pub unsafe fn detach() {
++    static DETACH_ERR: AtomicBool = AtomicBool::new(false);
+     let vm = vm();
+-    if !vm.is_null() { ((**vm).DetachCurrentThread.unwrap())(vm); }
++    if vm.is_null() { return; }
++    if let Some(detach) = jni_fn((**vm).DetachCurrentThread, &DETACH_ERR, "bridge: JavaVM.DetachCurrentThread unavailable") {
++        detach(vm);
++    }
+ }
+ 
+ pub unsafe fn clear_exc(env: *mut JNIEnv) -> bool {
+@@ -114,19 +170,23 @@
+ 
+ /// Patches ART's shared JNI table once (called from every hooked thread; cheap after the first).
+ pub fn attach() {
++    static ATTACH_ERR: AtomicBool = AtomicBool::new(false);
++    static ATTACH_PANIC: AtomicBool = AtomicBool::new(false);
+     if SAVED.get().is_some() { return; }
+-    unsafe {
++    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+         let vm = vm();
+         if vm.is_null() { return; }
+         let mut env: *mut c_void = std::ptr::null_mut();
+-        if ((**vm).GetEnv.unwrap())(vm, &mut env, JNI_VERSION_1_6) != JNI_OK || env.is_null() { return; }
+-        let _g = PATCH_LOCK.lock().unwrap();
++        let vtable = &**vm;
++        let Some(get_env) = jni_fn(vtable.GetEnv, &ATTACH_ERR, "bridge: JavaVM.GetEnv unavailable during attach") else { return; };
++        if get_env(vm, &mut env, JNI_VERSION_1_6) != JNI_OK || env.is_null() { return; }
++        let _g = lock_or_recover(&PATCH_LOCK, &ATTACH_ERR, "bridge: PATCH_LOCK poisoned; recovering");
+         if SAVED.get().is_some() { return; }
+         let t = *(env as *const *mut JNINativeInterface_);
+         let saved = *t;
+         let (lo, hi) = (t as usize, t as usize + std::mem::size_of::<JNINativeInterface_>());
+         if !crate::protect(lo, hi, crate::PROT_READ | crate::PROT_WRITE) {
+-            crate::warn!("bridge: JNI table mprotect failed");
++            log_once(&ATTACH_ERR, "bridge: JNI table mprotect failed");
+             return;
+         }
+         let _ = SAVED.set(Table(saved));
+@@ -134,6 +194,9 @@
+         (*t).CallObjectMethodA = Some(w_call_object_method_a);
+         crate::protect(lo, hi, crate::PROT_READ);
+         crate::info!("bridge: JNI table patched");
++    }));
++    if result.is_err() {
++        log_once(&ATTACH_PANIC, "bridge: panic during attach; JNI table left unchanged");
+     }
+ }
+ 
+@@ -143,7 +206,12 @@
+ 
+ /// -1 other method, OPS (GuestHost.applyOps) or INVOKE (GuestHost.invoke). Cached per jmethodID.
+ unsafe fn method_kind(env: *mut JNIEnv, obj: jobject, mid: jmethodID) -> i32 {
+-    if let Some(k) = MIDS.lock().unwrap().iter().find(|m| m.0 == mid as usize) { return k.1; }
++    static MIDS_POISON: AtomicBool = AtomicBool::new(false);
++    let mid_usize = mid as usize;
++    {
++        let g = lock_or_recover(&MIDS, &MIDS_POISON, "bridge: MIDS lock poisoned; recovering");
++        if let Some(k) = g.iter().find(|m| m.0 == mid_usize) { return k.1; }
++    }
+     // Reflection allocates several local refs; free them together on every
+     // path so a long-lived thread cannot exhaust the local-ref table.
+     if jcall!(env, PushLocalFrame, 16) != 0 {
+@@ -193,14 +261,35 @@
+         kind = match n.as_deref() { Some("applyOps") => KIND_OPS, Some("invoke") => KIND_INVOKE, _ => -1 };
+     }
+     let _ = jcall!(env, PopLocalFrame, std::ptr::null_mut());
+-    let mut g = MIDS.lock().unwrap();
+-    if g.len() < 64 { g.push((mid as usize, kind)); }
++    let mut g = lock_or_recover(&MIDS, &MIDS_POISON, "bridge: MIDS lock poisoned; recovering");
++    if g.len() < 64 { g.push((mid_usize, kind)); }
+     kind
+ }
+ 
+-unsafe fn orig() -> &'static JNINativeInterface_ { &SAVED.get().unwrap().0 }
++unsafe fn orig() -> Option<&'static JNINativeInterface_> {
++    static ORIG_ERR: AtomicBool = AtomicBool::new(false);
++    let Some(t) = SAVED.get() else {
++        log_once(&ORIG_ERR, "bridge: original JNI table unavailable");
++        return None;
++    };
++    Some(&t.0)
++}
+ 
+-unsafe extern "system" fn w_call_void_method_a(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) {
++unsafe fn call_orig_void(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) {
++    static VOID_ERR: AtomicBool = AtomicBool::new(false);
++    let Some(table) = orig() else { return; };
++    let Some(f) = jni_fn(table.CallVoidMethodA, &VOID_ERR, "bridge: missing JNI fn CallVoidMethodA") else { return; };
++    f(env, obj, mid, args);
++}
++
++unsafe fn call_orig_object(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) -> jobject {
++    static OBJ_ERR: AtomicBool = AtomicBool::new(false);
++    let Some(table) = orig() else { return std::ptr::null_mut(); };
++    let Some(f) = jni_fn(table.CallObjectMethodA, &OBJ_ERR, "bridge: missing JNI fn CallObjectMethodA") else { return std::ptr::null_mut(); };
++    f(env, obj, mid, args)
++}
++
++unsafe fn handle_call_void_method_a(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) {
+     let kind = if on(OPS) || !NATIVES_BOUND.load(Relaxed) { method_kind(env, obj, mid) } else { -1 };
+     if kind >= 0 { bind_natives(env, obj); }
+     if kind == KIND_OPS && on(OPS) {
+@@ -216,21 +305,32 @@
+             Action::Replace(v) => {
+                 let arr = new_bytes(env, &v);
+                 let a2 = [jvalue { l: arr }, jvalue { i: v.len() as jint }];
+-                (orig().CallVoidMethodA.unwrap())(env, obj, mid, a2.as_ptr());
++                call_orig_void(env, obj, mid, a2.as_ptr());
+                 jcall!(env, DeleteLocalRef, arr);
+                 return;
+             }
+             Action::Pass => {
+-                (orig().CallVoidMethodA.unwrap())(env, obj, mid, args);
++                call_orig_void(env, obj, mid, args);
+                 return;
+             }
+         }
+     }
+-    (orig().CallVoidMethodA.unwrap())(env, obj, mid, args)
++    call_orig_void(env, obj, mid, args);
+ }
+ 
+-unsafe extern "system" fn w_call_object_method_a(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) -> jobject {
+-    let call = |a: *const jvalue| (orig().CallObjectMethodA.unwrap())(env, obj, mid, a);
++unsafe extern "system" fn w_call_void_method_a(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) {
++    static PANIC: AtomicBool = AtomicBool::new(false);
++    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
++        handle_call_void_method_a(env, obj, mid, args);
++    }));
++    if result.is_err() {
++        log_once(&PANIC, "bridge: panic in CallVoidMethodA hook; passing through");
++        call_orig_void(env, obj, mid, args);
++    }
++}
++
++unsafe fn handle_call_object_method_a(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) -> jobject {
++    let call = |a: *const jvalue| call_orig_object(env, obj, mid, a);
+     let watch = on(OPS) || on(INVOKE) || on(INVOKE_RESULT);
+     let kind = if watch || !NATIVES_BOUND.load(Relaxed) { method_kind(env, obj, mid) } else { -1 };
+     if kind >= 0 { bind_natives(env, obj); }
+@@ -287,6 +387,19 @@
+     }
+ }
+ 
++unsafe extern "system" fn w_call_object_method_a(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) -> jobject {
++    static PANIC: AtomicBool = AtomicBool::new(false);
++    match catch_unwind(AssertUnwindSafe(|| unsafe {
++        handle_call_object_method_a(env, obj, mid, args)
++    })) {
++        Ok(r) => r,
++        Err(_) => {
++            log_once(&PANIC, "bridge: panic in CallObjectMethodA hook; passing through");
++            call_orig_object(env, obj, mid, args)
++        }
++    }
++}
++
+ // ---- our own UI ops -----------------------------------------------------------------------------
+ static UI_LOCK: Mutex<()> = Mutex::new(());
+ thread_local! {
+@@ -297,10 +410,11 @@
+ /// thread: `apply_ops` calls `GuestHost.invoke`, which re-enters this hook, and
+ /// a plain `Mutex` would deadlock the thread against itself.
+ fn lock_ui() -> UiLockGuard {
++    static UI_LOCK_POISON: AtomicBool = AtomicBool::new(false);
+     if UI_LOCK_HELD.with(|held| held.get()) {
+         return UiLockGuard(None);
+     }
+-    let guard = UI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++    let guard = lock_or_recover(&UI_LOCK, &UI_LOCK_POISON, "bridge: UI_LOCK poisoned; recovering");
+     UI_LOCK_HELD.with(|held| held.set(true));
+     UiLockGuard(Some(guard))
+ }
+@@ -319,8 +433,9 @@
+ static GUEST_LOCK: Mutex<()> = Mutex::new(());
+ 
+ unsafe fn remember_guest_host(env: *mut JNIEnv, obj: jobject, mid: jmethodID) {
++    static GUEST_LOCK_POISON: AtomicBool = AtomicBool::new(false);
+     if !GUEST_HOST.load(Relaxed).is_null() { return; }
+-    let Ok(_g) = GUEST_LOCK.lock() else { return; };
++    let _g = lock_or_recover(&GUEST_LOCK, &GUEST_LOCK_POISON, "bridge: GUEST_LOCK poisoned; recovering");
+     if !GUEST_HOST.load(Relaxed).is_null() { return; }
+     let global = jcall!(env, NewGlobalRef, obj);
+     if global.is_null() { clear_exc(env); return; }
+@@ -385,9 +500,15 @@
+ static ORIG_DISPATCH: AtomicUsize = AtomicUsize::new(0);
+ type DispatchFn = unsafe extern "system" fn(*mut JNIEnv, jclass, jlong, jbyteArray) -> jboolean;
+ 
+-unsafe extern "system" fn w_native_dispatch(env: *mut JNIEnv, cls: jclass, handle: jlong, bytes: jbyteArray) -> jboolean {
++unsafe fn handle_native_dispatch(env: *mut JNIEnv, cls: jclass, handle: jlong, bytes: jbyteArray) -> jboolean {
+     attach(); // main/UI thread etc.
+-    let orig: DispatchFn = std::mem::transmute(ORIG_DISPATCH.load(Relaxed));
++    let orig_addr = ORIG_DISPATCH.load(Relaxed);
++    if orig_addr == 0 {
++        static NO_ORIG: AtomicBool = AtomicBool::new(false);
++        log_once(&NO_ORIG, "bridge: nativeDispatch original unavailable; dropping call");
++        return JNI_FALSE;
++    }
++    let orig: DispatchFn = std::mem::transmute(orig_addr);
+     if on(DISPATCH) {
+         let b = get_bytes(env, bytes, None);
+         match sink(DISPATCH, &b, None) {
+@@ -404,9 +525,26 @@
+     orig(env, cls, handle, bytes)
+ }
+ 
++unsafe extern "system" fn w_native_dispatch(env: *mut JNIEnv, cls: jclass, handle: jlong, bytes: jbyteArray) -> jboolean {
++    static PANIC: AtomicBool = AtomicBool::new(false);
++    match catch_unwind(AssertUnwindSafe(|| unsafe {
++        handle_native_dispatch(env, cls, handle, bytes)
++    })) {
++        Ok(r) => r,
++        Err(_) => {
++            log_once(&PANIC, "bridge: panic in nativeDispatch hook; passing through");
++            let orig_addr = ORIG_DISPATCH.load(Relaxed);
++            if orig_addr == 0 { return JNI_FALSE; }
++            let orig: DispatchFn = std::mem::transmute(orig_addr);
++            orig(env, cls, handle, bytes)
++        }
++    }
++}
++
+ unsafe fn bind_natives(env: *mut JNIEnv, guest_host: jobject) {
++    static BIND_LOCK_POISON: AtomicBool = AtomicBool::new(false);
+     if NATIVES_BOUND.load(Relaxed) { return; }
+-    let Ok(_g) = BIND_LOCK.lock() else { return; };
++    let _g = lock_or_recover(&BIND_LOCK, &BIND_LOCK_POISON, "bridge: BIND_LOCK poisoned; recovering");
+     if NATIVES_BOUND.load(Relaxed) { return; }
+     let Some(host) = Module::find("liblibdiscord_wasm_host.so") else { return; };
+     // Pair each export with the class that declares it. The bridge moved to
+@@ -483,16 +621,41 @@
+     jcall!(env, NewString, u.as_ptr(), u.len() as jsize)
+ }
+ 
+-unsafe extern "system" fn w_on_picked(env: *mut JNIEnv, _cls: jclass, id: jint, name: jstring, text: jstring, error: jstring) {
++unsafe fn handle_on_picked(env: *mut JNIEnv, id: jint, name: jstring, text: jstring, error: jstring) {
+     let (n, t, e) = (jstr16(env, name), jstr16(env, text), jstr16(env, error));
+     if let Some(f) = PICKED.get() { f(id, n, t, e); }
+ }
+-unsafe extern "system" fn w_on_confirm(_env: *mut JNIEnv, _cls: jclass, id: jint, ok: jboolean) {
++
++unsafe extern "system" fn w_on_picked(env: *mut JNIEnv, _cls: jclass, id: jint, name: jstring, text: jstring, error: jstring) {
++    static PANIC: AtomicBool = AtomicBool::new(false);
++    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
++        handle_on_picked(env, id, name, text, error);
++    }));
++    if result.is_err() {
++        log_once(&PANIC, "bridge: panic in onPicked callback; dropping");
++    }
++}
++
++unsafe fn handle_on_confirm(id: jint, ok: jboolean) {
+     if let Some(f) = CONFIRMED.get() { f(id, ok != 0); }
+ }
+ 
++unsafe extern "system" fn w_on_confirm(_env: *mut JNIEnv, _cls: jclass, id: jint, ok: jboolean) {
++    static PANIC: AtomicBool = AtomicBool::new(false);
++    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
++        handle_on_confirm(id, ok);
++    }));
++    if result.is_err() {
++        log_once(&PANIC, "bridge: panic in onConfirm callback; dropping");
++    }
++}
++
+ unsafe fn helper_class(env: *mut JNIEnv, name: &'static str) -> Result<jclass, String> {
+-    if let Some(&(_, c)) = HELPER_CLASSES.lock().unwrap().iter().find(|x| x.0 == name) { return Ok(c as jclass); }
++    static HELPER_POISON: AtomicBool = AtomicBool::new(false);
++    {
++        let g = lock_or_recover(&HELPER_CLASSES, &HELPER_POISON, "bridge: HELPER_CLASSES lock poisoned; recovering");
++        if let Some(&(_, c)) = g.iter().find(|x| x.0 == name) { return Ok(c as jclass); }
++    }
+     let gh = GUEST_HOST.load(Relaxed) as jobject;
+     if gh.is_null() { return Err("Phoenix's UI bridge is not up yet".into()); }
+     let loader = match HELPER_LOADER.get() {
+@@ -524,7 +687,8 @@
+         if jcall!(env, RegisterNatives, cls, &m, 1) != 0 { clear_exc(env); return Err(format!("RegisterNatives({name}) failed")); }
+     }
+     let g = jcall!(env, NewGlobalRef, cls) as usize;
+-    HELPER_CLASSES.lock().unwrap().push((name, g));
++    let mut classes = lock_or_recover(&HELPER_CLASSES, &HELPER_POISON, "bridge: HELPER_CLASSES lock poisoned; recovering");
++    classes.push((name, g));
+     Ok(g as jclass)
+ }
+ 
+@@ -605,3 +769,69 @@
+         r
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::panic::{catch_unwind, AssertUnwindSafe};
++    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
++    use std::sync::Mutex;
++
++    #[test]
++    fn log_once_flips_flag() {
++        let flag = AtomicBool::new(false);
++        log_once(&flag, "first");
++        assert!(flag.load(Relaxed));
++        // Second call must not panic or change semantics; flag stays set.
++        log_once(&flag, "second");
++        assert!(flag.load(Relaxed));
++    }
++
++    #[test]
++    fn lock_or_recover_returns_inner_on_poison() {
++        let m = Mutex::new(7u32);
++        let _ = catch_unwind(AssertUnwindSafe(|| {
++            if let Ok(_g) = m.lock() {
++                panic!("poison");
++            }
++        }));
++        assert!(m.lock().is_err());
++        let flag = AtomicBool::new(false);
++        let g = lock_or_recover(&m, &flag, "poisoned");
++        assert_eq!(*g, 7);
++        assert!(flag.load(Relaxed));
++    }
++
++    #[test]
++    fn jni_fn_returns_some_and_logs_none_once() {
++        let flag = AtomicBool::new(false);
++        let some: Option<fn() -> u32> = Some(|| 42);
++        let got = unsafe { jni_fn(some, &flag, "missing") };
++        assert_eq!(got.map(|f| f()), Some(42));
++        assert!(!flag.load(Relaxed));
++
++        let none: Option<fn() -> u32> = None;
++        let got = unsafe { jni_fn(none, &flag, "missing") };
++        assert!(got.is_none());
++        assert!(flag.load(Relaxed));
++        // Second miss does not flip anything unexpectedly.
++        let got = unsafe { jni_fn(none, &flag, "missing") };
++        assert!(got.is_none());
++    }
++
++    #[test]
++    fn catch_unwind_boundary_pattern_returns_fallback() {
++        static PANIC: AtomicBool = AtomicBool::new(false);
++        let r = match catch_unwind(AssertUnwindSafe(|| -> i32 {
++            panic!("boom");
++        })) {
++            Ok(v) => v,
++            Err(_) => {
++                log_once(&PANIC, "panic boundary");
++                -1
++            }
++        };
++        assert_eq!(r, -1);
++        assert!(PANIC.load(Relaxed));
++    }
++}
+--- a/plugin/hook/src/registry.rs	2026-12-03 10:53:21.803291499 +0100
++++ b/plugin/hook/src/registry.rs	2026-12-03 10:53:21.875118534 +0100
+@@ -6,7 +6,8 @@
+ use crate::module::Module;
+ use std::cell::Cell;
+ use std::ffi::c_void;
+-use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicU64, Ordering::Relaxed};
++use std::panic::{catch_unwind, AssertUnwindSafe};
++use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering::Relaxed};
+ use std::sync::OnceLock;
+ 
+ #[repr(C)]
+@@ -140,7 +141,7 @@
+     Ok(out)
+ }
+ 
+-unsafe extern "C" fn w_any(store: *mut c_void, ev: *const Event, ctx: *mut c_void) -> Res {
++unsafe fn handle_w_any(store: *mut c_void, ev: *const Event, ctx: *mut c_void) -> Res {
+     crate::jni::attach();
+     let ev = &*ev;
+     STORE.store(store, Relaxed);
+@@ -175,3 +176,47 @@
+         }
+     }
+ }
++
++unsafe extern "C" fn w_any(store: *mut c_void, ev: *const Event, ctx: *mut c_void) -> Res {
++    static PANIC: AtomicBool = AtomicBool::new(false);
++    match catch_unwind(AssertUnwindSafe(|| unsafe { handle_w_any(store, ev, ctx) })) {
++        Ok(r) => r,
++        Err(_) => {
++            if !PANIC.swap(true, Relaxed) {
++                crate::warn!("registry: panic in gateway hook; passing through");
++            }
++            // Best-effort pass-through: look up original handler and call it.
++            let ev_ref = &*ev;
++            let name = std::slice::from_raw_parts(ev_ref.name.p, ev_ref.name.n);
++            if let Some((_, s)) = SLOTS.get().and_then(|v| v.iter().enumerate().find(|(_, x)| x.name.as_bytes() == name)) {
++                return (s.orig)(store, ev, ctx);
++            }
++            OK
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::panic::{catch_unwind, AssertUnwindSafe};
++    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
++
++    #[test]
++    fn panic_boundary_pass_through_pattern() {
++        static PANIC: AtomicBool = AtomicBool::new(false);
++        let out = match catch_unwind(AssertUnwindSafe(|| -> Res {
++            panic!("boom");
++        })) {
++            Ok(r) => r,
++            Err(_) => {
++                if !PANIC.swap(true, Relaxed) {
++                    // log_once equivalent in test
++                }
++                OK
++            }
++        };
++        assert_eq!(out.w[0], u64::MAX);
++        assert!(PANIC.load(Relaxed));
++    }
++}

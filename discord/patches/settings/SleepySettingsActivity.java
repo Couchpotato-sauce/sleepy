@@ -37,6 +37,9 @@ import org.json.JSONObject;
  * page, but it keeps the app's look without a webview or a second runtime.
  */
 public final class SleepySettingsActivity extends Activity {
+    /** Published by the Rust sink in the main process; zero until the bridge starts. */
+    public static volatile int nativeCosmeticFlags;
+
     private static final int BG = 0xFF000000;
     private static final int CARD = 0xFF0B0B0C;
     private static final int FIELD = 0xFF1E1F22;

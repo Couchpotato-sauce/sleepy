@@ -1,8 +1,8 @@
 # Android source and reproducibility
 
 This branch contains the Sleepy Android modification source. It does not
-redistribute Discord's APK or splits; provide your own copy of Discord 358.2
-Alpha (358200), arm64.
+redistribute Discord's APK or splits; provide your own copy of Discord 358.4
+Alpha (358204), arm64.
 
 ## What is here
 
@@ -18,9 +18,9 @@ Alpha (358200), arm64.
 
 ## Required external material
 
-- Discord 358.2 Alpha (358200) arm64 APK and splits.
-- JDK, Android SDK build tools and an NDK for `aarch64-linux-android`.
-- `node` for the pinned phoenix-unlock patcher used by `00-unlock.sh`.
+- Discord 358.4 Alpha (358204) arm64 APK and splits.
+- JDK, Android SDK (with `zipalign` that supports `-P`), and an NDK for `aarch64-linux-android`.
+- `node` for phoenix-unlock and the patch stage's registry scan.
 - Sleepy Signer on the phone for the final `CN=sleepy` signature.
 
 The APK and splits are Discord's copyrighted build and are not committed.
@@ -29,14 +29,16 @@ The APK and splits are Discord's copyrighted build and are not committed.
 
 ```sh
 discord/tools/build-quiet.sh
-discord/scripts/02-patch.sh discord/build/357206
-discord/scripts/03-build.sh discord/build/357206 discord-alpha-357.6-patched
+discord/scripts/02-patch.sh discord/build/358204
+discord/scripts/03-build.sh discord/build/358204 discord-alpha-358.4-patched
 ```
 
 `build-quiet.sh` copies the tracked sink source into the phoenix-unlock plugin
 workspace, builds `libplg.so` for `aarch64-linux-android`, and writes
-`patches/native/libplg-arm64.so`. `02-patch.sh` applies the patch suite and
-`03-build.sh` rebuilds, aligns and stages the unsigned APK.
+`patches/native/libplg-arm64.so`. `02-patch.sh` applies the patch suite.
+`03-build.sh` rebuilds and aligns the unsigned APK in `build/358204/out/`.
+Set `ZIPALIGN` if the build cannot find your SDK tool. Use Sleepy Signer on the
+phone for the signature; see the [rebase note](reference/android-358204-2026-12-04.md).
 
 ## No JavaScript runtime
 
@@ -52,7 +54,7 @@ separate, untested change and can break a stock code path.
 ## Verify
 
 ```sh
-discord/tools/check-no-js.sh discord/dist/discord-alpha-358.2-patched-unsigned.apk
+discord/tools/check-no-js.sh discord/build/358204/out/discord-alpha-358.4-patched-unsigned.apk
 ```
 
 The check fails if the APK contains `libplg.js.so`, a QuickJS/rquickjs

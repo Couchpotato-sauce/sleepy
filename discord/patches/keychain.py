@@ -23,13 +23,13 @@ import re
 import sys
 
 UNWRAP = re.compile(
-    r"    invoke-static \{v6, v1\}, Lcom/discord/nativeapp/modules/\w+;->p"
+    r"    invoke-static \{v6, v1\}, Lcom/discord/nativeapp/modules/\w+;->\w"
     r"\(Ljavax/crypto/SecretKey;\[B\)\[B\n"
     r"(?:\s*\.line \d+\n)*"
     r"    move-result-object v1\n"
 )
 WRAP = re.compile(
-    r"    invoke-static \{v0, v1\}, Lcom/discord/nativeapp/modules/\w+;->q"
+    r"    invoke-static \{v0, v1\}, Lcom/discord/nativeapp/modules/\w+;->\w"
     r"\(Ljavax/crypto/SecretKey;\[B\)\[B\n"
     r"(?:\s*\.line \d+\n)*"
     r"    move-result-object v0\n"

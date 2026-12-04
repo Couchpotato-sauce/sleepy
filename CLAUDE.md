@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Sleepy patches the Discord Android client with a native Rust sink. The target
-is Discord 358.2 Alpha (358200) on arm64. Read `AGENTS.md` for the hard rules;
+is Discord 358.4 Alpha (358204) on arm64. Read `AGENTS.md` for the hard rules;
 this file is the fast path for daily work.
 
 ## Non-negotiables
@@ -28,20 +28,21 @@ this file is the fast path for daily work.
 # Native sink, helper dex, tests and lint
 discord/tools/build-quiet.sh
 
-# APK from the decoded 358.2 tree
-discord/scripts/02-patch.sh discord/build/358200
-discord/scripts/03-build.sh discord/build/358200 \
-  discord-alpha-358.2-patched
+# Unsigned APK from the decoded 358.4 tree
+discord/scripts/02-patch.sh discord/build/358204
+discord/scripts/03-build.sh discord/build/358204 \
+  discord-alpha-358.4-patched
 
-# Phone signing and install over the existing app
-PATH=$HOME/.local/opt/platform-tools:$PATH \
+# Only with the phone connected: sign and install over the existing app
+PATH="$HOME/.local/opt/platform-tools:$PATH" \
+  NAME=discord-alpha-358.4-patched-phone-signed.apk \
   discord/tools/install-phone.sh \
-  discord/dist/discord-alpha-358.2-patched-unsigned.apk
+  discord/build/358204/out/discord-alpha-358.4-patched-unsigned.apk
 ```
 
 `02-patch.sh` runs `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`,
 `native-sink.py`, `settings.py` and `system-font.py`. The last two compile
-`classes4.dex` and patch Phoenix's Typeface resolver.
+`classes5.dex` and patch Phoenix's Typeface resolver.
 
 ## Layout
 
@@ -90,9 +91,9 @@ discord/tools/smali-check.sh <file.smali>
 discord/tools/check-no-js.sh <apk>
 ```
 
-On device: check `versionCode=358200`, `adb logcat -s PhoenixJS`, the
-`quiet: system font active` line, `quiet: collapsed N promotion node(s)`, and
-that **Settings > Sleepy settings** opens the AMOLED activity.
+On device: check `versionCode=358204`, allowlisted `PhoenixJS` diagnostics,
+`quiet: system font active`, `quiet: collapsed N promotion node(s)`, and that
+**Settings > Sleepy settings** opens the AMOLED activity.
 
 ## Skill
 

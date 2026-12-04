@@ -244,6 +244,11 @@ extern "C" fn init() {
     // (including nested arrays) and filter_ops hides rendered cosmetic nodes by
     // id, asset URI/props, accessibility hints and container structure.
     let _ = CONFIG.set(load_config());
+    if let Some(config) = CONFIG.get() {
+        hook::jni::set_cosmetic_flags(
+            u8::from(config.hide_server_tags) | (u8::from(config.hide_profile_decorations) << 1),
+        );
+    }
     hook::jni::attach();
     hook::jni::listen(hook::jni::OPS, 1);
     hook::jni::listen(hook::jni::INVOKE, 1);
@@ -542,6 +547,9 @@ enum Op {
         id: i32,
         edits: Vec<(i32, i32, Vec<i32>)>,
     },
+    // Leyline gc.b (358203) reads one little-endian i32 for opcode 11.
+    // The filter does not interpret it, but must keep it in modified batches.
+    NodeOp11 { id: i32 },
 }
 
 struct Reader<'a> {
@@ -910,6 +918,7 @@ fn decode_ops(batch: &[u8]) -> Result<Vec<Op>, &'static str> {
                 }
                 Op::ChildEdits { id, edits }
             }
+            11 => Op::NodeOp11 { id: r.i32()? },
             _ => return Err("unknown op"),
         });
     }
@@ -987,6 +996,10 @@ fn encode_ops(ops: &[Op]) -> Vec<u8> {
                         w_i32(&mut out, *child);
                     }
                 }
+            }
+            Op::NodeOp11 { id } => {
+                w_u8(&mut out, 11);
+                w_i32(&mut out, *id);
             }
         }
     }
@@ -1073,7 +1086,6 @@ struct NodeInfo {
     has_profile_card_frame_artboard: bool,
     has_cdn_assets_anim: bool,
     has_anim_layer_props: bool,
-    has_src_or_uri: bool,
     has_visual_bg: bool,
     has_pill_style: bool,
     is_avatar: bool,
@@ -1747,6 +1759,8 @@ fn is_protected_container_id(aid: &str) -> bool {
         "profile-avatar",
         "profile-stage",
         "profile-header",
+        "profile-main",
+        "dm-title",
         "profile-body",
         "main-tabs-dock-frame",
         "composer-controls-frame",
@@ -2099,29 +2113,6 @@ fn has_media_uri_prop(props: &[(u16, Value)]) -> bool {
     })
 }
 
-fn has_non_empty_value_str(value: &Value, depth: u8) -> bool {
-    if depth > 4 {
-        return false;
-    }
-    match value {
-        Value::Str(s) => !s.trim().is_empty(),
-        Value::Arr(items) => items.iter().any(|item| has_non_empty_value_str(item, depth + 1)),
-        Value::Obj(entries) => entries
-            .iter()
-            .any(|(_, val)| has_non_empty_value_str(val, depth + 1)),
-        Value::Map(entries) => entries
-            .iter()
-            .any(|(_, val)| has_non_empty_value_str(val, depth + 1)),
-        _ => false,
-    }
-}
-
-fn has_src_or_uri_prop(props: &[(u16, Value)]) -> bool {
-    props
-        .iter()
-        .any(|(key, val)| matches!(*key, SRC | URI) && has_non_empty_value_str(val, 0))
-}
-
 fn is_non_zero_visual_prop(val: &Value) -> bool {
     !matches!(val, Value::Null | Value::Bool(false) | Value::I32(0) | Value::I64(0))
 }
@@ -2256,6 +2247,10 @@ fn matches_decoration_hint(props: &[(u16, Value)]) -> bool {
 fn matches_server_tag_hint(props: &[(u16, Value)]) -> bool {
     const PHRASES: &[&str] = &["server tag", "guild tag", "clan tag"];
     matches_cosmetic_hint(props, PHRASES, false)
+}
+
+fn is_row_name_effect(aid: &str) -> bool {
+    aid.eq_ignore_ascii_case("row-name-effect")
 }
 
 fn matches_decoration_id(aid: &str) -> bool {
@@ -2414,6 +2409,7 @@ fn is_server_tag_surface_id(aid: &str) -> bool {
         || has_token_seq(&tokens, &["channel", "member"], false)
         || has_token_seq(&tokens, &["dm", "row"], false)
         || has_token_seq(&tokens, &["dm", "header"], false)
+        || has_token_seq(&tokens, &["dm", "title"], false)
         || has_token_seq(&tokens, &["private", "channel"], false)
         || has_token_seq(&tokens, &["message", "author"], false)
 }
@@ -2426,13 +2422,8 @@ fn is_bare_tag_compound_id(aid: &str) -> bool {
     if is_excluded_cosmetic_surface(&tokens) || is_non_server_tag_wrapper_tokens(&tokens) {
         return false;
     }
-    tokens.first().map(String::as_str) == Some("tag")
-        && tokens.get(1).is_some_and(|t| {
-            t == "text"
-                || eq_or_plural(t, "icon")
-                || eq_or_plural(t, "graphic")
-                || eq_or_plural(t, "container")
-        })
+    matches!(tokens.as_slice(), [tag, part]
+        if tag == "tag" && matches!(part.as_str(), "text" | "icon" | "graphic" | "container"))
 }
 
 fn matches_server_tag_id(aid: &str) -> bool {
@@ -2456,7 +2447,6 @@ fn matches_server_tag_id(aid: &str) -> bool {
         || has_token_seq(&tokens, &["primary", "guild"], false)
         || has_token_seq(&tokens, &["primary", "tag"], true)
         || has_token_seq(&tokens, &["tag", "after", "text"], false)
-        || has_token_seq(&tokens, &["message", "header", "tag"], true)
         || has_token_seq(&tokens, &["guild", "chiplet"], true)
         || has_token_seq(&tokens, &["clan", "chiplet"], true)
         || has_token_seq(&tokens, &["server", "chiplet"], true)
@@ -2464,25 +2454,7 @@ fn matches_server_tag_id(aid: &str) -> bool {
     {
         return true;
     }
-    // Any profile, member, DM, author, participant, recipient, you or user container carrying a `-tag` segment.
-    let surface_idx = tokens.iter().position(|t| {
-        matches!(
-            t.as_str(),
-            "profile"
-                | "member"
-                | "dm"
-                | "author"
-                | "you"
-                | "user"
-                | "username"
-                | "identity"
-                | "participant"
-                | "recipient"
-                | "caller"
-                | "speaker"
-        )
-    });
-    surface_idx.is_some_and(|idx| tokens[idx + 1..].iter().any(|t| eq_or_plural(t, "tag")))
+    false
 }
 
 fn is_tag_icon_id(aid: &str) -> bool {
@@ -2700,7 +2672,7 @@ fn set_prop(props: &mut Vec<(u16, Value)>, key: u16, value: Value) {
 
 fn hide_props_for_node(info: Option<&NodeInfo>) -> Vec<(u16, Value)> {
     let mut props = hide_props();
-    if info.is_some_and(|n| n.kind.is_anim()) {
+    if info.is_some_and(|n| n.kind.is_anim_or_image()) {
         for (k, v) in ANIM_STOP_PROPS {
             props.push((k, Value::Bool(v)));
         }
@@ -2833,7 +2805,8 @@ impl UiTree {
                     }));
             info.excluded_subtree |= excl_subtree;
             info.excluded_surface = excl_surface;
-            info.id_deco |= !excl_subtree && id_deco;
+            info.id_deco |= !excl_subtree
+                && (id_deco || (info.kind.is_anim() && id_props(props).any(is_row_name_effect)));
             info.id_tag |= !excl_subtree && id_tag;
             info.bare_tag_id |= !excl_subtree && !id_tag && bare_tag;
             info.is_tag_icon_id |=
@@ -2885,7 +2858,6 @@ impl UiTree {
             }
         }
         if props.iter().any(|(k, _)| ASSET_KEYS.contains(k)) {
-            info.has_src_or_uri |= has_src_or_uri_prop(props);
             if props_match_asset(props, is_avatar_media_uri) {
                 info.is_avatar = true;
             }
@@ -3088,6 +3060,18 @@ impl UiTree {
         walk(self, root, true, max_depth, &mut seen)
     }
 
+    fn has_server_badge(&self, id: i32, depth: u8) -> bool {
+        depth != 0 && self.nodes.get(&id).is_some_and(|node| {
+            node.children.iter().take(6).any(|&child| {
+                self.nodes.get(&child).is_some_and(|info| {
+                    !info.excluded_subtree
+                        && !info.non_server_tag_surface
+                        && (info.asset_tag || self.has_server_badge(child, depth - 1))
+                })
+            })
+        })
+    }
+
     fn is_bare_tag_in_server_context(&self, id: i32) -> bool {
         let Some(info) = self.nodes.get(&id) else {
             return false;
@@ -3100,6 +3084,9 @@ impl UiTree {
             || self.has_non_server_tag_descendant(id, 4)
         {
             return false;
+        }
+        if self.has_server_badge(id, 3) && !self.is_in_non_server_tag_context(id) {
+            return true;
         }
         let mut cur = info.parent;
         for _ in 0..12 {
@@ -3116,10 +3103,17 @@ impl UiTree {
             {
                 return false;
             }
-            if anc.id_tag || anc.asset_tag || anc.server_tag_surface {
+            if anc.id_tag || anc.asset_tag || anc.hint_tag {
                 return true;
             }
-            if anc.excluded_surface {
+            if (anc.bare_tag_id || anc.has_pill_style)
+                && !anc.server_tag_surface
+                && self.has_server_badge(anc_id, 3)
+            {
+                return true;
+            }
+            // Do not infer identity from being somewhere inside a profile/DM.
+            if anc.excluded_surface || anc.server_tag_surface {
                 return false;
             }
             cur = anc.parent;
@@ -3280,11 +3274,9 @@ impl UiTree {
                 || info.has_anim_layer_props;
         }
         if widget_surface_closest {
-            if info.kind == NodeKind::Rive {
-                return info.has_profile_card_effect_props || !info.has_src_or_uri;
-            }
-            return info.has_anim_layer_props
-                || (info.kind == NodeKind::VectorAnim && info.has_cdn_assets_anim);
+            // Widget animations can be opaque (no URI or native id); only
+            // effect/frame evidence separates one from a real activity widget.
+            return info.has_profile_card_effect_props;
         }
         if in_row_nameplate
             && info.has_cdn_assets_anim
@@ -3661,8 +3653,17 @@ impl UiTree {
                 || (info.hint_tag
                     && !info.non_server_tag_surface
                     && !self.subtree_has_protected_or_real_content(id, true));
-            let deco_hit = !excluded && flags.decorations && allow_deco;
-            let tag_hit = !excluded && flags.server_tags && allow_tag;
+            // Some cosmetic names also identify the containing avatar/row.
+            // Keep a mixed container; its independently matched overlay can go.
+            let real_media = info.is_avatar || info.is_banner || info.has_stream_id
+                || info.has_non_cosmetic_media;
+            let real_children = !info.children.is_empty()
+                && self.subtree_has_protected_or_real_content(id, false);
+            let deco_hit = !excluded && flags.decorations && allow_deco && !real_media && !real_children;
+            let tag_hit = !excluded && flags.server_tags && allow_tag
+                && !info.non_server_tag_surface
+                && !self.is_in_non_server_tag_context(id)
+                && !real_media;
             let non_cosmetic_hit =
                 (flags.declutter && info.is_promo) || (flags.pending && info.is_pending);
             if deco_hit || tag_hit || non_cosmetic_hit {
@@ -3888,7 +3889,7 @@ fn filter_segment(
                     let info = tree.nodes.get(id);
                     let strip_media =
                         info.is_some_and(|n| n.cosmetic_hidden || n.kind.is_anim_or_image());
-                    let stop_anim = info.is_some_and(|n| n.kind.is_anim());
+                    let stop_anim = info.is_some_and(|n| n.kind.is_anim_or_image());
                     apply_hide(props, strip_media, stop_anim);
                     *collapsed += 1;
                     *changed = true;
@@ -4262,15 +4263,9 @@ mod tests {
             "serverTagContainer",
             "member-guild-tag",
             "member-server-tag",
-            "member-tag-container",
-            "memberTag",
-            "profile-tag",
-            "profileTagContainer",
             "dm-guild-tag",
-            "dm-tag",
-            "dmTagContainer",
-            "message-author-tag",
             "messageAuthorServerTag",
+            "reply-guild-tag",
             "tag-after-text",
             "tagAfterText",
             "serverTagText",
@@ -4278,14 +4273,24 @@ mod tests {
             "clanTagGraphic",
             "primaryGuildTagContainer",
             "primaryTagText",
-            "profile-popout-tag-text",
-            "profile-header-tag-icon",
-            "member-row-tag-graphic",
-            "dm-tag-container",
         ] {
             assert!(matches_server_tag(&with_id(id)), "server tag missed: {id}");
         }
         for id in [
+            "member-tag-container",
+            "memberTag",
+            "profile-tag",
+            "profileTagContainer",
+            "dm-tag",
+            "dmTagContainer",
+            "message-author-tag",
+            "profile-popout-tag-text",
+            "profile-header-tag-icon",
+            "member-row-tag-graphic",
+            "dm-tag-container",
+            "TagTextInput",
+            "message-header-tag",
+            "author-role-tag",
             "TagText",
             "TagIcon",
             "TagGraphic",
@@ -4371,6 +4376,15 @@ mod tests {
         0
     }
 
+    const TEST_CLAN_BADGE: &str = "https://cdn.discordapp.com/clan-badges/1/example.png";
+
+    fn clan_badge_props(part: &str) -> Vec<(u16, Value)> {
+        vec![
+            (ACCESSIBILITY_ID, Value::Str(part.to_owned())),
+            (URI, Value::Str(TEST_CLAN_BADGE.to_owned())),
+        ]
+    }
+
     fn batch(ops: &[Op]) -> Vec<u8> {
         encode_ops(ops)
     }
@@ -4385,6 +4399,82 @@ mod tests {
                 (HEIGHT, Value::F64(40.0)),
             ],
         }
+    }
+
+    #[test]
+    fn preserves_leyline_op11_while_filtering_the_rest_of_the_batch() {
+        // Reducing the new opcode to an unknown op used to discard the whole
+        // batch. Use hand-written wire bytes, not encode_ops, for this opcode.
+        let command = [11, 0x78, 0x56, 0x34, 0x12];
+        let mut data = vec![1];
+        data.extend(command);
+        data.extend(&batch(&[Op::Create {
+            id: 8,
+            kind: "image".to_owned(),
+            props: clan_badge_props("reply-guild-tag"),
+        }])[1..]);
+        assert_eq!(encode_ops(&decode_ops(&data).unwrap()), data);
+        assert!(decode_ops(&[1, 11, 0]).is_err());
+        assert!(decode_ops(&[1, 12, 0, 0, 0, 0]).is_err());
+
+        let Action::Replace(out) = filter_ops(&data) else {
+            panic!("the clan badge in a Leyline batch should be hidden");
+        };
+        assert_eq!(out[1..6], command);
+        let ops = decode_ops(&out).unwrap();
+        assert!(is_node_hidden(&ops, 8));
+        assert!(!has_prop(node_props(&ops, 8).unwrap(), URI));
+    }
+
+    #[test]
+    fn hides_358203_renderer_layers_and_preserves_member_identity() {
+        let node = |id, kind: &str, aid: &str, media: &str| Op::Create {
+            id,
+            kind: kind.to_owned(),
+            props: vec![
+                (ACCESSIBILITY_ID, Value::Str(aid.to_owned())),
+                (SRC, Value::Str(media.to_owned())),
+                (AUTOPLAY, Value::Bool(true)),
+            ],
+        };
+        let data = batch(&[
+            Op::Root { id: 0 },
+            node(1, "view", "profile-main", ""),
+            node(2, "vector_anim", "profile-frame-front", "res://frame.riv"),
+            node(3, "image", "profile-frame-behind", "res://frame.png"),
+            node(4, "vector_anim", "profile-effect-layer", "res://effect.riv"),
+            node(5, "image", "profile-avatar-decoration", "https://cdn.discordapp.com/avatar-decoration-presets/example.png"),
+            node(6, "image", "profile-banner", "https://cdn.discordapp.com/banners/1/a_test.gif"),
+            node(7, "view", "dm-title", ""),
+            node(8, "lottie", "profile-nameplate", "res://cosmetic.json"),
+            node(9, "view", "member-row", ""),
+            node(10, "vector_anim", "row-name-effect", "res://example.riv"),
+            node(11, "image", "member-avatar", "https://cdn.discordapp.com/avatars/1/a_test.gif"),
+            Op::Create {
+                id: 12,
+                kind: "text".to_owned(),
+                props: vec![(TEXT, Value::Str("Jo".to_owned()))],
+            },
+            node(13, "rive", "spinner", "res://spinner.riv"),
+            Op::Children { id: 1, ids: vec![2, 3, 4, 5, 6, 13] },
+            Op::Children { id: 7, ids: vec![8] },
+            Op::Children { id: 9, ids: vec![10, 11, 12] },
+        ]);
+        let Action::Replace(out) = filter_ops(&data) else {
+            panic!("expected the cosmetic layers to be hidden");
+        };
+        let ops = decode_ops(&out).unwrap();
+        for id in [2, 3, 4, 5, 8, 10] {
+            assert!(is_node_hidden(&ops, id), "layer {id}");
+            let props = node_props(&ops, id).unwrap();
+            assert!(!has_prop(props, SRC));
+            assert_eq!(prop_bool_val(props, AUTOPLAY), Some(false));
+        }
+        for id in [1, 6, 7, 9, 11, 12, 13] {
+            assert!(!is_node_hidden(&ops, id), "real view {id}");
+        }
+        assert_eq!(prop_bool_val(node_props(&ops, 11).unwrap(), AUTOPLAY), Some(true));
+        assert_eq!(prop_str(node_props(&ops, 12).unwrap(), TEXT), Some("Jo"));
     }
 
     #[test]
@@ -5050,7 +5140,7 @@ mod tests {
             Op::Create {
                 id: 303,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                props: clan_badge_props("TagIcon"),
             },
             Op::Create {
                 id: 304,
@@ -5329,7 +5419,10 @@ mod tests {
             Op::Create {
                 id: 25,
                 kind: "rive".to_owned(),
-                props: vec![(AUTOPLAY, Value::Bool(true))],
+                props: vec![
+                    (ARTBOARD, Value::Str("ProfileEffectLayer".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
             },
             Op::Create {
                 id: 26,
@@ -5649,20 +5742,20 @@ mod tests {
     fn hides_dm_and_channel_list_tags_and_collapses_gaps() {
         let with_id = |id: &str| vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
         for id in [
-            "dm-row-tag",
+            "dm-row-guild-tag",
             "dm-channel-server-tag",
             "channel-list-guild-tag",
             "voice-channel-guild-tag",
             "voice-guild-tag-chiplet",
             "guild-tag-chiplet",
             "base-guild-tag-chiplet",
-            "channel-member-tag",
-            "voice-participant-tag",
-            "dm-tag-text",
-            "dm-tag-icon",
-            "dm-tag-graphic",
-            "dm-tag-container",
-            "voice-participant-tag-container",
+            "channel-member-guild-tag",
+            "voice-participant-guild-tag",
+            "dm-guild-tag-text",
+            "dm-guild-tag-icon",
+            "dm-guild-tag-graphic",
+            "dm-guild-tag-container",
+            "voice-participant-guild-tag-container",
         ] {
             assert!(matches_server_tag(&with_id(id)), "tag id missed: {id}");
         }
@@ -5951,7 +6044,7 @@ mod tests {
             Op::Create {
                 id: 64,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagGraphic".to_owned()))],
+                props: clan_badge_props("TagGraphic"),
             },
             Op::Create {
                 id: 65,
@@ -5978,7 +6071,7 @@ mod tests {
         }
         assert_eq!(children_of(&ops3, 61), Some(vec![62]));
 
-        // DM row using TagContainer + TagIcon + styled TagText collapses cleanly.
+        // An identified server tag collapses without removing the DM name.
         let dm_bare_tag = batch(&[
             Op::Create {
                 id: 70,
@@ -6002,7 +6095,7 @@ mod tests {
             Op::Create {
                 id: 73,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                props: clan_badge_props("TagIcon"),
             },
             Op::Create {
                 id: 74,
@@ -6318,6 +6411,7 @@ mod tests {
                 id: 29,
                 kind: "rive".to_owned(),
                 props: vec![
+                    (ARTBOARD, Value::Str("ProfileEffectLayer".to_owned())),
                     (AUTOPLAY, Value::Bool(true)),
                     (LOOP, Value::Bool(true)),
                 ],
@@ -6544,7 +6638,7 @@ mod tests {
             Op::Create {
                 id: 6,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                props: clan_badge_props("TagIcon"),
             },
             Op::Create {
                 id: 7,
@@ -6573,7 +6667,7 @@ mod tests {
             Op::Create {
                 id: 10,
                 kind: "image".to_owned(),
-                props: vec![(URI, Value::Str("res://tag_graphic".to_owned()))],
+                props: vec![(URI, Value::Str(TEST_CLAN_BADGE.to_owned()))],
             },
             Op::Create {
                 id: 11,
@@ -6614,7 +6708,7 @@ mod tests {
             Op::Create {
                 id: 17,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                props: clan_badge_props("TagIcon"),
             },
             Op::Create {
                 id: 18,
@@ -6672,7 +6766,7 @@ mod tests {
             Op::Create {
                 id: 3,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                props: clan_badge_props("TagIcon"),
             },
             Op::Create {
                 id: 10,
@@ -6694,7 +6788,7 @@ mod tests {
             Op::Create {
                 id: 12,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagGraphic".to_owned()))],
+                props: clan_badge_props("TagGraphic"),
             },
             Op::Create {
                 id: 20,
@@ -6714,7 +6808,7 @@ mod tests {
             Op::Create {
                 id: 22,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                props: clan_badge_props("TagIcon"),
             },
             Op::Create {
                 id: 30,
@@ -6845,7 +6939,7 @@ mod tests {
                 id: 8,
                 kind: "vector_anim".to_owned(),
                 props: vec![
-                    (VIEW_MODEL_INSTANCE, Value::Str("FrameVM".to_owned())),
+                    (VIEW_MODEL_INSTANCE, Value::Str("ProfileFrameLayer".to_owned())),
                     (AUTOPLAY, Value::Bool(true)),
                 ],
             },
@@ -7489,7 +7583,7 @@ mod tests {
                 id: 205,
                 kind: "vector_anim".to_owned(),
                 props: vec![
-                    (VIEW_MODEL_INSTANCE, Value::Str("FrameVM".to_owned())),
+                    (VIEW_MODEL_INSTANCE, Value::Str("ProfileFrameLayer".to_owned())),
                     (AUTOPLAY, Value::Bool(true)),
                 ],
             },
@@ -7510,8 +7604,8 @@ mod tests {
         assert!(is_node_hidden(&ops_late, 205));
         assert_eq!(children_of(&ops_late, 200), Some(vec![]));
 
-        // Positive case directly under profile-widgets: unnamed vector effect, unnamed Rive effect (no SRC/URI),
-        // and effect-evidenced Rive still hide while sibling opaque "Game" Rive stays visible.
+        // A widget can carry either an effect or an opaque Rive animation.
+        // Only the two effects with frame/effect evidence should hide.
         UI_TREE.lock().unwrap().clear();
         let direct_effects_and_opaque_game = batch(&[
             Op::Create {
@@ -7558,7 +7652,7 @@ mod tests {
             panic!("expected direct effects under profile-widgets to hide");
         };
         let ops_direct_fx = decode_ops(&out_direct_fx).unwrap();
-        for hidden_id in [302, 303, 304] {
+        for hidden_id in [302, 304] {
             assert!(
                 is_node_hidden(&ops_direct_fx, hidden_id),
                 "expected direct profile-widgets effect {hidden_id} hidden"
@@ -7566,7 +7660,8 @@ mod tests {
         }
         assert!(!is_node_hidden(&ops_direct_fx, 300));
         assert!(!is_node_hidden(&ops_direct_fx, 301));
-        assert_eq!(children_of(&ops_direct_fx, 300), Some(vec![301]));
+        assert!(!is_node_hidden(&ops_direct_fx, 303));
+        assert_eq!(children_of(&ops_direct_fx, 300), Some(vec![301, 303]));
     }
 
     #[test]
@@ -7601,7 +7696,7 @@ mod tests {
             Op::Create {
                 id: 4,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                props: clan_badge_props("TagIcon"),
             },
             // Border + radius only unnamed pill-styled header row inside member-row with 6-char username.
             Op::Create {
@@ -7630,7 +7725,7 @@ mod tests {
             Op::Create {
                 id: 13,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                props: clan_badge_props("TagIcon"),
             },
             // Unnamed pill-styled header row wrapping the short username in a View + direct TagIcon.
             Op::Create {
@@ -7658,7 +7753,7 @@ mod tests {
             Op::Create {
                 id: 23,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                props: clan_badge_props("TagIcon"),
             },
             Op::Children { id: 2, ids: vec![3, 4] },
             Op::Children { id: 21, ids: vec![22] },
@@ -8105,7 +8200,7 @@ mod tests {
             Op::Create {
                 id: 86,
                 kind: "image".to_owned(),
-                props: vec![(ACCESSIBILITY_ID, Value::Str("TagIcon".to_owned()))],
+                props: clan_badge_props("TagIcon"),
             },
             Op::Create {
                 id: 87,
@@ -8236,7 +8331,7 @@ mod tests {
             Op::Create {
                 id: 105,
                 kind: "image".to_owned(),
-                props: vec![(URI, Value::Str("res://clan_graphic".to_owned()))],
+                props: vec![(URI, Value::Str(TEST_CLAN_BADGE.to_owned()))],
             },
             Op::Create {
                 id: 106,
@@ -8262,7 +8357,8 @@ mod tests {
         assert!(!is_node_hidden(&ops, 101));
         assert_eq!(children_of(&ops, 100), Some(vec![101]));
 
-        // Direct TagText, TagIcon, TagGraphic and TagContainer under profile-popout also hide.
+        // A profile pop-out can contain other chips. With no badge, tag
+        // label or guild ID, the bare parts must all stay visible.
         let popout_direct = batch(&[
             Op::Create {
                 id: 110,
@@ -8306,15 +8402,6 @@ mod tests {
                 ids: vec![111, 112, 113, 114, 115],
             },
         ]);
-        let Action::Replace(out_direct) = filter_ops(&popout_direct) else {
-            panic!("expected direct profile-popout Tag* nodes to hide");
-        };
-        let ops_direct = decode_ops(&out_direct).unwrap();
-        for id in [112, 113, 114, 115] {
-            assert!(is_node_hidden(&ops_direct, id), "expected direct popout tag {id} hidden");
-        }
-        assert!(!is_node_hidden(&ops_direct, 110));
-        assert!(!is_node_hidden(&ops_direct, 111));
-        assert_eq!(children_of(&ops_direct, 110), Some(vec![111]));
+        assert!(matches!(filter_ops(&popout_direct), Action::Pass));
     }
 }

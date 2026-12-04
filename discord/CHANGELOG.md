@@ -4,8 +4,7 @@ All notable changes to this build are recorded here.
 
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the [Google developer documentation style guide](https://developers.google.com/style).
-Versions are listed newest first. Each version is a signed, installable APK in
-`dist/`.
+Versions are listed newest first. Sign unsigned builds with Sleepy Signer before you install them.
 
 Write entries for the reader, not for the author:
 
@@ -19,15 +18,32 @@ Write entries for the reader, not for the author:
 
 ### Changed
 
+- **You can build for Discord 358.4 Alpha (`358204`) on arm64.** The tracker base and splits verify, the patch suite applies 70 targets with no failures, and the unsigned APK is ready for Sleepy Signer.
+- **Your network blocklist follows the 358.4 OkHttp rename.** All four stats interceptors sit on the application list again.
+- **Your native telemetry and log patches follow the 358.4 host layout.** The new instruction addresses are verified byte for byte before writing.
+- **Your UI filters keep working on 358.4.** The Leyline bridge, the version 1 wire format, and opcode 11 (`revive`) match the new tree; the sink decoder is unchanged.
+
+## [358.3 Alpha] - 2026-12-03
+
+### Changed
+
+- **You can build for Discord 358.3 Alpha (`358203`) on arm64.** The APK build aligns an unsigned output; use Sleepy Signer on your phone to sign it.
+- **Your Discord fallback keeps its stock Hermes code apart from the Sentry DSN edit.** The 358.2 numeric stub table is not applied to 358.3.
+
+### Fixed
+
+- **Your native filters recognize the moved Leyline bridge and keep filtering batches that contain the new opcode.** See the [358203 rebase note](reference/android-358203-2026-12-03.md).
+- **Hide server tags and Hide profile decorations also cover the native message-author binder.** Matched gateway updates clear cached cosmetic fields, and matched Phoenix layers have their playback disabled; on-device visual checks are pending.
+
+## [358.2 Alpha] - 2026-12-02
+
+### Changed
+
 - **The `:sleepy` settings process no longer relies on a `MainApplication` guard.** The 358.2 tree has no `:sleepy` branch in `attachBaseContext`; the activity runs in its own process and the settings row opens it directly.
 - **The dropped device and call fixes are removed from the patch sources.** Their functions, options, manifest rows and build keys no longer ship, so the tree is closer to stock Discord plus the Sleepy plugins.
 - **The blocklist matches host rules on the authority and the API flag on the path.** See the [cleanup note](reference/android-cleanup-2026-12-02.md).
 - **The rebuilt 358.2 APK is installed on the phone.** Sleepy Signer signed it with the phone key (`CN=sleepy`) and `adb install -r` kept `com.discord`; the phone-signed copy is `c71fe653…` (278,994,352 bytes). The local test-key build is `0bfe5bfc…` (278,683,059 bytes).
-- **The 358.2 build uses the stock video surface again.** The blank-video and
-  EGL workarounds are off, so video tiles and PIP use Discord's own
-  `TextureView` renderer. If the Android 17 DP11 layer release returns, the
-  blank-video switch is the stable fallback. See the
-  [video and tag note](reference/android-3582-video-tags-2026-12-02.md).
+- **The 358.2 build uses the stock video surface again.** Video tiles and PIP use Discord's `TextureView` renderer; see the [video and tag note](reference/android-3582-video-tags-2026-12-02.md).
 - **The native sink is rebuilt from the current source.** The APK carries the
   reentrant UI lock, the panic guard and the 8192-id hidden-node cap.
 - **The APK is rebased on Discord 358.2 Alpha (358200).** The native sink
@@ -61,8 +77,7 @@ Write entries for the reader, not for the author:
 - **The PayPal logger path is blocked by its full path, and the host list drops three subsumed entries.** The interceptor rebuilds 49 host, 1 path and 81 API rules.
 - **An unchanged Android tree reuses the built APK.** The cache stores the post-build unsigned hash, so the signed output is no longer rebuilt every run.
 - **Server tags no longer draw in DM rows or the channel list.** The native UI tree hides tag pills inside rows and detaches hidden children so the empty pill space collapses, while avatars, channel rows, message content, emoji, stickers and call streams stay. The gateway also walks top-level arrays and strips DM recipient clan tags and collectibles.
-- **Profile pop-out server tags no longer draw.** The bare `TagText`, `TagIcon`, `TagGraphic` and `TagContainer` ids are matched only inside server-tag surfaces. Bot, GIF, game, PayPal and stream-quality tags stay visible, as do short usernames beside a tag icon.
-- **Profile-card decorations, frames, effects and animations no longer play.** Decoration containers, banner and avatar stacks, the `profile-widgets` effect chain and card effect assets are matched. Spinners, typing and voice animations, named game/activity widgets and opaque widgets stay.
+- **The 358.2 profile pop-out and card-effect fixes do not pass visual verification.** The third pass shipped native matchers and synthetic tests, but users could still see the tag text and playing effects; see the [358203 rebase note](reference/android-358203-2026-12-03.md).
 - **The installed 358.2 build starts with its native filters active.** Startup reports the hooked gateway events, message slots and cosmetic slots, the system font active, and the expected blocklist drops; the crash buffer is empty.
 - **Requests without a query string no longer throw in the blocklist, and API rules work again.** The response helper's branches were inverted, so `/api/` was never recognised.
 - **A tracking host named in a path or search term no longer drops an unrelated request.** Host rules read the authority, not the whole URL.

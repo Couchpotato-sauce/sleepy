@@ -1,27 +1,39 @@
 # Android — task board
 
-Updated: 2026-12-02 23:35 CET
+Updated: 2026-12-04
 
 ## Current requests
+
+- [x] **Rebase to Discord 358204 and validate the unsigned APK.** The Vendetta
+  tracker base and arm64, English, hdpi, and xxhdpi splits verify with the stock
+  certificate. The unlock, decode, native sink and patch suite pass (70 applied,
+  0 failed), and the unsigned APK is staged at `discord/dist/`. See the
+  [358204 rebase note](discord/reference/android-358204-2026-12-04.md).
+- [ ] **Phone-sign, install, and visually verify 358204.** ADB lists no phone.
+  Check your profile, the profile pop-out, the member list, the DM header, and
+  message authors with both cosmetic switches on, then verify the preserved
+  tags, media, activity, and message content. The 358.3 visual checklist
+  carries over.
+- [x] **Rebase to Discord 358203 and validate the unsigned APK.** Started and
+  staged December 3. The rebase fixes the moved Leyline bridge and opcode,
+  clears matched gateway cosmetics, and guards the native chat author binder.
+  The Vendetta tracker base and splits verify with the stock certificate.
+  See the [358203 rebase note](discord/reference/android-358203-2026-12-03.md).
+- [x] **Phone-sign, install, and visually verify 358203.** Closed as superseded
+  by the 358.4 rebase before a phone was available; the visual checks move to
+  358.4 above. The December 2 profile pop-out and effect pass does not count as
+  a fix.
 
 - [x] **Hide tags in DM rows and the channel list and collapse the pill gap.**
   The device check confirms DM and channel-list tags are gone. The sink has
   43 tests, the APK is rebuilt, phone-signed as `c71fe653…` and installed.
   See the [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
-- [x] **Install and visually check the profile pop-out and card-effect build.**
-  The third pass hides the pop-out server tag by bare `Tag*` ids scoped to
-  server-tag surfaces, keeps bot/GIF/game/PayPal/stream-quality tags and short
-  usernames, and hides profile-card effects without hiding spinners, typing,
-  voice or activity widgets. 43 tests pass and Clippy is clean. The APK is
-  `352b9aee…` (277,594,264 bytes unsigned) / `05b1cd08…` (278,781,363 bytes
-  test-signed). ADB reconnected and the phone-signed copy `f23ed727…`
-  (279,088,560 bytes) is installed. The final audits ran; the security fixes now listen for message events, use
-  `panic = unwind`, chmod `quiet.json` to 0600, guard prop-count overflow,
-  fix the PayPal path rule and make the APK cache reusable. The JNI,
-  `load_config`, `resolve_hidden` and documentation items are fixed too. The
-  cold-start sample is 183 ms, PSS 381,017 kB, RSS 559,628 kB, swap 0 and no
-  crash or ANR; the visual check remains for the user. `claude-codex` is
-  reserved by the user and must not be used.
+- [x] **Install the 358.2 profile pop-out and card-effect build.** Sleepy
+  Signer signed `f23ed727…` (279,088,560 bytes) and installed it over
+  `com.discord`. The 43 tests, Clippy, and startup checks passed, but the
+  reported visible tag and effects invalidate the third pass as a cosmetic
+  fix. The visual follow-up is the open 358203 request above. `claude-codex`
+  remains reserved by the user.
 - [x] **Rebuild 358.2 with stock video and broader tag hiding.** The tree's
   blank-video workaround was still applied even though the option was off; it
   is replaced with the stock `VideoStreamViewManager`, so video and PIP use
@@ -52,6 +64,12 @@ Updated: 2026-12-02 23:35 CET
       [cleanup note](discord/reference/android-cleanup-2026-12-02.md).
 
 ## Delivered
+
+- **JNI hook hardening (2026-12-03).** Hook JNI/bridge entry points now catch
+  unwinds, recover poisoned mutexes where safe, and check JNI function-table
+  slots before calling them. On failure they log once and pass through or skip
+  safely, keeping hook state consistent and preserving filter behavior. See
+  [android-jni-hardening-2026-12-03.md](discord/reference/android-jni-hardening-2026-12-03.md).
 
 - **Final Android audits, December 2.** AGY Hydrogen xhigh reviewed security,
   performance and unused code. The two high security findings are fixed:
@@ -168,17 +186,15 @@ Updated: 2026-12-02 23:35 CET
 
 ## Delivery
 
-- APK: `discord/build/358200/out/discord-alpha-358.2-patched-unsigned.apk`
-  (`352b9aee…`, 277,594,264 bytes) for phone signing,
-  `discord/build/358200/out/discord-alpha-358.2-patched-aligned-signed.apk`
-  (`05b1cd08…`, 278,781,363 bytes) from the local test key. These replace the
-  earlier `e75a1a8d…`/`b3629061…` files.
-- The installed phone-signed build is
-  `discord/dist/discord-alpha-358.2-patched-phone-signed.apk` (`f23ed727…`,
-  279,088,560 bytes), installed over `com.discord` (`versionCode=358200`,
-  `lastUpdateTime` 23:34). The app was never uninstalled. The crash buffer is
-  empty and no ANR has occurred since boot.
-- Reports:
+- **358203 unsigned (JNI-hardening pass):** [`discord/dist/discord-alpha-358.3-patched-unsigned.apk`](discord/dist/discord-alpha-358.3-patched-unsigned.apk)
+  (263,901,105 bytes, SHA-256 `90c16cdc7d485d22160f30a51f882871eb37db0f011d7a72d651ca68beba903e`).
+  It is `com.discord`, `versionCode=358203`, arm64. This pass hardens the hook
+  JNI boundaries only; filters and behavior are unchanged. Use the phone-only
+  signing command in the [rebase note](discord/reference/android-358203-2026-12-03.md).
+- **358200 historical:** the December 2 unsigned APK was `352b9aee…`
+  (277,594,264 bytes); the phone-signed copy `f23ed727…` (279,088,560 bytes)
+  was installed over `com.discord` at 23:34. No 358203 install replaces it.
+- Earlier reports:
   [`discord/reference/android-cleanup-2026-12-02.md`](discord/reference/android-cleanup-2026-12-02.md),
   [`discord/reference/android-3582-video-tags-2026-12-02.md`](discord/reference/android-3582-video-tags-2026-12-02.md),
   [`discord/reference/android-3582-2026-12-01.md`](discord/reference/android-3582-2026-12-01.md),
@@ -187,7 +203,23 @@ Updated: 2026-12-02 23:35 CET
 
 ## Validation
 
-- December 2 cleanup pass: 82 applied, 52 skipped, 0 failed; core's final
+- **358203 JNI hardening (2026-12-03):** hook tests pass (6: panic boundary,
+  poison recovery, `jni_fn` check, registry boundary pattern, scan); 47 sink
+  tests pass; `cargo clippy -p quiet --no-deps -- -D warnings` passes.
+  `build-quiet.sh` rebuilt the arm64 template, `02-patch.sh` reported 70
+  applied, 26 skipped, 0 failed, and `03-build.sh` replaced only `libplg.so`
+  in the built APK. New unsigned APK:
+  `discord/build/358203/out/discord-alpha-358.3-patched-unsigned.apk`
+  (263,901,105 bytes, SHA-256
+  `90c16cdc7d485d22160f30a51f882871eb37db0f011d7a72d651ca68beba903e`).
+  APK not signed, not installed, no phone validation.
+- **358203 prior pass:** 47 sink tests pass; Clippy, dependency audit, and the
+  arm64 release build pass. The full patch pass reports 70 applied, 26 skipped,
+  and 0 failed (clean replay: 72 applied, 24 skipped, 0 failed). All 33 changed
+  or added smali files assemble. APK alignment, ZIP CRC, version and ABI, dex
+  layout, and `check-no-js.sh` pass. The APK is unsigned; startup, visual,
+  crash, and ANR verification are pending.
+- Historical December 2 cleanup pass: 82 applied, 52 skipped, 0 failed; core's final
   pass is 49 OK. The cleaned tree also applies to a pristine 358.2 decode with
   56 OK and 0 failed. `build-quiet.sh` reports 43 sink tests and Clippy clean.
   Blocklist rebuilds 49 host + 1 path + 81 API entries, and both generated
@@ -203,20 +235,6 @@ Updated: 2026-12-02 23:35 CET
   crash buffer is empty and no ANR has occurred since boot. The clean sample
   reports 381,017 kB PSS, 559,628 kB RSS, 0 kB swap, 58,056 kB GL mtrack and
   a 183 ms cold start on the home surface.
-- December 1 pass: 66 applied, 38 skipped, 0 failed. Core's final pass is
-  50 OK; blocklist rebuilds 54 host and 81 API entries; the Phoenix host
+- Historical December 1 pass: 66 applied, 38 skipped, 0 failed. Core's final
+  pass is 50 OK; blocklist rebuilds 54 host and 81 API entries; the Phoenix host
   patches report 8 OK.
-- `apksigner verify` reports the local build certificate on the aligned-signed
-  copy; the phone signature is applied by Sleepy Signer when the new unsigned
-  file is signed on the phone.
-- The packaged bundle returns `null` for 48186/48187/48188/71781/26628 and
-  `false` for 47787/47788.
-- The packaged `liblibdiscord_wasm_host.so` has the telemetry flag cleared,
-  `client_telemetry` forced to the disabled branch and the logcat PLT
-  returning 0.
-- The December 1 unsigned APK was `5d9b0397…` (277,630,548 bytes) and the
-  test-signed copy `ee8cfbeb…`; the December 2 files replace both unsigned
-  copies in `discord/dist/`. The phone-signed copy is still the December 1
-  build until the new file is signed on the phone.
-- `adb logcat -s PhoenixJS` shows the gateway hook count, filter install and
-  system-font lines.

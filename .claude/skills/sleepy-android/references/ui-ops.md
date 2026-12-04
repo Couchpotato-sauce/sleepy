@@ -16,6 +16,7 @@
 | 8 | request frame |
 | 9 | motion: i32 count + words |
 | 10 | child edits: parent id, count + `(keep, delete, insert)` triples |
+| 11 | Leyline node op: one little-endian `i32` node id, forwarded unchanged |
 
 Safety guards in `lib.rs`:
 - `Reader::need` uses `checked_add`; length-prefixed `Vec` preallocations are capped by `self.remaining()`.
@@ -56,10 +57,10 @@ Single view event: `00 00 00 00 01 01 | i32 node | u16 event | u8 tag | value`. 
 - Family prefixes (`guild-shop`, `server-shop`, `game-server-shop`, `game-shop-`, `guild-powerups`, `guild-boosting`, `premium-`, `promo-`, `upsell-`, `trial-`, `bundle-`, `gift-promo`, `server-tag-upsell`, `collectibles-shop`, `storefront-`, `plan-select`, `orbs-`, `quest-home`, etc.).
 - `ic_mana_*` icons and explicit multi-word labels (`orbs balance`, `server boost(s)`, `server shop`, `server store`, `try nitro`, `get nitro`, `get boosts`, `gift nitro`, `nitro gift`). Never add single-word labels.
 
-`matches_server_tag` covers `profile-server-tag`, `guild-profile-server-tag`, `profile-primary-guild`, `profile-guild-tag`, `shell-profile-server-tag`, `guild-tag-`, `guild_tag`, `clan-tag`, `clan_tag`, `member-guild-tag`, `member-server-tag`, `dm-guild-tag`, and `tag-after-text`.
+`matches_server_tag_id` covers dedicated IDs such as `profile-server-tag`, `reply-guild-tag`, and `tag-after-text`. Generic `TagText`, `TagIcon`, `TagGraphic`, and `TagContainer` need local server-tag evidence, such as a `/clan-badges/` asset or a server-specific label. Matched decoration media drops its source and stops playback; preserve avatars, banners, spinners, and unrelated widgets.
 
 ## Host calls and gateway filters
 
 - `filter_invoke` scans only the 16-byte header + args length. Drops `/typing` when `silentTyping` is on (if `discord.com` or `/api/`). With `blockAnalytics` on, drops analytics/promo/storefront paths and tracking hosts.
-- `blocklist.py` (`BlockedResponse`): uses `if-ltz` in `withoutQuery`, `pathOf` and `hostOf`; matches 53 host rules against `hostOf` (authority only, single `bugsnag.com`) and 81 `/api/` rules against `pathOf`.
-- `gateway.rs`: checks host build ID and `MESSAGE_CREATE` anchor (`PHXPLUG-CONFIG2`), caps payloads at 16 MiB, checks all four UI flags before early return, enforces `clean_urls` recursion depth, and filters `MESSAGE_CREATE`, `MESSAGE_UPDATE` and 20 cosmetic events in place (ClearURLs, SilenceUsers, StickerBlocker, decorations/tags). In-app message toasts are removed.
+- `blocklist.py` (`BlockedResponse`): uses `if-ltz` in `withoutQuery`, `pathOf`, and `hostOf`; matches 49 host rules on the authority, 1 exact path, and 81 API path rules.
+- `gateway.rs`: checks the host build ID and `MESSAGE_CREATE` anchor (`PHXPLUG-CONFIG2`), caps payloads at 16 MiB, and filters `MESSAGE_CREATE`, `MESSAGE_UPDATE`, and supported cosmetic events. Nullable cosmetic fields in matched user, member, or message updates are cleared rather than omitted. In-app message toasts are removed.

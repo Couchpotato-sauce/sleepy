@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Core patch set for Discord 358.2 Alpha (versionCode 358200).
+"""Core patch set for Discord 358.4 Alpha (versionCode 358204).
 
 358.2 ships the Phoenix native client behind an access gate. The unlock stage
 (``scripts/00-unlock.sh``) forces Phoenix on before this suite runs, so the
@@ -2685,100 +2685,6 @@ def patch_js_extra(base):
             os.remove(stray)
 
 
-def patch_interceptor_registration(base):
-    """Move Discord's RN interceptors from the NETWORK list to the APPLICATION list.
-
-    `requestStatsInterceptor` (blocklist) answers a matched request
-    with a synthetic HTTP 204 without calling `chain.proceed()`. OkHttp permits
-    that for application interceptors only: for a network interceptor that does
-    not call proceed() exactly once it throws
-
-        IllegalStateException: network interceptor ... must call proceed()
-        exactly once
-
-    on the OkHttp Dispatcher thread, which is a FATAL EXCEPTION and kills the
-    process. React Networking adds the interceptor to
-    `OkHttpClient$Builder->d` (networkInterceptors); `c` is the application list
-    (the Builder constructor allocates `c` first, and okhttp3's source declares
-    `interceptors` before `networkInterceptors`). Both React Networking
-    registration sites are moved.
-    """
-    global ok, fail
-    # 358.2: the stats interceptor is `ke/e`; the OkHttpClient.Builder is
-    # `j90/e0`. Its `a(Lj90/z;)V` adds to the application list `c`, and its
-    # `b(Lj90/z;)V` adds to the network list `d`. Two clients still call `b`,
-    # where a synthetic 204 without proceed() is fatal. Rewrite only the `b`
-    # call that receives a freshly built `ke/e`, by register.
-    interceptor = "Lke/e;"
-    builder = "Lj90/e0;"
-    ctor = re.compile(r"new-instance ([vp]\d+), Lke/e;")
-    patched = 0
-    already = 0
-    for d in smali_dirs(base):
-        root = os.path.join(base, d)
-        if not os.path.isdir(root):
-            continue
-        for dirpath, _, files in os.walk(root):
-            for name in files:
-                if not name.endswith(".smali"):
-                    continue
-                p = os.path.join(dirpath, name)
-                try:
-                    s = rd(p)
-                except (OSError, UnicodeDecodeError):
-                    continue
-                if interceptor not in s or builder not in s:
-                    continue
-                letters = []
-                for m in ctor.finditer(s):
-                    reg = re.escape(m.group(1))
-                    add = re.search(
-                        rf"invoke-virtual \{{[^}}]*\b{reg}\b[^}}]*\}}, "
-                        rf"Lj90/e0;->([ab])\(Lj90/z;\)V",
-                        s[m.end(): m.end() + 800],
-                    )
-                    if add is None:
-                        continue
-                    if add.group(1) == "a":
-                        already += 1
-                        continue
-                    letters.append(m.end() + add.start(1))
-                if not letters:
-                    continue
-                chars = list(s)
-                for at in letters:
-                    chars[at] = "a"
-                wr(p, "".join(chars))
-                patched += len(letters)
-                print(
-                    "  [OK] interceptor registration moved to the "
-                    f"application list ({name})"
-                )
-    if patched:
-        ok += 1
-    elif already:
-        ok += 1
-        print(
-            "  [OK] interceptor already registered on the application list "
-            f"({already} client(s))"
-        )
-    else:
-        print(
-            "  [SKIP] no registration of the stats interceptor found "
-            "(shape changed?)"
-        )
-
-
-
-
-
-
-
-
-
-
-
-
 def patch_external_browser(base):
     """Open every link in the system browser instead of in-app. ON by default.
 
@@ -3273,9 +3179,71 @@ def patch_call_path_overhead(base):
 
 
 
+def patch_chat_cosmetic_accessors(base):
+    """Use the Rust settings bits on Android's separate native message binder."""
+    global ok, fail
+    desc = "Lcom/discord/chat/bridge/Message;"
+    path = sfile(base, "com/discord/chat/bridge/Message.smali")
+    if not os.path.exists(path):
+        print("  [FAIL] native message model missing")
+        fail += 1
+        return
+    text = rd(path)
+    updated = text
+    targets = (
+        ("getClanTag", "clanTag", "Ljava/lang/String;", 1),
+        ("getClanBadgeUrl", "clanBadgeUrl", "Ljava/lang/String;", 1),
+        ("getClanTagGuildId-qOKuAAo", "clanTagGuildId", "Lcom/discord/primitives/GuildId;", 1),
+        ("getAvatarDecorationURL", "avatarDecorationURL", "Ljava/lang/String;", 2),
+        ("getDisplayNameStyles", "displayNameStyles", "Lga/c;", 2),
+    )
+    for getter, field, type_, mask in targets:
+        decl = f".method public final {getter}(){type_}"
+        read = f"    iget-object v0, p0, {desc}->{field}:{type_}"
+        replacement = f"""{decl}
+    .locals 1
+
+    sget v0, Ldev/sleepy/discord/SleepySettingsActivity;->nativeCosmeticFlags:I
+    and-int/lit8 v0, v0, {mask:#x}
+    if-eqz v0, :stock
+    const/4 v0, 0x0
+    return-object v0
+
+    :stock
+{read}
+    return-object v0
+.end method"""
+        if text.count(replacement) == 1:
+            continue
+        # All five original accessors are nullable field reads. Do not stub
+        # a method that does more work (or a field that changed descriptor).
+        meta = r"(?:\n|    \.line \d+\n)*"
+        original = re.compile(
+            rf"^{re.escape(decl)}\n    \.locals 1\n{meta}"
+            rf"{re.escape(read)}\n{meta}    return-object v0\n\.end method$",
+            re.M,
+        )
+        if len(list(original.finditer(text))) != 1:
+            print(f"  [FAIL] native chat cosmetic accessor changed: {getter}")
+            fail += 1
+            return
+        updated = original.sub(lambda _: replacement, updated, count=1)
+    if text != updated:
+        wr(path, updated)
+    for getter, _, _, _ in targets:
+        print(f"  [OK] native chat cosmetic flag: {getter}")
+    ok += len(targets)
+
+
 def main():
     global ok, fail
     base = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_BASE)
+
+    is_3583_plus = bool(re.search(
+        r"^\s*versionCode:\s*['\"]?35820[34]['\"]?\s*$",
+        rd(os.path.join(base, "apktool.yml")),
+        re.M,
+    ))
 
     print("=== OPTIONS ===")
     try:
@@ -3647,24 +3615,19 @@ def main():
             print("  [SKIP] JSWatchdogManager guard (pattern changed)")
     else:
         print("  [SKIP] JSWatchdogManager (not present)")
-    # 354.1 folded TelemetryRing into an obfuscated class. 357.3 renamed that
-    # class from `u` to `s` and its init parameter type from `a0` to `y`.
-    # Both methods take descriptor targets so the names do not matter.
-    ring = sfile(base, "com/discord/crash_reporting/s.smali")
-    if os.path.exists(ring):
-        noop_sig(
-            ring,
-            "(Ljava/lang/String;JLjava/lang/String;Ljava/util/Map;"
-            "Ljava/util/List;)V",
-            "TelemetryRing.append",
-        )
-        noop_sig(
-            ring,
-            "(Landroid/content/ContextWrapper;Lcom/discord/crash_reporting/y;)V",
-            "TelemetryRing.init (dead DB open + full scan)",
-        )
-    else:
-        print("  [SKIP] TelemetryRing: obfuscated class not found")
+    # The 358.3 release moved the ring to t and its init config to z.
+    ring_class, ring_config = ("t", "z") if is_3583_plus else ("s", "y")
+    ring = sfile(base, f"com/discord/crash_reporting/{ring_class}.smali")
+    noop_sig(
+        ring,
+        "(Ljava/lang/String;JLjava/lang/String;Ljava/util/Map;Ljava/util/List;)V",
+        "TelemetryRing.append",
+    )
+    noop_sig(
+        ring,
+        f"(Landroid/content/ContextWrapper;Lcom/discord/crash_reporting/{ring_config};)V",
+        "TelemetryRing.init (dead DB open + full scan)",
+    )
     noop(
         sfile(
             base, "com/discord/analytics/touch/TouchEventAnalyticsModule.smali"
@@ -3886,11 +3849,6 @@ def main():
     # cache to memoise any more, so the patch is retired.
     print("  [SKIP] OkHttpClientProvider removed in 354.1 (cache patch retired)")
 
-    print(
-        "=== LAUNCH CRASH FIX: interceptor must not short-circuit as a network interceptor ==="
-    )
-    patch_interceptor_registration(base)
-
     print("=== OTA BUNDLE (so JS-side patches actually take effect) ===")
     patch_ota_bundle(base)
     # ActivityDelegate (blocking OTA recovery) and JankSessionRecorder are no
@@ -3911,7 +3869,9 @@ def main():
 
     print("=== JS TELEMETRY / LOGGING (Hermes bytecode) ===")
     js_only = bool(os.environ.get("SLEEPY_JS_ONLY"))
-    if os.environ.get("SLEEPY_SKIP_JS") == "1" and not js_only:
+    if is_3583_plus:
+        print("  [SKIP] 358.3+ has no verified legacy Hermes stub tables; use the native sink")
+    elif os.environ.get("SLEEPY_SKIP_JS") == "1" and not js_only:
         print("  [SKIP] Hermes stub tables disabled for this build")
     else:
         patch_js(base)
@@ -3920,6 +3880,10 @@ def main():
             patch_js_extra(base)
             print("=== JS FEATURE REMOVAL (body edits, not stubs) ===")
             patch_js_feature_removal(base)
+
+    if is_3583_plus:
+        print("=== NATIVE CHAT COSMETICS ===")
+        patch_chat_cosmetic_accessors(base)
 
     print("=== JS DIAGNOSTIC POLLS (NetStats / RN Sentry bridge) ===")
     # `modules/network/NetStats.android.tsx` polls the native module every few

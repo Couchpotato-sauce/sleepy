@@ -12,11 +12,13 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DISCORD="$(cd "$HERE/.." && pwd)"
 ROOT="$(cd "$DISCORD/.." && pwd)"
-PLUGIN="$DISCORD/tools/phoenix-unlock/plugin"
-SOURCE="$DISCORD/patches/native/quiet-src"
+UPSTREAM="$DISCORD/tools/phoenix-unlock"
+PLUGIN="$UPSTREAM/plugin"
+PATCHES="$DISCORD/patches/native"
+SOURCE="$PATCHES/quiet-src"
 NDK="${ANDROID_NDK:-$ROOT/.research/android-ndk/android-ndk-r28c}"
 
-[ -d "$PLUGIN/quiet" ] || {
+[ -f "$PLUGIN/Cargo.toml" ] && [ -f "$PLUGIN/hook/src/jni.rs" ] || {
   echo "[quiet] plugin workspace missing; run tools/phoenix-unlock.sh once" >&2
   exit 1
 }
@@ -30,18 +32,57 @@ BIN="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/bin | head -1)"
   exit 1
 }
 
+apply_upstream_patch() {
+  patch --batch --forward --fuzz=0 -p1 -d "$UPSTREAM" --dry-run < "$PATCHES/$1"
+  patch --batch --forward --fuzz=0 -p1 -d "$UPSTREAM" < "$PATCHES/$1"
+}
+
+# Register quiet and keep panic unwinding so the sink can forward on panic.
+if ! grep -Eq '^members = .*"quiet"' "$PLUGIN/Cargo.toml"; then
+  apply_upstream_patch quiet-workspace.patch
+fi
+grep -Fxq 'panic = "unwind"' "$PLUGIN/Cargo.toml" &&
+  grep -Fxq 'name = "quiet"' "$PLUGIN/Cargo.lock" || {
+  echo "[quiet] incompatible workspace manifest or lockfile" >&2
+  exit 1
+}
+
+mkdir -p "$PLUGIN/quiet"
 echo "[quiet] syncing $SOURCE"
 cp -a "$SOURCE/." "$PLUGIN/quiet/"
 
-# The settings entry needs a Java helper in the dex libplg loads. Apply the
-# hook wrapper once, then rebuild picker.dex from the helper sources.
-HELPER_SRC="$DISCORD/patches/native/helper"
+# Apply the tracked hook changes, then rebuild picker.dex from the helper sources.
+HELPER_SRC="$PATCHES/helper"
 JAVA_DIR="$PLUGIN/hook/java"
 HOOK_SRC="$PLUGIN/hook/src/jni.rs"
+REGISTRY_SRC="$PLUGIN/hook/src/registry.rs"
 if ! grep -q open_sleepy_settings "$HOOK_SRC"; then
   echo "[quiet] adding the helper hook"
-  patch -p1 -d "$DISCORD/tools/phoenix-unlock" --forward \
-    < "$DISCORD/patches/native/hook-open-settings.patch"
+  apply_upstream_patch hook-open-settings.patch
+fi
+if ! grep -q 'static UI_LOCK_HELD' "$HOOK_SRC"; then
+  echo "[quiet] applying the baseline JNI hardening"
+  apply_upstream_patch hook-hardening.patch
+fi
+if ! grep -q 'leyline_bridge_WasmRuntime_nativeDispatch' "$HOOK_SRC"; then
+  echo "[quiet] adding the Leyline bridge names"
+  apply_upstream_patch hook-leyline-bridge.patch
+fi
+if ! grep -q 'pub fn set_cosmetic_flags' "$HOOK_SRC"; then
+  echo "[quiet] adding the native chat flag bridge"
+  apply_upstream_patch hook-chat-cosmetics.patch
+fi
+JNI_MARKER=0
+REGISTRY_MARKER=0
+grep -q 'lock_or_recover' "$HOOK_SRC" && JNI_MARKER=1
+grep -q 'panic in gateway hook' "$REGISTRY_SRC" && REGISTRY_MARKER=1
+if [ "$JNI_MARKER" != "$REGISTRY_MARKER" ]; then
+  echo "[quiet] the JNI panic-boundary patch is half-applied; reset the plugin checkout" >&2
+  exit 1
+fi
+if [ "$JNI_MARKER" = 0 ]; then
+  echo "[quiet] applying JNI panic-boundary hardening"
+  apply_upstream_patch hook-jni-panic-boundaries.patch
 fi
 cp "$HELPER_SRC/Sleepy.java" "$JAVA_DIR/phx/Sleepy.java"
 ANDROID_JAR="${ANDROID_JAR:-$(for root in "${ANDROID_SDK:-}" "${ANDROID_HOME:-}" \
@@ -75,10 +116,11 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/clang"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-Clink-arg=--target=aarch64-linux-android28 -Clink-arg=-Wl,-z,max-page-size=16384 -Clink-arg=-Wl,--gc-sections -Clink-arg=-Wl,--icf=safe -Clink-arg=-Wl,-O2"
 
 if [ "${SLEEPY_SKIP_CHECK:-0}" != "1" ]; then
-  cargo test -p quiet
-  cargo clippy -p quiet --no-deps -- -D warnings
+  cargo test --locked -p quiet
+  cargo test --locked -p hook
+  cargo clippy --locked -p quiet --no-deps -- -D warnings
 fi
-cargo build --release --target aarch64-linux-android -p quiet
+cargo build --locked --release --target aarch64-linux-android -p quiet
 
 cp "target/aarch64-linux-android/release/libplg.so" "$SOURCE/../libplg-arm64.so"
 sha256sum "$SOURCE/../libplg-arm64.so"

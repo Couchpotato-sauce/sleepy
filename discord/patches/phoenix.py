@@ -3,7 +3,7 @@
 
 Phoenix runs in `liblibdiscord_wasm_host.so`, outside the Java OkHttp clients
 the network blocklist covers. Its telemetry is gated by one byte in the client
-state, `[client + 0x61e]` on 358.2:
+state, `[client + 0x624]` on 358.3:
 
   * `client_telemetry` sends the `/beaker` heartbeat only when bit 0 is set;
   * two more senders run only when the byte equals 1;
@@ -11,7 +11,7 @@ state, `[client + 0x61e]` on 358.2:
 
 The byte is set once in the client constructor from a boolean argument. This
 patch stores zero instead, so every one of those senders takes its "off" path.
-The instruction addresses below are for Discord 358.2 Alpha (358200) and are
+The instruction addresses below are for Discord 358.4 Alpha (358204) and are
 verified byte for byte before writing; a version bump must re-derive them.
 
 It also replaces the PLT stub for `__android_log_write` with `return 0`, which
@@ -34,25 +34,25 @@ import sys
 
 HOST = "lib/arm64-v8a/liblibdiscord_wasm_host.so"
 
-# 358.2 Alpha (358200). Every entry is (virtual address, expected bytes,
+# 358.4 Alpha (358204). Every entry is (virtual address, expected bytes,
 # replacement bytes, label). A mismatch is a build failure: this is a core
 # privacy patch, not a best-effort edit.
 PATCHES = [
     (
-        0x2257584,
-        bytes.fromhex("6a7a1839"),  # strb w10, [x19, #0x61e]
-        bytes.fromhex("7f7a1839"),  # strb wzr, [x19, #0x61e]
+        0x1F64FC0,
+        bytes.fromhex("6a921839"),  # strb w10, [x19, #0x624]
+        bytes.fromhex("7f921839"),  # strb wzr, [x19, #0x624]
         "client telemetry flag -> off at construction",
     ),
     (
-        0x22542E0,
-        bytes.fromhex("09020036"),  # tbz w9, #0, +0x40 (after ldrb [x0,#0x61e])
+        0x1F625C4,
+        bytes.fromhex("09020036"),  # tbz w9, #0, +0x40 (after ldrb [x0,#0x624])
         bytes.fromhex("10000014"),  # b +0x40 (always take the disabled path)
         "client_telemetry -> always returns the disabled result",
     ),
     (
-        0x65B2B20,
-        bytes.fromhex("d02400d0119247f9"),  # PLT: adrp x16, ...; ldr x17, [x16]
+        0x5B20C10,
+        bytes.fromhex("701f00b011ea44f9"),  # PLT: adrp x16, ...; ldr x17, [x16]
         bytes.fromhex("00008052c0035fd6"),  # mov w0, #0; ret
         "__android_log_write PLT -> return 0 (native logcat off)",
     ),
@@ -65,7 +65,7 @@ STRING_PATCHES = [
     (
         b"https://phoenix-external-reports.vibeyard.tools",
         b"https://phoenix-external-reports.invalid.invali",
-        2,
+        1,
         "external reports host -> unreachable",
     ),
     (

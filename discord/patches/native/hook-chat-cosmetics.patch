@@ -1,0 +1,47 @@
+--- a/plugin/hook/src/jni.rs
++++ b/plugin/hook/src/jni.rs
+@@ -351,6 +351,36 @@
+ 
+ // ---- Java -> Rust: nativeDispatch -------------------------------------------------------------
+ static NATIVES_BOUND: AtomicBool = AtomicBool::new(false);
++static COSMETIC_FLAGS: AtomicI32 = AtomicI32::new(0);
++
++/// The Rust config is read once before attaching. Android's chat binder reads
++/// only these two bits, not the config file or any bridge payload.
++pub fn set_cosmetic_flags(mask: u8) {
++    COSMETIC_FLAGS.store(i32::from(mask), Relaxed);
++}
++
++unsafe fn publish_cosmetic_flags(env: *mut JNIEnv, guest_host: jobject) {
++    if jcall!(env, PushLocalFrame, 16) != 0 {
++        clear_exc(env);
++        return;
++    }
++    let published = if let Some(cls) = load_class(env, guest_host, c"dev.sleepy.discord.SleepySettingsActivity") {
++        let flags = jcall!(env, GetStaticFieldID, cls, c"nativeCosmeticFlags".as_ptr(), c"I".as_ptr());
++        if flags.is_null() || jcall!(env, ExceptionCheck) != 0 {
++            false
++        } else {
++            jcall!(env, SetStaticIntField, cls, flags, COSMETIC_FLAGS.load(Relaxed));
++            !clear_exc(env)
++        }
++    } else {
++        false
++    };
++    clear_exc(env);
++    jcall!(env, PopLocalFrame, std::ptr::null_mut());
++    if !published {
++        crate::warn!("bridge: native chat cosmetic flags unavailable");
++    }
++}
+ static BIND_LOCK: Mutex<()> = Mutex::new(());
+ static ORIG_DISPATCH: AtomicUsize = AtomicUsize::new(0);
+ type DispatchFn = unsafe extern "system" fn(*mut JNIEnv, jclass, jlong, jbyteArray) -> jboolean;
+@@ -408,6 +438,7 @@
+         crate::warn!("bridge: RegisterNatives failed");
+         return;
+     }
++    publish_cosmetic_flags(env, guest_host);
+     NATIVES_BOUND.store(true, std::sync::atomic::Ordering::Release);
+     crate::info!("bridge: nativeDispatch re-bound");
+ }

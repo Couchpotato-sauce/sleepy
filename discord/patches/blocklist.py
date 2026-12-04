@@ -7,11 +7,10 @@ lives), the media download client, the bundle updater and Fresco. Requests whose
 URL matches a tracking / monetisation entry are answered with a synthetic HTTP
 204 instead of being sent.
 
-In 358.2 the recorder is `ke/e`, and its method forwards to `tj/b.b(chain, stats)`.
-Patched by rewriting `ke/e.a`, so the change stays in one place even though the
-stats helper is shared. The interceptor interface (`j90/a0`) now takes the
-Chain interface (`j90/z`), so the body casts the chain to the concrete
-`o90/e` before reading its request field.
+The recorder's obfuscated interceptor is `ke/e` in 358.2 through 358.4.
+Its argument is the Chain interface; the replacement casts it to the concrete
+RealInterceptorChain before reading its request field. All four clients must
+register it as an application interceptor before it can return a synthetic 204.
 
 The 204 (rather than a dropped response) is deliberate: JS treats it as a
 successful empty response and clears its retry buffer. Dropping the response
@@ -249,11 +248,8 @@ DEFAULT_BASE = os.path.join(
 )
 
 
-# 358.2 ships an R8-obfuscated OkHttp. These are the descriptors this version
-# actually uses; every one is verified below before anything is written.
-OKHTTP = {
-    # 358.2: Response is j90/n0, Request j90/h0, Protocol j90/g0, URL j90/x,
-    # Headers j90/w. The chain is still o90/e and its proceed method E0.
+# Obfuscated descriptors verified against each decoded tree before writing.
+OKHTTP_358200 = {
     "response": "j90/n0",
     "response_ctor": (
         "(Lj90/h0;Lj90/g0;Ljava/lang/String;ILj90/v;Lj90/w;Lj90/p0;"
@@ -279,14 +275,78 @@ OKHTTP = {
     # The interceptor is an instance method, so p0 is `this` and the chain is
     # p1. Using p0 here is a VerifyError, not a silent miss.
     "chain_reg": "p1",
+    "interfaces": ("j90/z", "j90/a0"),
+    "registration_interface": "j90/z",
+    "builder": "j90/e0",
+    "registrations": ("rw/a", "hi/h", "q9/p", "cf/n"),
+}
+
+OKHTTP_358203 = {
+    **OKHTTP_358200,
+    "response": "k90/o0",
+    "response_ctor": (
+        "(Lk90/i0;Lk90/h0;Ljava/lang/String;ILk90/v;Lk90/x;Lk90/q0;"
+        "Lk90/o0;Lk90/o0;Lk90/o0;JJLcom/discord/nativeapp/leyline/i4;)V"
+    ),
+    "protocol": "k90/h0",
+    "request": "k90/i0",
+    "request_url_field_type": "Lk90/y;",
+    "url": "k90/y",
+    "headers": "k90/x",
+    "chain": "p90/e",
+    "chain_proceed": "c",
+    "interceptor_desc": "(Lk90/z;)Lk90/o0;",
+    "interfaces": ("k90/z", "k90/a0"),
+    "registration_interface": "k90/a0",
+    "builder": "k90/f0",
+    "registrations": ("gf/f", "q9/o", "r4/k", "cf/n"),
 }
 
 
+OKHTTP_358204 = {
+    **OKHTTP_358203,
+    "response": "k90/n0",
+    "response_ctor": (
+        "(Lk90/h0;Lk90/g0;Ljava/lang/String;ILk90/v;Lk90/w;Lk90/p0;"
+        "Lk90/n0;Lk90/n0;Lk90/n0;JJLcom/discord/nativeapp/leyline/i4;)V"
+    ),
+    "protocol": "k90/g0",
+    "protocol_field": "i",          # HTTP_1_1
+    "request": "k90/h0",
+    "request_url_field": "a",
+    "request_url_field_type": "Lk90/x;",
+    "url": "k90/x",
+    "headers": "k90/w",
+    "chain": "p90/e",
+    "chain_proceed": "c",
+    "interceptor_desc": "(Lk90/y;)Lk90/n0;",
+    "interfaces": ("k90/z",),
+    "registration_interface": "k90/z",
+    "builder": "k90/e0",
+    "registrations": ("kc/a2", "q9/o", "r4/k", "cf/n"),
+}
+
+PROFILES = {
+    "358204": OKHTTP_358204,
+    "358203": OKHTTP_358203,
+    "358200": OKHTTP_358200,
+}
+
+
+def build_version(base):
+    try:
+        with open(os.path.join(base, "apktool.yml"), encoding="utf-8") as source:
+            text = source.read()
+    except OSError:
+        return None
+    match = re.search(r"^\s*versionCode:\s*['\"]?(\d+)", text, re.M)
+    return match.group(1) if match else None
+
+
 def smali_dirs(base):
-    import re as _re
     found = sorted(
         d for d in os.listdir(base)
-        if d == "smali" or _re.fullmatch(r"smali_classes\d+", d)
+        if d == "smali" or re.fullmatch(r"smali_classes\d+", d)
     )
     return found or SMALI_DIRS
 
@@ -306,18 +366,33 @@ def discover_okhttp(base):
     alternative to checking is writing a descriptor that assembles to a
     NoClassDefFoundError on every request, which is how 347.5 shipped once.
     """
+    version = build_version(base)
+    chosen = PROFILES.get(version)
+    candidates = (
+        [chosen]
+        if chosen is not None
+        else [
+            p for p in (OKHTTP_358204, OKHTTP_358203, OKHTTP_358200)
+            if find_class(base, p["response"] + ".smali") is not None
+        ]
+    )
+    if len(candidates) != 1:
+        return None
+    profile = candidates[0]
     need = [
-        OKHTTP["response"],
-        OKHTTP["protocol"],
-        OKHTTP["request"],
-        OKHTTP["url"],
-        OKHTTP["headers"],
-        OKHTTP["chain"],
-        OKHTTP["interceptor"],
+        profile["response"],
+        profile["protocol"],
+        profile["request"],
+        profile["url"],
+        profile["headers"],
+        profile["chain"],
+        profile["interceptor"],
+        profile["builder"],
+        *profile["interfaces"],
     ]
     for rel in need:
         if find_class(base, rel + ".smali") is None:
-            print(f"  [SKIP] OkHttp profile does not match: {rel}.smali missing")
+            print(f"    OkHttp profile does not match: {rel}.smali missing")
             return None
     def read(rel):
         with open(find_class(base, rel + ".smali"), encoding="utf-8") as source:
@@ -329,47 +404,79 @@ def discover_okhttp(base):
         )
         return m.group(1) if m else None
 
-    proto = read(OKHTTP["protocol"])
-    if f'L{OKHTTP["protocol"]};->{OKHTTP["protocol_field"]}:' not in proto:
-        print("  [SKIP] Protocol HTTP_1_1 field not found")
+    proto = read(profile["protocol"])
+    if f'L{profile["protocol"]};->{profile["protocol_field"]}:' not in proto:
+        print("    Protocol HTTP_1_1 field not found")
         return None
-    resp = read(OKHTTP["response"])
-    if OKHTTP["response_ctor"] not in resp:
-        print("  [SKIP] Response constructor changed")
+    resp = read(profile["response"])
+    if f'<init>{profile["response_ctor"]}' not in resp:
+        print("    Response constructor changed")
         return None
-    req = read(OKHTTP["request"])
-    got = field_desc(req, OKHTTP["request_url_field"])
-    if got != OKHTTP["request_url_field_type"]:
+    req = read(profile["request"])
+    got = field_desc(req, profile["request_url_field"])
+    if got != profile["request_url_field_type"]:
         print(
-            "  [SKIP] Request URL field type changed: "
-            f"{OKHTTP['request_url_field']} is {got}, "
-            f"expected {OKHTTP['request_url_field_type']}"
+            "    Request URL field type changed: "
+            f"{profile['request_url_field']} is {got}, "
+            f"expected {profile['request_url_field_type']}"
         )
         return None
-    chain = read(OKHTTP["chain"])
-    got = field_desc(chain, OKHTTP["chain_field"])
-    if got != f"L{OKHTTP['request']};":
+    chain = read(profile["chain"])
+    got = field_desc(chain, profile["chain_field"])
+    if got != f"L{profile['request']};":
         print(
-            "  [SKIP] Chain request field type changed: "
-            f"{OKHTTP['chain_field']} is {got}"
+            "    Chain request field type changed: "
+            f"{profile['chain_field']} is {got}"
         )
         return None
     proceed = (
-        f"{OKHTTP['chain_proceed']}(L{OKHTTP['request']};)"
-        f"L{OKHTTP['response']};"
+        f"{profile['chain_proceed']}(L{profile['request']};)"
+        f"L{profile['response']};"
     )
     if proceed not in chain:
-        print("  [SKIP] Chain proceed method changed")
+        print("    Chain proceed method changed")
         return None
-    headers = read(OKHTTP["headers"])
+    headers = read(profile["headers"])
     if "<init>([Ljava/lang/String;)V" not in headers:
-        print("  [SKIP] Headers constructor changed")
+        print("    Headers constructor changed")
         return None
-    interceptor = read(OKHTTP["interceptor"])
-    if OKHTTP["interceptor_desc"] not in interceptor:
-        print("  [SKIP] Interceptor signature changed")
+    interceptor = read(profile["interceptor"])
+    if (
+        f'.implements L{profile["registration_interface"]};' not in interceptor
+        or profile["interceptor_desc"] not in interceptor
+    ):
+        print("    Interceptor signature changed")
         return None
-    return OKHTTP
+    return profile
+
+
+def application_registrations(base, profile):
+    """Plan the register-scoped b -> a rewrite before writing the 204 body."""
+    builder = re.escape(profile["builder"])
+    interface = re.escape(profile["registration_interface"])
+    interceptor = re.escape(profile["interceptor"])
+    registration = re.compile(
+        rf"^    new-instance ([vp]\d+), L{interceptor};\n"
+        rf"(?:[ \t]*(?:\.line \d+|const/4 [^\n]+)?\n)*"
+        rf"    invoke-direct \{{\1, [vp]\d+\}}, L{interceptor};-><init>\(I\)V\n"
+        rf"(?:[ \t]*(?:\.line \d+)?\n)*"
+        rf"    invoke-virtual \{{[vp]\d+, \1\}}, L{builder};->([ab])\(L{interface};\)V$",
+        re.M,
+    )
+    edits = []
+    for rel in profile["registrations"]:
+        path = find_class(base, rel + ".smali")
+        if path is None:
+            raise ValueError(f"missing interceptor registration class {rel}")
+        with open(path, encoding="utf-8") as source:
+            text = source.read()
+        matches = list(registration.finditer(text))
+        if len(matches) != 1:
+            raise ValueError(f"expected one stats interceptor registration in {rel}")
+        at = matches[0].start(2)
+        if text[at] == "b":
+            edits.append((path, text[:at] + "a" + text[at + 1:]))
+    return edits
 
 
 def build_interceptor(profile):
@@ -630,13 +737,10 @@ def main():
     if path is None:
         return _missing("interceptor class missing")
 
-    # The helper owns the 16-register Response construction. Write it before
-    # deciding whether the interceptor needs rebuilding, so an older tree with
-    # the 16-local body still gets a working class.
-    helper_dir = os.path.join(base, "smali", "com", "discord", "resource_usage")
-    os.makedirs(helper_dir, exist_ok=True)
-    _write_atomic(os.path.join(helper_dir, "BlockedResponse.smali"),
-                  build_helper(profile))
+    try:
+        registrations = application_registrations(base, profile)
+    except ValueError as exc:
+        return _missing(str(exc))
 
     modifiers = profile.get("interceptor_modifiers", "public static")
     marker = (
@@ -655,6 +759,20 @@ def main():
         )
         return 1
     e = s.index(".end method", a) + len(".end method")
+    for registration_path, updated in registrations:
+        _write_atomic(registration_path, updated)
+    print(
+        f'  [OK] all {len(profile["registrations"])} stats interceptors on the '
+        f'application list ({len(registrations)} moved)'
+    )
+    # The helper owns the 16-register Response construction. Write it before
+    # deciding whether the interceptor needs rebuilding, so an older tree with
+    # the 16-local body still gets a working class.
+    helper_dir = os.path.join(base, "smali", "com", "discord", "resource_usage")
+    os.makedirs(helper_dir, exist_ok=True)
+    _write_atomic(os.path.join(helper_dir, "BlockedResponse.smali"),
+                  build_helper(profile))
+
     if s[a:e] == expected:
         print("  [SKIP] blocklist interceptor already rebuilt")
         return 0

@@ -7,11 +7,7 @@ jar. The Phoenix unlock stage needs `node`, because
 [phoenix-unlock](https://github.com/mantikafasi/phoenix-unlock)'s patcher is
 JavaScript.
 
-Current build: **Discord 358.2 Alpha (358200)**. It runs Discord's Phoenix
-native client, unlocked with phoenix-unlock. See [`CHANGELOG.md`](CHANGELOG.md)
-for what changed and [`OPTIONS.md`](OPTIONS.md) for the build options. The
-357.6 paths and measurements later in this file are history; the current tree
-is `build/358200`.
+Current build target: **Discord 358.4 Alpha (358204)**, arm64. You can build an aligned unsigned APK from `build/358204`; phone signing and visual validation are pending. See the [rebase note](reference/android-358204-2026-12-04.md), [changelog](CHANGELOG.md), and [build options](OPTIONS.md).
 
 Phoenix is a native Rust client; the React Native client is still bundled. The
 privacy, network and call patches edit the Android host app and its shared
@@ -26,10 +22,9 @@ fallback only; they do not draw Phoenix's screens. See
 
 ```
 discord/
-  dist/                  built, signed APKs (archive/ holds older versions)
+  dist/                  staged unsigned and phone-signed APKs (archive/ holds older builds)
   build/
-    signing.keystore     the key every build is signed with
-    358200/              per-version working tree (apk, decompiled, out)
+    358204/              per-version working tree (apk, decompiled, out)
   patches/               the patch suite — the source of truth
     manifest.json        patch metadata and option defaults
     hasm/                before/after images for Hermes body edits
@@ -44,9 +39,10 @@ discord/
 
 ## Toolchain
 
-All tools live in `tools/` and resolve their own paths, so this tree can be
-moved anywhere. `node` is the one system package; it is used only by the
-unlock stage.
+The bundled tools resolve their own paths. Install `node` for phoenix-unlock
+and the patch stage's registry scan, a JDK and NDK for the native sink, and
+an Android SDK with `zipalign` that supports `-P`. Set `ZIPALIGN` to the
+binary's path if `03-build.sh` cannot find it.
 
 | Tool | Purpose |
 | --- | --- |
@@ -55,7 +51,7 @@ unlock stage.
 | `apktool` | resources + smali decode/rebuild (the patching target) |
 | `procyon`, `vineflower`, `cfr` | extra Java decompilers (need a jar from `dex2jar`) |
 | `dex2jar` | dex/APK → `.class` jar for the decompilers |
-| `uber-apk-signer` | zipalign + APK Signature v2/v3 |
+| Android SDK `zipalign` | align the unsigned APK before phone signing |
 | `apksigner/` | certificate inspection (`apksigner verify --print-certs`) |
 | `ecj` | Eclipse Java compiler — validates regex rules on the real JVM |
 | `hermes-decomp` | Hermes bytecode (HBC) disassembler/decompiler/patcher |
@@ -65,7 +61,7 @@ unlock stage.
 | `remap_hermes.py` | re-map the Hermes target IDs in `patches/core.py` for a new bundle |
 | `patches.py` | list, set, and document build options; `edit` is an interactive selector |
 | `phoenix-unlock.sh` | fetch the pinned phoenix-unlock checkout and run its Phoenix APK patcher (needs `node`) |
-| `node` | JavaScript runtime; used only by the unlock stage |
+| `node` | host-side JavaScript runtime for unlock and registry scanning |
 
 `tools/verify.sh` smoke-tests the whole set. `source tools/env.sh` puts
 `tools/bin` and the bundled JRE on `PATH`.
@@ -160,10 +156,12 @@ scripts/00-unlock.sh build/<ver>
 # 1. decode apk/unlocked.apk into build/<ver>/decompiled/
 scripts/01-decode.sh build/<ver>
 
-# 2. apply the patch suite (reads options.json, if present)
+# 2. build the Rust sink and apply the patch suite
+#    The patch suite reads options.json, if present.
+tools/build-quiet.sh
 scripts/02-patch.sh build/<ver>
 
-# 3. rebuild + zipalign + sign into build/<ver>/out/
+# 3. rebuild and align the unsigned APK in build/<ver>/out/
 scripts/03-build.sh build/<ver>
 ```
 
@@ -185,25 +183,24 @@ local patch cannot grant server-side access. See
 Every script is idempotent and prints `[OK]` / `[SKIP]` / `[FAIL]` per
 target, so a Discord version bump tells you exactly which hook moved.
 
-The APK to install is `build/<ver>/out/*-aligned-signed.apk`; `dist/` holds
-the current 358.2 copies. A build signed with `build/signing.keystore` cannot
-update an existing Discord signed by the phone's AndroidKeyStore key. With ADB
-connected, run `tools/install-phone.sh`: it pushes the unsigned APK to Sleepy
-Signer, waits for the signed output, checks `CN=sleepy`, and installs over
-`com.discord`. The pipeline itself never invokes `adb`.
+Stage `build/<ver>/out/*-unsigned.apk` in `dist/` for handoff. With the phone
+connected, run [`tools/install-phone.sh`](tools/install-phone.sh) with the
+unsigned APK path and a matching `NAME` for the phone-signed copy. It checks
+`CN=sleepy` and installs over `com.discord`. The build itself never signs or
+invokes `adb`; see the [358204 signing command](reference/android-358204-2026-12-04.md#pending-device-checks).
 
 ## Performance
 
-Measured on an earlier 357.6 tree; the current tree is 358.2:
+Build timings are from the 357.6 tree; sizes and test counts are for the current 358.4 tree:
 
 | Workload | Result |
 | --- | ---: |
 | Full APK build | 26 s |
 | Unchanged tree, cached APK | 1 s |
 | Sink-only change | 3 s |
-| Staged APK | 255 MiB |
-| Native sink `libplg.so` | 437,536 bytes |
-| Sink tests | 24 passed |
+| Staged APK | 254 MiB |
+| Native sink `libplg.so` | 555,496 bytes |
+| Sink tests | 47 passed |
 
 The cache is keyed to the decoded tree by `tools/tree-manifest.py`; `libplg.so`
 and `build/` are outside the key.
@@ -223,20 +220,10 @@ removing promotion surfaces, quieting media logs, and so on. See
 ## Verifying a build
 
 ```bash
-tools/jre17/bin/java -jar tools/apksigner/apksigner.jar \
-    verify --print-certs dist/discord-alpha-357.6-patched-aligned-signed.apk
+tools/check-no-js.sh dist/discord-alpha-358.4-patched-unsigned.apk
 ```
 
-The upstream APK is authentic Discord if the signer is
-`CN=Jason Citron, O=Hammer and Chisel`. A patched build shows the custom
-key from `build/signing.keystore` instead — that is expected.
-
-On a phone whose Discord was patched by Sleepy, the installed app uses the
-phone's AndroidKeyStore key instead. `tools/install-phone.sh` pushes the
-unsigned APK to the local Sleepy 3.15.9 build's `SignActivity`, verifies the
-`CN=sleepy, OU=Personal Patch` certificate and installs it; a build-key-signed
-APK cannot install over it. The signed copy is
-`dist/discord-alpha-357.6-patched-phone-signed.apk`.
+Check `com.discord`, `versionCode=358204`, and `arm64-v8a` with `aapt2 dump badging`. The staged unsigned APK has no certificate. Use `apksigner verify --print-certs` on the phone-signed copy after Sleepy Signer runs; expect `CN=sleepy`. For the upstream, unmodified base and splits, expect `CN=Jason Citron, O=Hammer and Chisel`.
 
 
 ## Known limits
@@ -319,8 +306,9 @@ APK cannot install over it. The signed copy is
   Cloudflare Access. Enabling the local check does not grant Vibeyard access;
   without a staff token the server does not serve a manifest or a build
   override.
-- Builds are signed with `build/signing.keystore`, not phoenix-unlock's public
-  key. Uninstall a phoenix-unlock web build before installing this one.
+- You can update only a `com.discord` install signed by the same phone key.
+  If the certificates differ, stop. Do not uninstall Discord or clear its
+  data; that would remove the login and AndroidKeyStore key.
 
 ## No JavaScript runtime
 

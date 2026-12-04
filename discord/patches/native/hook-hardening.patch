@@ -1,0 +1,269 @@
+--- a/plugin/hook/src/jni.rs
++++ b/plugin/hook/src/jni.rs
+@@ -144,21 +144,53 @@
+ /// -1 other method, OPS (GuestHost.applyOps) or INVOKE (GuestHost.invoke). Cached per jmethodID.
+ unsafe fn method_kind(env: *mut JNIEnv, obj: jobject, mid: jmethodID) -> i32 {
+     if let Some(k) = MIDS.lock().unwrap().iter().find(|m| m.0 == mid as usize) { return k.1; }
++    // Reflection allocates several local refs; free them together on every
++    // path so a long-lived thread cannot exhaust the local-ref table.
++    if jcall!(env, PushLocalFrame, 16) != 0 {
++        clear_exc(env);
++        return -1;
++    }
+     let mut kind = -1;
+     let cls = jcall!(env, GetObjectClass, obj);
++    if cls.is_null() || clear_exc(env) {
++        let _ = jcall!(env, PopLocalFrame, std::ptr::null_mut());
++        return -1;
++    }
+     let m = jcall!(env, ToReflectedMethod, cls, mid, JNI_FALSE);
+-    if !m.is_null() {
+-        let cm = jcall!(env, GetObjectClass, m);
+-        let get_name = jcall!(env, GetMethodID, cm, c"getName".as_ptr(), c"()Ljava/lang/String;".as_ptr());
+-        let n = jstr(env, jcall!(env, CallObjectMethodA, m, get_name, std::ptr::null()));
+-        let cc = jcall!(env, FindClass, c"java/lang/Class".as_ptr());
+-        let cget = jcall!(env, GetMethodID, cc, c"getName".as_ptr(), c"()Ljava/lang/String;".as_ptr());
+-        let c = jstr(env, jcall!(env, CallObjectMethodA, cls, cget, std::ptr::null()));
+-        if c.is_some_and(|c| c.contains("nativeapp.bridge.GuestHost")) {
+-            kind = match n.as_deref() { Some("applyOps") => KIND_OPS, Some("invoke") => KIND_INVOKE, _ => -1 };
+-        }
++    if m.is_null() || clear_exc(env) {
++        let _ = jcall!(env, PopLocalFrame, std::ptr::null_mut());
++        return -1;
++    }
++    let cm = jcall!(env, GetObjectClass, m);
++    let get_name = jcall!(env, GetMethodID, cm, c"getName".as_ptr(), c"()Ljava/lang/String;".as_ptr());
++    if get_name.is_null() || clear_exc(env) {
++        let _ = jcall!(env, PopLocalFrame, std::ptr::null_mut());
++        return -1;
++    }
++    let n = jstr(env, jcall!(env, CallObjectMethodA, m, get_name, std::ptr::null()));
++    if clear_exc(env) {
++        let _ = jcall!(env, PopLocalFrame, std::ptr::null_mut());
++        return -1;
++    }
++    let cc = jcall!(env, FindClass, c"java/lang/Class".as_ptr());
++    if cc.is_null() || clear_exc(env) {
++        let _ = jcall!(env, PopLocalFrame, std::ptr::null_mut());
++        return -1;
++    }
++    let cget = jcall!(env, GetMethodID, cc, c"getName".as_ptr(), c"()Ljava/lang/String;".as_ptr());
++    if cget.is_null() || clear_exc(env) {
++        let _ = jcall!(env, PopLocalFrame, std::ptr::null_mut());
++        return -1;
++    }
++    let c = jstr(env, jcall!(env, CallObjectMethodA, cls, cget, std::ptr::null()));
++    if clear_exc(env) {
++        let _ = jcall!(env, PopLocalFrame, std::ptr::null_mut());
++        return -1;
++    }
++    if c.is_some_and(|c| c.contains("nativeapp.bridge.GuestHost")) {
++        kind = match n.as_deref() { Some("applyOps") => KIND_OPS, Some("invoke") => KIND_INVOKE, _ => -1 };
+     }
+-    clear_exc(env);
++    let _ = jcall!(env, PopLocalFrame, std::ptr::null_mut());
+     let mut g = MIDS.lock().unwrap();
+     if g.len() < 64 { g.push((mid as usize, kind)); }
+     kind
+@@ -172,7 +204,12 @@
+     if kind == KIND_OPS && on(OPS) {
+         let (a0, a1) = (*args, *args.add(1));
+         let b = get_bytes(env, a0.l, Some(a1.i));
+-        match sink(OPS, &b, None) {
++        // UIManager mutates the view tree on the caller's thread. Take the
++        // lock before the sink so the tree and the Java call cannot be
++        // reordered against the invoke()/apply_ops paths.
++        let _g = lock_ui();
++        let act = sink(OPS, &b, None);
++        match act {
+             Action::Drop => return,
+             Action::Replace(v) => {
+                 let arr = new_bytes(env, &v);
+@@ -181,7 +218,10 @@
+                 jcall!(env, DeleteLocalRef, arr);
+                 return;
+             }
+-            Action::Pass => {}
++            Action::Pass => {
++                (orig().CallVoidMethodA.unwrap())(env, obj, mid, args);
++                return;
++            }
+         }
+     }
+     (orig().CallVoidMethodA.unwrap())(env, obj, mid, args)
+@@ -198,8 +238,8 @@
+     if req.len() >= 4 && req[..4] == [0; 4] {
+         // UI-op batch: invoke returns null for these. UIManager parses on the caller's thread, so
+         // Rust's batches and ours (apply_ops) go through one lock.
++        let _g = lock_ui();
+         let act = if on(OPS) { sink(OPS, &req[4..], None) } else { Action::Pass };
+-        let _g = UI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+         return match act {
+             Action::Drop => std::ptr::null_mut(),
+             Action::Pass => call(args),
+@@ -216,9 +256,20 @@
+     let mut req_used = req;
+     let mut tmp: jobject = std::ptr::null_mut();
+     if on(INVOKE) {
+-        if let Action::Replace(v) = sink(INVOKE, &req_used, None) {
+-            tmp = new_bytes(env, &v);
+-            req_used = v;
++        match sink(INVOKE, &req_used, None) {
++            // A blocked host call returns an empty frame; the guest's parser
++            // treats it as a failed host call. An empty Java array is safe to
++            // hand across JNI, unlike a null result. Never reach the Java
++            // module.
++            Action::Drop => {
++                let empty = new_bytes(env, &[]);
++                return empty;
++            }
++            Action::Replace(v) => {
++                tmp = new_bytes(env, &v);
++                req_used = v;
++            }
++            Action::Pass => {}
+         }
+     }
+     let resp = if tmp.is_null() { call(args) } else { call([jvalue { l: tmp }].as_ptr()) };
+@@ -236,13 +287,43 @@
+ 
+ // ---- our own UI ops -----------------------------------------------------------------------------
+ static UI_LOCK: Mutex<()> = Mutex::new(());
++thread_local! {
++    static UI_LOCK_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// Serializes UIManager mutations and tolerates a nested path on the same
++/// thread: `apply_ops` calls `GuestHost.invoke`, which re-enters this hook, and
++/// a plain `Mutex` would deadlock the thread against itself.
++fn lock_ui() -> UiLockGuard {
++    if UI_LOCK_HELD.with(|held| held.get()) {
++        return UiLockGuard(None);
++    }
++    let guard = UI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++    UI_LOCK_HELD.with(|held| held.set(true));
++    UiLockGuard(Some(guard))
++}
++
++struct UiLockGuard(Option<std::sync::MutexGuard<'static, ()>>);
++
++impl Drop for UiLockGuard {
++    fn drop(&mut self) {
++        if self.0.is_some() {
++            UI_LOCK_HELD.with(|held| held.set(false));
++        }
++    }
++}
+ static GUEST_HOST: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut()); // global ref
+ static INVOKE_MID: AtomicUsize = AtomicUsize::new(0);
++static GUEST_LOCK: Mutex<()> = Mutex::new(());
+ 
+ unsafe fn remember_guest_host(env: *mut JNIEnv, obj: jobject, mid: jmethodID) {
+     if !GUEST_HOST.load(Relaxed).is_null() { return; }
++    let Ok(_g) = GUEST_LOCK.lock() else { return; };
++    if !GUEST_HOST.load(Relaxed).is_null() { return; }
++    let global = jcall!(env, NewGlobalRef, obj);
++    if global.is_null() { clear_exc(env); return; }
+     INVOKE_MID.store(mid as usize, Relaxed);
+-    GUEST_HOST.store(jcall!(env, NewGlobalRef, obj) as *mut c_void, Relaxed);
++    GUEST_HOST.store(global as *mut c_void, std::sync::atomic::Ordering::Release);
+ }
+ 
+ /// Sends a UI-op batch (version byte + ops) to Java's UIManager, as Rust does. False until Rust
+@@ -257,7 +338,7 @@
+         f.extend_from_slice(ops);
+         let arr = new_bytes(env, &f);
+         let r = {
+-            let _g = UI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++            let _g = lock_ui();
+             jcall!(env, CallObjectMethodA, gh, INVOKE_MID.load(Relaxed) as jmethodID, [jvalue { l: arr }].as_ptr())
+         };
+         if !r.is_null() { jcall!(env, DeleteLocalRef, r); }
+@@ -268,6 +349,7 @@
+ 
+ // ---- Java -> Rust: nativeDispatch -------------------------------------------------------------
+ static NATIVES_BOUND: AtomicBool = AtomicBool::new(false);
++static BIND_LOCK: Mutex<()> = Mutex::new(());
+ static ORIG_DISPATCH: AtomicUsize = AtomicUsize::new(0);
+ type DispatchFn = unsafe extern "system" fn(*mut JNIEnv, jclass, jlong, jbyteArray) -> jboolean;
+ 
+@@ -291,7 +373,9 @@
+ }
+ 
+ unsafe fn bind_natives(env: *mut JNIEnv, guest_host: jobject) {
+-    if NATIVES_BOUND.swap(true, Relaxed) { return; }
++    if NATIVES_BOUND.load(Relaxed) { return; }
++    let Ok(_g) = BIND_LOCK.lock() else { return; };
++    if NATIVES_BOUND.load(Relaxed) { return; }
+     let Some(f) = Module::find("liblibdiscord_wasm_host.so").and_then(|m| m.dlsym("Java_com_discord_nativeapp_bridge_WasmRuntime_nativeDispatch")) else {
+         crate::warn!("bridge: nativeDispatch symbol not found");
+         return;
+@@ -312,6 +396,7 @@
+         crate::warn!("bridge: RegisterNatives failed");
+         return;
+     }
++    NATIVES_BOUND.store(true, std::sync::atomic::Ordering::Release);
+     crate::info!("bridge: nativeDispatch re-bound");
+ }
+ 
+@@ -421,12 +506,6 @@
+         helper_call("phx.Picker", c"pick", c"(Ljava/lang/Object;ILjava/lang/String;)V", vec![jvalue { i: id }, jvalue { l: new_jstr(env, mime) }])
+     }
+ }
+-pub fn toast(text: &str, long: bool) -> Result<(), String> {
+-    unsafe {
+-        let env = env().ok_or("no JNI env")?;
+-        helper_call("phx.Ui", c"toast", c"(Ljava/lang/Object;Ljava/lang/String;Z)V", vec![jvalue { l: new_jstr(env, text) }, jvalue { z: long as jboolean }])
+-    }
+-}
+ /// Opens Sleepy's native settings activity through the helper dex.
+ pub fn open_sleepy_settings() -> Result<(), String> {
+     unsafe {
+diff --git a/plugin/hook/java/phx/Ui.java b/plugin/hook/java/phx/Ui.java
+index 9ca2b75..0388cc2 100644
+--- a/plugin/hook/java/phx/Ui.java
++++ b/plugin/hook/java/phx/Ui.java
+@@ -5,9 +5,8 @@ import android.app.AlertDialog;
+ import android.content.DialogInterface;
+ import android.os.Handler;
+ import android.os.Looper;
+-import android.widget.Toast;
+ 
+-/** Small Android UI for plugins: toasts and confirm dialogs, shown on Phoenix's activity. */
++/** Small Android UI for plugins: confirm dialogs, shown on Phoenix's activity. */
+ public final class Ui {
+     private Ui() {}
+ 
+@@ -16,18 +15,6 @@ public final class Ui {
+ 
+     private static void main(Runnable r) { new Handler(Looper.getMainLooper()).post(r); }
+ 
+-    public static void toast(final Object owner, final String text, final boolean longer) {
+-        main(new Runnable() {
+-            public void run() {
+-                try {
+-                    Activity a = Picker.findActivity(owner);
+-                    if (a != null) Toast.makeText(a, text, longer ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
+-                } catch (Throwable ignored) {
+-                }
+-            }
+-        });
+-    }
+-
+     public static void confirm(final Object owner, final int id, final String title, final String message, final String ok, final String cancel) {
+         main(new Runnable() {
+             public void run() {
+diff --git a/plugin/hook/src/inline.rs b/plugin/hook/src/inline.rs
+index 09d2aed..d923c0e 100644
+--- a/plugin/hook/src/inline.rs
++++ b/plugin/hook/src/inline.rs
+@@ -1,6 +1,8 @@
+ //! Inline hooks through ShadowHook's intercept API (arm64 only): a pre-callback with the full
+ //! register context at a function entry or at any instruction (e.g. a `ret`, to see results).
+-use std::ffi::{c_char, c_int, c_void, CStr};
++use std::ffi::c_void;
++#[cfg(target_arch = "aarch64")]
++use std::ffi::{c_char, c_int, CStr};
+ 
+ #[repr(C)]
+ pub struct CpuContext {

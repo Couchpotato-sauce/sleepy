@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Sleepy patches the Discord Android client with a native Rust sink. The target
-is Discord 358.2 Alpha (358200) on arm64. There is no JavaScript runtime and no
+is Discord 358.4 Alpha (358204) on arm64. There is no added JavaScript runtime and no
 plugin catalog. Read this file before changing anything.
 
 ## Hard rules
@@ -41,17 +41,19 @@ plugin catalog. Read this file before changing anything.
 
 ```sh
 discord/tools/build-quiet.sh
-discord/scripts/02-patch.sh discord/build/358200
-discord/scripts/03-build.sh discord/build/358200 discord-alpha-358.2-patched
-PATH=$HOME/.local/opt/platform-tools:$PATH \
+discord/scripts/02-patch.sh discord/build/358204
+discord/scripts/03-build.sh discord/build/358204 discord-alpha-358.4-patched
+# Only when ADB lists the phone:
+PATH="$HOME/.local/opt/platform-tools:$PATH" \
+  NAME=discord-alpha-358.4-patched-phone-signed.apk \
   discord/tools/install-phone.sh \
-  discord/dist/discord-alpha-358.2-patched-unsigned.apk
+  discord/build/358204/out/discord-alpha-358.4-patched-unsigned.apk
 ```
 
 `build-quiet.sh` copies the sink source into the phoenix-unlock workspace,
-applies `patches/native/hook-open-settings.patch`, rebuilds the helper dex,
-runs `cargo test -p quiet` and `cargo clippy -p quiet --no-deps -- -D
-warnings` unless `SLEEPY_SKIP_CHECK=1`, builds for
+applies the tracked workspace and hook patches under `patches/native/`,
+rebuilds the helper dex, and runs the locked sink tests and strict Clippy
+unless `SLEEPY_SKIP_CHECK=1`. It builds for
 `aarch64-linux-android`, and writes `discord/patches/native/libplg-arm64.so`.
 The default NDK is `.research/android-ndk/android-ndk-r28c`; set
 `ANDROID_NDK`, `ANDROID_SDK` or `ANDROID_JAR` to override the paths.
@@ -63,10 +65,10 @@ AMOLED settings activity, and `system-font.py` routes the single Typeface
 resolver through `SleepySettingsActivity.systemFontTypeface`.
 
 `03-build.sh` caches apktool's staging tree against a content manifest
-(`tools/tree_manifest.py`); an unchanged decoded tree reuses it. The built APK
-is cached too: an unchanged tree, sink and settings dex reuse the built and
-signed APK, and a sink-only change rewrites `lib/arm64-v8a/libplg.so` in the
-existing APK instead of running apktool again.
+(`tools/tree_manifest.py`); an unchanged decoded tree reuses it. Unchanged
+inputs reuse the aligned unsigned APK. A sink-only change rewrites
+`lib/arm64-v8a/libplg.so` and realigns the APK without apktool. Set `ZIPALIGN`
+if the build cannot find a recent Android SDK `zipalign`.
 
 `install-phone.sh` pushes the unsigned APK to Sleepy Signer, checks the
 `CN=sleepy` certificate, and installs over the existing app. The phone-signed
@@ -74,7 +76,8 @@ copy lands in `discord/dist/`.
 
 ## Device facts
 
-- Phone: Pixel 10 Pro, Discord 358.2 Alpha (358200), arm64.
+- Target phone: Pixel 10 Pro, arm64. The last confirmed install is 358.2
+  (`358200`); verify `versionCode=358204` after the next phone install.
 - ADB: `$HOME/.local/opt/platform-tools/adb` or
   `$HOME/portable-tools/android-sdk/platform-tools/adb`.
 - Settings: `dev.sleepy.discord.SleepySettingsActivity` (launcher label
@@ -84,7 +87,7 @@ copy lands in `discord/dist/`.
 - System font: `SleepySettingsActivity.systemFontTypeface` loads Google Sans
   from `/product/fonts` (static first, Flex fallback). Restart after changing
   the switch.
-- Logs: `adb logcat -s PhoenixJS`.
+- Logs: filter `PhoenixJS` to known fixed diagnostics; never print raw bridge data.
 - Validation: `cargo test -p quiet`, `cargo clippy -p quiet --no-deps -- -D
   warnings`, `discord/tools/smali-check.sh` for one smali file, and
   `discord/tools/check-no-js.sh <apk>` for the built APK.

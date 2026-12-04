@@ -1,9 +1,9 @@
 #!/bin/sh
 # Discord Phoenix with Sleepy's native loader.
 #
-# The extracted app tree comes from the Sunbird AppImage. Login, store and
-# cache stay in the app's data directory; the loader log is discarded unless
-# SLEEPY_LOG_PATH names a file.
+# The extracted app tree comes from the Discord Phoenix development build.
+# Login, store and cache stay in the app's data directory; the loader log is
+# discarded unless SLEEPY_LOG_PATH names a file.
 set -u
 
 if [ -z "${HOME:-}" ] || [ "${HOME#/}" = "$HOME" ]; then
@@ -36,31 +36,38 @@ if [ ! -x "$root/usr/bin/discord-phoenix" ]; then
   echo "discord-phoenix: missing $root/usr/bin/discord-phoenix" >&2
   exit 1
 fi
-safe_owned_dir() {
-  [ -d "$1" ] && [ ! -L "$1" ] &&
-    { [ "$(stat -c %u -- "$1" 2>/dev/null)" = "$(id -u)" ] ||
-      [ "$(stat -c %u -- "$1" 2>/dev/null)" = 0 ]; } &&
-    [ -z "$(find "$1" -maxdepth 0 -perm /022 -print 2>/dev/null)" ]
+# One stat per path: type, owner, and no group/other write. Symlinks report
+# their own type and are rejected before the path is used.
+path_uid_perm() {
+  # Keep the file-type words in English whatever the user's locale is.
+  LC_ALL=C stat -c '%u %a %F' -- "$1" 2>/dev/null
 }
+dir_safe() {
+  allow=${2:-}
+  set -- $(path_uid_perm "$1") || return 1
+  [ "${3:-}" = "directory" ] || return 1
+  case "$2" in *[2367]?|*[2367]) return 1 ;; esac
+  [ "$1" = "$euid" ] || { [ "$allow" = "allow-root" ] && [ "$1" = "0" ]; }
+}
+file_safe() {
+  allow=${2:-}
+  set -- $(path_uid_perm "$1") || return 1
+  case "${3:-}" in regular|regular\ *) ;; *) return 1 ;; esac
+  case "$2" in *[2367]?|*[2367]) return 1 ;; esac
+  [ "$1" = "$euid" ] || { [ "$allow" = "allow-root" ] && [ "$1" = "0" ]; }
+}
+euid=${UID:-$(id -u)}
+base_safe=0 cache_safe=0
 for dir in "$root" "$libdir"; do
-  if ! safe_owned_dir "$dir"; then
+  if ! dir_safe "$dir" allow-root; then
     echo "discord-phoenix: unsafe app or loader directory: $dir" >&2
     exit 1
   fi
 done
 loader="$libdir/libphoenix.so"
-if [ ! -f "$loader" ] || [ -L "$loader" ] || [ ! -r "$loader" ] ||
+if ! file_safe "$loader" allow-root || [ ! -r "$loader" ] ||
    [ "$(od -An -tx1 -N20 -- "$loader" 2>/dev/null | tr -d ' \n')" != 7f454c4602010100000000000000000003003e00 ]; then
   echo "discord-phoenix: $loader is missing or not an ELF loader" >&2
-  exit 1
-fi
-loader_uid=$(stat -c %u -- "$loader" 2>/dev/null)
-if [ "$loader_uid" != "$(id -u)" ] && [ "$loader_uid" != 0 ]; then
-  echo "discord-phoenix: $loader is owned by another account" >&2
-  exit 1
-fi
-if [ -n "$(find "$loader" -maxdepth 0 -perm /022 -print 2>/dev/null)" ]; then
-  echo "discord-phoenix: $loader is group- or world-writable" >&2
   exit 1
 fi
 case "${SLEEPY_LOG_PATH:-}" in
@@ -69,36 +76,27 @@ case "${SLEEPY_LOG_PATH:-}" in
 esac
 
 umask 077
-mkdir -p -- "$base" "$base/cache" || exit 1
+[ -d "$base" ] && [ -d "$base/cache" ] || mkdir -p -- "$base" "$base/cache" || exit 1
 data="$base/discord-phoenix"
 
 # Writable files in this root can redirect the app, the cache or the loader
 # settings. Refuse a data or cache directory another account can replace.
-safe_dir() {
-  [ -d "$1" ] && [ ! -L "$1" ] &&
-    [ "$(stat -c %u -- "$1" 2>/dev/null)" = "$(id -u)" ] &&
-    [ -z "$(find "$1" -maxdepth 0 -perm /022 -print 2>/dev/null)" ]
-}
-for dir in "$base" "$base/cache"; do
-  if ! safe_dir "$dir"; then
-    printf 'discord-phoenix: unsafe data directory: %s\n' "$dir" >&2
-    exit 1
-  fi
-done
+if dir_safe "$base"; then base_safe=1
+else printf 'discord-phoenix: unsafe data directory: %s\n' "$base" >&2; exit 1; fi
+if dir_safe "$base/cache"; then cache_safe=1
+else printf 'discord-phoenix: unsafe data directory: %s\n' "$base/cache" >&2; exit 1; fi
 
 # A system package seed is root-owned, so the loader cannot read it in place.
 # Copy it only when the cache is missing or older. A loader that scanned a
 # different build (2383) writes a newer cache; the next launch must keep it.
 seed_src="$libdir/quiet-locators.json"
 seed_dst="$base/cache/discord-phoenix/quiet-locators.json"
-seed_uid=$(stat -c %u -- "$seed_src" 2>/dev/null)
-if [ -f "$seed_src" ] && [ ! -L "$seed_src" ] &&
-   { [ "$seed_uid" = "$(id -u)" ] || [ "$seed_uid" = 0 ]; } &&
-   [ -z "$(find "$seed_src" -maxdepth 0 -perm /022 -print 2>/dev/null)" ] &&
-   { [ ! -f "$seed_dst" ] || [ "$seed_src" -nt "$seed_dst" ]; }; then
-  mkdir -p -- "${seed_dst%/*}" 2>/dev/null || true
-  if safe_dir "${seed_dst%/*}"; then
-    seed_tmp=$(mktemp "${seed_dst}.XXXXXX" 2>/dev/null) || seed_tmp=
+if { [ ! -f "$seed_dst" ] || [ "$seed_src" -nt "$seed_dst" ]; } &&
+   file_safe "$seed_src" allow-root; then
+  seed_dir="${seed_dst%/*}"
+  mkdir -p -- "$seed_dir" 2>/dev/null || true
+  if dir_safe "$seed_dir"; then
+    seed_tmp=$(mktemp "$seed_dst.XXXXXX" 2>/dev/null) || seed_tmp=
     if [ -n "$seed_tmp" ]; then
       if install -m600 -- "$seed_src" "$seed_tmp" 2>/dev/null; then
         mv -fT -- "$seed_tmp" "$seed_dst" 2>/dev/null || rm -f -- "$seed_tmp"
@@ -121,7 +119,7 @@ fi
 # Count only a running app binary. The launcher script itself also has the
 # process name `discord-phoenix`, so pgrep alone always sees one client.
 client_running() {
-  for pid in $(pgrep -u "$(id -u)" -x discord-phoenix 2>/dev/null); do
+  for pid in $(pgrep -u "$euid" -x discord-phoenix 2>/dev/null); do
     [ "$pid" = "$$" ] && continue
     exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
     # A package replacement unlinks the running binary; the kernel reports it
@@ -148,13 +146,15 @@ if command -v pgrep >/dev/null 2>&1; then
     done
   fi
 fi
-if [ "$running" = 0 ] && safe_dir "$base" && safe_dir "$data"; then
-  for d in "$data/crashes" "$data/voice-logs"; do
-    if safe_dir "$d"; then
-      find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
-    fi
-  done
-  rm -f -- "$data/perf-run.json"
+if [ "$running" = 0 ] && [ "$base_safe" = 1 ]; then
+  if dir_safe "$data"; then
+    for d in "$data/crashes" "$data/voice-logs"; do
+      if dir_safe "$d"; then
+        find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
+      fi
+    done
+    rm -f -- "$data/perf-run.json"
+  fi
 fi
 
 # A marker asks for sanitized element ids and hide decisions in the loader
@@ -169,26 +169,97 @@ fi
 # The CLI reads the same absolute settings path as the loader. Perform file
 # maintenance before exporting LD_PRELOAD, so Python never maps the loader.
 helper="$HOME/.local/bin/discord-phoenix-quiet"
-if [ ! -x "$helper" ] && command -v discord-phoenix-quiet >/dev/null 2>&1; then
-  helper=$(command -v discord-phoenix-quiet)
+if [ ! -x "$helper" ]; then
+  helper=$(command -v discord-phoenix-quiet 2>/dev/null) || helper=
 fi
 safe_helper=0
 helper_dir=${helper%/*}
-if [ -f "$helper" ] && [ ! -L "$helper" ] && [ -x "$helper" ] &&
-   [ -d "$helper_dir" ] && [ ! -L "$helper_dir" ] &&
-   [ -z "$(find "$helper" -maxdepth 0 -perm /022 -print 2>/dev/null)" ] &&
-   [ -z "$(find "$helper_dir" -maxdepth 0 -perm /022 -print 2>/dev/null)" ]; then
-  # The system helper is root-owned; a rootless one belongs to this user.
-  helper_uid=$(stat -c %u -- "$helper" 2>/dev/null)
-  helper_dir_uid=$(stat -c %u -- "$helper_dir" 2>/dev/null)
-  if { [ "$helper_uid" = "$(id -u)" ] || [ "$helper_uid" = 0 ]; } &&
-     { [ "$helper_dir_uid" = "$(id -u)" ] || [ "$helper_dir_uid" = 0 ]; }; then
-    safe_helper=1
-  fi
+if [ -n "$helper" ] && [ -x "$helper" ] &&
+   file_safe "$helper" allow-root && dir_safe "$helper_dir" allow-root; then
+  safe_helper=1
 fi
-if [ -x /usr/bin/python3 ] && [ "$safe_helper" = 1 ] &&
-   [ "$(/usr/bin/python3 -I "$helper" _prepare "$data" "$running")" = h265 ]; then
-  export LIBDISCORD_VIDEO_DENY_CODECS=H265
+# Prepare only an idle launch. While a client is running, _prepare reads
+# quiet.json and returns, so a Python start buys nothing. On idle, reuse the
+# stamp that _prepare writes after a complete pass; a changed helper, config,
+# preferences file, profile set or missing migration marker re-runs it.
+if [ "$running" = 0 ] && [ -x /usr/bin/python3 ] && [ "$safe_helper" = 1 ]; then
+  config_base=${XDG_CONFIG_HOME:-}
+  case "$config_base" in
+    /*) ;;
+    *) config_base="$HOME/.config" ;;
+  esac
+  config_file=${QUIET_CONFIG:-$config_base/discord-phoenix/quiet.json}
+  case "$config_file" in
+    /*) ;;
+    *) config_file="$config_base/discord-phoenix/quiet.json" ;;
+  esac
+  prefs="$data/device_prefs.json"
+  backup="$data/device_prefs.json.pre-performance"
+  stamp="$data/.prepare-stamp"
+  profiles=0
+  for profile in "$data/store"/*; do
+    [ -d "$profile" ] && profiles=$((profiles + 1))
+  done
+  prepare_run=1
+  cfg_sum=missing
+  prefs_sum=missing
+  helper_sum=missing
+  if command -v cksum >/dev/null 2>&1; then
+    if [ -f "$config_file" ] && [ ! -L "$config_file" ]; then
+      cfg_sum=$(cksum < "$config_file" 2>/dev/null) || cfg_sum=missing
+    fi
+    if [ -f "$prefs" ] && [ ! -L "$prefs" ]; then
+      prefs_sum=$(cksum < "$prefs" 2>/dev/null) || prefs_sum=missing
+    fi
+    if [ -f "$helper" ] && [ ! -L "$helper" ]; then
+      helper_sum=$(cksum < "$helper" 2>/dev/null) || helper_sum=missing
+    fi
+    prefs_mode=1
+    if [ -e "$prefs" ]; then
+      prefs_meta=$(path_uid_perm "$prefs" 2>/dev/null) || prefs_meta=
+      case "$prefs_meta" in
+        "$euid 600 "*) ;;
+        *) prefs_mode=0 ;;
+      esac
+    fi
+    backup_mode=1
+    if [ -e "$backup" ]; then
+      backup_meta=$(path_uid_perm "$backup" 2>/dev/null) || backup_meta=
+      case "$backup_meta" in
+        "$euid 600 "*) ;;
+        *) backup_mode=0 ;;
+      esac
+    fi
+    if [ "$prefs_mode" = 1 ] && [ "$backup_mode" = 1 ] &&
+       dir_safe "$data" && file_safe "$stamp" && [ ! "$helper" -nt "$stamp" ]; then
+      stamp_version= stamp_helper= stamp_config= stamp_prefs= stamp_profiles=
+      markers_ok=1
+      while IFS= read -r line; do
+        case "$line" in
+          version=*) stamp_version=${line#version=} ;;
+          helper=*) stamp_helper=${line#helper=} ;;
+          config=*) stamp_config=${line#config=} ;;
+          prefs=*) stamp_prefs=${line#prefs=} ;;
+          profiles=*) stamp_profiles=${line#profiles=} ;;
+          marker=*) marker_path=${line#marker=};
+             [ -f "$marker_path" ] && [ ! -L "$marker_path" ] || markers_ok=0 ;;
+          cache=*) cache_file=${line#cache=}/cache.sqlite;
+             { [ -f "$cache_file" ] && [ ! -L "$cache_file" ]; } || markers_ok=0 ;;
+          nocache=*) cache_file=${line#nocache=}/cache.sqlite;
+             { [ ! -e "$cache_file" ] && [ ! -L "$cache_file" ]; } || markers_ok=0 ;;
+        esac
+      done < "$stamp"
+      if [ "$stamp_version" = 1 ] && [ "$stamp_helper" = "$helper_sum" ] &&
+         [ "$stamp_config" = "$cfg_sum" ] && [ "$stamp_prefs" = "$prefs_sum" ] &&
+         [ "$stamp_profiles" = "$profiles" ] && [ "$markers_ok" = 1 ]; then
+        prepare_run=0
+      fi
+    fi
+  fi
+  if [ "$prepare_run" = 1 ]; then
+    /usr/bin/python3 -I "$helper" _prepare "$data" "$running" stamp \
+      "$helper_sum" >/dev/null 2>&1 || true
+  fi
 fi
 
 export XDG_DATA_HOME="$base"

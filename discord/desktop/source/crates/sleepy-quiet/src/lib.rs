@@ -26,12 +26,15 @@
 //! gateway handlers for the native filters in [`filters`]. It does not embed
 //! a JavaScript engine.
 
+#[cfg(not(feature = "phoenix-2498"))]
+compile_error!("sleepy-quiet is built for Phoenix 0.1.0.2498; enable `phoenix-2498`");
+
 mod composer;
 mod config;
+mod cosmetic_assets;
 mod counts;
 mod crash;
 mod divhide;
-mod emoji_url;
 mod expiry;
 mod filters;
 mod font;
@@ -40,7 +43,6 @@ mod http;
 mod locs;
 mod logfile;
 mod net;
-mod prefs;
 mod settings;
 mod shared_string;
 mod store_persist;
@@ -371,11 +373,18 @@ fn prepare(path: String) -> Result<(), String> {
    // `prepare` returns. Leak the descriptor, not the mapping: the segments
    // point into the process executable, which lives for the whole process.
    let image = &*Box::leak(Box::new(image));
+   // The locator recipes are verified for exactly one build. Patching a
+   // different Phoenix would mix stock code with 2498 offsets, so the loader
+   // stays inert until the app tree is the supported build.
+   if !phoenix_sigs::desktop::is_2498(image) {
+      log::warn!("quiet: unsupported Phoenix build; the loader only patches 0.1.0.2498");
+      return Ok(());
+   }
+   timed!("cosmetic assets", cosmetic_assets::install(image));
    timed!("locators", locs::load(image));
    timed!("build expiry", expiry::install(image));
    timed!("store persist", store_persist::install(image));
    timed!("server tags", tag_badges::install(image));
-   timed!("emoji images", emoji_url::install(image));
    timed!("access gate", open_access_gate(image));
    if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {
       timed!("gateway", hook_gateway(image));
@@ -398,7 +407,6 @@ fn prepare(path: String) -> Result<(), String> {
    timed!("counts", counts::install(image));
    timed!("font", font::install(image, pending_font));
    timed!("div rows", divhide::install(image));
-   timed!("prefs", prefs::install(image));
    timed!("composer gift", composer::install(image));
    timed!("text block", textblock::install(image));
    timed!("settings", settings::install(image));

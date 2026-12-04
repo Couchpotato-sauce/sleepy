@@ -75,16 +75,35 @@ fn normalize_boost(key: &str, value: &mut Value, config: &Declutter) -> bool {
    true
 }
 
-fn should_delete(key: &str, config: &Declutter) -> bool {
-   let cosmetic = config.profile_decorations
-      && ((key == "avatar_decoration_data" && config.avatar_decorations)
-         || ((key == "collectibles" || key == "nameplate")
-            && (config.nameplates || config.profile_frames))
-         || (key == "display_name_styles" && config.display_name_styles)
-         || ((key == "profile_effect" || key == "theme_colors") && config.profile_effects)
-         || (key == "profile_frame" && config.profile_frames));
-   cosmetic
-      || (config.staff_tag && (key == "staff_badge" || key == "staff_badge_tooltip"))
+/// The cosmetic fields stripped from every payload, including the user's own
+/// `/users/@me` response. The `_id`/`_sku_id` variants are what Phoenix 2498
+/// sends for decorations, nameplates, effects and frames; `banner` and
+/// `banner_color` cover profile banners.
+fn is_cosmetic_key(key: &str, config: &Declutter) -> bool {
+   config.profile_decorations
+      && ((matches!(
+         key,
+         "avatar_decoration_data" | "avatar_decoration_id" | "avatar_decoration_sku_id"
+      ) && config.avatar_decorations)
+         || (matches!(
+            key,
+            "collectibles" | "nameplate" | "nameplates" | "nameplate_id" | "nameplate_sku_id"
+         ) && (config.nameplates || config.profile_frames))
+         || (matches!(key, "display_name_styles" | "display_name_style")
+            && config.display_name_styles)
+         || (matches!(
+            key,
+            "profile_effect" | "profile_effect_id" | "profile_effect_sku_id" | "theme_colors"
+         ) && config.profile_effects)
+         || (matches!(
+            key,
+            "profile_frame" | "profile_frame_id" | "profile_frame_sku_id"
+         ) && config.profile_frames)
+         || matches!(key, "banner" | "banner_color" | "banner_url"))
+}
+
+fn should_delete_non_cosmetic(key: &str, config: &Declutter) -> bool {
+   (config.staff_tag && (key == "staff_badge" || key == "staff_badge_tooltip"))
       || (config.boost_info && is_boost_key(key))
       || (config.quests && is_quest_key(key))
       || (config.orbs && ORB_KEYS.contains(&key))
@@ -162,8 +181,21 @@ fn strip_object(object: &mut Map<String, Value>, config: &Declutter, tags_only: 
             _ => {},
          }
       }
+      // Cosmetics are stripped even on the `tags_only` paths (the user's own
+      // account, quests, promos and shop), so the own profile cannot keep a
+      // decoration, banner or animated effect. Null the field instead of
+      // dropping it: a partial user update that omits the key keeps the cached
+      // value, while an explicit null clears it. The rest of declutter stays
+      // limited to the payloads that want it.
+      if is_cosmetic_key(key, config) {
+         if !value.is_null() {
+            *value = Value::Null;
+            changed = true;
+         }
+         return true;
+      }
       if !tags_only {
-         if should_delete(key, config) {
+         if should_delete_non_cosmetic(key, config) {
             changed = true;
             return false;
          }
@@ -347,13 +379,13 @@ mod tests {
       });
       assert!(strip(&mut value, &config));
       assert_eq!(value["global_name"], "Sleepy");
-      assert!(value.get("avatar_decoration_data").is_none());
+      assert_eq!(value.get("avatar_decoration_data"), Some(&Value::Null));
       assert_eq!(value.get("primary_guild"), Some(&Value::Null));
       assert!(value.get("guild_tag").is_none());
       assert!(value.get("clan_tag").is_none());
       assert!(value.get("staff_badge").is_none());
       assert_eq!(value["premium_subscription_count"], 0);
-      assert!(value["nested"][0].get("collectibles").is_none());
+      assert_eq!(value["nested"][0].get("collectibles"), Some(&Value::Null));
       assert_eq!(value["nested"][0]["id"], "1");
    }
 
@@ -431,9 +463,20 @@ mod tests {
       let config = Config::default();
       let mut value = serde_json::json!({
          "avatar_decoration_data": {"asset": "x"},
+         "avatar_decoration_id": "x",
+         "avatar_decoration_sku_id": "x",
          "collectibles": {"nameplate": "x"},
+         "nameplate_id": "x",
+         "nameplate_sku_id": "x",
          "profile_effect": {"id": "x"},
+         "profile_effect_id": "x",
+         "profile_effect_sku_id": "x",
          "profile_frame": {"id": "x"},
+         "profile_frame_sku_id": "x",
+         "display_name_style": {"id": "x"},
+         "banner": "hash",
+         "banner_color": "#000000",
+         "banner_url": "https://example.invalid/banner.png",
          "primary_guild": {"tag": "x"},
          "guild_tag": "x",
          "clan_tag": "x"
@@ -441,16 +484,55 @@ mod tests {
       assert!(strip(&mut value, &config));
       for key in [
          "avatar_decoration_data",
+         "avatar_decoration_id",
+         "avatar_decoration_sku_id",
          "collectibles",
+         "nameplate_id",
+         "nameplate_sku_id",
          "profile_effect",
+         "profile_effect_id",
+         "profile_effect_sku_id",
          "profile_frame",
-         "guild_tag",
-         "clan_tag",
+         "profile_frame_sku_id",
+         "display_name_style",
+         "banner",
+         "banner_color",
+         "banner_url",
       ] {
-         assert!(value.get(key).is_none(), "{key} was kept");
+         assert_eq!(value.get(key), Some(&Value::Null), "{key} was kept");
       }
+      assert!(value.get("guild_tag").is_none());
+      assert!(value.get("clan_tag").is_none());
       assert_eq!(value.get("primary_guild"), Some(&Value::Null));
       assert!(!strip(&mut value, &config));
+   }
+
+   #[test]
+   fn own_account_strips_cosmetics_and_banners() {
+      let config = Config::default();
+      let mut value = serde_json::json!({
+         "id": "1",
+         "username": "sleepy",
+         "avatar_decoration_id": "x",
+         "nameplate_id": "x",
+         "profile_effect_id": "x",
+         "profile_frame_sku_id": "x",
+         "banner": "hash",
+         "banner_color": "#000000",
+         "premium_subscription_count": 1
+      });
+      assert!(response(&mut value, "/users/@me", &config));
+      for key in [
+         "avatar_decoration_id",
+         "nameplate_id",
+         "profile_effect_id",
+         "profile_frame_sku_id",
+         "banner",
+         "banner_color",
+      ] {
+         assert_eq!(value.get(key), Some(&Value::Null), "{key} was kept");
+      }
+      assert_eq!(value["username"], "sleepy");
    }
 
    #[test]

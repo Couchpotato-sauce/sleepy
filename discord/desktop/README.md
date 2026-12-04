@@ -1,7 +1,7 @@
 # Desktop Phoenix
 
 The desktop entry and the `discord-phoenix` command start the current Phoenix
-tree (0.1.0.2334). `arch/` holds the launcher, desktop entry, and icon.
+tree (0.1.0.2498). `arch/` holds the launcher, desktop entry, and icon.
 
 | Path | Purpose |
 | --- | --- |
@@ -20,14 +20,9 @@ The shipping path is the loader's GPUI `Div::id` hooks: they set
 `serverShop` switch also removes the shop guild features (`GUILD_PRODUCTS`,
 `CREATOR_STORE_PAGE`, subscription features) from guild and READY payloads,
 which removes the Server Shop row next to Browse Channels at its source. The
-stock sidebar adds the Server Boosts kind to its layout vector. The loader
-makes that kind-0x0a branch unconditional, so the section, icon and empty
-slot never enter layout. The `GuildBoostGoal` selector takes its own `None`
-path, so the sidebar's dedicated `boost-goal` row and the Guild Powerups card
-are never built; the card builder's `.flex()` otherwise resets the display
-after the ElementId id hook. The builder's own no-header and empty-row
-branches, the row skip, the label `lea` and the shared label blank stay as
-fallbacks. The gateway filter normalizes live guild premium fields.
+2334-only Server Boosts section and goal patches are gone; the section stays
+stock on 2498 and boost rows are hidden by their Div ids where the client
+builds them. The gateway filter normalizes live guild premium fields.
 
 The gateway also keeps voice channel order stable. Each guild snapshot's
 `channels` array is sorted by `position`, with the channel id as a stable
@@ -50,13 +45,15 @@ Discord's own notification settings and sounds. The settings-label locator
 still misses, so the row may keep its stock label; the section locator and the
 switches otherwise load. **Server tags** (`serverTags`, with legacy
 `clanTags` accepted) and **Profile decorations** strip guild and clan tags,
-avatar decorations, nameplates, effects and frames from the gateway and HTTP
-payloads. Both are on by default. The HTTP half now works because the host
-allocator locator follows the ELF GOT shim; without that allocator, only
-gateway payloads are filtered. `GUILD_TAGS` features are stripped, the tag
-element ids are set to `display: none`, and the first start after this build
-removes old tag fields from each profile's `cache.sqlite` and writes a
-`.server-tags-v3` marker in that profile's store directory. Compressed
+avatar decorations, banners, nameplates, effects and frames from the gateway
+and HTTP payloads, including the 2498 `_id`/`_sku_id` variants and your own
+`/users/@me` profile. Both are on by default. The HTTP half now works because
+the host allocator locator follows the ELF GOT shim; without that allocator,
+only gateway payloads are filtered. `GUILD_TAGS` features are stripped, the
+tag element ids are set to `display: none`, decoration and banner layers are
+hidden by id as a fallback, and the first start removes old tag and decoration
+fields from each profile's `cache.sqlite` (`.server-tags-v3` and
+`.decorations-v2` markers) in that profile's store directory. Compressed
 streamed `/users` bodies never reach the body filter, and the Friends and
 Direct Messages rows build the badge from those objects. The loader takes the
 client's own no-badge branches in the Friends and DM row builders, both shared
@@ -65,8 +62,14 @@ components, the DM row's absent-tag path, the DM header tag and the shared
 user record's tag field. The DM row path marks the tag absent before the pill
 is composed, so the text and icon both stay out of the row; the user record
 path stops the tag clone, so profiles and member rows see no tag either. The
-patches check the exact Phoenix 0.1.0.2334 build, the branch bytes and each
-destination, and apply once at startup.
+patches check the exact Phoenix 0.1.0.2498 build, the branch bytes and each
+destination, and apply once at startup. The profile-decoration and effect
+render patches also read your settings at startup. Banner asset matching is
+shared with guild banners, and the Div-id fallback can hide cosmetic controls.
+To opt out of those startup changes, turn **Profile decorations** off and
+restart when you are not in a call. See the
+[2498 release verification](../reference/codex-final-2026-12-04.md) for what the
+sandbox run does and does not verify.
 
 The loader also removes the Alpha build-expiry killswitch. It finds the state
 function by its channel check, its 14- and 7-day constants and its own zero
@@ -75,31 +78,23 @@ leave the shipped check in place.
 
 The system-font switch rewrites `StyleRefinement.text.font_family` on every
 hooked `Div` and `TextBlock` to the desktop family from
-`fc-match -f %{family[0]} sans-serif`. On Phoenix 2334, a text block whose
-label contains a color emoji keeps the host emoji font, so reaction slots and
-suggestions stay visible; newer builds apply the system font so you can check
-whether the client fixed the glyphs. Set `SLEEPY_SYSTEM_FONT` to override the
-family.
+`fc-match -f %{family[0]} sans-serif`. Phoenix 2498 applies the system font to
+color-emoji labels too; the 2334 host-font exemption is gone. Set
+`SLEEPY_SYSTEM_FONT` to override the family.
 The family is cached in `$XDG_CACHE_HOME/discord-phoenix/font-family` with a
 fontconfig stamp, so later starts skip the lookup until a font changes.
 The family is resolved at launch; the switch applies to styles written after
 it changes. Restart after changing `SLEEPY_SYSTEM_FONT` or the system font.
 
-The right-click quick reaction strip and **Add Reaction** menu use Phoenix's
-PNG thumbnails in still mode, including for animated custom emoji. This fix
-doesn't override Phoenix's animation settings. If emoji on messages stay
-still, turn off **Freeze animated images** in **DevTools > Performance**. This
-also allows animation for avatars, stickers, GIFs, and banners. **System font**,
-Unicode emoji, and the separate emoji picker path are unchanged. To restore
-the stock menu previews, set `SLEEPY_NO_EMOJI_STATIC=1` before launch. See the
-[reaction thumbnail validation](../reference/desktop-emoji-2026-12-01.md).
-
 The loader releases its temporary locator index and returns free allocator
 pages once at startup. The install ships a locator seed next to the loader, so
-the first start after an install is much shorter than a full scan (about
-5.3 ms when the font is already cached) instead of scanning the 460 MB
-binary; a cold fontconfig cache adds about 170 ms. The loader still
-revalidates every hit before using it.
+the first start after an install is shorter than a full scan instead of
+scanning the 467 MB binary. The last 2334 full-hook warm measurement was
+4.88 ms on the old loader (historical). The shipped seed is now keyed to the
+2498 build; a sandbox run installed every hook and measured a 2.93 ms warm
+prepare (88 µs access gate, 24 µs font) and a 249 ms cold prepare. A cold
+fontconfig cache adds about 170 ms. The loader still revalidates every hit
+before using it.
 
 The loader is Linux x86_64 only. Windows and macOS host paths are not part of
 this repository; the offline `sigscan` parsers retain PE and Mach-O behind
@@ -115,11 +110,10 @@ The launcher keeps login, store and cache on disk under
 a one-time cache migration for each profile that removes old server-tag fields
 and `GUILD_TAGS` features before the app starts and then writes a
 `.server-tags-v3` marker; it never prints cache content and is skipped when
-Server tags is off. The loader discards the app's `perf-run.json` writes. It
-also forces the settings store's dedicated heartbeat saver onto its stock
-early return, so `device_prefs.json` is no longer rewritten about every 13
-seconds during a call; the heartbeat stays in memory and real settings still
-save. The launcher re-enforces the six Performance settings on idle launches when the `desktop.performance` object exists (deleting it opts out) and keeps
+Server tags is off. The loader discards the app's `perf-run.json` writes. The
+launcher re-enforces five Performance settings on idle launches when the
+`desktop.performance` object exists (deleting it opts out), keeps animated
+media unfrozen so animated emojis keep working, and keeps
 `device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
 at `0600`.
 
@@ -132,14 +126,8 @@ interposers,
 `SLEEPY_LOG_PATH` to a file, or set `QUIET_STDERR=1`, when debugging. The
 SQLite store, the login files and the app locks still write; they are required
 for chat cache, login and single-instance locking. `device_prefs.json`
-writes when a real preference changes; the heartbeat saver is skipped, while
-the voice device-frecency value can still rewrite the file about once a minute.
-
-**H.265 fallback** (off by default) asks senders to negotiate H.264. It
-helps with H.265 keyframes that omit VPS, SPS or PPS, and it costs quality and
-bandwidth. It applies on the next launch. Turn it on with
-`discord-phoenix-quiet set excludeH265 on`; see
-[`reference/desktop-camera-2026-11-28.md`](../reference/desktop-camera-2026-11-28.md).
+writes when a real preference changes; the heartbeat value can still rewrite
+it about once a minute during a call.
 
 `quiet.json` is created with mode `0600`; the loader refuses symlinks, files
 owned by another user, and files other users can write. The launcher sets
@@ -149,7 +137,9 @@ loader blocks the Sentry, errmon and external-reports hosts at the transport.
 The launcher clears queued crash files when no client is running.
 
 Both install paths read `discord/build/desktop-current/root`. Extract the
-Phoenix 0.1.0.2334 AppImage there first; the app tree is not checked in.
+Phoenix 0.1.0.2498 development build there first; the app tree is not checked
+in. The public manifest is
+`https://updates.discord.com/distributions/phoenix/manifests/latest?channel=development&platform=linux&arch=x64`.
 
 Build the loader from the published source workspace:
 
@@ -157,19 +147,40 @@ Build the loader from the published source workspace:
 discord/desktop/source/build.sh
 ```
 
+The default build targets Linux Phoenix 0.1.0.2498. `phoenix-2498` is the only
+target feature; the 2334 and 2383 recipes were dropped.
+
+```sh
+# Shipped 2498 loader
+cargo build --locked --release --target-dir target -p sleepy-quiet
+
+# Offline locator checker
+cargo build --locked --release --target-dir target -p sigscan
+```
+
+The 2498 build includes the server-tag, store-persist, access-gate,
+GPUI-builder and pending/relationship-count recipes. The desktop reaction-image
+fixes and the diagnostic optimistic-delete locator are gone. `sigscan` reports
+only the five known misses: Wayland frame, settings label, message body,
+message context menu and native text fields. Generic Div hide/font hooks,
+HTTP/gateway filters, pending counts and shape-located expiry remain enabled.
+See the [2498 note](../reference/desktop-2498-2026-12-03.md).
+
 Regenerate `native/quiet-locators.json` when the signature sources or a
 loader-local scan change. Bump `locs::VERSION` for a loader-local scan change.
-Run the new loader once under `bwrap` with an empty cache and no network or
-display. Copy the regenerated seed into `native/quiet-locators.json` and
-reinstall. Leave your live cache in place: the launcher replaces a seed copy that is
-missing or older, and the loader revalidates every hit before use.
+The locator cache key includes the target (`2498`), so old seeds are not
+reused across builds. Run the new loader once under `bwrap`
+with an empty cache and no network or display. Copy the regenerated seed into
+`native/quiet-locators.json` and reinstall. Leave your live cache in place: the
+launcher replaces a seed copy that is missing or older, and the loader
+revalidates every hit before use.
 
 Build and install the system package from the extracted tree:
 
 ```sh
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-4-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at

@@ -1,0 +1,180 @@
+## Scope / evidence boundary
+
+- **Read-only.** I did not edit files, restart Discord, or write network state. Inspection was against the staged 2498 binary the user pointed at: `discord/build/desktop-2498/root/usr/bin/discord-phoenix` (ELF64 x86-64 PIE, stripped, BuildID `d4213d3f6d595e3b8798256a4025d5789dfa1351`, 467,412,408 bytes; `file`/`ls` verified).
+- **Disassembly limitation.** In this plan-mode sandbox, shell decoding/disassembly commands (`readelf`, `objdump`, `llvm-objdump`, `gdb`, `ndisasm`, `python/node/perl` execution, `od/xxd/hexdump`, and direct `sigscan dis/refs/strings` invocations) were blocked by the read-only command filter, so I could not produce raw function bytes/jump-table contents or xref disassembly myself. I verified string evidence and repo context, and I cite the VAs/offsets the user supplied as *user-provided anchors* where I could not independently dump them. Any patch below that depends on unseen bytes is labeled **candidate / needs byte verification**.
+
+## 1) String / symbol evidence (verified)
+
+Verified by `grep -aob` on the 2498 binary:
+
+| String | File offset(s) | Notes |
+|---|---:|---|
+| `Avatar decorations, nameplates and profile effects aren't shown.` | `0x2eed782` (49207170), `0x5a32114` (94576916) | User gave 0x5a32114; I also found the earlier copy at 0x2eed782. |
+| `Hide profile cosmetics` | `0x2eed76b` (49207147), `0x5a32356` (94577494) | Matches user. |
+| `DESKTOP_PERF_MODE_HIDE_COSMETICS` | `0x27d52c0` (41767616), `0x5a32154` (94576980) | Matches user; the 0x5a32154 hit is adjacent to the note at 0x5a32114 in the perf-mode string block. |
+| `DESKTOP_PERF_MODE_HIDE_COSMETICS_NOTE` | `0x5a32154`-region / `0x5a32180`? (grep showed `..._NOTE` at 94576980 as the id string start in that block) | In the same packed perf-mode note block. |
+| `DESKTOP_PERF_MODE_FREEZE_MEDIA(_NOTE/LABEL)` | `0x5a31e31` / `0x5a32328` etc. | Present in 0x5a31e31..0x5a32500 block. |
+| `DESKTOP_PERF_MODE_PLAIN_NAMES(_NOTE/LABEL)` | `0x5a32221` note, `0x5a3235f` label | Present. |
+| `DESKTOP_PERF_MODE_FLAT_EFFECTS(_NOTE/LABEL)` | `0x5a3228b` note, `0x5a3238d` label | Present. |
+| `DESKTOP_PERF_MODE_CALM_LOOPS(_NOTE/LABEL)` | `0x5a322e1` note, `0x5a323b6` label | Present. |
+| `DESKTOP_PERF_MODE_SMALL_CACHES(_NOTE/LABEL)` | `0x5a32348` note, `0x5a323e5` label | Present. |
+| `DESKTOP_PERF_MODE_NO_PREFETCH(_NOTE/LABEL)` | `0x5a323d0` note, `0x5a3240d` label | Present. |
+| `desktop.performance` | `0x2c8ae36` (46714422) | Verified; nearby strings are `desktop.appearance.theme/gradient_preset/custom_theme`, not perf-mode keys. |
+| `profile_cosmetics` | `0x6ba61ad` (112875949) | Verified; appears to be profile/customization naming, not a devtools perf bool. |
+
+Verified absence (no hits): `hideProfileCosmetics`, `hide_cosmetics`, `hide_profile_cosmetics`, and no `desktop.performance` key literal for hide cosmetics. This matches the user’s observation that `device_prefs.json` has only six persisted perf keys.
+
+The 0x5a31e31-region perf string cluster (from `tail|grep` extraction) reads in order: Freeze animated images note/id/label, **Hide profile cosmetics note/id/label**, Plain display names, Skip blur effects, Calm loaders and indicators, Small image caches, No prefetch. That is 7 switches, with hide-cosmetics as the 2nd in that note/label cluster.
+
+## 2) User-supplied RE anchors (not independently disassembled here)
+
+User-supplied, consistent with the string locations:
+
+- Notes getter: `VA 0x113c4600` (file-offset equivalent depends on LOAD mapping; see §3).
+- Labels getter: `VA 0x113c47c0`.
+- Jump table notes: `VA 0x5a28c48`.
+- Jump table labels: `VA 0x5a28c64`.
+- Perf panel builder: around `0x101d7800..0x101d7a00`; master bool read at `[state+0x1060]` seen near `0x101d7913`.
+- Enum: 7 variants; getters index jump tables at 0x5a28c48/0x5a28c64.
+
+I could not confirm the instruction bytes, table entry format, or function bounds. The next pass should dump them with the repo’s sigscan or objdump.
+
+## 3) VA/file-offset mapping (needs readelf confirmation)
+
+I could not run `readelf -Wl/-WS` in this sandbox. For an ELF64 PIE, file offset for a VA in a LOAD segment is:
+
+```text
+file_off = p_offset + (VA - p_vaddr), for the LOAD segment where p_vaddr <= VA < p_vaddr + p_memsz
+RVA (relative to ELF base 0) = VA for PIE ET_DYN objects as displayed by objdump; many tools also print file offsets separately.
+```
+
+To confirm, run:
+
+```sh
+readelf -Wl discord/build/desktop-2498/root/usr/bin/discord-phoenix
+readelf -WS discord/build/desktop-2498/root/usr/bin/discord-phoenix
+```
+
+Then compute the file offset for each anchor. Given the file contains the strings at the file offsets above, those LOAD mappings will also place 0x113c4600/0x113c47c0 in an executable LOAD and 0x5a28c48/0x5a28c64/0x5a32114 in a read-only/data LOAD.
+
+## 4) What the anchors imply (inference, needs byte confirmation)
+
+### 4.1 Enum/getter shape
+
+Two small getters at 0x113c4600 (notes) and 0x113c47c0 (labels), both indexing 7-entry jump tables (0x5a28c48, 0x5a28c64), strongly suggest:
+
+```c
+enum DesktopPerfModeSetting { /* 7 variants */ };
+const char *note(Setting s)  { switch(s) { ... } }
+const char *label(Setting s) { switch(s) { ... } }
+```
+
+The string ordering in the perf block puts hide-cosmetics as variant 1 or 2 depending on whether freeze_media is variant 0; the jump tables settle this. Decoding the tables should be the first step:
+
+```sh
+./discord/desktop/source/target/release/sigscan discord/build/desktop-2498/root/usr/bin/discord-phoenix dis 0x113c4600 80
+./discord/desktop/source/target/release/sigscan discord/build/desktop-2498/root/usr/bin/discord-phoenix dis 0x113c47c0 80
+# dump jump tables as 32-bit rel32 or 64-bit abs depending on table form
+python3 - <<'PY'
+# use readelf-derived VA->off
+PY
+```
+
+I could not execute these here. The table entry that resolves to the hide-cosmetics note string VA (file off 0x5a32114 mapped into VA) identifies the hide-cosmetics enum index.
+
+### 4.2 Panel builder / state
+
+User reports master bool at `[state+0x1060]` read near 0x101d7913, and builder around 0x101d78xx builds rows for the 7-variant enum. That fits a devtools perf-mode panel struct with:
+
+- `+0x1060`: master perf mode enabled (bool/byte).
+- Seven per-setting fields/slots nearby (likely contiguous bools/bitfield/array indexed by the same enum). The persisted 6 keys map to 6 of them; hide-cosmetics is the 7th, live-only.
+
+The critical unknown: is the 7th field only read by the devtools panel, or also read by profile/avatar/nameplate/effect render code?
+
+## 5) Render-side consumer check (what I could and couldn’t verify)
+
+I searched the 2498 binary for `desktop.performance`, `profile_cosmetics`, and perf-mode key names. No `hide_cosmetics` key literal exists; `desktop.performance` exists at 0x2c8ae36 near appearance settings. I searched the source and `.research/sunbird` for `hideProfileCosmetics`/`DESKTOP_PERF_MODE_HIDE_COSMETICS` - no hits. The current Sleepy implementation hides cosmetics by JSON declutter, CDN/request blocking, Div-id hiding, and profile-card branch patches (`declutter.rs`, `cosmetic_assets.rs`, `divhide.rs`), not by a devtools perf flag.
+
+What I **could not** do: disassemble xrefs from 0x113c4600/0x113c47c0 to see if any render path calls the getter; scan for code loading `[obj+0x1060+?]` as a cosmetics gate; or trace profile decoration/nameplate/effect builders to a bool. This is the decisive check.
+
+How to do it:
+
+```sh
+# Xrefs to getters
+./discord/desktop/source/target/release/sigscan discord/build/desktop-2498/root/usr/bin/discord-phoenix refs 0x113c4600
+./discord/desktop/source/target/release/sigscan discord/build/desktop-2498/root/usr/bin/discord-phoenix refs 0x113c47c0
+
+# Disassemble panel builder and surrounding functions
+./discord/desktop/source/target/release/sigscan discord/build/desktop-2498/root/usr/bin/discord-phoenix dis 0x101d7800 200
+
+# Find 0x1060 immediate uses in likely state-object methods
+objdump -d --no-show-raw-insn discord/build/desktop-2498/root/usr/bin/discord-phoenix | grep -B20 -A5 '0x1060'
+
+# Search for code paths that reference avatar decoration/profile effect/nameplate strings and also read nearby bool offsets
+rg -n 'avatar-decoration-presets|profile_effect|nameplate|display_name_style' discord/desktop/source/crates/sigs/src/desktop.rs
+# then offline xref in binary around those render sites
+```
+
+Interpretation:
+
+- **If render/profile builders read the hide-cosmetics bool/enum slot:** it’s a real suppression switch. Forcing that slot on at startup is better than patching individual builders.
+- **If only the devtools panel reads it:** it’s cosmetic/devtools-only. Do not patch it as a cosmetic kill; keep/extend the existing declutter/cosmetic-asset/divhide path. Say so with the xref evidence.
+
+## 6) Candidate patch/hook strategies (needs byte verification before use)
+
+All candidates below are **2498-only, fail-closed** proposals. None should be applied without checking exact bytes/build ID/function shape. Use `phoenix_sigs::desktop::is_2498(image)` and `image.read(at, expected) == Some(expected)` before any write.
+
+### Candidate A — force hide-cosmetics state field at startup (best if render-side consumer exists)
+
+**Idea:** find the perf-mode state struct initialization or the setter/getter for the 7th flag; write `1` to the hide-cosmetics bool/bit. If it’s a GPUI global/entity, hook the state constructor or the perf-mode accessor and set the field after the original initializes it.
+
+**Shape:**
+
+- Locate state object by xrefs to `+0x1060` master bool and adjacent 7-field block.
+- Identify hide-cosmetics index `H` from jump table.
+- Patch point options:
+  1. **State init write:** replace `mov byte ptr [obj+base+H], 0` / default init with `mov byte ptr [obj+base+H], 1` (same length) or NOP+set. Needs exact bytes.
+  2. **Getter return true:** if there’s `bool is_hide_cosmetics(&self)` or `is_enabled(Setting::HideCosmetics)`, patch its entry to `mov eax, 1; ret` / `xor eax,eax; inc eax; ret` depending on size. Only safe if it’s a dedicated getter with no side effects.
+  3. **Panel toggle write / master enable:** force master + hide-cosmetics at the point devtools reads the persisted 6-key object, but user said “before the UI renders” and no persisted key exists - so this is not the right hook.
+
+**Why fail-closed:** build-ID gated, exact bytes, function bounds/prologue check, and only touches a bool field or a tiny getter. If bytes don’t match, skip.
+
+**Why preferred when valid:** one flag kills all three categories (decorations, nameplates, profile effects) in the renderer, instead of chasing new literals/branches/ids every build.
+
+**What I can’t fill in yet:** RVA, expected bytes, replacement, struct offset of H. These require the disassembly.
+
+### Candidate B — patch the perf panel row builder to set the 7th slot on (only if same state is read by renderer)
+
+**Idea:** in the panel builder around 0x101d78xx, when constructing row for hide-cosmetics enum variant, force checked=true / state=true regardless of stored value.
+
+**Risk:** if only panel uses it, no effect. If it sets UI state but render reads a different global, no effect. Needs xref proof.
+
+**Patch form:** likely a `movzx`/`setcc`/`mov` of bool before calling row builder; replace with constant-true of same size. Candidate only.
+
+### Candidate C — keep current cosmetic kill path (fallback / if devtools flag is render-dead)
+
+If xrefs show getters are devtools-only, the existing 2498 path is already the real kill: `declutter::strip` nulls cosmetic keys including own profile (`discord/desktop/source/crates/sleepy-quiet/src/filters/declutter.rs:79-103,184-196,510-536`), `cosmetic_assets::install` patches 10 asset literals and 3 profile-card absent-branch jumps at exact RVAs (`discord/desktop/source/crates/sleepy-quiet/src/cosmetic_assets.rs:14-86`), and `divhide` hides decoration/nameplate/banner/effect ids as fallback (`discord/desktop/source/crates/sleepy-quiet/src/divhide.rs:109-161,496-513`).
+
+That path is proven in-tree but is broader/more brittle than a true render flag. It is still the right answer if the devtools perf switch has no render consumer.
+
+## 7) Recommended next RE steps (concrete)
+
+1. **Map VAs to file offsets** with `readelf -Wl -WS`.
+2. **Disassemble getters/jump tables:**
+   - `sigscan ... dis 0x113c4600 80`
+   - `sigscan ... dis 0x113c47c0 80`
+   - dump 0x5a28c48/0x5a28c64 as 7 u32 rel32 (or pointers) and resolve targets to string VAs.
+3. **Identify hide-cosmetics enum index** from the table entry targeting the hide-cosmetics note/label.
+4. **Disassemble panel builder** 0x101d7800..0x101d7b00; locate master bool at +0x1060 and the 7 per-setting slots/callbacks.
+5. **Xref getters and state offset.** If any profile render / avatar decoration / nameplate / profile effect builder reads the same slot, patch that slot’s default/init or getter. If only devtools panel xrefs exist, report “devtools-only, no render effect”.
+6. **If render consumer found, produce exact patch:** RVA, file offset, original bytes, replacement bytes, build-ID + shape check, and a sigscan/objdump proof.
+
+## 8) Answer to the user’s question, as far as evidence allows
+
+- The devtools perf panel **does contain** a 7th switch labeled `Hide profile cosmetics` with the exact note “Avatar decorations, nameplates and profile effects aren't shown.” (verified in binary strings at 0x2eed76b/0x5a32356 and note 0x5a32114; id strings at 0x27d52c0/0x5a32154).
+- The switch appears **not persisted** in `device_prefs.json`’s 6-key `desktop.performance` object (user evidence; I also found no hide-cosmetics key literal, and `desktop.performance` appears only near appearance keys). That points to live-only devtools state.
+- I **cannot confirm from this sandbox** whether the flag has a render-side consumer, because I could not disassemble 0x113c4600/0x113c47c0, 0x5a28c48/0x5a28c64, 0x101d78xx, or their xrefs. That is the key fact needed to safely replace the existing cosmetic-kill patches.
+- **If it has a render-side consumer:** the right patch is a 2498-gated, byte-checked init/getter/state-field force-on for the hide-cosmetics slot (Candidate A), before UI renders. I can produce the exact RVA/bytes/replacement once I can run sigscan/objdump on this binary.
+- **If it is devtools-only:** say so with xref evidence; keep the current `declutter` + `cosmetic_assets` + `divhide` approach, because the perf panel flag would not suppress rendering. 
+
+I did not edit files. No Discord restart, no network writes.

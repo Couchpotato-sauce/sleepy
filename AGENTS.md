@@ -52,21 +52,28 @@ discord/desktop/install-user.sh
 # System package
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-4-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 `/usr/bin/discord-phoenix`, and the loader and seed at
 `/usr/lib/discord-phoenix`.
 
+The staged package is `0.1.0.2498-7`; the installed rootless and system copy
+is still `0.1.0.2498-5` until you install the new package. The app tree is
+`discord/build/desktop-current -> desktop-2498` (version
+`0.1.0-dev.20261202182935.gd033504`, build ID `d4213d3f…`) and the loader is
+`fe7cf2fe…` (1,201,880 bytes). The only target feature is `phoenix-2498`; the
+2334 and 2383 recipes and the desktop reaction-image fixes are gone. The 2498
+server-tag, store-persist, access-gate, GPUI-builder and counts recipes are
+included; the remaining five locator gaps are listed in CLAUDE.md.
+
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. That keeps warm prepare in the single-digit
-milliseconds for the profile comparison; a full `z` build made it 17 ms. The
-full hook set, including the store persist coalescing scan, measures 4.88 ms
-on the current host. The stripped loader is 1,200,768 bytes; a small custom
-instruction formatter replaced the iced Intel formatter and its `intel`
-feature. The store persist and security changes leave the loader at 1,200,768 bytes
-and warm prepare at 4.88 ms; the write reduction is described in CLAUDE.md.
+`sleepy-quiet` at `s`. That kept the 2383 warm prepare in the single-digit
+milliseconds; a full `z` build made it 17 ms. The stripped 2498 loader is
+1,201,880 bytes; a small custom instruction formatter replaced the iced Intel
+formatter and its `intel` feature. A networkless sandbox measured a 2.93 ms
+warm prepare (249 ms cold); the write reduction is described in CLAUDE.md.
 
 `discord/desktop/source/` is the canonical workspace: it builds the shipped
 loader and `sigscan` without the `.research` checkout. `.research/sunbird` is
@@ -77,7 +84,7 @@ an optional upstream checkout for research only.
 | Hook | Effect |
 | --- | --- |
 | `Div::id` | `display: none` for promo rows and boost/shop families, including the `ElementId` variant and the Guild Powerups **Boost Goal** card; writes `font_family` on every named id'd Div |
-| `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block except color-emoji labels on 2334 |
+| `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block; color-emoji labels use the system font on 2498 |
 | pending-count builders | Hides friend and message request badges |
 | gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, channel-array position sort |
 | voice order | Sorts guild `channels` by position with id tiebreak; does not patch the visual experiment |
@@ -88,13 +95,6 @@ an optional upstream checkout for research only.
 | startup cleanup | Returns the locator index and free allocator pages once |
 | log files | Opens under `discord-phoenix/logs/` go to `/dev/null`; the journal keeps errors and voice-jitter warnings |
 
-The Server Boosts section is skipped before layout runs. The sidebar collects
-section kinds into a vector; the loader makes its kind-0x0a branch
-unconditional, so the section, icon, and slot are never added. The registry
-and every other kind stay stock. The builder's no-header and empty-row
-branches, the label `lea` and the shared label blank stay for any other
-surface. `SLEEPY_NO_BOOST_HEADER=1` leaves the header branch stock.
-
 The gateway keeps voice channel order stable by sorting each guild snapshot's
 `channels` array by `position`, with the channel id as a stable tiebreak. A
 server array reorder with unchanged positions therefore does not move the
@@ -103,7 +103,7 @@ waveform and highlight flags, so the loader does not patch it.
 
 The server tag badge patch covers the rows whose streamed user objects the
 HTTP filter never sees. It is gated by `serverTags`, checks the exact Phoenix
-0.1.0.2334 build, the branch bytes, and the destination, and runs once at
+0.1.0.2498 build, the branch bytes, and the destination, and runs once at
 startup. Turning the setting off takes effect on the next start, not in the
 running client.
 

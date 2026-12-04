@@ -26,7 +26,8 @@ type BadgeFn = unsafe extern "C" fn(*mut u8, *const u8, usize, u32, usize, usize
 /// `u32 f(&RelationshipStore)`.
 type CountFn = unsafe extern "C" fn(*const u8) -> u32;
 
-/// `fn(out: &mut [u64; 8], &RelationshipStore) -> out`.
+/// `fn(out: &mut [u64; N], &RelationshipStore) -> out`. Both the legacy
+/// 8-word tally and 2498's 5-word tally use only words 1 and 2 in the detour.
 type TallyFn = unsafe extern "C" fn(*mut u64, *const u8) -> *mut u64;
 /// The tally's incoming friend requests, which badge the Pending tab.
 const TALLY_INCOMING: usize = 1;
@@ -59,10 +60,20 @@ pub fn install(image: &Image<'static>) {
          return;
       },
    };
-   // They read the friend requests count's code, so they look before it is
-   // hooked.
-   let home = locs::home_count(image, found.friend_requests);
-   let home_state = locs::home_badge(image, found.friend_requests);
+   // On 2498 the Home selectors, including the memoized badge builder, call
+   // the shared count. It is already filtered there, before the badge picks
+   // its count or unread-dot state; subtracting again would hide other counts.
+   #[cfg(feature = "phoenix-2498")]
+   let adjust_home = !phoenix_sigs::desktop::is_2498(image);
+   #[cfg(not(feature = "phoenix-2498"))]
+   let adjust_home = true;
+   // The legacy locators read the friend requests count's unpatched code.
+   let home = adjust_home.then(|| {
+      (
+         locs::home_count(image, found.friend_requests),
+         locs::home_badge(image, found.friend_requests),
+      )
+   });
 
    for (index, &func) in found.badges.iter().take(BADGES).enumerate() {
       // SAFETY: runs before Discord's threads, and the detour has the badge's
@@ -94,28 +105,28 @@ pub fn install(image: &Image<'static>) {
          },
       );
    }
-   // SAFETY: as above, for the count's ABI.
-   unsafe {
-      hook(
-         image,
-         home,
-         "count_slots:home",
-         home_count as *const () as usize,
-         |original| {
-            // SAFETY: continuing in the Home button's count.
-            let _ = HOME_COUNT.set(std::mem::transmute::<usize, CountFn>(original));
-         },
-      );
-   }
-   // SAFETY: as above, the shim keeps the Home badge's registers.
-   unsafe {
-      hook(
-         image,
-         home_state,
-         "count_slots:home_badge",
-         home_badge_shim as *const () as usize,
-         |original| HOME_BADGE.store(original, Ordering::Release),
-      );
+   if let Some((home, home_state)) = home {
+      // SAFETY: as above, for the count's ABI and the shim which keeps the
+      // Home badge's registers.
+      unsafe {
+         hook(
+            image,
+            home,
+            "count_slots:home",
+            home_count as *const () as usize,
+            |original| {
+               // SAFETY: continuing in the Home button's count.
+               let _ = HOME_COUNT.set(std::mem::transmute::<usize, CountFn>(original));
+            },
+         );
+         hook(
+            image,
+            home_state,
+            "count_slots:home_badge",
+            home_badge_shim as *const () as usize,
+            |original| HOME_BADGE.store(original, Ordering::Release),
+         );
+      }
    }
    // SAFETY: as above, for the tally's ABI.
    unsafe {
@@ -231,8 +242,9 @@ extern "C" fn tally(out: *mut u64, store: *const u8) -> *mut u64 {
    // SAFETY: the trampoline runs the original with Phoenix's arguments.
    let returned = unsafe { (*TALLY.wait())(out, store) };
    let _ = catch_unwind(AssertUnwindSafe(|| {
-      if config::flags().hide_friend_requests {
-         // SAFETY: the original filled the counts `out` points to.
+      if returned == out && !out.is_null() && config::flags().hide_friend_requests {
+         // SAFETY: the located tally fills words 1 and 2 in its return slot
+         // on both layouts. The detour never touches the rest of the tally.
          unsafe {
             *out.add(TALLY_SUMMED) =
                (*out.add(TALLY_SUMMED)).saturating_add(*out.add(TALLY_INCOMING));

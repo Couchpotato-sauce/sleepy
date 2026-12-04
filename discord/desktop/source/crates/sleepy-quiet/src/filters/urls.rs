@@ -1,6 +1,6 @@
 //! Link rewriting: tracking parameters (`ClearURLs`) and embed-friendly mirrors.
 
-use crate::config::FixEmbeds;
+use crate::config::{FixEmbeds, clean_domain};
 
 /// A URL found in a message, and the byte range it occupies.
 struct Link {
@@ -13,6 +13,14 @@ fn find_links(text: &str) -> Vec<Link> {
    let mut out = Vec::new();
    let mut at = 0;
    while at + 7 <= bytes.len() {
+      // Both schemes start with h; skip the bytes that cannot start one.
+      let Some(offset) = memchr::memchr2(b'h', b'H', &bytes[at..]) else {
+         break;
+      };
+      at += offset;
+      if at + 7 > bytes.len() {
+         break;
+      }
       let rest = &bytes[at..];
       let scheme = if rest.len() >= 8 && rest[..8].eq_ignore_ascii_case(b"https://") {
          8
@@ -92,7 +100,6 @@ fn percent_decode(value: &str) -> String {
 }
 
 fn scoped_tracker(key: &str, host: &str) -> bool {
-   let host = host.to_ascii_lowercase();
    let social = host == "twitter.com"
       || host.ends_with(".twitter.com")
       || host == "x.com"
@@ -113,8 +120,9 @@ fn scoped_tracker(key: &str, host: &str) -> bool {
    }
 }
 
-fn is_tracker(key: &str, host: &str) -> bool {
-   if key.starts_with("utm_")
+/// Tracker keys that do not depend on the host.
+fn is_tracker_key(key: &str) -> bool {
+   key.starts_with("utm_")
       || matches!(
          key,
          "ref_src"
@@ -141,10 +149,6 @@ fn is_tracker(key: &str, host: &str) -> bool {
       || key.starts_with("vero_id")
       || key.starts_with("wickedid")
       || key.starts_with("__s")
-   {
-      return true;
-   }
-   scoped_tracker(key, host)
 }
 
 fn clean_one(url: &str) -> Option<String> {
@@ -155,6 +159,7 @@ fn clean_one(url: &str) -> Option<String> {
    }
    let end = hash.unwrap_or(url.len());
    let host = host_of(url)?;
+   let mut lower_host: Option<String> = None;
    let pairs = url[query_at + 1..end].split('&');
    let mut kept = Vec::new();
    let mut changed = false;
@@ -164,8 +169,20 @@ fn clean_one(url: &str) -> Option<String> {
          continue;
       }
       let key = pair.split('=').next().unwrap_or(pair);
-      let key = percent_decode(key);
-      if is_tracker(&key, host) {
+      let decoded;
+      let key = if key.as_bytes().contains(&b'%') {
+         decoded = percent_decode(key);
+         decoded.as_str()
+      } else {
+         key
+      };
+      let scoped = matches!(key, "s" | "t" | "feature" | "pp" | "si");
+      let tracker = is_tracker_key(key)
+         || (scoped && {
+            let lower = lower_host.get_or_insert_with(|| host.to_ascii_lowercase());
+            scoped_tracker(key, lower)
+         });
+      if tracker {
          changed = true;
       } else {
          kept.push(pair);
@@ -212,52 +229,6 @@ pub fn clean_links(text: &str) -> Option<String> {
    changed.then_some(out)
 }
 
-fn clean_domain(value: &str) -> String {
-   let domain = value
-      .trim()
-      .trim_start_matches("https://")
-      .trim_start_matches("http://")
-      .split('/')
-      .next()
-      .unwrap_or_default();
-   if valid_domain(domain) {
-      domain.to_owned()
-   } else {
-      String::new()
-   }
-}
-
-/// A hostname with at least one label and no userinfo, port or path. The
-/// rewrite inserts this value into a URL, so a stray `@` or `:` must not pass.
-fn valid_domain(domain: &str) -> bool {
-   domain.len() <= 253
-      && domain.contains('.')
-      && domain.split('.').all(|label| {
-         !label.is_empty()
-            && label.len() <= 63
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-               .bytes()
-               .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-      })
-}
-
-fn custom_rules(raw: &str) -> Vec<(String, String)> {
-   let mut out = Vec::new();
-   for part in raw.split(',') {
-      let Some((from, to)) = part.split_once('=') else {
-         continue;
-      };
-      let from = clean_domain(from).to_ascii_lowercase();
-      let to = clean_domain(to);
-      if !from.is_empty() && !to.is_empty() {
-         out.push((from, to));
-      }
-   }
-   out
-}
-
 fn rewrite_host(host: &str, config: &FixEmbeds, rules: &[(String, String)]) -> Option<String> {
    let lower = host.to_ascii_lowercase();
    let bare = lower
@@ -301,7 +272,7 @@ pub fn fix_embeds(text: &str, config: &FixEmbeds) -> Option<String> {
    if !config.enabled {
       return None;
    }
-   let rules = custom_rules(&config.custom_rules);
+   let rules = config.rules();
    let links = find_links(text);
    if links.is_empty() {
       return None;
@@ -327,7 +298,7 @@ pub fn fix_embeds(text: &str, config: &FixEmbeds) -> Option<String> {
          .rsplit_once(':')
          .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
          .map_or((host, ""), |(hostname, port)| (hostname, port));
-      if let Some(next) = rewrite_host(hostname, config, &rules) {
+      if let Some(next) = rewrite_host(hostname, config, rules) {
          changed = true;
          out.push_str(&raw[..authority_at + 2]);
          if !userinfo.is_empty() {

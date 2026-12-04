@@ -30,7 +30,7 @@ discord/desktop/install-user.sh
 # System package from the extracted tree
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-4-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
 ```
 
 ## Layout
@@ -49,6 +49,20 @@ sudo pacman -U discord-phoenix-0.1.0.2334-4-x86_64.pkg.tar.zst
 
 ## Desktop specifics
 
+- **The shipped target is Phoenix 0.1.0.2498.** The app tree is
+  `discord/build/desktop-current -> desktop-2498` (version
+  `0.1.0-dev.20261202182935.gd033504`, build ID `d4213d3f…`); the loader is
+  `fe7cf2fe…` (1,201,880 bytes); the package is `0.1.0.2498-7`
+  (`a8743b31…`, 365,018,178 bytes). The `-5` build remains the installed
+  rootless and system copy until you install `-7`. See the
+  [2498 release verification](discord/reference/codex-final-2026-12-04.md) and
+  the [loader optimization note](discord/reference/desktop-perf-audit-2026-12-04.md)
+  for full hashes and gate results. The only target feature is
+  `phoenix-2498`; the 2334 and 2383 recipes were dropped, and the desktop
+  reaction-image fixes were removed. The 2498 server-tag, store-persist,
+  access-gate, GPUI-builder and pending/relationship-count recipes are
+  included. The loader misses only the five known locators listed under the
+  validation gates.
 - `~/.local/bin/discord-phoenix` runs the extracted Phoenix tree with a
   disk-backed data directory. `install-user.sh` installs the launcher, loader
   and seed. The system package installs the same files under `/usr` and the
@@ -59,28 +73,36 @@ sudo pacman -U discord-phoenix-0.1.0.2334-4-x86_64.pkg.tar.zst
   so the loader can read it and run the tag cleanup on the first clean start.
 - The loader hooks `Div::id`, including the `ElementId` monomorphization the
   Guild Powerups card uses, `TextBlock::new`, the GPUI style offsets, the
-  pending-count builders, the gateway and the HTTP transport. The boost
-  section skip hides the Server Boosts kind; the `GuildBoostGoal` selector
-  takes its `None` path, so the dedicated row and the Guild Powerups card are
-  never built. The card id hook, the row skip and the default `Boost Goal`
-  literal blank stay as fallbacks (`SLEEPY_NO_BOOST_GOAL=1` opts out).
-  `sigscan check`
-  reports the five known misses and `ok` for every other locator: Wayland
-  frame, settings label, message body, message context menu and native text
-  fields. The host allocator locator follows the ELF GOT shim, so HTTP
-  response bodies can be replaced and fetched tags and cosmetics are
-  stripped. **Server tags** (`serverTags`, with legacy `clanTags` accepted)
-  is on by default and covers gateway updates, fetched bodies, tag Div ids
-  and each profile's `cache.sqlite`. For the Friends and DM rows built from
-  compressed streamed user bodies, the loader takes the client's own no-badge
-  or empty paths in the row builders, tag lists, clan tag variants, the DM
-  row's absent-tag path and the shared user record's absent tag field, which
-  removes the whole pill and leaves the source allocation owned by the store;
-  the patches check the exact 2334 build and apply at startup. On 2334, text
-  blocks that contain a color emoji keep the host emoji font instead of the
-  system family; newer builds apply the system font so the emoji behavior can
-  be checked. The GPUI builder locators also accept 2383's `memcpy`-first
-  child push and its sibling string-element shape.
+  pending-count builders, the gateway and the HTTP transport. The 2334-only
+  boost-section, boost-goal and card patches are gone; boost, shop and promo
+  rows are hidden by their Div ids and the gateway's premium-field
+  normalization. The current `sigscan check` reports only the five known
+  misses: Wayland frame, settings label, message body, message context menu,
+  and native text fields. Server tags, store persist, the access gate, the
+  GPUI builders and the counts resolve on 2498. The host allocator locator
+  follows the ELF GOT shim, so HTTP response bodies can be replaced and
+  fetched tags and cosmetics are stripped. **Server tags** (`serverTags`,
+  with legacy `clanTags` accepted) is on by default and covers gateway
+  updates, fetched bodies, tag Div ids and each profile's `cache.sqlite`.
+  For the Friends and DM rows built from compressed streamed user bodies, the
+  loader takes the client's own no-badge or empty paths in the row builders,
+  tag lists, clan tag variants, the DM row's absent-tag path and the shared
+  user record's absent tag field, which removes the whole pill and leaves the
+  source allocation owned by the store; the patches check the exact 2498
+  build and apply at startup. Text blocks that contain a color emoji use the
+  system font; the 2334 host-font exemption is gone. The GPUI builders find
+  `div_new` by scanning backward from the `set-devmode` anchor for a
+  `Location` static, and accept the `memcpy`-first child push and sibling
+  string-element shape.
+- **Profile cosmetics.** `declutter.profileDecorations` (default on) nulls
+  decoration, nameplate, effect, frame, style, and banner fields. Ten checked
+  asset literals cover decorations, banners, and badges; the badge literals
+  follow `serverTags`. Two exact-RVA branches take the stock decoration and
+  effect absent paths. The banner tab-slot lookup stays stock. The HTTP and
+  Div-id fallbacks can also hide guild banners and cosmetic controls. Turn
+  **Profile decorations** off and restart to undo its startup patches. The
+  one-time `.cosmetics-media-v1` purge clears old media keyed by asset identity
+  rather than request URL. Delete the marker to force another purge.
 - The loader copies the Alpha `build_expiry` state function's own
   "not expiring" return over its entry. `SLEEPY_NO_EXPIRY=1` leaves the
   shipped check in place.
@@ -111,53 +133,47 @@ sudo pacman -U discord-phoenix-0.1.0.2334-4-x86_64.pkg.tar.zst
 - Boost, shop and promo hiding is gated by `declutter.promoRows`,
   `declutter.serverBoost`, `declutter.serverShop` and the upsell prefixes in
   `divhide.rs`. The gateway filter normalizes live guild premium fields. The
-  Server Boosts section is skipped before layout: the loader makes the
-  sidebar's kind-0x0a branch unconditional, so the section, icon and slot
-  never enter the kind vector. The builder's no-header and empty-row
-  branches, the label `lea` and the shared label blank stay for any other
-  surface that builds it. Set `SLEEPY_NO_BOOST_HEADER=1` to leave the header
-  branch stock.
+  2334-only Server Boosts section, header and goal patches are gone; the
+  section is left stock and boost rows are hidden by their Div ids where the
+  client builds them.
 - The gateway sorts each guild snapshot's `channels` array by `position`
   with the channel id as a stable tiebreak. A joined voice channel keeps its
   place when the server sends the same positions in a different array order.
   The experiment `2025-12_voice_channel_hoisting` only styles the row, so the
   loader does not patch it.
-- The launcher re-enforces the six Performance settings on idle launches when the `desktop.performance` object exists (deleting it opts out) and keeps
+- The launcher re-enforces five Performance settings on idle launches when the `desktop.performance` object exists (deleting it opts out) and keeps animated media unfrozen so animated emojis keep working; it also keeps
   `device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
   at `0600`.
+- The launcher skips `quietctl.py _prepare` while a client is running and
+  reuses `$data/.prepare-stamp` on idle launches. A changed helper,
+  `quiet.json`, `device_prefs.json`, profile set or missing migration marker
+  re-runs it; delete the stamp to force maintenance.
 - The loader is Linux x86_64 only. Windows and macOS host paths are gone;
   offline `sigscan` file parsers still handle other formats.
 - The release profile builds dependencies at `opt-level = "z"` and
-  `sleepy-quiet` at `s`. A full `z` build saves about 56 KB but raises warm
-  prepare to 17 ms; `s` keeps it around 5.3 ms. The stripped loader is
-  1,200,768 bytes; a small custom instruction formatter replaced the iced
-  Intel formatter and its `intel` feature.
-- The loader forces the settings store's dedicated heartbeat saver onto its
-  stock early return, so `device_prefs.json` is not rewritten every few seconds
-  during a call and no dirty entries queue up. The value stays current in
-  memory and the user-setting callers still save it.
-  `SLEEPY_KEEP_HEARTBEAT_PREFS=1` opts out.
-- The loader coalesces Phoenix's store persist actor on 2334: the dirty
-  debounce moves from 2 s to 120 s and the SQLite page cache from 2,000 KiB
-  to 16,384 KiB. Clean shutdown and a >20,000-item backlog still flush
-  immediately; a hard crash can lose up to 120 s of cached updates, including
-  drafts and local prefs. `SLEEPY_NO_STORE_COALESCE=1` opts out and
-  `SLEEPY_STORE_PERSIST_SECS` overrides the interval (1–3600). The store patch and security cleanups leave the loader at 1,200,768 bytes and
-  warm prepare at 4.88 ms.
-- The `GuildBoostGoal` selector is forced to its own `None` path, which
-  removes the Boost Goal row and card at the source; the card builder's
-  `.flex()` otherwise resets the display after the ElementId hook.
-- Warm prepare with the packaged seed is 4.88 ms on this host; the seed
-  carries 26 results and a `19:24094da8…` cache key. The previous loader
-  measured 4.11–4.19 ms; the store persist scan and security fixes add about
-  0.7 ms. The 2383
-  `div_push_any`/`str_into_any` searches are `sigscan`-only; the runtime hooks
-  never read them.
+  `sleepy-quiet` at `s`. A full `z` build saved about 56 KB but raised the
+  2383 warm prepare to 17 ms; `s` kept it around 4.9 ms. The stripped 2498
+  loader is 1,201,880 bytes; a small custom instruction formatter replaced
+  the iced Intel formatter and its `intel` feature. Earlier networkless runs
+  measured a 2.93 ms warm prepare (249 ms cold) and a 4.86 ms seed-reuse
+  prepare. The verified release prepares in 4.014 ms with the seed and a
+  font override. These are not desktop measurements.
+- The source coalesces Phoenix's store persist actor on the exact 2498 build:
+  the dirty debounce moves from 2 s to 120 s and the SQLite page cache from
+  2,000 KiB to 16,384 KiB. Clean shutdown and a >20,000-item backlog still
+  flush immediately; a hard crash can lose up to 120 s of cached updates,
+  including drafts and local prefs. `SLEEPY_NO_STORE_COALESCE=1` opts out and
+  `SLEEPY_STORE_PERSIST_SECS` overrides the interval (1–3600). See the
+  [2498 note](discord/reference/desktop-2498-2026-12-03.md).
+- The shipped seed is keyed to the 2498 build
+  (`21:2498:3b0ee7f20d848c80:467412408:7171117527284592882`, 22,104 bytes),
+  so a normal start reuses it and revalidates every hit. The `div_push_any`/
+  `str_into_any` searches are `sigscan`-only; the runtime hooks never read
+  them.
 - The launcher copies the packaged seed only when the cache is missing or
   older, and checks the settings helper with `-maxdepth 0`. The
-  `settings_section` cache validator accepts both the 2334 `mov bl` load and
-  the 2383 in-place `cmp`. `gpui_style` refuses a `Div` whose constructor
-  writes past the 0x100-byte runtime buffer.
+  `settings_section` cache validator uses the 2498 in-place `cmp`. `gpui_style`
+  refuses a `Div` whose constructor writes past the 0x100-byte runtime buffer.
 - A running Discord keeps the old loader mapping; restart to apply. Never
   restart or replace the mapped loader while Sleepy is in a voice call.
 
@@ -173,8 +189,10 @@ target/release/sigscan \
   ../../build/desktop-current/root/usr/bin/discord-phoenix check
 ```
 
-The current build misses five locators: Wayland frame, settings label, message
-body, message context menu and native text fields. The rest should pass.
+The current diagnostic reports the five known misses on 2498: Wayland frame,
+settings label, message body, message context menu, and native text fields.
+Server tags, store persist, the access gate, the GPUI builders and the counts
+resolve. The rest should pass.
 
 ## Skills
 

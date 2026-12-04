@@ -180,16 +180,6 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
          );
          if abi == x86::Abi::SysV {
             report(
-               "reaction images",
-               desktop::reaction_image_thumbnail(image).map(|patch| {
-                  let [(quick, _), (add_a, _), (add_b, _)] = patch.still;
-                  format!(
-                     "{} -> {} (menu-only PNG); quick strip {quick:#x}, Add Reaction {add_a:#x} and {add_b:#x}",
-                     at(patch.at), at(patch.png_builder)
-                  )
-               }),
-            );
-            report(
                "server tags",
                desktop::server_tag_badges(image).map(|sites| {
                   sites
@@ -210,6 +200,7 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
                   )
                }),
             );
+
             report(
                "store persist",
                desktop::store_persist(image).map(|patch| {
@@ -293,17 +284,6 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
                      body.row_colors_offset
                   )
                }),
-         );
-         report(
-            "optimistic delete",
-            registry
-               .as_ref()
-               .map_err(|_| "needs the registry".to_owned())
-               .and_then(|registry| {
-                  let id = registry.id("MESSAGE_DELETE").ok_or("no MESSAGE_DELETE")?;
-                  desktop::optimistic_delete(image, registry.entry(id).handler)
-               })
-               .map(at),
          );
          report(
             "message context menu",

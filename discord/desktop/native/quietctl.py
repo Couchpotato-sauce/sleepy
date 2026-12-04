@@ -3,8 +3,8 @@
 
 The loader reloads quiet.json while Discord runs. These keys are launch-only:
 fakenitro.streamQualityBypass, declutter.composerButtons, declutter.serverTags
-(the row badge patch), declutter.serverBoost, and excludeH265. They take
-effect on the next launch.
+(the row badge patch) and declutter.serverBoost. They take effect on the next
+launch.
 
     discord-phoenix-quiet list
     discord-phoenix-quiet get declutter.quests
@@ -19,7 +19,6 @@ import json
 import os
 import stat
 import sys
-import tempfile
 from contextlib import closing
 from pathlib import Path
 
@@ -68,9 +67,6 @@ DEFAULTS = {
         "messageRequests": True,
     },
     "systemFont": True,
-    # Deny H.265 receive so senders negotiate H.264. Read by the launcher;
-    # the loader ignores it. Takes effect on the next launch.
-    "excludeH265": False,
 }
 
 
@@ -96,7 +92,7 @@ def load(path: Path) -> dict:
         raise SystemExit(f"{path}: expected a small, user-owned JSON object") from error
 
 
-def read_json(path: Path) -> dict:
+def _read_json(path: Path):
     limit = 1 << 20
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as file:
@@ -110,7 +106,12 @@ def read_json(path: Path) -> dict:
         value = json.loads(data.decode("utf-8"))
         if not isinstance(value, dict):
             raise ValueError("JSON root is not an object")
-        return value
+        return value, info.st_mode
+
+
+def read_json(path: Path) -> dict:
+    value, _ = _read_json(path)
+    return value
 
 
 def server_tags(config: dict) -> bool:
@@ -128,6 +129,8 @@ def server_tags(config: dict) -> bool:
 
 
 def save(path: Path, config: dict) -> None:
+    import tempfile
+
     parent = path.parent
     if not parent.exists():
         parent.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -182,9 +185,241 @@ def clear_tags(value) -> bool:
     return changed
 
 
+def profile_decorations(config: dict) -> bool:
+    """Whether the decoration master switch is on (default true)."""
+    declutter = config.get("declutter", {})
+    if not isinstance(declutter, dict):
+        return True
+    value = declutter.get("profileDecorations")
+    return value if isinstance(value, bool) else True
+
+
+def decoration_kinds(config: dict) -> set:
+    """The decoration families enabled by the flat settings."""
+    if not profile_decorations(config):
+        return set()
+    declutter = config.get("declutter", {})
+    if not isinstance(declutter, dict):
+        declutter = {}
+
+    def enabled(key: str) -> bool:
+        value = declutter.get(key)
+        return value if isinstance(value, bool) else True
+
+    kinds = set()
+    if enabled("avatarDecorations"):
+        kinds.add("avatar")
+    if enabled("nameplates"):
+        kinds.add("nameplate")
+    if enabled("profileEffects"):
+        kinds.add("effect")
+    if enabled("profileFrames"):
+        kinds.add("frame")
+    if enabled("displayNameStyles"):
+        kinds.add("display")
+    # Banners follow the decoration master switch.
+    kinds.add("banner")
+    return kinds
+
+
+def _cosmetic_key(key: str, kinds: set) -> bool:
+    if not isinstance(key, str):
+        return False
+    if "banner" in kinds and key in {"banner", "banner_color", "banner_url"}:
+        return True
+    if "avatar" in kinds and key.startswith("avatar_decoration"):
+        return True
+    if key == "collectibles" and ({"nameplate", "frame"} & kinds):
+        return True
+    if "nameplate" in kinds and key.startswith("nameplate"):
+        return True
+    if "effect" in kinds and (key.startswith("profile_effect") or key == "theme_colors"):
+        return True
+    if "frame" in kinds and key.startswith("profile_frame"):
+        return True
+    if "display" in kinds and key.startswith("display_name_style"):
+        return True
+    return False
+
+
+def clear_decorations(value, kinds: set) -> bool:
+    """Remove decoration, banner and animated-effect fields from cached data."""
+    if not kinds:
+        return False
+    changed = False
+    if isinstance(value, dict):
+        for key in list(value):
+            if _cosmetic_key(key, kinds):
+                del value[key]
+                changed = True
+            else:
+                changed = clear_decorations(value[key], kinds) or changed
+    elif isinstance(value, list):
+        for child in value:
+            changed = clear_decorations(child, kinds) or changed
+    return changed
+
+
+def migrate_decorations(data: Path, config: dict) -> None:
+    store = data / "store"
+    if not store.is_dir() or not owned_path(store, stat.S_ISDIR):
+        return
+    kinds = decoration_kinds(config)
+    if not kinds:
+        return
+    import sqlite3
+
+    for folder in store.iterdir():
+        if not owned_path(folder, stat.S_ISDIR):
+            continue
+        path = folder / "cache.sqlite"
+        marker = folder / ".decorations-v2"
+        if marker.exists() or marker.is_symlink():
+            continue
+        try:
+            if not owned_path(path, stat.S_ISREG):
+                continue
+        except FileNotFoundError:
+            continue
+        with closing(sqlite3.connect(
+            path.as_uri() + "?mode=rw", uri=True, timeout=1,
+        )) as db, db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("BEGIN IMMEDIATE")
+            tables = {
+                row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_schema WHERE type='table'",
+                )
+            }
+            for table in _CACHE_TABLES:
+                if table not in tables:
+                    continue
+                after = None
+                while True:
+                    position = "k IS NOT NULL" if after is None else "k > ?"
+                    parameters = () if after is None else (after,)
+                    rows = db.execute(
+                        f"SELECT k, v FROM {table} WHERE {position} "
+                        "AND length(CAST(v AS BLOB)) <= ? AND ("
+                        "instr(CAST(v AS TEXT), 'avatar_decoration') "
+                        "OR instr(CAST(v AS TEXT), 'nameplate') "
+                        "OR instr(CAST(v AS TEXT), 'profile_effect') "
+                        "OR instr(CAST(v AS TEXT), 'profile_frame') "
+                        "OR instr(CAST(v AS TEXT), 'theme_colors') "
+                        "OR instr(CAST(v AS TEXT), 'display_name_style') "
+                        "OR instr(CAST(v AS TEXT), 'collectibles') "
+                        "OR instr(CAST(v AS TEXT), 'banner') "
+                        "OR instr(CAST(v AS TEXT), char(92) || 'u')) ORDER BY k LIMIT 8",
+                        (*parameters, 16 << 20),
+                    ).fetchall()
+                    if not rows:
+                        break
+                    after = rows[-1][0]
+                    for key, value in rows:
+                        if not isinstance(value, (str, bytes)):
+                            continue
+                        try:
+                            parsed = json.loads(value)
+                            if not clear_decorations(parsed, kinds):
+                                continue
+                            updated = json.dumps(parsed, separators=(",", ":"))
+                        except (ValueError, RecursionError):
+                            continue
+                        db.execute(f"UPDATE {table} SET v=? WHERE k=?", (
+                            updated.encode() if isinstance(value, bytes) else updated, key,
+                        ))
+        write_marker(marker)
+
+
+def purge_cosmetic_media(data: Path, config: dict) -> None:
+    """Drop the cached images that still carry decorations and banners.
+
+    The media cache keys entries by asset identity, not by the request URL, so
+    a URL that the loader broke can still be served from an entry fetched
+    before the patch. One start without that cache is the only way to make
+    the broken URLs take effect. The cache is rebuilt on demand.
+    """
+    if not profile_decorations(config):
+        return
+    marker = data / ".cosmetics-media-v1"
+    if marker.exists() or marker.is_symlink():
+        return
+    media = data / "media"
+    public = media / "public"
+    accounts = media / "accounts"
+    # Checking only a small/large leaf would follow a symlink at media or
+    # public and could delete files outside this cache.
+    for parent in (media, public, accounts):
+        try:
+            if not owned_path(parent, stat.S_ISDIR):
+                return
+        except FileNotFoundError:
+            pass
+    folders = [public / "small", public / "large"]
+    if accounts.is_dir():
+        for account in accounts.iterdir():
+            if owned_path(account, stat.S_ISDIR):
+                folders.append(account / "small")
+                folders.append(account / "large")
+    removed = 0
+    failed = 0
+    for folder in folders:
+        try:
+            if not owned_path(folder, stat.S_ISDIR):
+                continue
+        except FileNotFoundError:
+            continue
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.endswith(".refs"):
+                    continue
+                try:
+                    if entry.is_symlink():
+                        continue
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    failed += 1
+                    continue
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+                    continue
+                try:
+                    os.unlink(entry.path)
+                    removed += 1
+                except OSError:
+                    failed += 1
+    # An entry we could not inspect or unlink would keep painting from the
+    # asset-identity cache. Leave the marker absent so the next idle launch
+    # retries instead of declaring a partial purge complete.
+    if failed:
+        return
+    fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, f"{removed}\n".encode("ascii"))
+    finally:
+        os.close(fd)
+
+
 def owned_path(path: Path, kind) -> bool:
     info = path.lstat()
     return kind(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022
+
+
+def marker_ok(path: Path) -> bool:
+    try:
+        return owned_path(path, stat.S_ISREG)
+    except FileNotFoundError:
+        return False
+
+
+def write_marker(marker: Path) -> None:
+    """Create a completion marker without following or replacing a symlink."""
+    fd = os.open(
+        marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+    )
+    try:
+        os.write(fd, b"1\n")
+    finally:
+        os.close(fd)
 
 
 def migrate_tags(data: Path) -> None:
@@ -248,28 +483,34 @@ def migrate_tags(data: Path) -> None:
                         db.execute(f"UPDATE {table} SET v=? WHERE k=?", (
                             updated.encode() if isinstance(value, bytes) else updated, key,
                         ))
-        with marker.open("x", encoding="ascii") as file:
-            file.write("1\n")
+        write_marker(marker)
 
 
 def enable_performance(data: Path) -> None:
     path = data / "device_prefs.json"
-    prefs = read_json(path)
+    prefs, mode = _read_json(path)
     # Imported preferences and older backups may predate the 0600 default.
-    for target in (path, path.with_suffix(".json.pre-performance")):
+    if stat.S_IMODE(mode) != 0o600:
         try:
-            mode = os.stat(target, follow_symlinks=False).st_mode & 0o777
-            if mode != 0o600:
-                os.chmod(target, 0o600, follow_symlinks=False)
+            os.chmod(path, 0o600, follow_symlinks=False)
         except (FileNotFoundError, NotImplementedError):
             pass
-    field = "desktop.performance"
     backup = path.with_suffix(".json.pre-performance")
+    try:
+        backup_mode = os.stat(backup, follow_symlinks=False).st_mode
+        if stat.S_IMODE(backup_mode) != 0o600:
+            os.chmod(backup, 0o600, follow_symlinks=False)
+    except (FileNotFoundError, NotImplementedError):
+        pass
+    field = "desktop.performance"
     desired = dict.fromkeys((
-        "freeze_media", "plain_names", "flat_effects", "calm_loops", "small_caches", "no_prefetch",
+        "plain_names", "flat_effects", "calm_loops", "small_caches", "no_prefetch",
     ), True)
-    # Keep the six performance switches on. Other keys an update added stay
-    # as they are. The first pass saves the untouched preferences once.
+    # Animated emojis break or disappear when Discord freezes media, so the
+    # performance mode keeps the other five switches and leaves that one off.
+    desired["freeze_media"] = False
+    # Other keys an update added stay as they are. The first pass saves the
+    # untouched preferences once.
     if field in prefs:
         current = {}
         if isinstance(prefs.get(field), str):
@@ -279,11 +520,11 @@ def enable_performance(data: Path) -> None:
                     current = parsed
             except (ValueError, RecursionError):
                 pass
-        merged = json.dumps({**current, **desired}, separators=(",", ":"))
-        if prefs.get(field) != merged:
+        merged = {**current, **desired}
+        if merged != current:
             if not backup.exists():
                 save(backup, prefs)
-            prefs[field] = merged
+            prefs[field] = json.dumps(merged, separators=(",", ":"))
             save(path, prefs)
     elif not backup.exists():
         save(backup, prefs)
@@ -291,7 +532,163 @@ def enable_performance(data: Path) -> None:
         save(path, prefs)
 
 
-def prepare(data: Path, idle: bool) -> int:
+_CKSUM_TABLE = None
+
+
+def _cksum_table():
+    global _CKSUM_TABLE
+    if _CKSUM_TABLE is None:
+        table = []
+        for index in range(256):
+            crc = index << 24
+            for _ in range(8):
+                crc = (
+                    ((crc << 1) ^ 0x04C11DB7)
+                    if crc & 0x80000000
+                    else (crc << 1)
+                ) & 0xFFFFFFFF
+            table.append(crc)
+        _CKSUM_TABLE = tuple(table)
+    return _CKSUM_TABLE
+
+
+def file_sum(path: Path) -> str:
+    """The launcher's `cksum < file` value, or "missing"."""
+    if path.is_symlink() or not path.is_file():
+        return "missing"
+    try:
+        with open(path, "rb") as file:
+            data = file.read()
+    except OSError:
+        return "missing"
+    table = _cksum_table()
+    crc = 0
+    for byte in data:
+        crc = ((crc << 8) & 0xFFFFFFFF) ^ table[((crc >> 24) ^ byte) & 0xFF]
+    length = len(data)
+    remaining = length
+    while remaining:
+        crc = ((crc << 8) & 0xFFFFFFFF) ^ table[((crc >> 24) ^ (remaining & 0xFF)) & 0xFF]
+        remaining >>= 8
+    return f"{crc ^ 0xFFFFFFFF} {length}"
+
+
+def profile_state(data: Path):
+    """Return (profiles, cache profiles, cache-less profiles), or None."""
+    store = data / "store"
+    if not store.is_dir():
+        if store.exists() or store.is_symlink():
+            return None
+        return 0, [], []
+    if not owned_path(store, stat.S_ISDIR):
+        return None
+    profiles = 0
+    caches = []
+    nocaches = []
+    for folder in store.iterdir():
+        if not folder.is_dir():
+            continue
+        profiles += 1
+        if not owned_path(folder, stat.S_ISDIR):
+            nocaches.append(str(folder))
+            continue
+        try:
+            has_cache = owned_path(folder / "cache.sqlite", stat.S_ISREG)
+        except FileNotFoundError:
+            has_cache = False
+        (caches if has_cache else nocaches).append(str(folder))
+    return profiles, caches, nocaches
+
+
+def prepare_markers(data: Path, config: dict):
+    """Return (markers, profiles, caches, nocaches), or None."""
+    state = profile_state(data)
+    if state is None:
+        return None
+    profiles, caches, nocaches = state
+    tags = server_tags(config)
+    decorations = profile_decorations(config)
+    markers = []
+    for folder in caches:
+        folder_path = Path(folder)
+        if tags:
+            marker = folder_path / ".server-tags-v3"
+            if not marker_ok(marker):
+                return None
+            markers.append(str(marker))
+        if decorations:
+            marker = folder_path / ".decorations-v2"
+            if not marker_ok(marker):
+                return None
+            markers.append(str(marker))
+    if decorations:
+        marker = data / ".cosmetics-media-v1"
+        if not marker_ok(marker):
+            return None
+        markers.append(str(marker))
+    return markers, profiles, caches, nocaches
+
+
+def write_prepare_stamp(
+    data: Path, profiles: int, markers, caches, nocaches,
+    performance_only: bool = False, helper_sum=None,
+) -> None:
+    """Record a complete idle prepare for the launcher's fast path."""
+    try:
+        config_sum = file_sum(config_path())
+    except (OSError, ValueError, SystemExit):
+        return
+    prefs_sum = file_sum(data / "device_prefs.json")
+    if helper_sum is None:
+        try:
+            helper = Path(sys.argv[0])
+            if not helper.is_absolute():
+                helper = helper.resolve()
+            helper_sum = file_sum(helper)
+        except (OSError, RuntimeError, ValueError):
+            helper_sum = "missing"
+    lines = [
+        "version=1",
+        f"helper={helper_sum}",
+        f"config={config_sum}",
+        f"prefs={prefs_sum}",
+        f"profiles={profiles}",
+    ]
+    if performance_only:
+        lines.append("mode=performance")
+    lines.extend(f"marker={marker}" for marker in markers)
+    lines.extend(f"cache={folder}" for folder in caches)
+    lines.extend(f"nocache={folder}" for folder in nocaches)
+    stamp = data / ".prepare-stamp"
+    for attempt in range(32):
+        name = data / f".prepare-stamp.{os.getpid()}.{attempt}"
+        try:
+            fd = os.open(
+                name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+            )
+            break
+        except FileExistsError:
+            continue
+        except OSError:
+            return
+    else:
+        return
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write("\n".join(lines) + "\n")
+        os.replace(name, stamp)
+    except (OSError, UnicodeError):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+
+
+def prepare(data: Path, idle: bool, stamp: bool = False, helper_sum=None) -> int:
     valid = True
     try:
         config = read_json(config_path())
@@ -302,20 +699,48 @@ def prepare(data: Path, idle: bool) -> int:
         # but do not edit caches under an unknown tag setting.
         config = {}
         valid = False
-    if (idle and data.is_dir() and owned_path(data.parent, stat.S_ISDIR)
-            and owned_path(data, stat.S_ISDIR)):
+    work = (idle and data.is_dir() and owned_path(data.parent, stat.S_ISDIR)
+            and owned_path(data, stat.S_ISDIR))
+    if work:
+        # A run that does not finish must leave no stamp for the launcher.
+        try:
+            (data / ".prepare-stamp").unlink()
+        except OSError:
+            pass
+        ok = True
         try:
             enable_performance(data)
         except (OSError, ValueError, RecursionError):
-            pass
+            ok = False
         try:
             if valid and server_tags(config):
                 migrate_tags(data)
+            if valid and profile_decorations(config):
+                migrate_decorations(data, config)
+                purge_cosmetic_media(data, config)
         except Exception:
+            ok = False
             # Never print database errors: they can include values from a row.
             print("discord-phoenix: cache migration skipped or incomplete", file=sys.stderr)
-    if config.get("excludeH265") is True:
-        print("h265")
+        if ok:
+            if valid:
+                complete = prepare_markers(data, config)
+                if complete is None:
+                    ok = False
+                elif stamp:
+                    markers, profiles, caches, nocaches = complete
+                    write_prepare_stamp(
+                        data, profiles, markers, caches, nocaches,
+                        helper_sum=helper_sum,
+                    )
+            elif stamp:
+                state = profile_state(data)
+                if state is not None:
+                    profiles, caches, nocaches = state
+                    write_prepare_stamp(
+                        data, profiles, [], caches, nocaches,
+                        performance_only=True, helper_sum=helper_sum,
+                    )
     return 0
 
 
@@ -375,8 +800,10 @@ def main(argv: list[str]) -> int:
     if command == "path":
         print(path)
         return 0
-    if command == "_prepare" and len(argv) == 3 and Path(argv[1]).is_absolute():
-        return prepare(Path(argv[1]), argv[2] == "0")
+    if command == "_prepare" and len(argv) in (3, 4, 5) and Path(argv[1]).is_absolute():
+        stamp = len(argv) >= 4 and argv[3] == "stamp"
+        helper_sum = argv[4] if len(argv) == 5 else None
+        return prepare(Path(argv[1]), argv[2] == "0", stamp, helper_sum)
     if command in ("set", "toggle"):
         # Hold the same sibling lock as the in-app writer from read to replace.
         # The descriptor closes when this short-lived process exits.

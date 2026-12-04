@@ -36,7 +36,6 @@ use phoenix_hook::{
    },
 };
 
-#[cfg(feature = "sigscan")]
 use phoenix_hook::x86::{Line, disasm};
 
 use crate::{
@@ -45,10 +44,8 @@ use crate::{
    one,
 };
 
-mod reaction_images;
 mod store_persist;
 mod tag_badges;
-pub use reaction_images::{ReactionImagePatch, reaction_image_thumbnail};
 pub use store_persist::{
    DEFAULT_DEBOUNCE_SECS,
    DEFAULT_SQLITE_CACHE_KIB,
@@ -59,17 +56,15 @@ pub use store_persist::{
 };
 pub use tag_badges::{TagBadgeSkip, server_tag_badges};
 
-const LINUX_2334_BUILD_ID: [u8; 20] = [
-   0xcb, 0xe4, 0xba, 0x16, 0xfb, 0xcb, 0x47, 0xd4, 0x65, 0x3b, 0x5a, 0x66, 0x6f, 0x7d, 0xd6, 0xf6,
-   0x5b, 0xcb, 0xb8, 0x25,
+const LINUX_2498_BUILD_ID: [u8; 20] = [
+   0xd4, 0x21, 0x3d, 0x3f, 0x6d, 0x59, 0x5e, 0x3b, 0x87, 0x98, 0x25, 0x6a, 0x40, 0x25, 0xd5, 0x78,
+   0x9d, 0xfa, 0x13, 0x51,
 ];
 
-/// Whether the image is the verified Linux 2334 build. Newer builds apply the
-/// system font to emoji labels so the client's own glyph handling can be
-/// checked.
+/// Whether the image is the verified Linux 2498 build.
 #[must_use]
-pub fn is_2334(image: &Image<'_>) -> bool {
-   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_2334_BUILD_ID)
+pub fn is_2498(image: &Image<'_>) -> bool {
+   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_2498_BUILD_ID)
 }
 
 /// Win64 `MessageRow::render` and `build_message_body` prologue: 8 pushes and
@@ -201,19 +196,31 @@ fn cmp_byte(register: Register, value: u8) -> Vec<u8> {
    }
 }
 
-/// The `disp8` of `lea register, [base + disp8]` at the start of `code`,
-/// whatever the base.
+/// The displacement of `lea register, [base + disp8|disp32]` at the start
+/// of `code`, whatever the base. Build 2383 can use a disp32 here.
 #[cfg(feature = "sigscan")]
-fn lea_disp8(code: &[u8], register: Register) -> Option<u8> {
+fn lea_disp(code: &[u8], register: Register) -> Option<i32> {
    let (number, ext) = reg(register);
-   let [rex, 0x8D, modrm, disp, ..] = *code else {
+   let [rex, 0x8D, modrm, ..] = *code else {
       return None;
    };
+   let rest = code.get(3..)?;
+   let mod_bits = modrm >> 6;
    // `rsp` and `rbp` bases address the stack, not a struct.
-   (rex & 0xFC == 0x48 | ext << 2
-      && modrm & 0xF8 == 0x40 | number << 3
-      && !matches!(modrm & 7, 4 | 5))
-   .then_some(disp)
+   if rex & 0xFC != 0x48 | ext << 2
+      || modrm & 0x38 != number << 3
+      || !matches!(mod_bits, 1 | 2)
+      || matches!(modrm & 7, 4 | 5)
+   {
+      return None;
+   }
+   match mod_bits {
+      1 => rest.first().map(|&disp| i32::from(disp.cast_signed())),
+      2 => rest
+         .get(..4)
+         .map(|disp| i32::from_le_bytes([disp[0], disp[1], disp[2], disp[3]])),
+      _ => None,
+   }
 }
 
 /// The size of the first `alloc(size, 8)` in `code`: `mov arg0, size` and
@@ -752,34 +759,70 @@ pub fn build_expiry_ok(image: &Image<'_>, found: &BuildExpiry) -> bool {
       && image.read(found.tail, found.len) == Some(&[0x31, 0xC0, 0xC3])
 }
 
+/// The two `SysV` caller shapes and the `Win64` one. 2498 reads the access flag
+/// through a disp32 offset, which moves its call ten bytes into the match.
+const SYSV_GATE: Pattern =
+   Pattern::new("83 7F ?? 03 75 ?? 50 E8 ?? ?? ?? ?? 3C 02 0F 95 C0 48 83 C4 08 C3");
+const SYSV_GATE_OUTLINED: Pattern =
+   Pattern::new("83 BF ?? ?? ?? ?? 03 75 ?? 50 E8 ?? ?? ?? ?? 3C 02 0F 95 C0 48 83 C4 08 C3");
+const WIN_GATE: Pattern =
+   Pattern::new("83 79 ?? 03 75 0C E8 ?? ?? ?? ?? 3C 02 0F 95 C0 EB 02 31 C0");
+const GATE_HEAD: usize = 25;
+
 /// The function `ClientAccessGate` reads through, which the runtime makes
-/// answer "no gate". Its one small caller is `signed_in && access(..) != 2`.
-pub fn access_gate(image: &Image<'_>) -> Found<usize> {
-   // The `call`'s offset in each: SysV aligns the stack with `push rax` first.
+/// answer "no gate", and the caller that reads it.
+pub fn access_gate_site(image: &Image<'_>) -> Found<(usize, usize)> {
    let (caller, call) = match Abi::of(image) {
-      Abi::Win64 => {
-         (
-            Pattern::new("83 79 ?? 03 75 0C E8 ?? ?? ?? ?? 3C 02 0F 95 C0 EB 02 31 C0"),
-            6,
-         )
-      },
+      Abi::Win64 => (one("access gate caller", &image.scan(WIN_GATE))?, 6),
       Abi::SysV => {
-         (
-            Pattern::new("83 7F ?? 03 75 ?? 50 E8 ?? ?? ?? ?? 3C 02 0F 95 C0 48 83 C4 08 C3"),
-            7,
-         )
+         // Both shapes describe the same caller. Accept exactly one match
+         // across them; two matches are ambiguous and fail closed.
+         let mut callers = image.scan(SYSV_GATE);
+         callers.extend(image.scan(SYSV_GATE_OUTLINED));
+         callers.sort_unstable();
+         callers.dedup();
+         let caller = one("access gate caller", &callers)?;
+         let head = image.read(caller, GATE_HEAD).unwrap_or_default();
+         let call = if SYSV_GATE_OUTLINED.matches_at(head) { 10 } else { 7 };
+         (caller, call)
       },
    };
-   let caller = one("access gate caller", &image.scan(caller))?;
-   let access = rel32_target(image, caller + call + 1).ok_or("access gate call does not decode")?;
-   if image.is_code(access) {
-      Ok(access)
+   let target = rel32_target(image, caller + call + 1).ok_or("access gate call does not decode")?;
+   if image.is_code(target) {
+      Ok((caller, target))
    } else {
       Err(format!(
          "access gate call at {:#x} leaves the code",
          caller + call
       ))
    }
+}
+
+pub fn access_gate(image: &Image<'_>) -> Found<usize> {
+   access_gate_site(image).map(|(_, target)| target)
+}
+
+/// Rechecks a cached caller site: the opcode bytes still match and its call
+/// still lands on the cached target. This is O(1) instead of rescanning the
+/// whole text segment on every start.
+#[must_use]
+pub fn access_gate_site_ok(image: &Image<'_>, caller: usize, target: usize) -> bool {
+   if !image.is_code(caller) || !image.is_code(target) {
+      return false;
+   }
+   let Some(head) = image.read(caller, GATE_HEAD) else {
+      return false;
+   };
+   let call = if SYSV_GATE.matches_at(head) {
+      7
+   } else if SYSV_GATE_OUTLINED.matches_at(head) {
+      10
+   } else if WIN_GATE.matches_at(head) {
+      6
+   } else {
+      return false;
+   };
+   rel32_target(image, caller + call + 1) == Some(target)
 }
 
 /// Phoenix's `getEmojiUnavailableReason`, `u8 f(&Emoji, &EmojiContext)`,
@@ -902,16 +945,16 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
       .find_in(head)
       .into_iter()
       .filter_map(|at| imm32(image, func + at + 3))
-      .find(|disp| (0x100..=0x2000).contains(disp))
-      .or_else(|| cmp_page_offset(head))
-      .ok_or("settings section active page load not found")?;
+      .find(|disp| (0x100..=0x2000).contains(disp));
+   let page_offset = page_offset.or_else(|| cmp_page_offset(head));
+   let page_offset = page_offset.ok_or("settings section active page load not found")?;
    Ok(Section { func, page_offset })
 }
 
-/// Build 2383 compares the active page byte in place instead of loading it
-/// into `bl` first: `cmp byte ptr [self + page], imm8`. The `self` register is
-/// the same one the loader uses on 2334; the match is restricted to the page
-/// offset range and the `cmp /7` opcode, so a stray byte cannot win.
+/// Builds from 2383 compare the active page byte in place instead of loading
+/// it into `bl` first: `cmp byte ptr [self + page], imm8`. The match is
+/// restricted to the page offset range and the `cmp /7` opcode, so a stray
+/// byte cannot win.
 fn cmp_page_offset(head: &[u8]) -> Option<usize> {
    for at in 0..head.len().saturating_sub(7) {
       // `41 80 BF <disp32> <imm8>`: cmp byte ptr [r15 + page], imm8. The
@@ -979,10 +1022,52 @@ pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
          "friend requests count at {friend_requests:#x} compares no type with 3"
       ));
    }
-   Ok(PendingCounts {
+   let found = PendingCounts {
       badges,
       friend_requests,
-   })
+   };
+   #[cfg(feature = "phoenix-2498")]
+   if is_2498(image) && !pending_counts_ok(image, &found) {
+      return Err("pending counts: 2498 argument registers do not match".to_owned());
+   }
+   Ok(found)
+}
+
+/// Recheck the entries, and on 2498 the arguments read at each entry. The
+/// badges save the two `&str` registers and `ecx`; the shared count reads the
+/// relationship map through `rdi` and compares its type with 3.
+#[must_use]
+pub fn pending_counts_ok(image: &Image<'_>, counts: &PendingCounts) -> bool {
+   let badges = counts.badges.as_slice();
+   if !matches!(badges, [_] | [_, _])
+      || !badges
+         .iter()
+         .all(|&badge| badge != counts.friend_requests && image.is_function(badge))
+      || !image.is_function(counts.friend_requests)
+   {
+      return false;
+   }
+   #[cfg(feature = "phoenix-2498")]
+   if is_2498(image) {
+      const BADGE: Pattern = Pattern::new(
+         "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? \
+          4D 89 CD 4D 89 C6 49 89 D7 49 89 F4 48 89 FB 89 4C 24 ??",
+      );
+      const COUNT: Pattern = Pattern::new(
+         "55 41 57 41 56 41 55 41 54 53 48 83 EC 18 \
+          4C 8B B7 ?? ?? ?? ?? 4D 85 F6 48 89 7C 24 10",
+      );
+      return Abi::of(image) == Abi::SysV
+         && image.pointer_width == 8
+         && matches!(badges, [first, second] if first != second)
+         && badges.iter().all(|&badge| {
+            function_code(image, badge, "DM badge").is_ok_and(|code| BADGE.matches_at(code))
+         })
+         && function_code(image, counts.friend_requests, "friend requests count")
+            .is_ok_and(|code| COUNT.matches_at(code))
+         && counts_incoming(image, counts.friend_requests);
+   }
+   true
 }
 
 /// The mnemonic of `text`, without a `lock`, `rep` or `repne` prefix.
@@ -1022,11 +1107,13 @@ fn same_shape(image: &Image<'_>, first: usize, second: usize) -> bool {
 
 /// `u32 f(&RelationshipStore)`, the number on the Home button.
 ///
-/// It adds the DM mentions to the friend requests `friend_requests` counts,
-/// inlined but for its one call, which counts the game friend requests. The
-/// Home button is the other caller of that which counts incoming requests and
-/// returns a plain count.
+/// Older builds inline the friend requests count except for the game friend
+/// requests call. Build 2498 calls `friend_requests` with the original store.
 pub fn home_count(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
+   #[cfg(feature = "phoenix-2498")]
+   if is_2498(image) {
+      return home_2498(image, friend_requests, false);
+   }
    let game_requests = game_requests(image, friend_requests)?;
    let counts = callers(image, game_requests)
       .into_iter()
@@ -1037,12 +1124,15 @@ pub fn home_count(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
    one("Home count", &counts)
 }
 
-/// `(state, count) f(&Store, _)`, a badge built from the same counts as
-/// [`home_count`].
+/// `(state, count) f(&Store, _)`, a badge built from the friend requests.
 ///
-/// State 2 is a count, state 1 an unread dot. The badge is the caller of the
-/// game friend requests count which returns a count in `edx`.
+/// State 2 is a count, state 1 an unread dot. On Linux the badge returns the
+/// state in `eax` and count in `edx`.
 pub fn home_badge(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
+   #[cfg(feature = "phoenix-2498")]
+   if is_2498(image) {
+      return home_2498(image, friend_requests, true);
+   }
    let game_requests = game_requests(image, friend_requests)?;
    let badges = callers(image, game_requests)
       .into_iter()
@@ -1051,30 +1141,139 @@ pub fn home_badge(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
    one("Home badge", &badges)
 }
 
+/// Both 2498 selectors save `rdi` in `rbx`, call the friend requests count
+/// with that store, then saturating-add another count. The badge computes its
+/// own second argument and sets state 2; memoized wrappers read extra incoming
+/// arguments and do not have these entry shapes.
+#[cfg(feature = "phoenix-2498")]
+fn home_2498(image: &Image<'_>, friend_requests: usize, badge: bool) -> Found<usize> {
+   if Abi::of(image) != Abi::SysV || image.pointer_width != 8 || !image.is_function(friend_requests) {
+      return Err("Home selectors need a Linux x86_64 friend requests entry".to_owned());
+   }
+   let (name, shape, call) = if badge {
+      (
+         "Home badge",
+         Pattern::new(
+            "55 41 57 41 56 41 55 41 54 53 48 83 EC 18 48 89 FB \
+             FF 15 ?? ?? ?? ?? 49 89 C6 48 89 DF FF 15 ?? ?? ?? ?? 89 C5 \
+             48 89 DF 4C 89 F6 FF 15 ?? ?? ?? ?? 01 E8 BA FF FF FF FF \
+             0F 43 D0 B8 02 00 00 00 85 D2",
+         ),
+         0x1d,
+      )
+   } else {
+      (
+         "Home count",
+         Pattern::new(
+            "55 53 50 48 89 FB FF 15 ?? ?? ?? ?? 89 C5 48 89 DF FF 15 ?? ?? ?? ?? \
+             01 E8 B9 FF FF FF FF 0F 42 C1 48 83 C4 08 5B 5D C3",
+         ),
+         6,
+      )
+   };
+   let found = callers(image, friend_requests)
+      .into_iter()
+      .filter(|&func| {
+         function_code(image, func, name).is_ok_and(|code| {
+            shape.matches_at(code)
+               && code
+                  .get(call..)
+                  .and_then(|code| call_target(image, code, func + call))
+                  .is_some_and(|(_, target)| target == friend_requests)
+               && (!badge || returns_badge(image, func))
+         })
+      })
+      .collect::<Vec<_>>();
+   one(name, &found)
+}
+
 /// The Friends page's Pending tab label, packed with the other labels without
 /// a NUL.
 const PENDING_TAB: &[u8] = b"FRIENDS_SECTION_PENDING";
 
-/// `fn(out: &mut [u64; 8], &RelationshipStore) -> out`, which tallies the
-/// relationships by type.
+/// `fn(out: &mut [u64; N], &RelationshipStore) -> out`, where `N` is 8 on
+/// older builds and 5 on 2498.
 ///
 /// The Friends page badges its Pending tab with the incoming requests in
-/// `out[1]`, and shows the tab while `out[1..=4]` adds up to more than 0. It is
-/// what the page, which loads the tab's label, calls that switches on the
-/// relationship type.
+/// `out[1]`, and shows the tab while `out[1..=4]` adds up to more than 0. The
+/// tally is the callee of the page which sorts relationships by type.
 pub fn relationship_counts(image: &Image<'_>) -> Found<usize> {
+   #[cfg(feature = "phoenix-2498")]
+   let new_tally = is_2498(image);
+   #[cfg(not(feature = "phoenix-2498"))]
+   let new_tally = false;
    let mut counts = image
       .find_bytes(PENDING_TAB)
       .into_iter()
       .flat_map(|at| lea_refs(image, at))
       .filter_map(|lea| image.function_bounds(lea))
-      .flat_map(|(start, end)| calls_in(image, start, end - start))
+      .flat_map(|(start, end)| {
+         if new_tally {
+            decoded_calls(image, start, end, usize::MAX)
+         } else {
+            calls_in(image, start, end - start)
+         }
+      })
       .map(|(_, callee)| callee)
-      .filter(|&func| sorts_relationships(image, func))
       .collect::<Vec<_>>();
    counts.sort_unstable();
    counts.dedup();
+   counts.retain(|&func| relationship_counts_ok(image, func));
    one("relationship counts", &counts)
+}
+
+/// Recheck the tally shape on a cache hit before hooking its return slot.
+#[must_use]
+pub fn relationship_counts_ok(image: &Image<'_>, func: usize) -> bool {
+   if !image.is_function(func) {
+      return false;
+   }
+   #[cfg(feature = "phoenix-2498")]
+   if is_2498(image) {
+      return tally_2498(image, func);
+   }
+   sorts_relationships(image, func)
+}
+
+/// The 2498 tally branches on types 3 and 4 instead of using a jump table.
+/// Its hidden return pointer is spilled and restored before it fills five
+/// qwords. Check the stores through that pointer, not unrelated frame stores.
+#[cfg(feature = "phoenix-2498")]
+fn tally_2498(image: &Image<'_>, func: usize) -> bool {
+   const WORD: usize = size_of::<u64>();
+   const WORDS: usize = 5;
+   // After the frame setup, save the store from `rsi` and the slot from `rdi`.
+   const ENTRY: Pattern = Pattern::new(
+      "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 48 89 F3 49 89 FE",
+   );
+   if Abi::of(image) != Abi::SysV || image.pointer_width != 8 {
+      return false;
+   }
+   let Ok(code) = function_code(image, func, "relationship tally") else {
+      return false;
+   };
+   if !ENTRY.matches_at(code) {
+      return false;
+   }
+   let sorts = phoenix_hook::x86::disasm(code, func, usize::MAX)
+      .windows(4)
+      .any(|lines| {
+         lines[0].text == "cmp eax,3"
+            && lines[1].text.starts_with("je ")
+            && lines[2].text == "cmp eax,4"
+            && lines[3].text.starts_with("jne ")
+      });
+   if !sorts {
+      return false;
+   }
+   let slot = phoenix_hook::x86::arg_use(Abi::SysV, 0, code, func);
+   slot.extent == WORDS * WORD
+      && (0..WORDS).all(|word| {
+         slot
+            .stores
+            .iter()
+            .any(|store| store.offset == word * WORD && store.size == WORD)
+      })
 }
 
 /// Whether `func` switches on a relationship type, 1 to 4, through a jump
@@ -1347,10 +1546,14 @@ pub fn va_scaler_lookup(image: &Image<'_>) -> Found<VaScalerSkip> {
 }
 
 /// Discord's own GPUI and Mana builders the settings page calls.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Gpui {
    /// The `Location` `div_new` takes, a static in `.rdata`.
    pub caller_loc:       usize,
+   /// The call instruction that receives the Location and the `lea` that
+   /// loads it. A cached entry rechecks this edge before use.
+   pub div_new_call:     usize,
+   pub caller_loc_lea:   usize,
    pub div_new:          usize,
    pub div_flex:         usize,
    pub div_flex_col:     usize,
@@ -1366,94 +1569,116 @@ pub struct Gpui {
    pub switch_new:       usize,
    pub switch_into_div:  usize,
    pub alloc_or_oom:     usize,
-   /// Discord's `Switch` label, description and `on_change` setters, and a
-   /// `Button::on_click`, which the layouts are read from.
+   /// Discord's `Switch` setters, which the layout is read from.
    pub switch_label:     usize,
    pub switch_desc:      usize,
    pub switch_on_change: usize,
+   /// The `TesterUpdates` button calls are diagnostic-only, too.
+   #[cfg(feature = "sigscan")]
+   pub button_new:       usize,
+   #[cfg(feature = "sigscan")]
+   pub action_row:       usize,
+   #[cfg(feature = "sigscan")]
+   pub button_on_click:  usize,
 }
 
-/// The builders, from the Developer Mode row of page 16 and the
-/// `TesterUpdates` sign-in button, which call them in a fixed order.
+/// The builders, from the Developer Mode row and the `TesterUpdates`
+/// sign-in button, which call them in a known order.
 #[expect(clippy::too_many_lines, reason = "one block per builder call site")]
 pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
-   let abi = Abi::of(image);
    let dev = one(
       "set-devmode",
       &image.find_bytes(b"set-devmodeDeveloper Mode"),
    )?;
    let lea_dev = one("set-devmode load", &lea_refs(image, dev))?;
-   let before_dev = calls_in(image, lea_dev - 0x70, 0x70);
-   let after_dev = calls_in(image, lea_dev, 0x240);
-   if before_dev.len() < 3 || after_dev.len() < 9 {
-      return Err(format!(
-         "page 16 call counts changed ({}, {})",
-         before_dev.len(),
-         after_dev.len()
-      ));
+   let (page_start, page_end) = image
+      .function_bounds(lea_dev)
+      .ok_or("Developer Mode page has no bounds")?;
+   let page_len = page_end.min(lea_dev + 0x240) - page_start;
+   let page = image
+      .read(page_start, page_len)
+      .ok_or("Developer Mode page is unmapped")?;
+   // Decode from the entry: in 2498 the byte window before the anchor also
+   // contains a call-shaped operand inside an earlier instruction.
+   let page = disasm(page, page_start, usize::MAX);
+   let (before_dev, after_dev) = page.split_at(page.partition_point(|line| line.addr < lea_dev));
+   if after_dev.first().is_none_or(|line| line.addr != lea_dev) {
+      return Err("set-devmode load is not on an instruction boundary".to_owned());
    }
-   let (div_new_call, div_new) = before_dev[0];
-   let caller_loc =
-      arg1_lea_before(image, abi, div_new_call).ok_or("div_new Location not found")?;
-   let switch_on_change = after_dev[7].1;
-   let alloc_or_oom = calls_in(image, switch_on_change, 0x50)
+   let (div_new_at, div_new, caller_loc, caller_loc_lea) = div_new_before(image, before_dev)?;
+   let div_new_call = before_dev[div_new_at].addr;
+   let mut flex_calls = before_dev[div_new_at + 1..]
+      .iter()
+      .filter_map(|line| gpui_call(image, line));
+   let div_flex = flex_calls.next().ok_or("Div::flex not found after Div::new")?;
+   let div_flex_col = flex_calls.next().ok_or("Div::flex_col not found after Div::flex")?;
+   let after_dev = after_dev.iter().filter_map(|line| gpui_call(image, line)).collect::<Vec<_>>();
+   let [switch_new, _, switch_label, _, _, switch_desc, _, switch_on_change, switch_into_div, ..] = after_dev[..] else {
+      return Err(format!("Developer Mode row has only {} calls after its anchor", after_dev.len()));
+   };
+   let (_, on_change_end) = image
+      .function_bounds(switch_on_change)
+      .ok_or("Switch::on_change has no bounds")?;
+   let alloc_or_oom = *gpui_calls(image, switch_on_change, on_change_end.min(switch_on_change + 0x50))
       .first()
-      .ok_or("alloc_or_oom not found in Switch::on_change")?
-      .1;
+      .ok_or("alloc_or_oom not found in Switch::on_change")?;
 
    let btn = one(
       "tester-updates-sign-in",
       &literal(image, b"tester-updates-sign-in"),
    )?;
    let lea_btn = one("tester-updates-sign-in load", &lea_refs(image, btn))?;
-   let after_btn = calls_in(image, lea_btn, 0x1D0);
-   if after_btn.len() < 6 {
-      return Err(format!(
-         "TesterUpdates call count changed ({})",
-         after_btn.len()
-      ));
-   }
-   // `ActionRow` is the callee that opens with `div_new` and `flex`,
-   // `Button::on_click` the call before it and `Div::into_any_element` the one
-   // after. ELF builds drop a temporary in between, so the order is all that
-   // holds.
-   let div_flex = before_dev[1].1;
+   let (_, btn_end) = image.function_bounds(lea_btn).ok_or("TesterUpdates page has no bounds")?;
+   let after_btn = gpui_calls(image, lea_btn, btn_end.min(lea_btn + 0x1D0));
+   // `ActionRow` is the callee that opens with `div_new` and `flex`.
    let (row_at, ar_calls) = after_btn
       .iter()
       .enumerate()
       .skip(1)
-      .find_map(|(at, &(_, callee))| {
+      .find_map(|(at, &callee)| {
          let (start, end) = image.function_bounds(callee)?;
-         let calls = calls_in(image, start, end - start);
-         (calls.first().map(|&(_, first)| first) == Some(div_new)
-            && calls.iter().take(4).any(|&(_, callee)| callee == div_flex))
-         .then_some((at, calls))
+         let calls = gpui_calls(image, start, end);
+         (calls.first() == Some(&div_new) && calls.iter().take(4).any(|&callee| callee == div_flex))
+            .then_some((at, calls))
       })
       .ok_or("ActionRow no longer calls div_new and flex first")?;
-   let div_into_any = after_btn
+   #[cfg(feature = "sigscan")]
+   let button_on_click = after_btn[1..row_at]
+      .iter()
+      .copied()
+      .rfind(|&callee| {
+         // The button stores an Rc callback and returns a copy. Nearby
+         // temporary drops do not have the same shape.
+         function_code(image, callee, "Button::on_click")
+            .ok()
+            .and_then(rc_store)
+            .is_some_and(|(field, size)| size.is_some_and(|bytes| field.saturating_add(16) <= bytes))
+      })
+      .ok_or("Button::on_click Rc store not found before ActionRow")?;
+   let div_into_any = *after_btn
       .get(row_at + 1)
-      .ok_or("Div::into_any_element not found after ActionRow")?
-      .1;
+      .ok_or("Div::into_any_element not found after ActionRow")?;
    // Two blocks, a `div_new` each, that end in `div_child_div`. The first
-   // builds its text column three calls before that; the second's child
-   // before it is the button.
+   // builds its text column three calls before that.
    let second = ar_calls[1..]
       .iter()
-      .position(|&(_, callee)| callee == div_new)
+      .position(|&callee| callee == div_new)
       .ok_or("ActionRow builds one Div")?
       + 1;
-   let div_child_div = ar_calls[second - 1].1;
+   let div_child_div = ar_calls[second - 1];
    let _last_child = ar_calls
       .iter()
-      .rposition(|&(_, callee)| callee == div_child_div)
+      .rposition(|&callee| callee == div_child_div)
       .filter(|&at| at > second + 1 && second >= 4)
       .ok_or("ActionRow no longer adds its children with div_child_div")?;
-   let text_block = ar_calls[second - 4].1;
+   let text_block = ar_calls[second - 4];
    // Every style setter fetches the style first, so `div_style_mut` is the
    // first call most of the row's setters make.
    let mut firsts: HashMap<usize, usize> = HashMap::new();
-   for &(_, callee) in &ar_calls[..second] {
-      if let Some(&(_, first)) = calls_in(image, callee, 0x40).first() {
+   for &callee in &ar_calls[..second] {
+      if let Some((start, end)) = image.function_bounds(callee)
+         && let Some(&first) = gpui_calls(image, start, end.min(start + 0x40)).first()
+      {
          *firsts.entry(first).or_default() += 1;
       }
    }
@@ -1478,14 +1703,7 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
    #[cfg(feature = "sigscan")]
    let child_calls = calls_in(image, child_start, child_end - child_start);
    #[cfg(feature = "sigscan")]
-   let div_push_any = parent_children_push(child_code, child_start, &child_calls, abi)
-      .or_else(|| {
-         // Build 2383 moved the push; the old position is not a safe guess
-         // there. Return a miss instead of pointing at the wrong builder.
-         is_2334(image)
-            .then(|| child_calls.get(1).map(|&(_, callee)| callee))
-            .flatten()
-      });
+   let div_push_any = parent_children_push(child_code, child_start, &child_calls, Abi::of(image));
    // `SharedString::into_any_element` drops the `SharedString` it moved:
    // `cmp r8, 0xff; je ..; cmp r8, 0x19`, on whichever register the compiler
    // loaded the tag into. Build 2383 reaches it through a sibling that pushes
@@ -1532,9 +1750,11 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
 
    Ok(Gpui {
       caller_loc,
+      div_new_call,
+      caller_loc_lea,
       div_new,
       div_flex,
-      div_flex_col: before_dev[2].1,
+      div_flex_col,
       div_style_mut,
       div_child_div,
       div_into_any,
@@ -1543,12 +1763,18 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
       #[cfg(feature = "sigscan")]
       str_into_any,
       text_block,
-      switch_new: after_dev[0].1,
-      switch_into_div: after_dev[8].1,
+      switch_new,
+      switch_into_div,
       alloc_or_oom,
-      switch_label: after_dev[2].1,
-      switch_desc: after_dev[5].1,
+      switch_label,
+      switch_desc,
       switch_on_change,
+      #[cfg(feature = "sigscan")]
+      button_new: after_btn[0],
+      #[cfg(feature = "sigscan")]
+      action_row: after_btn[row_at],
+      #[cfg(feature = "sigscan")]
+      button_on_click,
    })
 }
 
@@ -1584,15 +1810,18 @@ fn parent_children_push(
             let write = &lines[write];
             let at = write.addr.checked_sub(start)?;
             let site = calls[next_call].0;
-            let direct = site
+            let opcode = site
                .checked_sub(start)
                .and_then(|at| code.get(at))
-               .is_some_and(|&opcode| opcode == 0xE8);
-            if direct
+               .copied();
+            // A direct `call rel32`, or an indirect GOT call that `calls_in`
+            // has already resolved to the target.
+            let call = matches!(opcode, Some(0xE8 | 0xFF));
+            if call
                && code
                   .get(at..)
-                  .and_then(|bytes| lea_disp8(bytes, register))
-                  .is_some_and(|disp| disp.cast_signed() > 0)
+                  .and_then(|bytes| lea_disp(bytes, register))
+                  .is_some_and(|disp| disp > 0)
             {
                return Some(calls[next_call].1);
             }
@@ -1694,26 +1923,35 @@ fn sibling_str_into_any(
             segment.addr.saturating_add(segment.bytes.len()),
          )
       });
-   let from = segment_start.max(start.saturating_sub(0x2000));
-   let to = segment_end.min(end.saturating_add(0x2000));
+   // Builds from 2383 put the string conversion in a sibling farther away,
+   // so the scan covers the whole segment.
+   let window = 0x0040_0000;
+   let from = segment_start.max(start.saturating_sub(window));
+   let to = segment_end.min(end.saturating_add(window));
    if to <= from {
       return None;
    }
-   let code = image.read(from, to - from)?;
    // Sort by distance from `div_child_div`; a set would make the choice depend
    // on the random hash seed when several neighbours pass the shape check.
    let mut callers: Vec<(usize, usize)> = Vec::new();
-   for pos in 0..code.len() {
-      let Some((_, target)) = call_target(image, &code[pos..], from + pos) else {
-         continue;
-      };
-      if target != push {
-         continue;
-      }
-      if let Some((caller, _)) = image.function_bounds(from + pos)
-         && caller != div_child_div
+   if let Some(segment) = image.segments.iter().find(|segment| {
+      start >= segment.addr && start < segment.addr.saturating_add(segment.bytes.len())
+   }) {
+      for pos in memchr::memchr_iter(0xE8, &segment.bytes)
+         .chain(memchr::memchr_iter(0xFF, &segment.bytes))
       {
-         callers.push((caller.abs_diff(div_child_div), caller));
+         let site = segment.addr + pos;
+         let Some((_, target)) = call_target(image, &segment.bytes[pos..], site) else {
+            continue;
+         };
+         if target != push {
+            continue;
+         }
+         if let Some((caller, _)) = image.function_bounds(site)
+            && caller != div_child_div
+         {
+            callers.push((caller.abs_diff(div_child_div), caller));
+         }
       }
    }
    callers.sort_unstable();
@@ -1739,16 +1977,129 @@ fn sibling_str_into_any(
    None
 }
 
-/// The target of the last `lea arg1, [rip + disp32]` in the 32 bytes before
-/// `call`.
-fn arg1_lea_before(image: &Image<'_>, abi: Abi, call: usize) -> Option<usize> {
-   let start = call.checked_sub(0x20)?;
-   let bytes = image.read(start, 0x20)?;
-   let lea = lea_rip(abi.arg(1));
-   (0..=bytes.len() - 7)
+/// A decoded GPUI call must target a function entry, not an overlapping
+/// instruction or a local branch target.
+fn gpui_call(image: &Image<'_>, line: &Line) -> Option<usize> {
+   let (_, callee) = call_target(image, image.read(line.addr, line.len)?, line.addr)?;
+   (image.is_code(callee) && image.is_function(callee)).then_some(callee)
+}
+
+fn gpui_calls(image: &Image<'_>, start: usize, end: usize) -> Vec<usize> {
+   decoded_calls(image, start, end, usize::MAX)
+      .into_iter()
+      .map(|(_, callee)| callee)
+      .filter(|&callee| image.is_code(callee) && image.is_function(callee))
+      .collect()
+}
+
+/// The nearest call before the row anchor that takes a `#[track_caller]`
+/// `Location`. Only look at loads after the preceding call, even if it is
+/// indirect and its target is unknown.
+fn div_new_before(image: &Image<'_>, before: &[Line]) -> Found<(usize, usize, usize, usize)> {
+   before
+      .iter()
+      .enumerate()
       .rev()
-      .find(|&idx| bytes[idx..idx + 3] == lea)
-      .and_then(|idx| rel32_target(image, start + idx + 3))
+      .find_map(|(index, line)| {
+         let callee = gpui_call(image, line)?;
+         let (lea, location) = before[..index]
+            .iter()
+            .rev()
+            .take_while(|line| !line.text.starts_with("call "))
+            .filter(|line| line.text.starts_with("lea "))
+            .find_map(|line| Some((line.addr, caller_location(image, line.target?)?)))?;
+         Some((index, callee, location, lea))
+      })
+      .ok_or_else(|| "div_new Location not found".to_owned())
+}
+
+/// Rechecks the `div_new` call edge from a cached builder set: the call still
+/// targets `div_new`, and the `lea` before it still loads the cached Location.
+#[must_use]
+pub fn gpui_site_ok(
+   image: &Image<'_>,
+   call: usize,
+   target: usize,
+   lea: usize,
+   location: usize,
+) -> bool {
+   if !image.is_code(call) || !image.is_code(target) || !image.is_code(lea) {
+      return false;
+   }
+   let Some((_, callee)) = image.read(call, 16).and_then(|code| call_target(image, code, call))
+   else {
+      return false;
+   };
+   if callee != target {
+      return false;
+   }
+   let Some(code) = image.read(lea, 15) else {
+      return false;
+   };
+   phoenix_hook::x86::disasm(code, lea, 1)
+      .first()
+      .is_some_and(|line| line.text.starts_with("lea ") && line.target == Some(location))
+}
+
+/// A Rust `Location` is a `&str` followed by a line and column. The path
+/// and its length distinguish it from switch tables and vtables.
+fn caller_location(image: &Image<'_>, at: usize) -> Option<usize> {
+   if image.pointer_width != 8 || !at.is_multiple_of(8) || image.is_code(at) {
+      return None;
+   }
+   let record = image.read(at, 24)?;
+   let path_addr = usize::from_le_bytes(record[..8].try_into().ok()?);
+   let len = usize::from_le_bytes(record[8..16].try_into().ok()?);
+   let line = u32::from_le_bytes(record[16..20].try_into().ok()?);
+   let column = u32::from_le_bytes(record[20..].try_into().ok()?);
+   if !(4..=4096).contains(&len) || !(1..1_000_000).contains(&line) || !(1..1_000).contains(&column) {
+      return None;
+   }
+   let path = std::str::from_utf8(image.read(path_addr, len)?).ok()?;
+   let rust_source = std::path::Path::new(path).extension().is_some_and(|ext| ext == "rs");
+   (rust_source && !path.chars().any(char::is_control)).then_some(at)
+}
+
+#[cfg(test)]
+#[test]
+fn div_new_needs_a_location_in_its_call_gap() {
+   const PAGE: usize = 0x1000;
+   const TABLE: usize = 0x2000;
+   const LOCATION: usize = TABLE + 24;
+   const SOURCE_PATH: &[u8] = b"settings/page.rs";
+   let mut code = vec![
+      0xe8, 0x3b, 0, 0, 0,             // earlier call, without a Location load
+      0x48, 0x8d, 0x35, 0x0c, 0x10, 0, 0, // lea rsi,[rip + LOCATION]
+      0xe8, 0x30, 0, 0, 0,             // div_new -> 0x1041
+      0x48, 0x8d, 0x35, 0xe8, 0x0f, 0, 0, // lea rsi,[rip + TABLE]
+      0xe8, 0x25, 0, 0, 0,             // another call, with a different static
+      0x48, 0x8d, 0x35, 0xf4, 0x0f, 0, 0, // lea rsi,[rip + LOCATION]
+      0xff, 0xd0,                      // call rax, consumes the load
+      0xe8, 0x18, 0, 0, 0,             // last call, no Location in its gap
+   ];
+   let lines = disasm(&code, PAGE, usize::MAX);
+   code.resize(0x44, 0xc3);
+   let mut data = vec![0u8; 24];
+   data.extend_from_slice(&(LOCATION + 24).to_le_bytes());
+   data.extend_from_slice(&SOURCE_PATH.len().to_le_bytes());
+   data.extend_from_slice(&1u32.to_le_bytes());
+   data.extend_from_slice(&1u32.to_le_bytes());
+   data.extend_from_slice(SOURCE_PATH);
+   let mut image = Image {
+      path: String::new(),
+      build_id: None,
+      segments: vec![
+         phoenix_hook::image::Segment { addr: PAGE, bytes: code.into(), executable: true, writable: false },
+         phoenix_hook::image::Segment { addr: TABLE, bytes: data.into(), executable: false, writable: false },
+      ],
+      eh_frame_hdr: None,
+      arm_exidx: None,
+      pdata: None,
+      pointer_width: 8,
+   };
+   assert_eq!(div_new_before(&image, &lines), Ok((2, 0x1041, LOCATION, 0x1005)));
+   image.segments[1].executable = true;
+   assert!(div_new_before(&image, &lines).is_err());
 }
 
 /// `StyleRefinement` field offsets, read by name from its derived `Debug`.
@@ -1830,7 +2181,7 @@ fn debug_offsets(image: &Image<'_>, func: usize, depth: usize) -> HashMap<String
 /// `<StyleRefinement as Debug>::fmt`, the one loader of a `StyleRefinement`
 /// literal that prints `text`, `padding` and `gap`.
 #[expect(clippy::too_many_lines, reason = "one line per decoded field")]
-fn style_offsets(image: &Image<'_>, bytes: usize) -> Found<StyleOffsets> {
+fn style_offsets(image: &Image<'_>, bytes: usize) -> Found<(StyleOffsets, usize)> {
    let leas = string_leas(image, &[b"StyleRefinement"]);
    let mut funcs: Vec<usize> = leas
       .values()
@@ -1839,16 +2190,16 @@ fn style_offsets(image: &Image<'_>, bytes: usize) -> Found<StyleOffsets> {
       .collect();
    funcs.sort_unstable();
    funcs.dedup();
-   let found: Vec<HashMap<String, usize>> = funcs
+   let found: Vec<(usize, HashMap<String, usize>)> = funcs
       .into_iter()
-      .map(|func| debug_offsets(image, func, 1))
-      .filter(|fields| {
+      .map(|func| (func, debug_offsets(image, func, 1)))
+      .filter(|(_, fields)| {
          ["text", "padding", "gap"]
             .iter()
             .all(|field| fields.contains_key(*field))
       })
       .collect();
-   let [fields] = &found[..] else {
+   let [(fmt, fields)] = &found[..] else {
       return Err(format!(
          "StyleRefinement Debug matched {} functions",
          found.len()
@@ -1944,7 +2295,7 @@ fn style_offsets(image: &Image<'_>, bytes: usize) -> Found<StyleOffsets> {
          "StyleRefinement is {bytes:#x} bytes, its fields reach {end:#x}"
       ));
    }
-   Ok(style)
+   Ok((style, *fmt))
 }
 
 /// Style and switch fields the native settings page uses.
@@ -1961,6 +2312,17 @@ pub struct SettingsLayout {
 /// buttons does not need. Keeping this narrower lets the settings tab load on
 /// a build where the button anchor moved.
 pub fn gpui_settings_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SettingsLayout> {
+   let switch = gpui_switch_layout(image, gpui)?;
+   Ok(SettingsLayout {
+      style: gpui_style(image, gpui)?,
+      switch,
+   })
+}
+
+/// The `Switch` fields only. The style offsets are located separately so a
+/// cached style result can be reused without decoding the big Debug function
+/// again.
+pub fn gpui_switch_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SwitchLayout> {
    let abi = Abi::of(image);
    let code = function_code(image, gpui.switch_on_change, "Switch::on_change")?;
    let (on_change, switch_size) =
@@ -1996,19 +2358,22 @@ pub fn gpui_settings_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SettingsLay
    {
       return Err("Switch::new no longer sets on_change".to_owned());
    }
-   Ok(SettingsLayout {
-      style: gpui_style(image, gpui)?,
-      switch: SwitchLayout {
-         size: switch_size,
-         label,
-         description,
-         on_change,
-      },
+   Ok(SwitchLayout {
+      size: switch_size,
+      label,
+      description,
+      on_change,
    })
 }
 
 /// Finds the `StyleRefinement` offsets used by desktop rendering hooks.
 pub fn gpui_style(image: &Image<'_>, gpui: &Gpui) -> Found<StyleOffsets> {
+   gpui_style_anchored(image, gpui).map(|(style, _)| style)
+}
+
+/// The style offsets plus the `StyleRefinement as Debug` function they were
+/// read from, so a cached result can be tied back to the current code.
+pub fn gpui_style_anchored(image: &Image<'_>, gpui: &Gpui) -> Found<(StyleOffsets, usize)> {
    let abi = Abi::of(image);
    // The runtime builds every `Div` in a 0x100-byte buffer. If a new build
    // grows the struct, its constructor's return stores would run past that
@@ -2252,59 +2617,6 @@ fn composer_gift_branch(image: &Image<'_>, id: usize) -> Found<usize> {
       .ok_or_else(|| format!("no jne skips the gift button before {none:#x}"))
 }
 
-/// `Store::delete_message`, the client's optimistic delete. It shares the map
-/// and index deletes with the `MESSAGE_DELETE` handler and takes a lock.
-pub fn optimistic_delete(image: &Image<'_>, message_delete: usize) -> Found<usize> {
-   let (del_start, del_end) = image
-      .function_bounds(message_delete)
-      .ok_or("MESSAGE_DELETE handler has no unwind entry")?;
-   let del_callees = callees(image, del_start, del_end)
-      .into_iter()
-      .collect::<HashSet<_>>();
-   let mut parents: HashMap<usize, HashSet<usize>> = HashMap::new();
-   for (site, callee) in call_sites(image, |callee| del_callees.contains(&callee)) {
-      if let Some((parent, _)) = image.function_bounds(site) {
-         parents.entry(callee).or_default().insert(parent);
-      }
-   }
-   let mut found = Vec::new();
-   for parents in parents.values() {
-      if parents.len() != 2 || !parents.contains(&del_start) {
-         continue;
-      }
-      let Some(&other) = parents.iter().find(|&&parent| parent != del_start) else {
-         continue;
-      };
-      if found.contains(&other) || !prologues(image).frame.at(image, other) {
-         continue;
-      }
-      // `lock cmpxchg [..], r64` taking the store's write lock, inline or, in
-      // ELF builds, in the first function the head calls.
-      let cmpxchg = |at: usize| {
-         image.read(at, 0x80).is_some_and(|head| {
-            head
-               .windows(4)
-               .any(|w| w[0] == 0xF0 && w[1] & 0xF8 == 0x48 && w[2..] == [0x0F, 0xB1])
-         })
-      };
-      let locks = cmpxchg(other)
-         || calls_in(image, other, 0x40)
-            .first()
-            .is_some_and(|&(_, lock)| cmpxchg(lock));
-      let Some((start, end)) = image.function_bounds(other) else {
-         continue;
-      };
-      // 6 shared callees on the builds seen, at most 2 for unrelated callers.
-      let shared = callees(image, start, end)
-         .into_iter()
-         .filter(|callee| del_callees.contains(callee))
-         .count();
-      if locks && shared >= 4 {
-         found.push(other);
-      }
-   }
-   one("optimistic delete", &found)
-}
 
 /// `flag_override` in `StoreState`, from the inlined
 /// `(user.flags | flag_override) & 1`:

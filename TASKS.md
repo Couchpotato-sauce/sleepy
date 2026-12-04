@@ -1,9 +1,104 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-12-02
+Updated: 2026-12-04
 
 ## Current requests
 
+- [x] **Run the loader performance, memory and VRAM audit.** `claude-codex`
+      hit the Codex weekly 429, so a fresh read-only subagent ran the same
+      review. The loader is near its practical floor; the biggest safe win is
+      skipping `quietctl.py _prepare` when a client is running (~18.8 ms), then
+      launcher forks and per-event allocations. No loader or client changes
+      were made. See the
+      [audit](discord/reference/desktop-perf-audit-2026-12-04.md).
+- [x] **Implement the loader audit's safe wins.** The launcher skips
+      `_prepare` while a client runs and reuses an idle prepare stamp; cosmetic
+      writes are batched; gateway bytes, URL work, channel keys, log path
+      checks and `Div::id` are tightened. The loader is 1,201,880 bytes
+      (`fe7cf2fe…`) and package `0.1.0.2498-7` (`a8743b31…`) is built but not
+      installed. See the
+      [audit and measurements](discord/reference/desktop-perf-audit-2026-12-04.md).
+- [ ] **Decide on the remaining audit items.** Seed `by_name` dedupe, warm
+      tally digest, Home-count dead code, cosmetic patch batching, locator
+      cache schema, HTTP micro-allocations and the SQLite cache-size
+      measurement are deferred; each needs measurement or a cache-format bump.
+- [x] **Check Sunbird and Command Code after the 2498 update.** Sunbird
+      `main` is `6726c2d` (v0.6.8); no new commit or PR closes the five known
+      locator misses. Command Code's only Stealth model is
+      `stealth/glyph-cluster:free`. See the
+      [Sunbird check](discord/reference/sunbird-2026-12-04.md).
+- [x] **Update the Android tree to Discord 358.4 (358204).** The separate
+      `../sleepy-android` tree staged an unsigned APK and passed the patch
+      suite; signing and the phone checks are pending. See its
+      `discord/reference/android-358204-2026-12-04.md`.
+
+- [x] **Verify the Phoenix 2498 release.** Remove the banner jump into the
+      tab-slot panic path, move the effect jump to its own absent path, honor
+      startup opt-outs, and skip redirected media-cache directories. Stage
+      `0.1.0.2498-5` without installing it. See the
+      [2498 release verification](discord/reference/codex-final-2026-12-04.md).
+
+- [ ] **Stop profile cosmetics at the 2498 render path.** Trace the live effect
+      and the remaining decorations and banners. Verify a build-pinned patch
+      offline without changing either installed loader or the running client.
+- [x] **Kill profile decorations, banners and effects on 2498 (second pass).**
+      Ten asset literals are broken at checked RVAs: the preset path, the
+      underscore media-proxy path, the clan and guild tag badges, three
+      `/banners` builders and the CDN asset-kind entries. Effect video and
+      Rive sources under `/assets/content/` are dropped, the Div-id fallback
+      covers member and profile-card ids, and the media cache is purged once
+      under `.cosmetics-media-v1` because its entries are keyed by asset
+      identity, not URL. Package `0.1.0.2498-4` and that round's loader
+      (`03aa1d65…`, 1,205,304 bytes) are superseded by `-5`. The final
+      review corrects two of the proposed profile-card branches. The live
+      visual check is still open.
+      See `discord/reference/desktop-2498-2026-12-03.md`.
+- [x] **Bump the desktop loader to Phoenix 2498 and drop 2383/2334.** The
+      official development build is staged at `desktop-current ->
+      desktop-2498` (`0.1.0-dev.20261202182935.gd033504`, build ID
+      `d4213d3f…`, binary `92f52aaf…`, package `1c12ce8e…`). The loader is
+      `665edf12…` (1,203,176 bytes) and the package is `0.1.0.2498-1`
+      (`d943ad6f…`, 365,015,122 bytes); both the rootless and system installs
+      are updated.
+      Server tags, store persist, the access gate, the GPUI builders and the
+      counts resolve; `sigscan` reports only the five known misses. The
+      2334/2383 recipes and features are gone.
+- [x] **Remove the desktop reaction-image fixes.** The sigs recipe, the
+      emoji_url hook and the `sigscan` report entry are deleted; nothing is
+      ported to 2498.
+- [x] **Apply the final audit's remaining findings in the 2498 bump.**
+      The READMEs, CLAUDE.md, AGENTS.md, PKGBUILD, CHANGELOG and references
+      are updated for 2498, the stale reports are marked historical, the
+      page-cache restore-failure test is added and passing, and the Android
+      installer prints the APK hash before signing. The accepted
+      `alloc_action`/`owned_bytes` fail-closed aborts stay documented.
+- [x] **Final desktop + Android audit.** Ran through claude-codex after the
+      reserved claude-command route failed with a provider 400. The desktop
+      release blockers (build pin, gate ambiguity, cache revalidation,
+      locale) and the Android Medium findings (signer pin, digest, JNI gate)
+      are fixed; the APK is unchanged at `90c16cdc…`. See
+      `discord/reference/final-2498-audit-2026-12-03.md`.
+
+- [x] **Bump the desktop loader to Phoenix 2383 and drop 2334.** The 2383
+      AppImage `gef01fa9` is staged (`desktop-current -> desktop-2383`, build
+      ID `7a082518…`); the loader is `4e9fdf7d…` (1,193,240 bytes) and the
+      package is `0.1.0.2383-1` (`fd2cb194…`, 363,213,619 bytes). The
+      rootless install is updated; the system install waits for sudo. The
+      gating framework defaults to 2383 and keeps `multi-version` for
+      `sigscan`. The 2383 GPUI builders resolve; server tags, store persist,
+      reaction images and optimistic delete still miss. See `TODO.md`.
+- [x] **Find a desktop update to 2498 or make the updater work.** Resolved:
+      the public development manifest
+      `https://updates.discord.com/distributions/phoenix/manifests/latest?channel=development&platform=linux&arch=x64`
+      serves the 2498 package as a brotli-compressed tar. The build is
+      staged and verified; the loader re-derivation is the open item above.
+      Evidence: `discord/reference/sunbird-067-leads-2026-12-03.md`.
+- [ ] **Shrink the launcher and hooks and re-audit with a wider scope.** Gate
+      version-specific patches and locators at compile time, apply Sunbird's
+      loader lessons without copying its source, and audit unsafe, duplicate
+      and unused code plus the earlier security, size and documentation
+      checks. Evidence goes in
+      `discord/reference/desktop-audit-2026-12-03.md`.
 - [x] **Reduce the constant cache writes at the cause.** AGY traced the
   churn to Phoenix's 2-second persist debounce and 2,000 KiB SQLite cache.
   The loader now coalesces flushes to 120 seconds and uses a 16,384 KiB cache;
@@ -31,7 +126,10 @@ Updated: 2026-12-02
 - [x] **Fill the Performance switches.** The launcher now adds any missing key
   to an existing `desktop.performance` object, so all six switches stay on;
   a removed field stays removed.
-- [ ] **Verify Phoenix 2383 on a live client.** A DNS-over-HTTPS crawl of
+- [x] **Verify Phoenix 2383 on a live client.** The public 2383 AppImage
+      `gef01fa9` is now staged and the loader targets it; the exact patches
+      and live visual check remain. The December 2 crawl follows.
+      A DNS-over-HTTPS crawl of
   `dl.redeem.saarland`, `update.sunbird.tools`, the Sunbird site, the AUR and
   the Vendetta tracker found no 2383; the mirror manifest, both `discord.json`
   files and the site still list 2334. Sunbird's `90b3962` says desktop builds
@@ -411,6 +509,10 @@ Updated: 2026-12-02
   start copies it into the user cache and revalidates every hit.
 
 ## Delivery
+
+> Historical 2334/358.2 block. The current 2498 loader and package are in the
+> current-requests section and `TODO.md`; the current Android 358.3 APK is in
+> `../sleepy-android`.
 
 - System package `discord-phoenix 0.1.0.2334-4` at `/opt/discord-phoenix`,
   with launcher `/usr/bin/discord-phoenix`, loader and seed under

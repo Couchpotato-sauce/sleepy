@@ -64,9 +64,9 @@ pub fn install(image: &Image<'static>) {
       (found.sqlite_cache_imm, cache_bytes.as_slice()),
    ];
    // SAFETY: both immediates are verified inside single-instruction signed/packed
-   // 32-bit immediate slots of Linux 2334 functions (`PersistRuntime` setup and
-   // `SqliteOptions::default`), instruction lengths are unchanged, and this runs
-   // from the single-threaded constructor before Discord threads start.
+   // 32-bit immediate slots of the exact host build's `PersistRuntime` setup
+   // and `SqliteOptions::default`. Instruction lengths are unchanged, and the
+   // single-threaded constructor runs before Discord threads start.
    match unsafe { image.write_code_batch(&writes) } {
       Ok(()) => log::info!(
          "store persist: debounce {}s (was {}s) @ {:#x}, sqlite cache {} KiB (was {} KiB) @ {:#x}",

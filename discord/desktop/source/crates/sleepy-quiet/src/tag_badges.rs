@@ -1,4 +1,4 @@
-//! Skips the badge in the Friends and DM rows without changing the user model.
+//! Skips tag UI and tag copies without changing the source user model.
 
 use phoenix_hook::image::Image;
 

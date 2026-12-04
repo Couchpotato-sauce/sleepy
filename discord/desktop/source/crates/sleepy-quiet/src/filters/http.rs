@@ -238,6 +238,33 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
    if paypal_logger || blocked {
       return RequestAction::Drop;
    }
+   // Decoration, nameplate, effect and banner images come from the CDN, not
+   // the API. Blocking them keeps already-cached user objects from painting a
+   // decoration whose data the streamed-body filter could not reach. Tag badge
+   // images follow `serverTags`.
+   let cdn = hostname == "cdn.discordapp.com" || hostname == "media.discordapp.net";
+   if cdn {
+      let flags = config::flags();
+      let asset = clean_path(path);
+      let decoration = flags.profile_decorations
+         && (asset.contains("/avatar-decoration-presets/")
+            || asset.contains("/avatar_decorations/")
+            || asset.contains("/collectibles/")
+            || asset.contains("/banners/")
+            || asset.contains("/banner/"));
+      // Profile effect layers are videos or Rive documents under the shared
+      // asset path; their static previews are covered by the collectible
+      // path. Dropping the moving sources leaves the effect layer empty.
+      let effect_asset = flags.profile_decorations
+         && asset.contains("/assets/content/")
+         && (asset.ends_with(".webm")
+            || asset.ends_with(".mp4")
+            || asset.ends_with(".riv"));
+      let tag_asset = flags.server_tags && asset.contains("/clan-badges/");
+      if decoration || effect_asset || tag_asset {
+         return RequestAction::Drop;
+      }
+   }
    match crate::net::api_path(url) {
       Some(path) => on_request(method, path, body),
       None => RequestAction::Pass,
@@ -400,6 +427,35 @@ mod tests {
          ),
          RequestAction::Drop
       ));
+   }
+
+   #[test]
+   fn blocks_cosmetic_cdn_assets() {
+      for url in [
+         "https://cdn.discordapp.com/avatar-decoration-presets/a.png",
+         "https://cdn.discordapp.com/avatar_decorations/a.png",
+         "https://cdn.discordapp.com/collectibles/a.png",
+         "https://cdn.discordapp.com/banners/1/a.png",
+         "https://cdn.discordapp.com/clan-badges/1/a.png",
+         "https://cdn.discordapp.com/assets/content/a.webm?size=512",
+         "https://cdn.discordapp.com/assets/content/a.mp4",
+         "https://cdn.discordapp.com/assets/content/a.riv",
+      ] {
+         assert!(
+            matches!(on_request_url("GET", url, b""), RequestAction::Drop),
+            "{url} was kept"
+         );
+      }
+      for url in [
+         "https://cdn.discordapp.com/avatars/1/a.png",
+         "https://cdn.discordapp.com/assets/content/a.png",
+         "https://cdn.discordapp.com/emojis/1.webp",
+      ] {
+         assert!(
+            matches!(on_request_url("GET", url, b""), RequestAction::Pass),
+            "{url} was dropped"
+         );
+      }
    }
 
    #[test]

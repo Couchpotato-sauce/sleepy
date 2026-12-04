@@ -59,6 +59,7 @@ pub struct Flags {
    pub server_shop: bool,
    pub staff_tag: bool,
    pub server_tags: bool,
+   pub profile_decorations: bool,
    pub system_font: bool,
    pub hide_friend_requests: bool,
    pub hide_message_requests: bool,
@@ -70,6 +71,7 @@ const FLAG_SERVER_BOOST: u16 = 1 << 2;
 const FLAG_SERVER_SHOP: u16 = 1 << 3;
 const FLAG_STAFF_TAG: u16 = 1 << 4;
 const FLAG_SYSTEM_FONT: u16 = 1 << 5;
+const FLAG_PROFILE_DECORATIONS: u16 = 1 << 6;
 const FLAG_HIDE_FRIEND_REQUESTS: u16 = 1 << 7;
 const FLAG_HIDE_MESSAGE_REQUESTS: u16 = 1 << 8;
 const FLAG_SERVER_TAGS: u16 = 1 << 9;
@@ -97,6 +99,9 @@ fn flag_bits(config: &Config) -> u16 {
    if config.declutter.hide_server_tags() {
       bits |= FLAG_SERVER_TAGS;
    }
+   if config.declutter.profile_decorations {
+      bits |= FLAG_PROFILE_DECORATIONS;
+   }
    if config.system_font {
       bits |= FLAG_SYSTEM_FONT;
    }
@@ -117,6 +122,7 @@ fn flags_from_bits(bits: u16) -> Flags {
       server_shop: bits & FLAG_SERVER_SHOP != 0,
       staff_tag: bits & FLAG_STAFF_TAG != 0,
       server_tags: bits & FLAG_SERVER_TAGS != 0,
+      profile_decorations: bits & FLAG_PROFILE_DECORATIONS != 0,
       system_font: bits & FLAG_SYSTEM_FONT != 0,
       hide_friend_requests: bits & FLAG_HIDE_FRIEND_REQUESTS != 0,
       hide_message_requests: bits & FLAG_HIDE_MESSAGE_REQUESTS != 0,
@@ -136,7 +142,8 @@ pub fn flags() -> Flags {
 #[serde(default, rename_all = "camelCase")]
 pub struct Declutter {
    /// Master switch for avatar decorations, nameplates, profile effects,
-   /// profile frames and display-name styles.
+   /// profile frames, display-name styles, profile banners and their animated
+   /// variants.
    pub profile_decorations: bool,
    /// Hide server and clan tags. Read the old key only when this key is absent.
    #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -243,6 +250,9 @@ pub struct FixEmbeds {
    pub tiktok_domain: String,
    /// Comma-separated `from=to` pairs.
    pub custom_rules: String,
+   /// Parsed once per config load, not once per outgoing message.
+   #[serde(skip)]
+   rules_cache: OnceLock<Vec<(String, String)>>,
 }
 
 impl Default for FixEmbeds {
@@ -256,8 +266,63 @@ impl Default for FixEmbeds {
          tiktok: true,
          tiktok_domain: "tnktok.com".to_owned(),
          custom_rules: String::new(),
+         rules_cache: OnceLock::new(),
       }
    }
+}
+
+impl FixEmbeds {
+   pub fn rules(&self) -> &[(String, String)] {
+      self
+         .rules_cache
+         .get_or_init(|| custom_rules(&self.custom_rules))
+   }
+}
+
+pub(crate) fn clean_domain(value: &str) -> String {
+   let domain = value
+      .trim()
+      .trim_start_matches("https://")
+      .trim_start_matches("http://")
+      .split('/')
+      .next()
+      .unwrap_or_default();
+   if valid_domain(domain) {
+      domain.to_owned()
+   } else {
+      String::new()
+   }
+}
+
+/// A hostname with at least one label and no userinfo, port or path. The
+/// rewrite inserts this value into a URL, so a stray `@` or `:` must not pass.
+fn valid_domain(domain: &str) -> bool {
+   domain.len() <= 253
+      && domain.contains('.')
+      && domain.split('.').all(|label| {
+         !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+               .bytes()
+               .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+      })
+}
+
+fn custom_rules(raw: &str) -> Vec<(String, String)> {
+   let mut out = Vec::new();
+   for part in raw.split(',') {
+      let Some((from, to)) = part.split_once('=') else {
+         continue;
+      };
+      let from = clean_domain(from).to_ascii_lowercase();
+      let to = clean_domain(to);
+      if !from.is_empty() && !to.is_empty() {
+         out.push((from, to));
+      }
+   }
+   out
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

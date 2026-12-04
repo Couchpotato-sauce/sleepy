@@ -137,13 +137,27 @@ fn sort_guild_channels(value: &mut Value) -> bool {
          let mut changed = false;
          if let Some(Value::Array(items)) = object.get_mut("channels")
             && items.len() > 1
-            && items.iter().all(|channel| key(channel).is_some())
          {
-            let ordered = items.windows(2).all(|pair| {
-               key(&pair[0]).zip(key(&pair[1])).is_none_or(|(left, right)| left <= right)
-            });
-            if !ordered {
-               items.sort_by_key(key);
+            // Parse each channel id once. The old ordered check parsed every
+            // adjacent pair and the sort parsed keys again O(n log n) times.
+            let mut keys = Vec::with_capacity(items.len());
+            let mut all = true;
+            for channel in items.iter() {
+               if let Some(key) = key(channel) {
+                  keys.push(key);
+               } else {
+                  all = false;
+                  break;
+               }
+            }
+            if all && !keys.windows(2).all(|pair| pair[0] <= pair[1]) {
+               let mut keyed = items
+                  .drain(..)
+                  .zip(keys)
+                  .map(|(channel, key)| (key, channel))
+                  .collect::<Vec<_>>();
+               keyed.sort_by_key(|(key, _)| *key);
+               items.extend(keyed.into_iter().map(|(_, channel)| channel));
                changed = true;
             }
          }
@@ -168,52 +182,59 @@ fn sort_guild_channels(value: &mut Value) -> bool {
 /// channel. Most carry none of the cosmetic fields, and parsing every one into
 /// a `Value` was measurable allocator churn; a substring test over the raw
 /// bytes is enough to skip the parse.
-fn may_have_declutter(data: &str) -> bool {
-   const MARKERS: &[&str] = &[
+fn may_have_declutter(data: &[u8]) -> bool {
+   const MARKERS: &[&[u8]] = &[
       // Unicode escapes can spell any of the keys below.
-      "\\u",
-      "decoration",
-      "collectibles",
-      "nameplate",
-      "display_name_styles",
-      "profile_effect",
-      "theme_colors",
-      "profile_frame",
-      "staff_badge",
-      "primary_guild",
-      "guild_tag",
-      "clan_tag",
-      "features",
-      "premium_",
-      "boost",
-      "quest",
-      "bount",
-      "orb",
-      "Orbs",
-      "promotion",
-      "outbound_promotion",
-      "user_offers",
-      "special_events",
-      "trial",
-      "upsell",
-      "gift_promo",
+      b"\\u",
+      b"decoration",
+      b"collectibles",
+      b"nameplate",
+      b"banner",
+      b"display_name_styles",
+      b"profile_effect",
+      b"theme_colors",
+      b"profile_frame",
+      b"staff_badge",
+      b"primary_guild",
+      b"guild_tag",
+      b"clan_tag",
+      b"features",
+      b"premium_",
+      b"boost",
+      b"quest",
+      b"bount",
+      b"orb",
+      b"Orbs",
+      b"promotion",
+      b"outbound_promotion",
+      b"user_offers",
+      b"special_events",
+      b"trial",
+      b"upsell",
+      b"gift_promo",
    ];
-   // One pass over the bytes, with a first-byte table, instead of one full
-   // `contains` scan per marker. Presence and voice events are large and
-   // frequent; this is the hot skip path.
-   let bytes = data.as_bytes();
-   let mut first = [false; 256];
-   for marker in MARKERS {
-      if let Some(&byte) = marker.as_bytes().first() {
-         first[byte as usize] = true;
+   const fn first_table(markers: &[&[u8]]) -> [bool; 256] {
+      let mut table = [false; 256];
+      let mut index = 0;
+      while index < markers.len() {
+         let marker = markers[index];
+         if let Some(&first) = marker.first() {
+            table[first as usize] = true;
+         }
+         index += 1;
       }
+      table
    }
+   const FIRST: [bool; 256] = first_table(MARKERS);
+   // One pass over the bytes, with a compile-time first-byte table, instead
+   // of one full `contains` scan per marker. Presence and voice events are
+   // large and frequent; this is the hot skip path.
    let mut at = 0;
-   while at < bytes.len() {
-      if first[bytes[at] as usize]
+   while at < data.len() {
+      if FIRST[data[at] as usize]
          && MARKERS
             .iter()
-            .any(|marker| bytes[at..].starts_with(marker.as_bytes()))
+            .any(|marker| data[at..].starts_with(marker))
       {
          return true;
       }
@@ -229,13 +250,13 @@ fn may_have_declutter(data: &str) -> bool {
 pub(crate) const MAX_GATEWAY_BODY: usize = 64 << 20;
 
 /// Runs the native gateway filters for `name` and `data`.
-pub fn run(name: &str, data: &str) -> Action {
+pub fn run(name: &str, data: &[u8]) -> Action {
    run_with_config(name, data, config::get)
 }
 
 fn run_with_config(
    name: &str,
-   data: &str,
+   data: &[u8],
    get_config: impl FnOnce() -> std::sync::Arc<config::Config>,
 ) -> Action {
    if data.len() > MAX_GATEWAY_BODY {
@@ -252,7 +273,7 @@ fn run_with_config(
    if !message && !strip {
       return Action::Keep;
    }
-   let Ok(mut value) = serde_json::from_str::<Value>(data) else {
+   let Ok(mut value) = serde_json::from_slice::<Value>(data) else {
       return Action::Keep;
    };
    let config = get_config();
@@ -271,7 +292,7 @@ mod prefilter_tests {
    use std::sync::Arc;
 
    fn run(name: &str, body: &str) -> Action {
-      run_with_config(name, body, || Arc::new(Config::default()))
+      run_with_config(name, body.as_bytes(), || Arc::new(Config::default()))
    }
 
    #[test]
@@ -365,8 +386,8 @@ mod prefilter_tests {
          r#"{"upsell_type":1}"#,
          r#"{"gift_promo":{}}"#,
       ] {
-         assert!(may_have_declutter(data), "{data}");
+         assert!(may_have_declutter(data.as_bytes()), "{data}");
       }
-      assert!(!may_have_declutter(r#"{"status":"online"}"#));
+      assert!(!may_have_declutter(br#"{"status":"online"}"#));
    }
 }

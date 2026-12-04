@@ -1,0 +1,127 @@
+## Scope / constraints
+
+- Read-only research. I did not edit any project file, did not run Discord/phone, did not push `.research/sunbird`, and made no network writes.
+- Plan-mode shell guard blocked `git fetch`/`git ls-remote` in `.research/sunbird` even though you allowed read-only fetches; I report from local refs (`.git/FETCH_HEAD`, `packed-refs`, `refs/remotes/origin/*`, local `HEAD`) and mark fetch as blocked. I did not bypass it.
+- I inspected Sleepy desktop 2498 source/docs in this worktree, Sunbird `.research/sunbird` local checkout, sibling repos under `/home/sleepy/Documents/antigravity`, and used web search (read-only) for public mod approaches.
+
+## 1) Sunbird (`.research/sunbird`) — new since `d488d63`?
+
+**Local state (verified):**
+
+| Item | Value | Evidence |
+| --- | --- | --- |
+| `HEAD` | `90f0c4a` (`quiet-2233`) “sigs: locate the HTTP response's layout” | `git log -1` / `.git/HEAD` |
+| `origin/main` (local ref) | `d488d63f44a4e8658833d35ca1d6d3c65acf7efc` “patcher: strip UISupportedDevices from thinned iOS Info.plist” | `.git/FETCH_HEAD`, `.git/refs/remotes/origin/main`, `packed-refs` |
+| `origin/pr-412` | `53e7a17f6fc0ac128c40e7b50e72d51f755355c9` “sigs: follow a register copy to the move listener vector” | `packed-refs`, `.git/refs/remotes/origin/pr-412` |
+| Other remote heads present locally | `origin/HEAD->origin/main`, `origin/main`, `origin/pr-412` only | `.git/refs/remotes/origin/` |
+| Local branches/tags | many older PR/feature branches and v0.1.0-v0.6.1 tags in `packed-refs`; no local 2498/2500-named branch | `packed-refs` |
+
+**Commits/PRs/branches since last reviewed `origin/main` = `d488d63`:** *None visible in the local checkout.* `origin/main` and `origin/pr-412` are both at/behind the reviewed point in this local ref snapshot; `pr-412` is one commit (`53e7a17`, `crates/sigs/src/locate/scroll.rs`, +9/-2) that touches scroll/move-listener register-copy tracking, not 2498/2500 locators, GPUI viewer, access/client_access, cosmetic hiding, performance/size, or Linux video/audio.
+
+**Fetch status:** blocked by plan-mode shell guard; I could not confirm whether origin has moved past `d488d63`. Action for maintainer: run `git -C .research/sunbird fetch --prune origin` (read-only network) and re-check `git log --oneline --decorate d488d63..origin/main`.
+
+**Relevant nearby local/unmerged Sunbird material already known in this repo:** Sleepy reference notes already capture Sunbird leads (not new since `d488d63`, but portable): `discord/reference/sunbird-067-leads-2026-12-03.md` maps Sunbird 2498-locator work to Sleepy gaps (Wayland frame, message context menu, native text fields, settings label/page-read, SVG/message body, optimistic-delete sibling search, quick reaction builder; plus 2498 counts/dismiss/access-gate/settings-page/GPUI discovery notes). `discord/reference/sunbird-gpui-viewer-2026-12-03.md` concludes Sunbird DevTools is not a GPUI element inspector. These are existing local notes, not newly fetched upstream commits.
+
+## 2) Sunbird GPUI viewer/inspector — what it is and can it identify profile-effect component/data path on 2498?
+
+**Short answer:** Sunbird has **no GPUI element-tree/viewer/inspector**. Its desktop “DevTools/Runtime Console” is a web dashboard served by the Rust debug shell over localhost HTTP; it cannot inspect GPUI `Div` ids, `StyleRefinement`, element hierarchy, or profile-effect component data paths inside Discord’s GPUI process. Mobile has a UI-op/mirror tree endpoint, but that is mobile Phoenix UI ops, not desktop GPUI.
+
+**Evidence (source):**
+
+- `crates/runtime-desktop/src/gpui.rs:1-8` — “Native GPUI / Mana widget bindings for Desktop Phoenix User Settings... renders natively inside Discord’s GPUI render tree…”; it is a settings renderer, no inspection API.
+- `crates/runtime-desktop/src/lib.rs:291-314` — routes: `GET /ui` serves `DASHBOARD_HTML`; `POST /ui/devtools` opens DevTools; `POST /ui/choose`, `POST /ui/sheet`. No `/tree`, `/elements`, `/gpui`.
+- `crates/runtime-desktop/src/lib.rs:237-255` — starts remote debug shell, tray, “Ctrl+Shift+I for DevTools”.
+- `crates/runtime-desktop/src/js/ui.rs:15-18` comment: “Native clipboard, toasts, notifications, and `addMessageAccessory` run live on Desktop Phoenix…”; no element inspector bindings.
+- `crates/runtime-desktop/src/js/native.rs` — `phoenix.native` console helpers: `strings`, `refs`, `fn`, `dis`, `scan`, `read`, `readU64`, `readStr`, `hook/unhook/hooks` (Windows hook impl; Linux stub returns “Windows-only for now”). This is binary reversing/debug, not GPUI tree inspection.
+- `crates/ui-desktop/src/webview.rs:1-7,70-101,173-190` — Ctrl+Shift+I subclass hook opens DevTools; opens dashboard app window/browser.
+- `crates/ui-desktop/src/lib.rs:197-224` — `open_devtools()` opens `"{dashboard_url}#console"`.
+- `crates/runtime-mobile/src/debug.rs:56-98` — mobile debug routes `GET /ops`, `GET /tree[/<id>][?depth=]`; `with_tree` dumps mirrored mobile view tree. Useful for mobile UI-op mirror, **not** desktop GPUI.
+- `AGENTS.md` fast loop confirms desktop has no UI-op stream: “Desktop has no UI-op stream, so `-Ops` and `-Tree` stay Android-only.”
+
+**Can it identify live profile-effect component and data path on 2498?** No, not directly. It can help only indirectly if you run Sunbird against 2498 and use `phoenix.native`/sigscan-style reversing to find builder/data symbols; that is not a live GPUI element inspector.
+
+**Exact commands for a loader maintainer (Sunbird tree, read-only/debug use):**
+
+```sh
+# In .research/sunbird repo
+# 1) Confirm local state (read-only)
+git -C /home/sleepy/Documents/antigravity/quirky-noether/.research/sunbird log --oneline --decorate -5
+git -C /home/sleepy/Documents/antigravity/quirky-noether/.research/sunbird branch -a --sort=-committerdate | head
+
+# 2) Build desktop loader/injector (builds artifacts; does not modify source)
+cd /home/sleepy/Documents/antigravity/quirky-noether/.research/sunbird
+./scripts/dev.ps1 -Desktop          # Windows host script in repo; on Linux use cargo build equivalents below
+
+# Linux-equivalent manual build (read-only to source; writes target/):
+cargo build --release -p phoenix-loader -p phoenix-inject
+cargo build --release -p sigscan
+
+# 3) Offline binary lookups against a 2498 Discord binary (read-only)
+./target/release/sigscan /path/to/discord-phoenix-2498 check
+./target/release/sigscan /path/to/discord-phoenix-2498 strings "profile-effect"
+./target/release/sigscan /path/to/discord-phoenix-2498 refs +0x<rva>
+
+# 4) If Sunbird is injected into desktop Phoenix, debug shell (desktop)
+# Open dashboard/console: Ctrl+Shift+I in Discord window, or tray "Open DevTools (Console)"
+# Or HTTP (token required on desktop; see debug-shell-token next to plugins dir):
+curl -H "X-Sunbird-Token: $(cat ~/.local/share/DiscordPhoenix/sunbird/debug-shell-token)" http://127.0.0.1:4242/ui
+curl -X POST -H "X-Sunbird-Token: $(cat ~/.local/share/DiscordPhoenix/sunbird/debug-shell-token)" http://127.0.0.1:4242/ui/devtools
+
+# 5) Console eval helpers (desktop, reversing; not GPUI tree):
+# In dashboard Console tab / POST /eval:
+phoenix.native.strings("profile_effect")
+phoenix.native.refs(+0xRVA)
+phoenix.native.fn(+0xRVA)
+phoenix.native.dis(+0xRVA, 64)
+phoenix.native.read(+0xRVA, 64)
+phoenix.native.hook(+0xRVA, 50)   # Windows only; logs args to /events
+```
+
+**Caveat:** I did not run these commands; they are derived from `AGENTS.md`, `scripts/dev.ps1`, `runtime-desktop/src/lib.rs`, and `runtime-desktop/src/js/native.rs`. Desktop `phoenix.native.hook` is Windows-only in this checkout (`native.rs` observe module cfg). On Linux, use `sigscan` + Ghidra/IDA/objdump/gdb for static/dynamic reversing.
+
+## 3) Other Discord-related projects on this machine
+
+Scanned `/home/sleepy/Documents/antigravity` (read-only). **No Vencord/Equicord/BetterDiscord/Replugged/Legcord/Vesktop/other Discord client mod repos found** as sibling projects. Discord-related items present:
+
+| Path | Type | Relevant portable ideas | Risk / notes |
+| --- | --- | --- | --- |
+| `quirky-noether` | Sleepy desktop (this repo) | Current 2498 cosmetic hiding already includes declutter nulling, CDN/asset-path breakage, profile-card branch patches, Div-id fallback, cache purge. See diffs in `cosmetic_assets.rs`, `filters/declutter.rs`, `divhide.rs`, `config.rs`. | Already in-flight/uncommitted; verify on real 2498. |
+| `sleepy-android/discord/patches/core.py` | Sleepy Android Discord patcher (Hermes/bytecode/React Native) | Strong cosmetic-hiding model: null/stub data producers (`parseAvatarDecorationData` -> null), null render components (`Nameplate`, `ProfileFrame`, `WrappedProfileEffect`, guild tag chips), and return-empty hooks (`useBadges`). Also has field-null targets (`avatarDecorationURL`, `displayNameStyles`, `avatar_decoration_data`-style keys). Portable principle: hide at data source + render choke point + UI id fallback. | Android/RN/Hermes-specific; not directly portable to desktop GPUI native binary. Useful as coverage checklist. |
+| `noble-galileo` | Sea Glass New Tab (browser extension) | Not a Discord mod. No portable Discord loader technique. | Ignore. |
+| `boogie-woogie`, `bold-rutherford`, `intelligent-hopper`, `elegant-mendel`, `sharp-noether`, `splendid-*`, `cool-borg`, `new-sleepy-release.keystore*` | Non-Discord projects/artifacts | None relevant. | Ignore. |
+
+**Portable takeaway from `sleepy-android`:** the most robust cosmetic hiding is layered: (1) strip/null fields in incoming data, (2) force data-transform/render choke points to null/empty, (3) hide remaining UI surfaces by id/component. Sleepy desktop already does (1) and (3) and partial (2) via profile-card branch patches; the Android list is a good checklist for missing field names/component families, but implementation mechanism differs.
+
+## 4) Public Discord mod approaches (web, read-only)
+
+Web search results were limited/sparse in this environment; I’m citing only sources returned and clearly marked. I could not exhaustively scan all projects.
+
+| Source | Mechanism | Relevance to Sleepy desktop 2498 | Risk |
+| --- | --- | --- | --- |
+| Vencord `DecorationSettings` component (`https://github.com/Vendicated/Vencord/blob/main/src/plugins/decor/ui/components/DecorationSettings.tsx`) | Web client UI toggles “show avatar decorations” in voice/all places via plugin settings; hooks UI rendering/state, not binary patching. | Confirms data/UI-toggle choke points exist in web client; not directly portable to native GPUI. Useful only as parity checklist for what “decoration visible” means. | Low for web; N/A for native. |
+| BetterDiscord decor/docs/issues search (`https://docs.betterdiscord.app/plugins/`, issue search) | Plugin API/CSS/React patching in Electron/web client; can hide DOM elements/selectors or patch render functions. | Selector/DOM hiding concept maps to Sleepy’s Div-id fallback, but desktop Phoenix is native GPUI, not DOM. No direct 2498 GPUI recipe. | Medium if attempting web assumptions on native. |
+| Vencord FakeProfile themes (`https://betterdiscord.app/theme/FakeProfile`) / profile-effect theme CSS | CSS hides profile effects/decorations in web/Electron clients. | Not portable to GPUI. Indicates effect layers are separable UI surfaces; reinforces defense-in-depth (data strip + render/UI hide). | N/A native. |
+| Equicord/BetterDiscord plugin repos (general search) | No specific profile-effect-hiding implementation found in returned results. | No concrete portable action. | — |
+
+**Plainly:** I did not find public, native-GPUI/Discord-Phoenix-2498-specific profile-effect hiding code worth porting. Public mods are overwhelmingly web/Electron/React/DOM; Sleepy’s problem is native GPUI compiled into `discord-phoenix`. The portable ideas remain binary/locator-based (data strip, asset/request block, Div-id hide, branch patch at exact build).
+
+## Prioritized concrete actions for Sleepy
+
+| Priority | Action | Source | Why it helps | Risk |
+| --- | --- | --- | --- | --- |
+| P0 | **Re-verify 2498 cosmetic coverage on the exact live build before adding patches.** Capture which surfaces still render: profile effect, animated banner, avatar decoration, nameplate, profile frame, display-name style. Record element ids/strings via `sigscan strings` and targeted native hook/logging in a throwaway debug build; do not log private content. | Current Sleepy 2498 tree (`cosmetic_assets.rs`, `divhide.rs`, `declutter.rs`), Sunbird `phoenix.native`/`sigscan` pattern (`crates/runtime-desktop/src/js/native.rs`, `scripts/dev.ps1`) | Prevents adding risky fixed-RVA patches for already-hidden surfaces; identifies the actual remaining 2498 component/data path. | Low if read-only/debug-only; Medium if hooks are left enabled/log noisy. |
+| P0 | **Treat cosmetic fixed-RVA patches as exact-build, byte-checked, fail-closed.** Keep the current `PATCHES` pattern: expected bytes, same-length replacement, log and skip on mismatch. Add/confirm build-ID guard for any new 2498 profile-card branch patch. | `discord/desktop/source/crates/sleepy-quiet/src/cosmetic_assets.rs`, `discord/desktop/source/crates/sigs/src/desktop/tag_badges/*`, Sleepy AGENTS hard rules | Avoids patching wrong instructions on 2500+/hotfix builds; prevents crashes/corruption. | Low when guarded; High if unguarded. |
+| P1 | **Complete profile-effect/data-path identification with static reversing, not Sunbird DevTools.** Use `sigscan strings/refs/dis/fn` on staged 2498 binary for `profile_effect`, `profile-effect`, `collectibles`, `avatar_decoration`, `display_name_style`; trace xrefs to builders/store readers; only then add a narrow branch patch. | Sunbird `phoenix.native` capabilities, `sigscan` CLI, Sleepy `sigs`/`hook` x86 infra | Sunbird viewer cannot see GPUI tree; static/dynamic reversing can locate the exact 2498 builder/branch. | Medium: reversing time; High if patch derived without proving branch semantics. |
+| P1 | **Harden and slim cosmetic patch installation path.** Keep cosmetic string/branch patches data-driven (already in `PATCHES`) but consider splitting “asset URL breakage” vs “profile-card branch NOP/JMP” into named, audited tables with explicit build IDs and comments; ensure all patch sites are covered by tests/check-fixture where feasible. | `cosmetic_assets.rs`, `check-fixture.sh`, `sigscan` tests | Smaller mental surface, easier 2500 bump, less chance of stale RVA reuse. | Low. |
+| P1 | **Port the “data choke point” checklist from Sleepy Android as audit cases, not code.** Verify desktop declutter covers `avatar_decoration*`, `profile_effect*`, `nameplate*`, `profile_frame*`, `display_name_style*`, `banner*`, `theme_colors`, guild/clan tag fields, and null-vs-omit semantics on partial updates. | `sleepy-android/discord/patches/core.py` NULL_TARGETS/field targets; Sleepy `filters/declutter.rs` tests | Catches missing keys that reappear through cached/partial payloads. | Low; test-only work. |
+| P2 | **Size/speed: keep 2498-only single-feature build, avoid multi-version in shipped cdylib.** Confirm release profile stays `deps=z, sleepy-quiet=s`; avoid adding large deps/formatters; keep locator cache and O(1) validations. | `discord/reference/desktop-size-speed-2026-12-03.md`, `source/Cargo.toml`, `build.sh` | Preserves measured size/warm-start wins; avoids regressions seen with full `z`/formatter changes. | Low. |
+| P2 | **Harden loader against ambiguous/wrong-build patching.** Keep exact-build guards for fixed RVAs; prefer shape+anchor+prologue+destination validation for locators; reject ambiguous matches. Cache only after validation; invalidate on build id/hash. | `discord/reference/final-2498-audit-2026-12-03.md`, Sleepy `locs.rs`/`image.rs` patterns, Sunbird locator discipline | Prevents wrong-process/wrong-build patching and stale-cache mispatches. | Low; small perf cost acceptable. |
+| P2 | **Track Sunbird upstream 2498/2500 moves, but port by shape, not by copy.** Re-run fetch when shell allows; inspect `locate/gpui.rs`, `locate/counts.rs`, `locate/dismiss_stack.rs`, `locate/settings.rs`, `locate/chat.rs`, `locate/fields.rs` for 2500 drift. | `discord/reference/sunbird-067-leads-2026-12-03.md`, Sunbird local refs | Early warning for next Phoenix bump; avoids rediscovering known call-site shapes. | Low-Med: license/process hygiene; never copy EUPL code into GPL-incompatible context without review. |
+| P3 | **Public mod scan follow-up (web) for web/Electron CSS/React selectors only as checklist.** If needed, manually inspect Vencord/Equicord/BetterDiscord plugin sources for decoration/profile-effect field names and UI states; do not expect native GPUI patch code. | Vencord decoration UI, BD docs | May reveal missing field/state names. | Low; mostly low-yield for native GPUI. |
+
+## Things with no new evidence / not worth porting now
+
+- **Sunbird “GPUI viewer” for Sleepy 2498 profile-effect identification:** not a GPUI inspector; no element tree. Do not spend time expecting it to show live GPUI nodes.
+- **Public web-client CSS/React decoration hiders:** not portable to Discord Phoenix native GPUI.
+- **`origin/main`/PR movement beyond `d488d63`:** cannot confirm from this checkout because fetch was blocked; no local evidence of new 2498/2500/cosmetic/perf/size commits. Report “nothing new visible locally”, not “nothing new upstream”.
+- **Non-Discord sibling repos:** no portable Discord loader/cosmetic-hiding technique found.

@@ -1,0 +1,85 @@
+## Scope and evidence
+
+- Inspected in-workspace targets: `discord/desktop/source/**`, `discord/desktop/native/quietctl.py`, `discord/desktop/arch/discord-phoenix.sh`, active docs/tests under `discord/**`, `README.md`, `AGENTS.md`, `CLAUDE.md`, and changelog.
+- Not inspected: `/home/sleepy/Documents/antigravity/sleepy-android` (not present in this workspace; `find /home/sleepy/Documents/antigravity -maxdepth 2` shows no `sleepy-android` directory). No Android installer/build gates, APK contents, or signing/build scripts were available.
+- Artifact evidence is partial/mismatched against the request: `discord/desktop/native/libphoenix.so` is `b25ae37b…`, 1,205,304 bytes; `discord/desktop/native/quiet-locators.json` is `6a611823…`, 22,104 bytes. I did not find the requested package `discord-phoenix-0.1.0.2498-2 75f9de0d…` or APK `90c16cdc…` in the workspace.
+- No build, tests, clippy, cargo-audit, runtime Discord run, or dynamic RVA verification were executed (read-only audit; plan mode). Findings below are static code/doc inspection.
+
+## ASVS / CWE control table
+
+| Control | Status | Evidence |
+| --- | --- | --- |
+| ASVS V1 Architecture / secure defaults | Partial | Cosmetic stripping defaults on in `config.rs:184-207`, `config.rs:624-629`; loader refuses unsupported builds `lib.rs:376-382`. No evidence for full threat model, update/signing chain, or Android gates. |
+| ASVS V3 Session / sensitive data handling | N/A / Partial | No session/auth code changed here. HTTP filter drops analytics/promo hosts and strips response data `filters/http.rs:60-121`, `filters/http.rs:394-408`; no logging of payloads is stated in comments, but no runtime log audit performed. |
+| ASVS V5 Validation / file & path handling | Partial | `quietctl.py` uses `O_NOFOLLOW`, uid/mode/size checks for config reads `quietctl.py:97-115`; purge/marker gate on owned dirs `quietctl.py:346-365`, `prepare` gates `quietctl.py:508-519`. Symlink/TOCTOU gaps remain around marker creation and directory traversal; see findings. |
+| ASVS V7 Error handling / logging | Partial | DB errors are generic `quietctl.py:520-523`; purge swallows per-file OSError and continues `quietctl.py:366-376`. Partial-failure semantics can hide incomplete purge; see finding. |
+| ASVS V8 Data protection / privacy | Pass (static, scoped) | Cosmetic CDN/asset blocking and response stripping are present `filters/http.rs:241-267`, `declutter.rs:82-103`, `declutter.rs:184-199`; purge only targets local cache under user-owned data dir `quietctl.py:334-379`. No external network-write path observed. |
+| ASVS V9 Communications | Partial | Request drops use hostname/path checks and `clean_path` normalization `filters/http.rs:206-272`, `filters/http.rs:342-396`. Overbroad CDN rules may block legitimate assets; see finding. |
+| ASVS V10 Malicious code / integrity of patched code | Partial | `cosmetic_assets.rs` verifies exact bytes before `write_code` and skips on mismatch `cosmetic_assets.rs:53-77`; `image.rs` validates bounds/protection under lock `hook/src/image.rs:550-598`, `hook/src/image.rs:753-776`. Hardcoded RVAs are build-specific but only statically verified. |
+| ASVS V12 Files / resources | Partial | Purge skips symlinks and `.refs`, checks uid/regular file before unlink `quietctl.py:361-376`; marker is written unconditionally after partial failures and marker open is not `O_NOFOLLOW` `quietctl.py:377-378`. |
+| ASVS V13 API / request filtering | Partial | Blocklists and path normalization exist `filters/http.rs:123-204`, `filters/http.rs:274-304`; new CDN cosmetic drops are heuristic and can overblock required/non-cosmetic assets. |
+| ASVS V14 Configuration | Pass (static, scoped) | Flat settings preserved, defaults documented in code, CLI writes use lock/temp/rename and 0600 `quietctl.py:133-156`, `quietctl.py:584-602`; launcher refuses unsafe loader/helper/data dirs `arch/discord-phoenix.sh:45-113`. |
+
+| CWE / Top 25 mapping | Status | Evidence |
+| --- | --- | --- |
+| CWE-59 / CWE-367 symlink & TOCTOU | Partial | Good `O_NOFOLLOW`/`lstat`/uid checks in several paths `quietctl.py:97-115`, `quietctl.py:351-365`, `quietctl.py:377-378` is still TOCTOU-prone for marker creation; launcher has similar path-safety checks `arch/discord-phoenix.sh:39-88`. |
+| CWE-732 / CWE-276 permissions | Pass (static) | Config/log/private files are 0600-oriented; launcher/helper/data dirs reject group/other writable modes `quietctl.py:139-148`, `quietctl.py:452-469`, `arch/discord-phoenix.sh:45-58`. |
+| CWE-754 / CWE-755 partial failure handling | Concern | Purge writes completion marker even when some unlinks fail `quietctl.py:356-378`. |
+| CWE-20 input/URL validation | Partial | URL host/path normalized and compared; CDN rules are broad substring/suffix heuristics `filters/http.rs:206-272`. |
+| CWE-693 / CWE-424 missing/overbroad protection | Concern | Div-id decoration matcher uses broad case-insensitive substrings and can hide non-cosmetic UI `divhide.rs:111-158`, `divhide.rs:496-513`. |
+| CWE-829 / patch integrity assumptions | Partial | Literal patch preflight checks bytes before write `cosmetic_assets.rs:62-73`; safety depends on correct RVAs/build identity and no runtime proof in this audit. |
+| CWE-710 / dead code / maintainability | Minor concern | Unused `textwrap` import in new test `discord/desktop/tests/test_launcher.py:8`; stale safety comment in `cosmetic_assets.rs:68-70`; `divhide.rs` `pub(crate)` matchers appear unused outside `divhide.rs` (static grep). |
+
+## Severity-ranked findings
+
+### 1) Medium — Cosmetic media purge writes completion marker after partial deletion failures
+- **Files:** `discord/desktop/native/quietctl.py:356-378`, invoked from `quietctl.py:508-523`
+- **Evidence:** Per-file `stat`/`unlink` errors are caught and `continue`d, `removed` is counted only on success, but the `.cosmetics-media-v1` marker is always written at the end of `purge_cosmetic_media`. `prepare()` catches all exceptions around migration/purge and prints a generic message, so the launcher cannot distinguish "fully purged" from "partially purged".
+- **CWE:** CWE-755 Improper Handling of Exceptional Conditions, CWE-459/CWE-664 incomplete cleanup/state.
+- **Concrete failure scenario:** A stale cosmetic file in `media/public/small` or an account cache dir becomes unreadable/unlinkable for that user (permission drift, transient filesystem error, immutable attribute). The purge skips it, still creates `.cosmetics-media-v1`, and future launches never retry. The old cached decoration/banner image remains servable by Phoenix's asset-identity cache, defeating the one-shot purge's stated purpose.
+- **Notes:** The data/marker path is gated by owned-dir checks in `prepare()`, which reduces hostile-path risk; the main issue is incomplete cleanup becoming permanent.
+
+### 2) Medium — CDN cosmetic request drops can overblock required guild/banner assets
+- **Files:** `discord/desktop/source/crates/sleepy-quiet/src/filters/http.rs:245-267`, tests `filters/http.rs:433-462`
+- **Evidence:** With `profile_decorations` enabled, any CDN asset path containing `/banners/` or `/banner/` is dropped. The rule is hostname/path heuristic based and does not distinguish user profile banners from guild banners. `/collectibles/` is also dropped broadly.
+- **CWE:** CWE-20 Improper Input Validation / overly broad match, CWE-424 Improper Protection Alternate Path (functional overblocking).
+- **Concrete failure scenario:** A user has Profile decorations enabled (default). Discord requests a guild banner from `cdn.discordapp.com/banners/<guild_id>/<hash>.png`; the filter drops it before network fetch. The guild banner disappears even though the setting is described as profile decorations/banners/nameplates/effects/frames, not guild branding assets. Similarly, a required collectible image served under `/collectibles/` could be removed from normal UI.
+- **Evidence limit:** I did not run Discord to confirm current Phoenix 2498 guild-banner URL shapes; the scenario follows directly from the implemented path matcher.
+
+### 3) Medium — Widened Div-id cosmetic matcher can hide non-cosmetic UI
+- **Files:** `discord/desktop/source/crates/sleepy-quiet/src/divhide.rs:111-158`, `divhide.rs:496-513`, `divhide.rs:524-533`
+- **Evidence:** `is_decoration()` hides any id whose prefix is in `DECORATION_PREFIXES` or whose id contains case-insensitive substrings `decoration`, `nameplate`, `profile-effect/profile_effect`, `profile-frame/profile_frame`, `profile-banner/profile_banner`, or `effect-layer/effect_layer`. `classify()` applies this whenever `flags.profile_decorations` is on, and `apply_style()` sets `display: none`.
+- **CWE:** CWE-693 Protection Mechanism Failure through overbroad matching; availability/integrity of UI.
+- **Concrete failure scenario:** Profile decorations are enabled (default). Phoenix renders a legitimate non-cosmetic control whose generated/stable id contains `nameplate`, `decoration`, or `effect-layer` (for example, a settings/editor/preview surface), and that element is a `Div`/`ElementId` seen by `Div::id`. The matcher classifies it as cosmetic and sets `display:none`, hiding a functional control with no network/data fault.
+- **Notes:** The risk is inherent to substring-based UI matching. Existing tests cover intended IDs and a few negatives `divhide.rs:640-706`, but they do not prove absence of collisions in current/future Phoenix UI.
+
+### 4) Low — Purge marker creation has TOCTOU/symlink window and broad deletion scope
+- **Files:** `discord/desktop/native/quietctl.py:344-378`
+- **Evidence:** The code checks `marker.exists() or marker.is_symlink()` before `marker.open("x")`, but `Path.open("x")` is not `O_NOFOLLOW`. The purge also deletes every regular file owned by the euid in `media/public/small|large` and `media/accounts/*/small|large` except `*.refs`.
+- **CWE:** CWE-367 TOCTOU, CWE-59 Improper Link Resolution (minor/practicality-limited by prior `owned_path`/prepare gates).
+- **Concrete failure scenario:** A local attacker able to race file replacement inside an already-unsafe user data layout swaps the marker path between the existence check and open; marker creation follows the symlink. Separately, a normal user with Profile decorations enabled loses all cached public/account small+large media on first purge, causing avoidable re-download/cache churn and possible temporary missing avatars until refetched.
+- **Evidence limit:** Exploitability depends on local filesystem race and existing directory trust; prepare() checks reduce exposure. The broad deletion is currently intentional per comment but larger than "cosmetic images".
+
+### 5) Low — Literal patch safety comment is stale/misleading for code-branch patches
+- **Files:** `discord/desktop/source/crates/sleepy-quiet/src/cosmetic_assets.rs:15-51`, `cosmetic_assets.rs:68-75`
+- **Evidence:** The patch table now contains three code-branch patches (`us-profile-card-decoration`, `profile-effect`, `profile-banner`) in addition to `.rodata`/string patches. The write comment still says "exact-length `.rodata` string patch before Discord's threads run..." even for branch patches.
+- **CWE:** CWE-710 Maintainability; can contribute to unsafe future edits (reviewer misled about patch kind).
+- **Concrete failure scenario:** A future maintainer adds another "string" patch without realizing branch patches are in the same table and copies the `.rodata` assumption, or edits a branch patch without validating control-flow target semantics. The runtime preflight still checks exact bytes, but the misleading comment weakens review safety.
+
+### 6) Low — Minor dead/unused code and doc/style issues
+- **Files:** `discord/desktop/tests/test_launcher.py:8`, `discord/desktop/source/crates/sleepy-quiet/src/divhide.rs:160-194`, `discord/CHANGELOG.md:7-68`, `discord/README.md:45-55`, `discord/desktop/README.md:55-70`
+- **Evidence:**
+  - `test_launcher.py` imports `textwrap` but never uses it (static read; `pyflakes` not run because command execution was read-only/blocked).
+  - `divhide.rs` exposes `pub(crate) is_row/is_boost/is_shop/is_staff`; static grep found no external uses outside `divhide.rs` and its own tests. Not harmful, but dead public surface.
+  - Docs mostly follow Keep a Changelog and second-person style. Minor style drift remains: some README/changelog entries are dense implementation history rather than concise user-facing change lines; `README.md` and `discord/desktop/README.md` include historical measurement sections with passive/impersonal phrasing in places, but no major Keep a Changelog heading/ordering violations were found.
+- **CWE:** CWE-561 Dead Code / CWE-710 Maintainability.
+- **Concrete failure scenario:** Unused helpers/imports accumulate and obscure real review signal; a maintainer may assume `divhide` matchers are used by other modules and change them without realizing tests/consumers are local-only.
+
+## Android / sleepy-android audit
+
+**Evidence insufficient.** `/home/sleepy/Documents/antigravity/sleepy-android` is not present in this workspace, so I could not inspect installer/build gates, Gradle/build scripts, signing/update flows, permissions, or APK packaging. The APK hash/size given in the request could not be verified locally.
+
+## Verdict
+
+- **Desktop loader:** **No-ship (pending fixes/verification)** for the requested scope as-is. The hardcoded cosmetic patch preflight checks are a good safety baseline, but the purge marker semantics, overbroad CDN banner/collectible drops, and broad Div-id substring hiding create concrete correctness/availability risks. Before shipping, fix marker-on-partial-failure behavior, narrow/justify CDN path rules (especially `/banners/` and `/collectibles/`), and validate Div-id collision risk against current Phoenix 2498 UI.
+- **Android APK / sleepy-android installer/build gates:** **No verdict — evidence insufficient.** I cannot confirm ship/no-ship without the sleepy-android repository/artifacts.

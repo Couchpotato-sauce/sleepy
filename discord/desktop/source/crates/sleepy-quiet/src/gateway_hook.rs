@@ -103,6 +103,18 @@ unsafe fn text(raw: &RawStr, max: usize) -> Option<&str> {
    str::from_utf8(unsafe { slice::from_raw_parts(raw.ptr, raw.len) }).ok()
 }
 
+/// # Safety
+///
+/// `raw` describes live bytes owned by the host for the duration of the
+/// gateway call.
+unsafe fn bytes<'a>(raw: &RawStr, max: usize) -> Option<&'a [u8]> {
+   if raw.ptr.is_null() || raw.len > max {
+      return None;
+   }
+   // SAFETY: forwarded from the caller.
+   Some(unsafe { slice::from_raw_parts(raw.ptr, raw.len) })
+}
+
 fn call(
    gateway: &Gateway,
    id: phoenix_sigs::registry::EventId,
@@ -151,8 +163,10 @@ unsafe extern "C" fn detour(
          event.data.len
       );
    }
-   // SAFETY: the event data is live for this dispatch.
-   let Some(data) = (unsafe { text(&event.data, gateway::MAX_GATEWAY_BODY) }) else {
+   // SAFETY: the event data is live for this dispatch. It is parsed as
+   // bytes; invalid UTF-8 makes the JSON parse fail and the event is
+   // forwarded unchanged, which is the same fail-closed result as before.
+   let Some(data) = (unsafe { bytes(&event.data, gateway::MAX_GATEWAY_BODY) }) else {
       return call(gateway, id, out, store, event, ctx);
    };
    // Only the filter is retried as pass-through on panic. The original must

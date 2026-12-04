@@ -510,7 +510,7 @@ mod gpui {
       Row {
          key: "declutter.profileDecorations",
          label: "Profile decorations",
-         description: "Hide avatar decorations, nameplates, effects and frames.",
+         description: "Hide avatar decorations, banners, nameplates, effects and frames; startup patches take effect on the next launch.",
          value: |config| config.declutter.profile_decorations,
       },
       Row {

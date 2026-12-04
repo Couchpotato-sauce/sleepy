@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install the native hooks and the current Phoenix launcher for this user,
-# without root. Use only the current extracted AppImage tree.
+# without root. Use only the current extracted Phoenix tree.
 set -eu
 umask 077
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)

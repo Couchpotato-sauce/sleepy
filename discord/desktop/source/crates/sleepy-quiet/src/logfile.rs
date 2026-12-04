@@ -25,19 +25,20 @@ unsafe extern "C" {
 const DEV_NULL: &[u8] = b"/dev/null\0";
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-   !needle.is_empty()
-      && haystack.len() >= needle.len()
-      && haystack
-         .windows(needle.len())
-         .any(|window| window == needle)
+   !needle.is_empty() && memchr::memmem::find(haystack, needle).is_some()
 }
 
 fn is_log_path(path: &[u8]) -> bool {
+   // Every redirect target lives under this directory. Gate the four
+   // patterns on one SIMD search so ordinary media and cache opens are cheap.
+   if !contains(path, b"/discord-phoenix/") {
+      return false;
+   }
    (contains(path, b"/discord-phoenix/logs/")
       && (path.ends_with(b".log") || contains(path, b".log.")))
       || contains(path, b"/discord-phoenix/voice-logs/")
       || contains(path, b"/discord-phoenix/crashes/")
-      || (contains(path, b"/discord-phoenix/") && contains(path, b"perf-run.json"))
+      || contains(path, b"perf-run.json")
 }
 
 fn redirected(path: *const c_char, flags: c_int) -> Option<c_int> {

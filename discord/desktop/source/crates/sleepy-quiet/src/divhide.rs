@@ -9,7 +9,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
    OnceLock,
    atomic::{
-      AtomicBool,
       AtomicUsize,
       Ordering,
    },
@@ -31,9 +30,6 @@ static IMAGE: std::sync::atomic::AtomicPtr<Image<'static>> =
 
 static STYLE_MUT: AtomicUsize = AtomicUsize::new(0);
 static DISPLAY: AtomicUsize = AtomicUsize::new(0);
-/// The emoji and reaction host-font exemption is a 2334 workaround. Build
-/// 2383 is tested without it.
-static EMOJI_EXEMPT: AtomicBool = AtomicBool::new(true);
 
 /// The two `Div::id(&str)` monomorphizations in 2233 share this 20-byte entry.
 const PROLOGUE: [u8; 20] = [
@@ -109,8 +105,61 @@ const STAFF_PREFIXES: &[&[u8]] = &[
 /// own them without changing the row matcher.
 const ORB_PREFIXES: [&[u8]; 1] = [b"orbs-"];
 
+/// Profile decoration, nameplate and banner surfaces. The data filters remove
+/// the fields, but streamed user bodies and cached rows can still build these
+/// layers, so hide them by id as a fallback.
+const DECORATION_PREFIXES: &[&[u8]] = &[
+   b"avatar-decoration",
+   b"avatar_decoration",
+   b"decoration-layer",
+   b"profile-decoration",
+   b"profile_effect",
+   b"profile-effect",
+   b"profile_frame",
+   b"profile-frame",
+   b"nameplate",
+   b"profile-banner",
+   b"profile_banner",
+   b"you-banner",
+   b"you_banner",
+   b"collectible-effect-layer",
+   b"effect-layer",
+   b"effect_layer",
+   b"member-decoration",
+   b"us-profile-card-decoration",
+   b"profile-card-decoration",
+   b"profile-embed-card-decoration",
+   b"identity-decoration",
+   b"identity-nameplate",
+   b"avatar-decoration-button",
+   b"fw-avatar-decoration",
+   b"a11y-preview-avatar-decoration",
+   b"profile-effects",
+   b"profile_effects",
+];
+
 fn starts_with_any(id: &[u8], prefixes: &[&[u8]]) -> bool {
-   prefixes.iter().any(|prefix| id.starts_with(prefix))
+   let Some(&first) = id.first() else {
+      return false;
+   };
+   prefixes
+      .iter()
+      .any(|prefix| prefix.first() == Some(&first) && id.starts_with(prefix))
+}
+
+fn is_decoration(id: &[u8]) -> bool {
+   starts_with_any(id, DECORATION_PREFIXES)
+      || contains_ignore_ascii_case(id, b"decoration")
+      || contains_ignore_ascii_case(id, b"nameplate")
+      || contains_ignore_ascii_case(id, b"profile-effect")
+      || contains_ignore_ascii_case(id, b"profile_effect")
+      || contains_ignore_ascii_case(id, b"profile-frame")
+      || contains_ignore_ascii_case(id, b"profile_frame")
+      || contains_ignore_ascii_case(id, b"profile-banner")
+      || contains_ignore_ascii_case(id, b"profile_banner")
+      || contains_ignore_ascii_case(id, b"collectible-effect-layer")
+      || contains_ignore_ascii_case(id, b"effect-layer")
+      || contains_ignore_ascii_case(id, b"effect_layer")
 }
 
 pub(crate) fn is_row(id: &[u8]) -> bool {
@@ -269,10 +318,6 @@ pub fn install(image: &Image<'static>) {
    };
    STYLE_MUT.store(gpui.div_style_mut, Ordering::Release);
    DISPLAY.store(style.display, Ordering::Release);
-   EMOJI_EXEMPT.store(
-      phoenix_sigs::desktop::is_2334(image),
-      Ordering::Release,
-   );
    IMAGE.store(
       std::ptr::from_ref(image).cast_mut(),
       Ordering::Release,
@@ -303,7 +348,6 @@ pub fn install(image: &Image<'static>) {
       }
    }
    install_element_id(image);
-   install_boost_section(image);
 }
 
 /// The `Div::id(ElementId)` monomorphization takes the id struct by pointer,
@@ -350,428 +394,6 @@ fn install_element_id(image: &Image<'static>) {
    }
 }
 
-/// The inline Server Boosts section builder. The prologue also identifies the
-/// current build's row buffer; the patch below only touches a branch whose
-/// bytes and target are checked first.
-const BOOST_SECTION_PREFIX: [u8; 30] = [
-   0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xEC, 0x78, 0x07, 0x00,
-   0x00, 0x4D, 0x89, 0xCC, 0x49, 0x89, 0xD7, 0x49, 0x89, 0xFE, 0x48, 0x89, 0x4C, 0x24,
-];
-
-/// The sidebar collects the section kinds before it lays out rows. The kind
-/// branch is the primary hide; the builder patches are the fallback for a
-/// build where the kind locator misses or another surface builds the section.
-fn install_boost_section(image: &Image<'static>) {
-   if !config::flags().server_boost {
-      return;
-   }
-   if std::env::var_os("SLEEPY_NO_BOOST_KIND").is_none() {
-      // The kind patch is primary; the builder patches below stay active as
-      // a second, independent layer for any surface that still builds it.
-      skip_boost_kind(image);
-   }
-   let hits = crate::locs::find_bytes(image, "scan:boost-section", &BOOST_SECTION_PREFIX);
-   let [func] = hits.as_slice() else {
-      return;
-   };
-   skip_boost_row(image, *func);
-   if std::env::var_os("SLEEPY_NO_BOOST_HEADER").is_none() {
-      skip_boost_header(image, *func);
-   }
-   blank_boost_label(image, *func);
-   blank_boost_goal_label(image);
-   skip_boost_goal_row(image);
-   hide_boost_goal_selector(image);
-}
-
-/// The `GuildBoostGoal` selector feeds both the sidebar's `boost-goal` row
-/// and the Guild Powerups card. The card builder calls `.flex()` after
-/// `Div::id(ElementId)`, and that style call writes `display = 1` again, so
-/// the ElementId hook alone leaves the card visible. The selector already has
-/// a `None` path for guilds without a goal: the byte returned by its first
-/// store lookup decides, and a zero falls through to the real computation.
-/// Two no-op bytes make the function always take its own `None` path, which
-/// removes the row and the card at the source.
-const BOOST_GOAL_SELECTOR: [u8; 17] = [
-   0x48, 0x8D, 0x7C, 0x24, 0x28, 0xFF, 0x15, 0xA2, 0x2E, 0x11, 0x06, 0x80, 0x7C, 0x24, 0x28, 0x00,
-   0x74,
-];
-
-fn hide_boost_goal_selector(image: &Image<'static>) {
-   if std::env::var_os("SLEEPY_NO_BOOST_GOAL").is_some()
-      || std::env::var_os("SLEEPY_NO_BOOST_ROWS").is_some()
-   {
-      return;
-   }
-   let hits = crate::locs::find_bytes(image, "scan:boost-goal-selector", &BOOST_GOAL_SELECTOR);
-   let [site] = hits.as_slice() else {
-      log::warn!("boosting: goal selector matched {} times", hits.len());
-      return;
-   };
-   let je = site + 0x10;
-   if image.read(je, 2) != Some(&[0x74, 0x18]) {
-      log::warn!("boosting: goal selector branch moved");
-      return;
-   }
-   // SAFETY: the store-lookup sequence is unique, the branch bytes are
-   // checked, and the edit is two no-ops in the selector's own code path.
-   match unsafe { image.write_code(je, &[0x90, 0x90]) } {
-      Ok(()) => log::info!("boosting: goal selector returns none @ {je:#x}"),
-      Err(err) => log::warn!("boosting: goal selector: {err}"),
-   }
-}
-
-/// The channel-list sidebar pushes a `boost-goal` row from its own branch,
-/// separate from the kind-0x0a Server Boosts section. The guard is
-/// `test r13b, r13b; je` before the `lea rdi, [rip + "boost-goal"]` push.
-/// Making the `je` unconditional skips only that row.
-const BOOST_GOAL_ROW_LEA: [u8; 10] = [0x48, 0x8D, 0x3D, 0x74, 0x55, 0xDE, 0xF5, 0x6A, 0x0A, 0x5E];
-
-fn skip_boost_goal_row(image: &Image<'static>) {
-   if std::env::var_os("SLEEPY_NO_BOOST_ROWS").is_some()
-      || std::env::var_os("SLEEPY_NO_BOOST_GOAL").is_some()
-   {
-      return;
-   }
-   // The pattern is the eleven bytes before the call; the trailing byte is
-   // not part of the match.
-   let hits = crate::locs::find_bytes(image, "scan:boost-goal-row", &BOOST_GOAL_ROW_LEA);
-   let [site] = hits.as_slice() else {
-      return;
-   };
-   let site = *site;
-   let Some(disp) = image.read(site + 3, 4).and_then(|bytes| bytes.try_into().ok()) else {
-      return;
-   };
-   let literal = (site + 7).wrapping_add_signed(i32::from_le_bytes(disp) as isize);
-   if image.read(literal, 10) != Some(&b"boost-goal"[..]) {
-      return;
-   }
-   let Some(je) = site.checked_sub(0x2e) else {
-      return;
-   };
-   if image.read(je - 3, 4) != Some(&[0x45, 0x84, 0xED, 0x74]) {
-      return;
-   }
-   let Some(rel) = image.read(je + 1, 1) else {
-      return;
-   };
-   let target = (je.cast_signed() + 2 + isize::from(rel[0].cast_signed())).cast_unsigned();
-   if target <= je || !image.is_code(target) {
-      return;
-   }
-   // SAFETY: the guard is inside the located sidebar builder, the target is
-   // code, and the replacement is a one-byte unconditional jump of the same
-   // length and displacement. Constructor time.
-   match unsafe { image.write_code(je, &[0xEB]) } {
-      Ok(()) => log::info!("boosting: goal row skipped @ {je:#x}"),
-      Err(err) => log::warn!("boosting: goal row: {err}"),
-   }
-}
-
-/// The Guild Powerups progress card names its default header `Boost Goal`
-/// immediately before the display-header localization key. The card's root
-/// id is an `ElementId`, so the two `&str` Div hooks miss it; this fallback
-/// keeps the label out of view even if the ElementId hook cannot attach.
-const BOOST_GOAL_LABEL: &[u8; 10] = b"Boost Goal";
-const BOOST_GOAL_KEY: &[u8; 61] =
-   b"GuildPowerups.SKILL_TREES_PROGRESS_BAR_SIDEBAR_DISPLAY_HEADER";
-
-fn blank_boost_goal_label(image: &Image<'static>) {
-   if std::env::var_os("SLEEPY_NO_BOOST_GOAL").is_some()
-      || std::env::var_os("SLEEPY_NO_BOOST_LABEL").is_some()
-   {
-      return;
-   }
-   let hits = crate::locs::find_bytes(image, "scan:boost-goal-key", BOOST_GOAL_KEY);
-   let [key] = hits.as_slice() else {
-      return;
-   };
-   let Some(label) = key.checked_sub(BOOST_GOAL_LABEL.len()) else {
-      return;
-   };
-   if image.read(label, BOOST_GOAL_LABEL.len()) != Some(&BOOST_GOAL_LABEL[..]) {
-      return;
-   }
-   // SAFETY: the literal is a mapped read-only string, the key and label
-   // bytes are checked above, and this runs from the constructor.
-   match unsafe { image.write_code(label, b"          ") } {
-      Ok(()) => log::info!("boosting: goal label blanked @ {label:#x}"),
-      Err(err) => log::warn!("boosting: goal label: {err}"),
-   }
-}
-
-/// The sidebar collects its section kinds into a vector before it lays out
-/// rows. `test $8, %al; je ...` appends kind `0x0a` (Server Boosts) when the
-/// guild advertises boosts. Making the branch unconditional skips only that
-/// append, so the kind has no layout row; the registry and every other kind
-/// stay stock.
-const BOOST_KIND_BRANCH: [u8; 17] = [
-   0xA8, 0x08, 0x74, 0x0D, 0x48, 0x8D, 0x7C, 0x24, 0x10, 0x6A, 0x0A, 0x5E, 0xE8, 0x72, 0x66, 0x7C,
-   0xF1,
-];
-
-fn skip_boost_kind(image: &Image<'static>) {
-   let hits = crate::locs::find_bytes(image, "scan:boost-kind-branch", &BOOST_KIND_BRANCH);
-   let [site] = hits.as_slice() else {
-      log::warn!("boosting: section kind branch not found");
-      return;
-   };
-   let site = *site;
-   if !image.is_code(site) {
-      log::warn!("boosting: section kind branch is not code");
-      return;
-   }
-   let branch = site + 2;
-   if image.read(branch, 2) != Some(&[0x74, 0x0D][..]) {
-      log::warn!("boosting: section kind branch moved");
-      return;
-   }
-   // The short jump's target is the instruction after the kind-0x0a append,
-   // seventeen bytes past the anchor (`site + 0x11`); the anchor fixes both
-   // the displacement and that landing site.
-   // SAFETY: the signature and target are checked above, and this runs from
-   // the constructor before Discord's threads. The replacement is a short
-   // jump of the same length and target.
-   match unsafe { image.write_code(branch, &[0xEB, 0x0D]) } {
-      Ok(()) => log::info!("boosting: section kind skipped @ {branch:#x}"),
-      Err(err) => log::warn!("boosting: section kind: {err}"),
-   }
-}
-
-/// The section builder's shared label and its stock exits. Finding these from
-/// their own bytes keeps the fallback independent of fixed offsets.
-const BOOST_LABEL: &[u8; 13] = b"Server Boosts";
-const BOOST_HEADER_EXIT: [u8; 9] = [
-   0x48, 0x83, 0xA4, 0x24, 0xE0, 0x00, 0x00, 0x00, 0x00,
-];
-/// `cmp byte [r15], 0; jne; cmp dword [r15+0x28], -1; je empty`.
-const BOOST_ROW_BADGE: [u8; 13] = [
-   0x41, 0x80, 0x3F, 0x00, 0x75, 0x0B, 0x41, 0x83, 0x7F, 0x28, 0xFF, 0x0F, 0x84,
-];
-/// `mov rsi, r14; add rsi, 0x28; lea rdi, [rsp+0x110]; call decode;
-/// cmp dword [rsp+0x110], -1; je empty`.
-const BOOST_ROW_CALL: [u8; 34] = [
-   0x4C, 0x89, 0xFE, 0x48, 0x83, 0xC6, 0x28, 0x48, 0x8D, 0xBC, 0x24, 0x10, 0x01, 0x00, 0x00, 0xE8,
-   0xD7, 0x72, 0x0B, 0x00, 0x83, 0xBC, 0x24, 0x10, 0x01, 0x00, 0x00, 0xFF, 0x0F, 0x84, 0xBE, 0x01,
-   0x00, 0x00,
-];
-const BOOST_EMPTY: [u8; 20] = [
-   0x48, 0x83, 0x64, 0x24, 0x20, 0x00, 0x48, 0xC7, 0x44, 0x24, 0x28, 0x08, 0x00, 0x00, 0x00, 0x48,
-   0x83, 0x64, 0x24, 0x30,
-];
-const BOOST_DECODE: [u8; 9] = [0x53, 0x48, 0x89, 0xFB, 0x83, 0x3E, 0xFF, 0x74, 0x0A];
-
-fn section_range(image: &Image<'_>, func: usize) -> Option<(usize, usize)> {
-   if let Some((start, end)) = image.function_bounds(func)
-      && end > start
-   {
-      return Some((start, end));
-   }
-   // Synthetic test images carry no unwind table; production builds must
-   // prove the function bounds before any search.
-   cfg!(test).then_some((func, func.saturating_add(0x900)))
-}
-
-fn unique_bytes(image: &Image<'_>, start: usize, end: usize, needle: &[u8]) -> Option<usize> {
-   let code = image.read(start, end.checked_sub(start)?)?;
-   let mut hits = code
-      .windows(needle.len())
-      .enumerate()
-      .filter(|(_, window)| *window == needle)
-      .map(|(at, _)| start + at);
-   let first = hits.next()?;
-   hits.next().is_none().then_some(first)
-}
-
-/// The one `lea reg, [rip + disp]` in the builder that loads `needle`.
-fn boost_lea_to(image: &Image<'_>, func: usize, needle: &[u8]) -> Option<usize> {
-   let (start, end) = section_range(image, func)?;
-   let code = image.read(start, end.checked_sub(start)?)?;
-   if code.len() < 7 {
-      return None;
-   }
-   let mut hits = Vec::new();
-   for at in 0..=code.len().saturating_sub(7) {
-      if code[at] & 0xF8 != 0x48 || code[at + 1] != 0x8D || code[at + 2] & 0xC7 != 0x05 {
-         continue;
-      }
-      let Ok(disp) = <[u8; 4]>::try_from(&code[at + 3..at + 7]) else {
-         continue;
-      };
-      let literal = (start + at + 7)
-         .wrapping_add_signed(i32::from_le_bytes(disp) as isize);
-      if image.read(literal, needle.len()) == Some(needle) {
-         hits.push(start + at);
-      }
-   }
-   (hits.len() == 1).then(|| hits[0])
-}
-
-/// Replaces the standalone `Server Boosts` label with spaces. The section
-/// builder loads this literal directly, and four analytics paths concatenate
-/// it with experiment ids; blanking it covers any header path that reuses it.
-fn blank_boost_label(image: &Image<'static>, func: usize) {
-   if std::env::var_os("SLEEPY_NO_BOOST_LABEL").is_some() {
-      return;
-   }
-   let Some(lea) = boost_lea_to(image, func, BOOST_LABEL) else {
-      return;
-   };
-   let Some(disp) = image.read(lea + 3, 4) else {
-      return;
-   };
-   let literal = (lea + 7)
-      .wrapping_add_signed(i32::from_le_bytes(disp.try_into().unwrap_or_default()) as isize);
-   if image.read(literal, BOOST_LABEL.len()) != Some(&BOOST_LABEL[..]) {
-      return;
-   }
-   // SAFETY: the literal is a mapped read-only string; `write_code` restores
-   // the page protection and this runs from the constructor.
-   match unsafe { image.write_code(literal, b"             ") } {
-      Ok(()) => log::info!("boosting: label blanked @ {literal:#x}"),
-      Err(err) => log::warn!("boosting: label: {err}"),
-   }
-}
-
-/// Takes the builder's own empty-row path and keeps the highlight object
-/// null. Both branches and their targets are located from their own bytes;
-/// this changes no ABI and needs no fixed offset.
-fn skip_boost_row(image: &Image<'static>, func: usize) {
-   let Some((start, end)) = section_range(image, func) else {
-      return;
-   };
-   let Some(code) = image.read(start, end.saturating_sub(start)) else {
-      return;
-   };
-   let mut badges = code
-      .windows(BOOST_ROW_BADGE.len())
-      .enumerate()
-      .filter(|(_, window)| *window == &BOOST_ROW_BADGE[..])
-      .map(|(at, _)| start + at);
-   let Some(badge) = badges.next() else {
-      return;
-   };
-   if badges.next().is_some() {
-      log::warn!("boosting: more than one row badge branch");
-      return;
-   }
-   let Some(disp) = image.read(badge + 13, 4) else {
-      return;
-   };
-   let badge_target = (badge + 17)
-      .wrapping_add_signed(i32::from_le_bytes(disp.try_into().unwrap_or_default()) as isize);
-   if image.read(badge_target, 8) != Some(&[0x45, 0x31, 0xED, 0xE9, 0xFC, 0xFB, 0xFF, 0xFF][..]) {
-      log::warn!("boosting: row badge target changed");
-      return;
-   }
-   let mut site = code
-      .windows(BOOST_ROW_CALL.len())
-      .enumerate()
-      .filter(|(_, window)| *window == &BOOST_ROW_CALL[..])
-      .map(|(at, _)| start + at + 15);
-   let Some(call) = site.next() else {
-      return;
-   };
-   if site.next().is_some() {
-      log::warn!("boosting: more than one row decode call");
-      return;
-   }
-   let Some(call_disp) = image.read(call + 1, 4) else {
-      return;
-   };
-   let decode = (call + 5)
-      .wrapping_add_signed(i32::from_le_bytes(call_disp.try_into().unwrap_or_default()) as isize);
-   if image.read(decode, BOOST_DECODE.len()) != Some(&BOOST_DECODE[..]) {
-      log::warn!("boosting: row decode target changed");
-      return;
-   }
-   let Some(empty_disp) = image.read(call + 15, 4) else {
-      return;
-   };
-   let empty = (call + 19)
-      .wrapping_add_signed(i32::from_le_bytes(empty_disp.try_into().unwrap_or_default()) as isize);
-   if image.read(empty, BOOST_EMPTY.len()) != Some(&BOOST_EMPTY[..]) {
-      log::warn!("boosting: empty row target changed");
-      return;
-   }
-   let Ok(badge_jump) = i32::try_from(badge_target.wrapping_sub(badge + 5)) else {
-      return;
-   };
-   let Ok(row_jump) = i32::try_from(empty.wrapping_sub(call + 5)) else {
-      return;
-   };
-   let mut badge_patch = [0u8; 6];
-   badge_patch[0] = 0xE9;
-   badge_patch[1..5].copy_from_slice(&badge_jump.to_le_bytes());
-   badge_patch[5] = 0x90;
-   let mut row_patch = [0u8; 5];
-   row_patch[0] = 0xE9;
-   row_patch[1..].copy_from_slice(&row_jump.to_le_bytes());
-   // SAFETY: the signatures, call target and empty target are checked above,
-   // and this runs from the constructor before Discord's threads. The jumps
-   // replace branches of the same length and land on bytes the builder uses.
-   // One batch parses the live mappings once for both writes.
-   match unsafe { image.write_code_batch(&[(badge, &badge_patch), (call, &row_patch)]) } {
-      Ok(()) => log::info!("boosting: section rows skipped @ {call:#x}"),
-      Err(err) => log::warn!("boosting: section row patch: {err}"),
-   }
-}
-
-/// Reaches the builder's own no-header path. The branch and exit are found
-/// from their own bytes. The replacement is exactly six bytes, like the `je`
-/// it replaces; a five-byte jump plus `nop` would land one byte short.
-fn skip_boost_header(image: &Image<'static>, func: usize) {
-   let Some((start, end)) = section_range(image, func) else {
-      return;
-   };
-   let Some(exit) = unique_bytes(image, start, end, &BOOST_HEADER_EXIT) else {
-      return;
-   };
-   let Some(code) = image.read(start, end.saturating_sub(start)) else {
-      return;
-   };
-   if code.len() < 6 {
-      return;
-   }
-   let mut sites = Vec::new();
-   for at in 0..=code.len().saturating_sub(6) {
-      if code[at] != 0x0F || code[at + 1] != 0x84 {
-         continue;
-      }
-      let Ok(disp) = <[u8; 4]>::try_from(&code[at + 2..at + 6]) else {
-         continue;
-      };
-      let target = (start + at + 6)
-         .wrapping_add_signed(i32::from_le_bytes(disp) as isize);
-      if target == exit {
-         sites.push(start + at);
-      }
-   }
-   let [site] = sites.as_slice() else {
-      if sites.len() > 1 {
-         log::warn!("boosting: more than one section header branch");
-      }
-      return;
-   };
-   let site = *site;
-   let Some(distance) = exit.checked_sub(site + 5) else {
-      return;
-   };
-   let Ok(rel) = i32::try_from(distance) else {
-      return;
-   };
-   let mut patch = [0u8; 6];
-   patch[0] = 0xE9;
-   patch[1..5].copy_from_slice(&rel.to_le_bytes());
-   patch[5] = 0x90;
-   // SAFETY: the branch is inside the located builder and the replacement is
-   // a relative jump of the same length. Constructor time.
-   match unsafe { image.write_code(site, &patch) } {
-      Ok(()) => log::info!("boosting: section header skipped @ {site:#x}"),
-      Err(err) => log::warn!("boosting: section header: {err}"),
-   }
-}
 
 unsafe extern "C" fn detour_a(
    out: *mut u8,
@@ -818,7 +440,7 @@ fn ui_interest(id: &[u8]) -> bool {
       .any(|needle| contains_ignore_ascii_case(id, needle))
 }
 
-fn log_ui(id: &[u8], quick: bool, hidden: bool) {
+fn log_ui(id: &[u8], hidden: bool) {
    use std::{
       collections::HashSet,
       sync::{Mutex, OnceLock, PoisonError},
@@ -845,7 +467,7 @@ fn log_ui(id: &[u8], quick: bool, hidden: bool) {
       .collect::<Vec<_>>();
    if seen.insert(clean.clone()) {
       log::info!(
-         "ui id: {} quick={quick} hidden={hidden}",
+         "ui id: {} hidden={hidden}",
          String::from_utf8_lossy(&clean)
       );
    }
@@ -859,43 +481,40 @@ struct IdFlags {
    shop:     bool,
    staff:    bool,
    tag:      bool,
-   quick:    bool,
+   cosmetic: bool,
 }
 
 impl IdFlags {
    fn hidden(self) -> bool {
-      self.row || self.composer || self.boost || self.shop || self.staff || self.tag
+      self.row
+         || self.composer
+         || self.boost
+         || self.shop
+         || self.staff
+         || self.tag
+         || self.cosmetic
    }
 }
 
-fn classify(id: &[u8]) -> IdFlags {
-   let flags = config::flags();
+fn classify(id: &[u8], settings: config::Flags) -> IdFlags {
    let result = IdFlags {
-      row:      flags.promo_rows && is_row(id),
-      composer: flags.composer_buttons
+      row:      settings.promo_rows && is_row(id),
+      composer: settings.composer_buttons
          && COMPOSER_PREFIXES
             .iter()
             .any(|prefix| id.starts_with(prefix)),
-      boost:    flags.server_boost && is_boost(id),
-      shop:     flags.server_shop && is_shop(id),
-      staff:    flags.staff_tag && is_staff(id),
-      tag:      flags.server_tags && is_server_tag(id),
-      // Keep the app font out of emoji and reaction surfaces on 2334: a Latin
-      // system family can make some emoji glyphs render blank, while the
-      // quick reaction slot and custom emoji images already keep working.
-      // Build 2383 is tested without the exemption.
-      quick:    EMOJI_EXEMPT.load(Ordering::Acquire)
-         && (id.starts_with(b"quick-emoji-")
-            || contains_ignore_ascii_case(id, b"emoji")
-            || contains_ignore_ascii_case(id, b"reaction")
-            || contains_ignore_ascii_case(id, b"expression")),
+      boost:    settings.server_boost && is_boost(id),
+      shop:     settings.server_shop && is_shop(id),
+      staff:    settings.staff_tag && is_staff(id),
+      tag:      settings.server_tags && is_server_tag(id),
+      cosmetic: settings.profile_decorations && is_decoration(id),
    };
-   log_ui(id, result.quick, result.hidden());
+   log_ui(id, result.hidden());
    result
 }
 
-fn apply_style(ret: *mut u8, flags: IdFlags) {
-   if ret.is_null() {
+fn apply_style(ret: *mut u8, flags: IdFlags, system_font: bool) {
+   if ret.is_null() || (!flags.hidden() && !system_font) {
       return;
    }
    let style_mut = STYLE_MUT.load(Ordering::Acquire);
@@ -912,7 +531,7 @@ fn apply_style(ret: *mut u8, flags: IdFlags) {
       // SAFETY: `display` was read from this build's StyleRefinement.
       unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
    }
-   if config::flags().system_font && !flags.quick {
+   if system_font {
       // SAFETY: `style` is the live StyleRefinement this call returned.
       unsafe { font::apply(style) };
    }
@@ -928,19 +547,22 @@ unsafe fn handle(
    // Read the id before calling the original: the argument may be owned
    // storage that the original moves into the returned Div. Keep a panic in
    // our classification or style write from crossing the host's C boundary.
-   let flags = catch_unwind(AssertUnwindSafe(|| {
+   let (flags, settings) = catch_unwind(AssertUnwindSafe(|| {
+      let settings = config::flags();
       if id_ptr.is_null() || id_len == 0 || id_len >= 64 {
-         IdFlags::default()
+         (IdFlags::default(), settings)
       } else {
          // SAFETY: Div::id's id argument is live for the duration of this call.
          let id = unsafe { std::slice::from_raw_parts(id_ptr, id_len) };
-         classify(id)
+         (classify(id, settings), settings)
       }
    }))
    .unwrap_or_default();
    // SAFETY: forwards Div::id's own arguments.
    let ret = unsafe { original(out, div, id_ptr, id_len) };
-   let _ = catch_unwind(AssertUnwindSafe(|| apply_style(ret, flags)));
+   let _ = catch_unwind(AssertUnwindSafe(|| {
+      apply_style(ret, flags, settings.system_font);
+   }));
    ret
 }
 
@@ -990,28 +612,31 @@ unsafe fn element_name<'a>(id: *const u8, image: &'a Image<'_>) -> Option<&'a [u
 }
 
 unsafe extern "C" fn detour_elem(out: *mut u8, div: *mut u8, id: *const u8) -> *mut u8 {
-   let (flags, named) = catch_unwind(AssertUnwindSafe(|| {
+   let (flags, named, settings) = catch_unwind(AssertUnwindSafe(|| {
       let image = IMAGE.load(Ordering::Acquire);
+      let settings = config::flags();
       if id.is_null() || image.is_null() {
-         (IdFlags::default(), false)
+         (IdFlags::default(), false, settings)
       } else {
          // SAFETY: Div::id(ElementId) passes a live id struct, and `image` is
          // the descriptor stored at install.
          let name = unsafe { element_name(id, &*image) };
          name.map_or_else(
-            || (IdFlags::default(), false),
-            |name| (classify(name), true),
+            || (IdFlags::default(), false, settings),
+            |name| (classify(name, settings), true, settings),
          )
       }
    }))
-   .unwrap_or_else(|_| (IdFlags::default(), false));
+   .unwrap_or_else(|_| (IdFlags::default(), false, config::Flags::default()));
    let original = *ORIGINAL_ELEM.wait();
    // SAFETY: forwards Div::id(ElementId)'s own arguments.
    let ret = unsafe { original(out, div, id) };
    // A non-name variant has no readable id, so leave its style alone rather
    // than writing the font onto an emoji or reaction element.
    if named {
-      let _ = catch_unwind(AssertUnwindSafe(|| apply_style(ret, flags)));
+      let _ = catch_unwind(AssertUnwindSafe(|| {
+         apply_style(ret, flags, settings.system_font);
+      }));
    }
    ret
 }
@@ -1019,9 +644,36 @@ unsafe extern "C" fn detour_elem(out: *mut u8, div: *mut u8, id: *const u8) -> *
 #[cfg(test)]
 mod tests {
    use super::{
-      BOOST_LABEL, Image, boost_lea_to, element_name, is_boost, is_row, is_server_tag, is_shop,
-      is_staff,
+      Image, element_name, is_boost, is_decoration, is_row, is_server_tag, is_shop, is_staff,
    };
+
+   #[test]
+   fn hides_decoration_and_banner_layers() {
+      for id in [
+         &b"avatar-decoration-1"[..],
+         &b"profile-effect-2"[..],
+         &b"profile_frame"[..],
+         &b"nameplate"[..],
+         &b"decoration-layer"[..],
+         &b"profile-banner"[..],
+         &b"collectible-effect-layer"[..],
+         &b"effect-layer"[..],
+         &b"member-decoration"[..],
+         &b"us-profile-card-decoration"[..],
+         &b"profile-embed-card-decoration"[..],
+         &b"identity-nameplate-tile"[..],
+         &b"identity-decoration"[..],
+      ] {
+         assert!(is_decoration(id), "{:?} was kept", String::from_utf8_lossy(id));
+      }
+      for id in [
+         &b"channel-1"[..],
+         &b"dm-friends"[..],
+         &b"settings-row"[..],
+      ] {
+         assert!(!is_decoration(id), "{:?} was hidden", String::from_utf8_lossy(id));
+      }
+   }
 
    #[test]
    fn classifies_marketing_rows_and_leaves_navigation_alone() {
@@ -1062,38 +714,6 @@ mod tests {
       }
    }
 
-   #[test]
-   fn finds_the_boost_label_lea_from_its_target() {
-      let mut code = vec![0u8; 0x900];
-      let lea = 0x1100;
-      let literal = 0x3000;
-      code[0x100..0x103].copy_from_slice(&[0x48, 0x8D, 0x05]);
-      let disp = i32::try_from(literal - (lea + 7)).expect("test displacement");
-      code[0x103..0x107].copy_from_slice(&disp.to_le_bytes());
-      let image = Image {
-         path:          String::new(),
-         build_id:      None,
-         segments:      vec![
-            phoenix_hook::image::Segment {
-               addr:       0x1000,
-               bytes:      code.into(),
-               executable: true,
-               writable:   false,
-            },
-            phoenix_hook::image::Segment {
-               addr:       0x3000,
-               bytes:      BOOST_LABEL.as_slice().into(),
-               executable: false,
-               writable:   false,
-            },
-         ],
-         eh_frame_hdr:  None,
-         arm_exidx:     None,
-         pdata:         None,
-         pointer_width: 8,
-      };
-      assert_eq!(boost_lea_to(&image, 0x1000, BOOST_LABEL), Some(lea));
-   }
 
    #[test]
    fn classifies_server_tag_surfaces() {

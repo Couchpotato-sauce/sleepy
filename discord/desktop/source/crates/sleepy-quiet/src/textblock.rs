@@ -9,7 +9,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
    OnceLock,
    atomic::{
-      AtomicBool,
       AtomicUsize,
       Ordering,
    },
@@ -25,15 +24,7 @@ type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
 static ORIGINAL: OnceLock<TextBlockFn> = OnceLock::new();
 static STYLE_MUT: AtomicUsize = AtomicUsize::new(0);
 static DISPLAY: AtomicUsize = AtomicUsize::new(0);
-/// The emoji host-font exemption is a 2334 workaround. Build 2383 is tested
-/// without it; set to false there until the client proves it still needs it.
-static EMOJI_EXEMPT: AtomicBool = AtomicBool::new(true);
-
 pub fn install(image: &Image<'static>) {
-   EMOJI_EXEMPT.store(
-      phoenix_sigs::desktop::is_2334(image),
-      Ordering::Release,
-   );
    let gpui = match crate::locs::gpui(image) {
       Ok(gpui) => gpui,
       Err(err) => {
@@ -107,31 +98,13 @@ unsafe extern "C" fn detour(out: *mut u8, title: *const u8, subtitle: *const u8)
                   || text.eq_ignore_ascii_case(b"boost goal")
                   || text.eq_ignore_ascii_case(b"boost this server")
             });
-      // On 2334 a desktop UI family has no color glyphs, and GPUI does not
-      // fall back reliably for an explicitly set family. Emoji labels keep the
-      // host font so reaction slots and suggestions stay visible; newer builds
-      // apply the system font so the client's glyph handling can be checked.
-      let is_emoji = flags.system_font
-         && EMOJI_EXEMPT.load(Ordering::Acquire)
-         && [title_text, subtitle_text]
-            .into_iter()
-            .flatten()
-            .any(contains_emoji);
-      if is_emoji && crate::divhide::ui_logging() {
-         use std::sync::atomic::{AtomicUsize, Ordering};
-         static LOGGED: AtomicUsize = AtomicUsize::new(0);
-         if LOGGED.fetch_add(1, Ordering::Relaxed) < 64 {
-            log::info!("ui text: emoji label keeps the host font");
-         }
-      }
-      (flags, is_tag, is_boost_label, is_emoji)
+      (flags, is_tag, is_boost_label)
    }));
    let original = *ORIGINAL.wait();
    // SAFETY: forwards TextBlock::new's own arguments.
    let ret = unsafe { original(out, title, subtitle) };
-   if let Ok((flags, is_tag, is_boost_label, is_emoji)) = prep {
-      let changed = (is_tag || is_boost_label || (flags.system_font && !is_emoji))
-         && !ret.is_null();
+   if let Ok((flags, is_tag, is_boost_label)) = prep {
+      let changed = (is_tag || is_boost_label || flags.system_font) && !ret.is_null();
       if changed {
          let _ = catch_unwind(AssertUnwindSafe(|| {
             let style_mut = STYLE_MUT.load(Ordering::Acquire);
@@ -143,7 +116,7 @@ unsafe extern "C" fn detour(out: *mut u8, title: *const u8, subtitle: *const u8)
                      // SAFETY: `display` was read from this build's StyleRefinement.
                      unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
                   }
-                  if flags.system_font && !is_emoji {
+                  if flags.system_font {
                      // SAFETY: `style` is the live StyleRefinement this call returned.
                      unsafe { font::apply(style) };
                   }
@@ -153,57 +126,4 @@ unsafe extern "C" fn detour(out: *mut u8, title: *const u8, subtitle: *const u8)
       }
    }
    ret
-}
-
-/// Whether the text contains a codepoint from the emoji blocks. Only the
-/// ranges that carry color emoji are checked; the scan tolerates invalid or
-/// truncated UTF-8 and never allocates.
-fn contains_emoji(text: &[u8]) -> bool {
-   let mut at = 0;
-   while at < text.len() {
-      let lead = text[at];
-      let (codepoint, len) = match lead {
-         0x00..=0x7F => (u32::from(lead), 1),
-         0xC2..=0xDF if at + 1 < text.len() => {
-            ((u32::from(lead & 0x1F) << 6) | u32::from(text[at + 1] & 0x3F), 2)
-         },
-         0xE0..=0xEF if at + 2 < text.len() => (
-            (u32::from(lead & 0x0F) << 12)
-               | (u32::from(text[at + 1] & 0x3F) << 6)
-               | u32::from(text[at + 2] & 0x3F),
-            3,
-         ),
-         0xF0..=0xF4 if at + 3 < text.len() => (
-            (u32::from(lead & 0x07) << 18)
-               | (u32::from(text[at + 1] & 0x3F) << 12)
-               | (u32::from(text[at + 2] & 0x3F) << 6)
-               | u32::from(text[at + 3] & 0x3F),
-            4,
-         ),
-         _ => (0, 1),
-      };
-      if matches!(codepoint, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF) {
-         return true;
-      }
-      at += len;
-   }
-   false
-}
-
-#[cfg(test)]
-mod tests {
-   use super::contains_emoji;
-
-   #[test]
-   fn finds_color_emoji_and_ignores_plain_text() {
-      assert!(contains_emoji("👍".as_bytes()));
-      assert!(contains_emoji("glow \u{1F600}!".as_bytes()));
-      assert!(contains_emoji("❤".as_bytes()));
-      assert!(contains_emoji("⭐".as_bytes()));
-      assert!(!contains_emoji(b"hello"));
-      assert!(!contains_emoji("é".as_bytes()));
-      assert!(!contains_emoji(b""));
-      assert!(!contains_emoji(b"\xF0\x9F"));
-      assert!(!contains_emoji(b"\xF5\x80\x80\x80"));
-   }
 }

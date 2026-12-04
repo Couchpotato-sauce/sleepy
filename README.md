@@ -4,7 +4,7 @@ Sleepy is a patched Discord Phoenix client for Linux x86_64. It runs the
 native Phoenix tree with a small `LD_PRELOAD` loader and no JavaScript
 runtime: no QuickJS, no `.js` plugins, no webview, and no daemon.
 
-- App: Discord Phoenix 0.1.0.2334
+- App: Discord Phoenix 0.1.0.2498
 - Loader: `discord/desktop/native/libphoenix.so`
 - Install: `discord/desktop/arch/PKGBUILD` (pacman) or
   `discord/desktop/install-user.sh` (rootless)
@@ -18,15 +18,25 @@ runtime: no QuickJS, no `.js` plugins, no webview, and no daemon.
 
 ## Performance
 
-Measured on December 2, 2026:
+The loader size and December 4 sandbox rows are current; other performance
+numbers are historical samples from December 2–3, 2026. The launcher skip
+measurement is from the December 4 stub harness. See the
+[2498 release verification](discord/reference/codex-final-2026-12-04.md) and
+the [loader optimization note](discord/reference/desktop-perf-audit-2026-12-04.md)
+for artifact hashes.
 
 | Workload | Result |
 | --- | ---: |
-| Stripped loader size (loader `c646fefe…`) | 1,200,768 bytes (24.3% below 1,586,272) |
-| Warm loader prepare, new loader with the store persist scan | 4.88 ms |
+| Stripped 2498 loader size (loader `fe7cf2fe…`, staged `2498-7`) | 1,201,880 bytes |
+| Warm loader prepare, 2498 release with seed + font override (`fe7cf2fe…`, 6 runs) | 3.81 ms median (3.65–4.29 ms) |
+| Cosmetic patch installation, same sandbox | 165 µs median (149–183 µs; 922 µs before batching) |
+| Warm loader prepare, 2498 sandbox (networkless, font pre-resolved) | 2.93 ms |
+| Cold loader prepare, 2498 sandbox | 249 ms |
+| Warm loader prepare, last 2334 full-hook measurement (historical) | 4.88 ms |
 | Warm loader prepare, previous loader in the same session | median 4.17 ms (4.11–4.19 ms) |
 | Store persist write bench, 120 s synthetic replay | 24.4 MB → 3.86 MB (-84.2%) |
-| Dock launch overhead, migration marker present | 31 ms |
+| Dock launch overhead, optimized launcher warm path | 40.9 ms median (49.5 ms before) |
+| Launcher prepare skip vs forced prepare, stub harness | 15.42 ms vs 63.88 ms median (48.46 ms saved) |
 | Dock launch overhead, migration pending | 5.0 s |
 | First seeded start, cold font cache | 182 ms |
 | Cold locator scan, no seed or cache | 1.14 s |
@@ -35,7 +45,7 @@ Measured on December 2, 2026:
 | Android PSS / RSS / swap, installed sample (December 2) | 381,017 kB / 559,628 kB / 0 kB; 58,056 kB GL mtrack; 183 ms cold start |
 
 The cold scan runs only after a Discord update or a seed miss. A normal start
-reads the packed seed and does not scan the 460 MB binary. The loader locates
+reads the packed seed and does not scan the 467 MB binary. The loader locates
 the host allocator, so HTTP response filters can replace fetched bodies;
 server and clan tags are removed from gateway data, messages, profiles and
 each profile cache, and the Friends, DM, and tag builders take their own
@@ -47,8 +57,8 @@ measurements and trade-offs are in the
 and the [memory and safety audit](discord/reference/desktop-safety-2026-11-29.md).
 
 Android on the `android` branch: the full APK build is 26 s, an unchanged
-build is 1 s, and a sink-only rebuild is 3 s. The staged 358.2 APK is 265.8 MiB
-and the native sink is 552,296 bytes.
+build is 1 s, and a sink-only rebuild is 3 s. The final unsigned 358.3 Alpha
+APK is 263,901,105 bytes and the native sink is 555,496 bytes.
 
 The launcher keeps login, store, and cache on disk under
 `~/.local/share/discord-phoenix`. The loader log is discarded to `/dev/null`
@@ -56,8 +66,8 @@ unless `SLEEPY_LOG_PATH` names a file.
 
 ## Memory and VRAM
 
-The live `c646fefe…` client (`0.1.0.2334-4`, zero swap) separates cleanly across
-the loader, Phoenix, and the GPU driver:
+The historical live `c646fefe…` client (`0.1.0.2334-4`, zero swap) separates
+cleanly across the loader, Phoenix, and the GPU driver:
 
 | Component | Idle sample | Active sample | Owner |
 | --- | ---: | ---: | --- |

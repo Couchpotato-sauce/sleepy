@@ -6,23 +6,39 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Changed
 
+- You run Phoenix 0.1.0.2498: the app tree is staged as `desktop-current`, the loader targets 2498, and the old 2334 and 2383 recipes are gone.
+- Package `0.1.0.2498-7` ships the 1,201,880-byte optimized loader (`fe7cf2fe…`); the package is `a8743b31…` (365,018,178 bytes). See the [loader optimization note](reference/desktop-perf-audit-2026-12-04.md) for hashes and gates.
+- The launcher skips `quietctl.py _prepare` while a client is running and reuses a prepare stamp on idle launches; a changed helper, `quiet.json`, `device_prefs.json`, profile set or missing migration marker re-runs it.
+- Gateway events are parsed once from bytes, the declutter prefilter table is built at compile time, URL cleaning lowercases the host once and skips percent-decoding keys without `%`, and guild channel sorting parses each id once.
+- Cosmetic patch sites are verified first and written in one batch, so the nine-page set no longer re-reads `/proc/self/maps` for every site.
+- The optimized loader prepares in 3.81 ms median in the seeded sandbox, and cosmetic asset patching fell from 922 µs to 165 µs.
+- The idle prepare stamp records the helper checksum and each profile's cache state, and a malformed `quiet.json` no longer forces the helper on every launch.
+- The file-open interposers use one `/discord-phoenix/` gate, and `Div::id` loads its flags once and skips the host style call when it has nothing to write.
+- The 2498 GPUI builder locator finds `div_new` by scanning back from the Developer Mode anchor for a `Location` static, and accepts the `memcpy`-first child push and sibling string-element shape.
+- The 2498 access gate resolves through the outlined disp32 compare, and the relationship tally uses five words instead of eight.
+- The 2498 store-persist recipe moves the dirty debounce from 2 seconds to 120 seconds and the SQLite page cache from 2,000 KiB to 16,384 KiB.
+- Your profile decorations, banners and animated effects are stripped on 2498, including the `_id`/`_sku_id` variants and your own profile; cached decoration fields are cleared once and decoration layers are hidden by id as a fallback.
 - The stripped loader is 128 KB smaller than the 2383-pass build and prepares in about 4.9 ms: a built-in instruction formatter replaces the iced Intel formatter, the 2383 builder search compiles only into `sigscan`, and the hot filters allocate less.
-- Your cache database is written less often: the loader coalesces Phoenix's store persist flushes from 2 seconds to 120 seconds and enlarges the SQLite page cache, which cut disk writes by 84% in a 120-second replay. Clean shutdown still flushes; `SLEEPY_NO_STORE_COALESCE=1` keeps the stock behavior and `SLEEPY_STORE_PERSIST_SECS` sets the interval.
+- Your cache database is written less often: on Phoenix 2334 the loader coalesces store persist flushes from 2 seconds to 120 seconds and enlarges the SQLite page cache, which cut disk writes by 84% in a 120-second replay. Clean shutdown still flushes; `SLEEPY_NO_STORE_COALESCE=1` keeps the stock behavior and `SLEEPY_STORE_PERSIST_SECS` sets the interval.
+- When you rebuild the loader for Linux Phoenix 2383, it can coalesce store writes using its [own checked debounce and cache recipe](reference/desktop-2383-gaps-2026-12-03.md).
 - Science and tracking requests are dropped before their bodies are parsed when badge tracking is off.
 - The loader accepts Phoenix 2383's GPUI child-push and string-element shapes while keeping the 2334 locator results; see the [2383 note](reference/desktop-2383-2026-12-02.md).
 - The emoji host-font exemption applies only to Phoenix 2334. Newer builds draw emoji labels with the system font, so you can check whether the client fixed the glyphs.
 - The launcher fills any missing Performance switches when your performance preference object already exists, so a partial object cannot leave one off.
 - You can install the client as the `discord-phoenix` pacman package, with the app tree under `/opt` and the launcher in `/usr/bin`.
 - You can build the native loader and `sigscan` from `discord/desktop/source/` with the pinned workspace.
-- You run the extracted Phoenix 0.1.0.2334 tree with its own disk-backed login and store.
+- You run the extracted Phoenix 0.1.0.2498 tree with its own disk-backed login and store.
 - The stripped loader is smaller, inspects only the main executable during startup, and drops the ineffective decoder-field rename; see the [desktop audit](reference/desktop-audit-2026-11-30-final.md).
 - The loader hides ids through the `Div::id(ElementId)` path as well as the string variants.
 - Your first launch after installation uses a packaged locator seed to avoid a full scan.
 - You skip the font lookup on later launches until your font configuration changes.
-- Your launcher re-enforces the six Performance settings on idle launches when the `desktop.performance` object exists; deleting it opts out. It discards app logs by default.
+- Your launcher re-enforces five Performance settings on idle launches when the `desktop.performance` object exists; deleting it opts out. It no longer turns on Discord's media freeze, so animated emojis keep animating while the other benefits stay on.
 
 ### Removed
 
+- The desktop reaction-image fixes are removed; they may be unneeded and are not ported to 2498.
+- The H.265 receive fallback and its `excludeH265` setting are removed; the launcher no longer exports a codec deny list.
+- The 2334 and 2383 locator recipes are removed, including the 2334 boost/goal section patches, the 2334 prefs heartbeat hook and the diagnostic optimistic-delete locator.
 - The dormant scrollbar patch is removed; Phoenix 0.1.0.2334 no longer contains the scrollbar rules it looked for, so every start scanned for nothing.
 - The desktop tree no longer ships the Android hook backend, the retired Sentry patch helper, unused modal locators, or the uncalled offline file-offset helpers.
 - The optional Vulkan layer and its `visualHide` setting are removed; native row hooks still hide promotions.
@@ -31,6 +47,11 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Fixed
 
+- Your animated emojis keep animating in performance mode: the launcher leaves Discord's media freeze off while the other five Performance switches stay on.
+- Your profile-card decoration and effect patches honor **Profile decorations** at the next launch without skipping the bot app button or changing banner-tab layout.
+- Your one-time media-cache purge skips symlinked directories and retries incomplete deletions before marking the purge complete.
+- The 2498 settings page keeps its in-place page compare, so the Sleepy tab validator no longer disables the tab.
+- `sigscan check` on 2498 reports only the five known misses: Wayland frame, settings label, message body, message context menu and native text fields.
 - A tracker path written in uppercase or with an encoded letter, such as `/%54rack`, is matched like `/track`.
 - A message whose links need no tracking cleanup is not copied or rewritten.
 - `sigscan` prints a negative memory displacement as `[rbp-10h]` and treats `rep ret` and `ret imm16` as returns.

@@ -11,8 +11,82 @@ use crate::pattern::Pattern;
 
 /// Held across each protect, swap and restore, so a second writer on the same
 /// page never records the first one's temporary protection as the page's own.
+/// The page-protection cache lives inside the same lock: every read, temporary
+/// write-enable, and restoration sees a consistent resting protection view.
 #[cfg(unix)]
-static PROTECT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static PROTECT: std::sync::Mutex<PageProtCache> = std::sync::Mutex::new(PageProtCache::new());
+
+#[cfg(unix)]
+#[derive(Debug, Default)]
+struct PageProtCache {
+   /// Resting page protections from `/proc/self/maps`. Entries are invalidated
+   /// when our own `mprotect` changes a page and re-populated from a fresh maps
+   /// parse or from the known restored protection. We never assume external
+   /// `mprotect` calls; a stale entry can only be produced by an external change
+   /// we cannot observe, so callers that need a fresh view after an unknown
+   /// external change must not rely on this cache surviving across that change.
+   /// The constructor/install path is single-owner and holds `PROTECT` for the
+   /// whole patch, which is the only supported use.
+   pages: std::collections::BTreeMap<usize, c_int>,
+   #[cfg(test)]
+   maps_reads: usize,
+}
+
+#[cfg(unix)]
+impl PageProtCache {
+   const fn new() -> Self {
+      Self {
+         pages: std::collections::BTreeMap::new(),
+         #[cfg(test)]
+         maps_reads: 0,
+      }
+   }
+
+   #[cfg(test)]
+   const fn maps_reads(&self) -> usize {
+      self.maps_reads
+   }
+
+   fn invalidate(&mut self, page: usize) {
+      self.pages.remove(&page);
+   }
+
+   fn insert_resting(&mut self, page: usize, prot: c_int) {
+      self.pages.insert(page, prot);
+   }
+
+   /// Resolves resting protections for every requested page. Cached pages are
+   /// returned without reading `/proc/self/maps`; any miss parses maps once and
+   /// fills all requested pages found in that snapshot.
+   fn resting_protections(&mut self, pages: &[usize]) -> Result<Vec<(usize, c_int)>, crate::Error> {
+      if pages.iter().all(|page| self.pages.contains_key(page)) {
+         return Ok(pages.iter().map(|&page| (page, self.pages[&page])).collect());
+      }
+      let maps = std::fs::read_to_string("/proc/self/maps")
+         .map_err(|source| crate::Error::Protect { addr: 0, source })?;
+      #[cfg(test)]
+      {
+         self.maps_reads += 1;
+      }
+      let mut restore = Vec::with_capacity(pages.len());
+      for &page in pages {
+         let prot = if let Some(&prot) = self.pages.get(&page) {
+            prot
+         } else {
+            let prot = protection(&maps, page).ok_or(crate::Error::Unmapped { addr: page })?;
+            self.pages.insert(page, prot);
+            prot
+         };
+         restore.push((page, prot));
+      }
+      Ok(restore)
+   }
+}
+
+#[cfg(unix)]
+fn lock_protect() -> std::sync::MutexGuard<'static, PageProtCache> {
+   PROTECT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// `jmp [rip]` followed by its 8-byte target.
 #[cfg(target_arch = "x86_64")]
@@ -245,16 +319,23 @@ fn protect(page: usize, page_size: usize, prot: c_int) -> std::io::Result<()> {
 
 #[cfg(unix)]
 fn restore_pages(
+   cache: &mut PageProtCache,
    pages: &[(usize, c_int)],
    page_size: usize,
    state: &'static str,
 ) -> Result<(), crate::Error> {
    let mut result = Ok(());
    for &(addr, prot) in pages {
-      if let Err(source) = protect(addr, page_size, prot)
-         && result.is_ok()
-      {
-         result = Err(crate::Error::Restore { addr, state, source });
+      if let Err(source) = protect(addr, page_size, prot) {
+         // The page may be left writable or in an unknown protection state.
+         // Drop the cached resting protection so the next patch re-reads maps
+         // instead of trusting a stale value.
+         cache.invalidate(addr);
+         if result.is_ok() {
+            result = Err(crate::Error::Restore { addr, state, source });
+         }
+      } else {
+         cache.insert_resting(addr, prot);
       }
    }
    result
@@ -263,9 +344,11 @@ fn restore_pages(
 /// # Safety
 ///
 /// The caller holds `PROTECT` since before looking up permissions. All slots
-/// are mapped, aligned, and unborrowed for the duration of the write.
+/// are mapped, aligned, and unborrowed for the duration of the write. The cache
+/// is only updated for our own `mprotect` calls under that lock.
 #[cfg(unix)]
 unsafe fn swap_protected(
+   cache: &mut PageProtCache,
    writes: &[(usize, usize)],
    page_size: usize,
    restore: &[(usize, c_int)],
@@ -273,15 +356,19 @@ unsafe fn swap_protected(
    let mut previous = Vec::with_capacity(writes.len());
    for (done, &(addr, prot)) in restore.iter().enumerate() {
       if let Err(source) = protect(addr, page_size, prot | libc::PROT_WRITE) {
-         restore_pages(&restore[..done], page_size, "patch not applied")?;
+         restore_pages(cache, &restore[..done], page_size, "patch not applied")?;
          return Err(crate::Error::Protect { addr, source });
       }
+      // The page is temporarily writable. Remove its resting entry so a nested
+      // or concurrent lookup cannot observe stale resting protection; restore
+      // repopulates the known resting value after our own mprotect succeeds.
+      cache.invalidate(addr);
    }
    for &(slot, value) in writes {
       // SAFETY: the caller guarantees aligned, unborrowed slots, now writable.
       previous.push(unsafe { AtomicUsize::from_ptr(slot as *mut usize) }.swap(value, Ordering::AcqRel));
    }
-   restore_pages(restore, page_size, "patch applied")?;
+   restore_pages(cache, restore, page_size, "patch applied")?;
    Ok(previous)
 }
 
@@ -377,12 +464,16 @@ impl Image<'static> {
    /// Every slot is a pointer-aligned word in the live module. No thread
    /// reads a slot while it is written, and no slice view aliases the write.
    pub unsafe fn swap_words(&self, writes: &[(usize, usize)]) -> Result<Vec<usize>, crate::Error> {
-      let _serial = PROTECT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+      let mut cache = lock_protect();
       // SAFETY: forwarded from the caller, under the patch lock.
-      unsafe { self.swap_words_locked(writes) }
+      unsafe { self.swap_words_locked(&mut cache, writes) }
    }
 
-   unsafe fn swap_words_locked(&self, writes: &[(usize, usize)]) -> Result<Vec<usize>, crate::Error> {
+   unsafe fn swap_words_locked(
+      &self,
+      cache: &mut PageProtCache,
+      writes: &[(usize, usize)],
+   ) -> Result<Vec<usize>, crate::Error> {
       let width = size_of::<usize>();
       for &(slot, _) in writes {
          if !slot.is_multiple_of(width)
@@ -393,12 +484,15 @@ impl Image<'static> {
       }
       // SAFETY: checked to be aligned words inside live segments, and the
       // entry points hold the lock through merge, protection, and restoration.
-      unsafe { swap_words_locked(writes) }
+      unsafe { swap_words_locked(cache, writes) }
    }
 }
 
 #[cfg(unix)]
-unsafe fn swap_words_locked(writes: &[(usize, usize)]) -> Result<Vec<usize>, crate::Error> {
+unsafe fn swap_words_locked(
+   cache: &mut PageProtCache,
+   writes: &[(usize, usize)],
+) -> Result<Vec<usize>, crate::Error> {
    if writes.is_empty() {
       return Ok(Vec::new());
    }
@@ -417,17 +511,9 @@ unsafe fn swap_words_locked(writes: &[(usize, usize)]) -> Result<Vec<usize>, cra
    pages.sort_unstable();
    pages.dedup();
 
-   let maps = std::fs::read_to_string("/proc/self/maps")
-      .map_err(|source| crate::Error::Protect { addr: 0, source })?;
-   let restore = pages
-      .iter()
-      .map(|&page| Some((page, protection(&maps, page)?)))
-      .collect::<Option<Vec<(usize, c_int)>>>()
-      .ok_or_else(|| crate::Error::Unmapped {
-         addr: pages.first().copied().unwrap_or(0),
-      })?;
+   let restore = cache.resting_protections(&pages)?;
    // SAFETY: forwarded from the caller, and `restore` holds each slot's page.
-   unsafe { swap_protected(writes, page_size, &restore) }
+   unsafe { swap_protected(cache, writes, page_size, &restore) }
 }
 
 #[cfg(unix)]
@@ -476,7 +562,7 @@ impl Image<'static> {
    /// no scan slice aliases those words.
    pub unsafe fn write_code_batch(&self, patches: &[(usize, &[u8])]) -> Result<(), crate::Error> {
       const WORD: usize = size_of::<usize>();
-      let _serial = PROTECT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+      let mut cache = lock_protect();
       let mut writes: Vec<(usize, usize)> = Vec::new();
       for &(addr, bytes) in patches {
          if bytes.is_empty() {
@@ -508,7 +594,7 @@ impl Image<'static> {
          }
       }
       // SAFETY: aligned words in this module, under the caller's guarantee.
-      unsafe { self.swap_words_locked(&writes) }.map(drop)
+      unsafe { self.swap_words_locked(&mut cache, &writes) }.map(drop)
    }
 
    /// Redirects an entry and calls `publish` with its RX trampoline before
@@ -964,5 +1050,145 @@ mod tests {
       assert_eq!(image.function_bounds(0x2010), Some((0x2000, 0x2080)));
       assert_eq!(image.function_bounds(0x2080), None);
       assert_eq!(image.function_containing(0x2080), Some(0x2000));
+   }
+
+   #[cfg(unix)]
+   #[test]
+   fn page_protection_cache_hits_same_page() {
+      const WORD: usize = size_of::<usize>();
+      let mut backing = [0usize; 2];
+      let addr = backing.as_mut_ptr() as usize;
+      let image = Image {
+         path: String::new(),
+         build_id: None,
+         segments: vec![Segment {
+            addr,
+            // SAFETY: this test owns both aligned words for the image's life.
+            bytes: unsafe { SegmentBytes::mapped(addr, WORD * 2) },
+            executable: false,
+            writable: true,
+         }],
+         eh_frame_hdr: None,
+         arm_exidx: None,
+         pdata: None,
+         pointer_width: WORD,
+      };
+      let mut cache = lock_protect();
+      cache.pages.clear();
+      let before = cache.maps_reads();
+      // SAFETY: no other thread or borrow can access the test words.
+      unsafe {
+         image.swap_words_locked(&mut cache, &[(addr, 1)]).unwrap();
+         image.swap_words_locked(&mut cache, &[(addr + WORD, 2)]).unwrap();
+      }
+      assert_eq!(cache.maps_reads(), before + 1, "same-page writes should reuse cached protection");
+      assert_eq!(backing, [1, 2]);
+   }
+
+   #[cfg(unix)]
+   #[test]
+   fn page_protection_cache_invalidated_after_own_mprotect() {
+      const WORD: usize = size_of::<usize>();
+      let mut backing = [0usize; 1];
+      let addr = backing.as_mut_ptr() as usize;
+      let image = Image {
+         path: String::new(),
+         build_id: None,
+         segments: vec![Segment {
+            addr,
+            // SAFETY: this test owns the word for the image's life.
+            bytes: unsafe { SegmentBytes::mapped(addr, WORD) },
+            executable: false,
+            writable: true,
+         }],
+         eh_frame_hdr: None,
+         arm_exidx: None,
+         pdata: None,
+         pointer_width: WORD,
+      };
+      let mut cache = lock_protect();
+      cache.pages.clear();
+      let page = addr & !(page_size() - 1);
+      let before = cache.maps_reads();
+      // SAFETY: no other thread or borrow can access the test word.
+      unsafe {
+         image.swap_words_locked(&mut cache, &[(addr, 7)]).unwrap();
+      }
+      assert_eq!(cache.maps_reads(), before + 1);
+      assert_eq!(cache.pages.get(&page).copied(), Some(libc::PROT_READ | libc::PROT_WRITE));
+      // Simulate our own protection change completing: the next lookup must not
+      // trust a stale resting value if it was invalidated.
+      cache.invalidate(page);
+      let before = cache.maps_reads();
+      // SAFETY: no other thread or borrow can access the test word.
+      unsafe {
+         image.swap_words_locked(&mut cache, &[(addr, 9)]).unwrap();
+      }
+      assert_eq!(cache.maps_reads(), before + 1, "invalidated page must be re-read");
+      assert_eq!(cache.pages.get(&page).copied(), Some(libc::PROT_READ | libc::PROT_WRITE));
+      assert_eq!(backing[0], 9);
+   }
+
+   #[cfg(unix)]
+   #[test]
+   fn failed_restore_invalidates_the_cached_protection() {
+      let mut cache = lock_protect();
+      cache.pages.clear();
+      // Address 0 is never mapped, so this restore's mprotect must fail.
+      let page = 0;
+      cache.insert_resting(page, libc::PROT_READ);
+      let err = restore_pages(&mut cache, &[(page, libc::PROT_READ)], page_size(), "test")
+         .expect_err("an unmapped page cannot be restored");
+      assert!(matches!(
+         err,
+         crate::Error::Restore {
+            addr: 0,
+            state: "test",
+            ..
+         }
+      ));
+      assert!(!cache.pages.contains_key(&page), "a failed restore drops the cached value");
+   }
+
+   #[cfg(unix)]
+   #[test]
+   // The cache guard is the object under test; holding it for the whole test is intentional.
+   #[allow(clippy::significant_drop_tightening)]
+   fn page_protection_cache_misses_unknown_mapping() {
+      let mut cache = lock_protect();
+      cache.pages.clear();
+      let before = cache.maps_reads();
+      let page = unmapped_page();
+      let err = cache.resting_protections(&[page]);
+      assert!(matches!(err, Err(crate::Error::Unmapped { addr }) if addr == page));
+      assert_eq!(cache.maps_reads(), before + 1, "unknown mapping should parse maps once");
+      assert!(!cache.pages.contains_key(&page));
+   }
+
+   #[cfg(unix)]
+   fn unmapped_page() -> usize {
+      let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+      let page = page_size();
+      let mut cursor = page;
+      for line in maps.lines() {
+         let mut fields = line.split_ascii_whitespace();
+         let Some(range) = fields.next() else { continue };
+         let Some((start, end)) = range.split_once('-') else { continue };
+         let Ok(start) = usize::from_str_radix(start, 16) else { continue };
+         let Ok(end) = usize::from_str_radix(end, 16) else { continue };
+         if cursor + page <= start {
+            return cursor;
+         }
+         if end >= cursor {
+            cursor = end.next_multiple_of(page);
+         }
+      }
+      cursor
+   }
+
+   #[cfg(unix)]
+   fn page_size() -> usize {
+      // SAFETY: sysconf has no preconditions.
+      usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096)
    }
 }

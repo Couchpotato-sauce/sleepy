@@ -11,7 +11,7 @@
 use std::{
    fs,
    path::{Path, PathBuf},
-   sync::{Mutex, PoisonError},
+   sync::{Mutex, OnceLock, PoisonError},
    time::Instant,
 };
 
@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 19;
+const VERSION: u32 = 21;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -46,6 +46,12 @@ struct Cache {
    reused: usize,
    found: usize,
    started: Instant,
+   // Validated builders and style offsets for this image. The cache is
+   // replaced by `load()` for each image, so file-bench and multi-image runs
+   // do not reuse addresses across images. The first lookup still runs the
+   // full fail-closed validation; later hooks clone the result.
+   gpui: Option<Gpui>,
+   style: Option<CachedStyle>,
 }
 
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
@@ -115,6 +121,8 @@ pub fn load(image: &Image<'_>) {
       reused: 0,
       found: 0,
       started: Instant::now(),
+      gpui: None,
+      style: None,
    });
 }
 
@@ -213,7 +221,13 @@ pub fn va_scaler(image: &Image<'_>) -> Found<desktop::VaScalerSkip> {
       },
       |saved| va_scaler_ok(image, saved),
    )?;
-   let patch: &'static [u8] = Box::leak(saved.patch.into_boxed_slice());
+   // `va_scaler_ok` admitted only these two forms, so hand back one of the
+   // static slices instead of leaking a copy of the cached vector.
+   let patch: &'static [u8] = match saved.patch.as_slice() {
+      [0xEB] => &[0xEB],
+      [0x90, 0xE9] => &[0x90, 0xE9],
+      _ => return Err("va scaler patch is not a known form".to_owned()),
+   };
    Ok(desktop::VaScalerSkip {
       at: saved.at,
       patch,
@@ -348,7 +362,11 @@ fn span(image: &Image<'_>) -> Option<(u64, u64)> {
 fn key(image: &Image<'_>) -> String {
    let size = fs::metadata(&image.path).map_or(0, |file| file.len());
    let build = image.build_id.as_ref().map_or(0, |id| fnv(id.as_bytes()));
-   format!("{VERSION}:{}:{size}:{build}", phoenix_sigs::SOURCE)
+   format!(
+      "{VERSION}:{}:{}:{size}:{build}",
+      phoenix_sigs::TARGET,
+      phoenix_sigs::SOURCE
+   )
 }
 
 fn fnv(bytes: &[u8]) -> u64 {
@@ -404,6 +422,13 @@ fn gpui_ok(image: &Image<'_>, gpui: &Gpui) -> bool {
    ];
    code.into_iter().all(|addr| image.is_function(addr))
       && image.read(gpui.caller_loc, 1).is_some()
+      && desktop::gpui_site_ok(
+         image,
+         gpui.div_new_call,
+         gpui.div_new,
+         gpui.caller_loc_lea,
+         gpui.caller_loc,
+      )
 }
 
 fn style_ok(style: &StyleOffsets) -> bool {
@@ -498,31 +523,92 @@ fn http_ok(image: &Image<'_>, http: &DesktopHttpTransport) -> bool {
          .all(|&slot| slot % std::mem::size_of::<usize>() == 0 && image.read_usize(slot).is_some())
 }
 
+/// The style offsets are cached with the `StyleRefinement as Debug` function
+/// they came from and a digest of that function's bytes. Reuse re-reads the
+/// function, so a malformed cache cannot move the font writes.
+#[derive(Clone, Copy, Serialize, serde::Deserialize)]
+struct CachedStyle {
+   style:  StyleOffsets,
+   fmt:    usize,
+   digest: u64,
+}
+
+/// The switch layout still skips the disk cache because its setters write
+/// into the live settings page.
+static SETTINGS_LAYOUT: OnceLock<Found<SettingsLayout>> = OnceLock::new();
+
 pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
-   get_validated("gpui", || desktop::gpui(image), |gpui| gpui_ok(image, gpui))
+   let memo = cache().as_ref().and_then(|cache| cache.gpui.clone());
+   if let Some(gpui) = memo {
+      return Ok(gpui);
+   }
+   let found = get_validated("gpui", || desktop::gpui(image), |gpui| gpui_ok(image, gpui));
+   if let Ok(gpui) = &found
+      && let Some(cache) = cache().as_mut()
+   {
+      cache.gpui = Some(gpui.clone());
+   }
+   found
 }
 
 pub fn gpui_style(image: &Image<'_>, gpui: &Gpui) -> Found<StyleOffsets> {
-   get_validated("gpui_style", || desktop::gpui_style(image, gpui), style_ok)
+   let memo = cache().as_ref().and_then(|cache| cache.style);
+   if let Some(cached) = memo {
+      return Ok(cached.style);
+   }
+   let found = get_validated::<CachedStyle>(
+      "gpui_style",
+      || {
+         desktop::gpui_style_anchored(image, gpui).map(|(style, fmt)| CachedStyle {
+            style,
+            fmt,
+            digest: image
+               .function_bounds(fmt)
+               .and_then(|(start, end)| image.read(start, end - start))
+               .map_or(0, fnv),
+         })
+      },
+      |cached| {
+         style_ok(&cached.style)
+            && image.is_function(cached.fmt)
+            && image
+               .function_bounds(cached.fmt)
+               .and_then(|(start, end)| image.read(start, end - start))
+               .is_some_and(|code| fnv(code) == cached.digest)
+      },
+   );
+   if let Ok(cached) = &found
+      && let Some(cache) = cache().as_mut()
+   {
+      cache.style = Some(*cached);
+   }
+   found.map(|cached| cached.style)
 }
 
 pub fn settings_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SettingsLayout> {
-   get_validated(
-      "settings_layout",
-      || desktop::gpui_settings_layout(image, gpui),
-      |layout| style_ok(&layout.style) && switch_ok(&layout.switch),
-   )
+   SETTINGS_LAYOUT
+      .get_or_init(|| {
+         let found = desktop::gpui_switch_layout(image, gpui).and_then(|switch| {
+            Ok(SettingsLayout {
+               style: gpui_style(image, gpui)?,
+               switch,
+            })
+         });
+         match &found {
+            Ok(layout) if !(style_ok(&layout.style) && switch_ok(&layout.switch)) => {
+               Err("settings_layout: the located value failed validation".to_owned())
+            },
+            _ => found,
+         }
+      })
+      .clone()
 }
 
 pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
    get_validated(
       "pending_counts",
       || desktop::pending_counts(image),
-      |counts| {
-         !counts.badges.is_empty()
-            && counts.badges.iter().all(|&badge| image.is_function(badge))
-            && image.is_function(counts.friend_requests)
-      },
+      |counts| desktop::pending_counts_ok(image, counts),
    )
 }
 
@@ -565,16 +651,31 @@ pub fn relationship_counts(image: &Image<'_>) -> Found<usize> {
    get_validated(
       "relationship_counts",
       || desktop::relationship_counts(image),
-      |&func| image.is_function(func),
+      |&func| desktop::relationship_counts_ok(image, func),
    )
 }
 
+/// A cached access-gate caller and the call target it reads. The caller site
+/// is rechecked on reuse, so the cache cannot redirect the gate to another
+/// function.
+#[derive(Clone, Copy, Serialize, serde::Deserialize)]
+struct GateSite {
+   caller: usize,
+   target: usize,
+}
+
 pub fn access_gate(image: &Image<'_>) -> Found<usize> {
-   get_validated(
+   get_validated::<GateSite>(
       "access_gate",
-      || desktop::access_gate(image),
-      |&func| image.is_function(func),
+      || {
+         desktop::access_gate_site(image).map(|(caller, target)| GateSite {
+            caller,
+            target,
+         })
+      },
+      |site| desktop::access_gate_site_ok(image, site.caller, site.target),
    )
+   .map(|site| site.target)
 }
 
 pub fn build_expiry(image: &Image<'_>) -> Found<desktop::BuildExpiry> {

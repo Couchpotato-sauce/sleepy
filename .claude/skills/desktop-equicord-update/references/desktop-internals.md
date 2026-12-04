@@ -1,8 +1,9 @@
 # Desktop loader internals
 
-## GPUI layout and builders (2334 vs 2383)
+## GPUI layout and builders (2498)
 
-`sigscan check` is the ground truth. Verified 2334 `StyleRefinement` offsets (280 bytes):
+`sigscan check` is the ground truth. Verified 2498 `StyleRefinement` offsets
+(280 bytes; the same values 2383 used):
 
 ```text
 text.font_size    0x38
@@ -14,12 +15,12 @@ display           0x277
 
 - **`Div::id`**: two `&str` monomorphizations share the 20-byte prologue (`41 57 41 56 53 48 83 EC 30 48 89 F3 49 89 FE C6 44 24 08 02`) plus the `ElementId` monomorphization used by the Guild Powerups **Boost Goal** card. Reads id before moving, sets `display = 3` (`Display::None`) on `Div::style_mut()` (never promotes to ancestor), or writes `font_family`.
 - **`SharedString`**: 24 bytes (`tag: u8, pad: [u8; 7], ptr: *const u8, len: usize`). Only write `tag 0x18` (`Static`, leaked once at startup). Never construct `tag 0x19` (`Arc<str>`) from the loader.
-- **`TextBlock::new`**: 22-byte prologue checked before hooking. Hides "Not Staff" and exact boost labels; writes `font_family` when `systemFont` is on. Emoji host-font exemption is gated by `is_2334()` (ELF build ID): 2334 keeps host font on color-emoji labels; 2383+ applies system font so glyph behavior can be re-evaluated.
-- **2383 GPUI builder searches (`sigscan`-only)**: `div_push_any` and `str_into_any` are computed only in `sigscan`, never at runtime.
-  - `div_push_any`: matches the direct `call rel32` whose last write to `arg0` is `lea arg0, [parent + disp]` with positive signed `disp8` (2383 opens `div_child_div` with `memcpy`); old fixed call-position fallback applies only when `is_2334()`.
+- **`TextBlock::new`**: 22-byte prologue checked before hooking. Hides "Not Staff" and exact boost labels; writes `font_family` when `systemFont` is on. Phoenix 2498 applies the system font to color-emoji labels; the 2334 host-font exemption is gone.
+- **GPUI builder searches**: `gpui()` finds `div_new` by scanning backward from the `set-devmodeDeveloper Mode` anchor for a preceding `lea` whose target is a GPUI `Location` static, then reads `div_new`, `div_flex` and `div_flex_col` from that call. `div_push_any` and `str_into_any` are computed only in `sigscan`, never at runtime.
+  - `div_push_any`: matches the direct `call rel32` whose last write to `arg0` is `lea arg0, [parent + disp]` with positive signed `disp8` (2498 opens `div_child_div` with `memcpy`).
   - `str_into_any`: sibling search around `div_child_div` sorted by distance (seed-independent), skipping unreachable sites and clamped to the containing segment.
-- **Validation bounds**: `settings_section` cache validator accepts both 2334 `mov bl, [r15 + disp32]` and 2383 in-place `cmp byte ptr [r15 + disp32], imm8`. `gpui_style` rejects `Div::new` stores past the 0x100-byte runtime buffer. `style_ok` and `gpui_ok` validate only runtime-read fields; HTTP locator does not require `send_slots`.
-- **Exact-build 2334 patches**: server-tag row/DM no-badge branches, `GuildBoostGoal` selector, heartbeat saver, reaction menu selector and `build_expiry` entry check `is_2334()` and skip safely on 2383 until re-derived from a 2383 binary.
+- **Validation bounds**: the `settings_section` cache validator uses the 2498 in-place `cmp byte ptr [r15 + disp32], imm8`. `gpui_style` rejects `Div::new` stores past the 0x100-byte runtime buffer. `style_ok` and `gpui_ok` validate only runtime-read fields; HTTP locator does not require `send_slots`.
+- **Exact-build 2498 patches**: the five server-tag no-badge branches, the store-persist debounce/SQLite immediates and the `build_expiry` entry check the 2498 build ID (`d4213d3f…`) and opcode bytes. The 2334 boost/goal, heartbeat, prefs and reaction-image patches are gone; the diagnostic optimistic-delete locator is gone too.
 
 ## Custom x86 formatter (`crates/hook/src/x86.rs`)
 
@@ -29,8 +30,8 @@ display           0x277
 
 ## Hardening, startup and memory
 
-- **No dead scrollbar patch**: 2334 lacks `::-webkit-scrollbar` / `scrollbar-color:transparent`; removing it eliminated cold-start full-image scans.
-- **Seed & prepare**: 26 seed results (key `18:77bd0482…`, 22,884 bytes), 31 cached locators reused on warm path (~4.2 ms). `seed_path` uses `dladdr` (checks return, non-null `dli_fname`, `CStr::to_str`). `Pattern::matches_at` checks prologues without allocating.
+- **No dead scrollbar patch**: the old Electron-era selectors are absent; removing the patch eliminated cold-start full-image scans.
+- **Seed & prepare**: the shipped seed predates 2498, so the first start scans and writes a new cache under a `21:2498:…` key (`locs::VERSION` 21). The 2383 loader prepared in ~4.9 ms; 2498 has not been measured live yet. `seed_path` uses `dladdr` (checks return, non-null `dli_fname`, `CStr::to_str`). `Pattern::matches_at` checks prologues without allocating.
 - **Memory & cleanup**: `release_call_index` and one-shot allocator page return only; no trim thread, no `MADV_PAGEOUT`, no `MADV_DONTNEED` over live file mappings. `SegmentBytes` stores live addresses only; trampolines map RW, seal RX, and free on failure.
 - **HTTP & filter safety**:
   - `clean_path` lowercases percent-decoded paths (`/Track`, `/%54rack` -> `/track`), folds empty segments and trailing host dots; `track`/`science` are anchored (routes like `/invites/soundtrack` pass); `/powerups` blocked even under `/channels/`.

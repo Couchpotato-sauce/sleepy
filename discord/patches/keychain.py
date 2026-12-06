@@ -34,6 +34,11 @@ WRAP = re.compile(
     r"(?:\s*\.line \d+\n)*"
     r"    move-result-object v0\n"
 )
+# The accessor is `c()` on 358.4 and `b()` on 358.7; R8 may rename it again.
+METHOD = re.compile(
+    r"\.method public (?:final )?\w+\(\)"
+    r"Ljavax/crypto/spec/SecretKeySpec;"
+)
 
 
 def smali_dirs(base: str) -> list[str]:
@@ -45,7 +50,7 @@ def smali_dirs(base: str) -> list[str]:
 
 
 def find_target(base: str) -> tuple[str, str] | tuple[None, None]:
-    """The module class whose c() unwraps and wraps the secure data key."""
+    """The module class whose SecretKeySpec accessor wraps the data key."""
     for smali in smali_dirs(base):
         root = os.path.join(
             base, smali, "com", "discord", "nativeapp", "modules"
@@ -60,11 +65,10 @@ def find_target(base: str) -> tuple[str, str] | tuple[None, None]:
                 s = f.read()
             if "data_key is stored raw" in s:
                 return path, s
-            start = s.find(
-                ".method public c()Ljavax/crypto/spec/SecretKeySpec;"
-            )
-            if start < 0:
+            match = METHOD.search(s)
+            if match is None:
                 continue
+            start = match.start()
             end = s.find(".end method", start)
             if end < 0:
                 continue
@@ -84,7 +88,11 @@ def main() -> int:
     if "data_key is stored raw" in s:
         print("  [OK] secure data key already unwrapped")
         return 0
-    start = s.find(".method public c()Ljavax/crypto/spec/SecretKeySpec;")
+    match = METHOD.search(s)
+    if match is None:
+        print("  [FAIL] secure-storage accessor changed during patch")
+        return 1
+    start = match.start()
     end = s.find(".end method", start)
     body = s[start:end]
     body = UNWRAP.sub(

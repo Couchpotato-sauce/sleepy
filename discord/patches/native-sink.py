@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Replace Phoenix's QuickJS host with the native UI/host-call sink.
 
-The host library names liblog.so in DT_NEEDED so the runtime is loaded beside
-it. Rename that entry, in place, to libplg.so and install the small native
-library; libplg.js.so must not exist.
+The host library names a loadable library in DT_NEEDED (liblog.so on 358.4,
+libjnigraphics.so on 358.7). Rename that entry, in place, to libplg.so and
+install the small native library; libplg.js.so must not exist. The sink links
+the renamed dependency so the host's imports still resolve.
 """
 
 import json
@@ -46,6 +47,14 @@ def configure(lib: str, host: str, abi: str) -> None:
     if result.returncode != 0:
         raise SystemExit(f"[native] registry scan failed: {result.stderr.strip()}")
     found = json.loads(result.stdout)
+    event = found.get("event")
+    if event and event != "MESSAGE_CREATE":
+        print(
+            f"  [WARN] {abi}: gateway anchor from {event}; "
+            "MESSAGE_CREATE and MESSAGE_UPDATE are absent in this build"
+        )
+    elif not event:
+        print(f"  [WARN] {abi}: no gateway anchor; gateway filters are off")
     build_id = bytes.fromhex(found["buildId"])
     if len(build_id) != 20:
         raise SystemExit(f"[native] unexpected build ID length {len(build_id)}")
@@ -60,16 +69,31 @@ def configure(lib: str, host: str, abi: str) -> None:
     )
 
 
-def find_needed(blob: bytes) -> int | None:
+NEEDED_CANDIDATES = (
+    b"liblog.so\x00",
+    b"libjnigraphics.so\x00",
+)
+
+
+def find_needed(blob: bytes) -> tuple[int, bytes] | None:
+    """Return the offset and original name of a replaceable DT_NEEDED entry.
+
+    358207 does not link liblog. It does link libjnigraphics, and libplg
+    depends on libjnigraphics so renaming that entry keeps the host's
+    AndroidBitmap imports resolvable.
+    """
     if b"libplg.so\x00" in blob:
         return None
-    needle = b"liblog.so\x00"
-    at = blob.find(needle)
-    if at < 0:
-        raise SystemExit("[native] no liblog.so DT_NEEDED entry")
-    if blob.find(needle, at + 1) >= 0:
-        raise SystemExit("[native] more than one liblog.so entry")
-    return at
+    for needle in NEEDED_CANDIDATES:
+        at = blob.find(needle)
+        if at < 0:
+            continue
+        if blob.find(needle, at + 1) >= 0:
+            raise SystemExit(
+                f"[native] more than one {needle[:-1].decode()} entry"
+            )
+        return at, needle
+    raise SystemExit("[native] no replaceable DT_NEEDED entry")
 
 
 def main() -> int:
@@ -85,9 +109,17 @@ def main() -> int:
             continue
         with open(host, "rb") as source:
             blob = bytearray(source.read())
-        at = find_needed(blob)
-        if at is not None:
-            blob[at : at + len("liblog.so")] = b"libplg.so"
+        found = find_needed(blob)
+        if found is not None:
+            at, original = found
+            replacement = b"libplg.so\x00"
+            blob[at : at + len(replacement)] = replacement
+            # A longer original name leaves the rest of its string slot; zero
+            # it so the next dynstr entry keeps its own offset.
+            tail = at + len(replacement)
+            end = at + len(original)
+            if end > tail:
+                blob[tail:end] = b"\x00" * (end - tail)
             with open(host, "wb") as target:
                 target.write(blob)
         target = os.path.join(base, "lib", abi, "libplg.so")

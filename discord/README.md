@@ -7,7 +7,7 @@ jar. The Phoenix unlock stage needs `node`, because
 [phoenix-unlock](https://github.com/mantikafasi/phoenix-unlock)'s patcher is
 JavaScript.
 
-Current build target: **Discord 358.4 Alpha (358204)**, arm64. The phone-signed APK is installed over `com.discord`; visual validation is pending. See the [rebase note](reference/android-358204-2026-12-04.md), [changelog](CHANGELOG.md), and [build options](OPTIONS.md).
+Current build target: **Discord 358.7 Alpha (358207)**, arm64. The unsigned APK is staged for Sleepy Signer; phone signing and visual validation are pending. See the [rebase note](reference/android-358207-2026-12-06.md), [changelog](CHANGELOG.md), and [build options](OPTIONS.md).
 
 Phoenix is a native Rust client; the React Native client is still bundled. The
 privacy, network and call patches edit the Android host app and its shared
@@ -24,7 +24,7 @@ fallback only; they do not draw Phoenix's screens. See
 discord/
   dist/                  staged unsigned and phone-signed APKs (archive/ holds older builds)
   build/
-    358204/              per-version working tree (apk, decompiled, out)
+    358207/              per-version working tree (apk, decompiled, out)
   patches/               the patch suite — the source of truth
     manifest.json        patch metadata and option defaults
     hasm/                before/after images for Hermes body edits
@@ -187,20 +187,20 @@ Stage `build/<ver>/out/*-unsigned.apk` in `dist/` for handoff. With the phone
 connected, run [`tools/install-phone.sh`](tools/install-phone.sh) with the
 unsigned APK path and a matching `NAME` for the phone-signed copy. It checks
 `CN=sleepy` and installs over `com.discord`. The build itself never signs or
-invokes `adb`; see the [358204 signing command](reference/android-358204-2026-12-04.md#pending-device-checks).
+invokes `adb`; see the [358207 signing command](reference/android-358207-2026-12-06.md#pending-device-checks).
 
 ## Performance
 
-Build timings are from the 357.6 tree; sizes and test counts are for the current 358.4 tree:
+Build timings are from the 357.6 tree; sizes and test counts are for the current 358.7 tree:
 
 | Workload | Result |
 | --- | ---: |
 | Full APK build | 26 s |
 | Unchanged tree, cached APK | 1 s |
 | Sink-only change | 3 s |
-| Staged APK | 254 MiB |
-| Native sink `libplg.so` | 555,496 bytes |
-| Sink tests | 47 passed |
+| Staged APK | 259 MiB |
+| Native sink `libplg.so` | 556,584 bytes |
+| Sink tests | 51 passed |
 
 The cache is keyed to the decoded tree by `tools/tree-manifest.py`; `libplg.so`
 and `build/` are outside the key.
@@ -220,10 +220,10 @@ removing promotion surfaces, quieting media logs, and so on. See
 ## Verifying a build
 
 ```bash
-tools/check-no-js.sh dist/discord-alpha-358.4-patched-unsigned.apk
+tools/check-no-js.sh dist/discord-alpha-358.7-patched-unsigned.apk
 ```
 
-Check `com.discord`, `versionCode=358204`, and `arm64-v8a` with `aapt2 dump badging`. The staged unsigned APK has no certificate. Use `apksigner verify --print-certs` on the phone-signed copy after Sleepy Signer runs; expect `CN=sleepy`. For the upstream, unmodified base and splits, expect `CN=Jason Citron, O=Hammer and Chisel`.
+Check `com.discord`, `versionCode=358207`, and `arm64-v8a` with `aapt2 dump badging`. The staged unsigned APK has no certificate. Use `apksigner verify --print-certs` on the phone-signed copy after Sleepy Signer runs; expect `CN=sleepy`. For the upstream, unmodified base and splits, expect `CN=Jason Citron, O=Hammer and Chisel`.
 
 
 ## Known limits

@@ -1,180 +1,82 @@
 #!/usr/bin/env python3
-"""Turn off Phoenix's native telemetry and native logging.
+"""Patch the Discord 358.7 (358207) native privacy sites.
 
-Phoenix runs in `liblibdiscord_wasm_host.so`, outside the Java OkHttp clients
-the network blocklist covers. Its telemetry is gated by one byte in the client
-state, `[client + 0x624]` on 358.3:
-
-  * `client_telemetry` sends the `/beaker` heartbeat only when bit 0 is set;
-  * two more senders run only when the byte equals 1;
-  * a fourth skips when bit 0 is clear.
-
-The byte is set once in the client constructor from a boolean argument. This
-patch stores zero instead, so every one of those senders takes its "off" path.
-The instruction addresses below are for Discord 358.4 Alpha (358204) and are
-verified byte for byte before writing; a version bump must re-derive them.
-
-It also replaces the PLT stub for `__android_log_write` with `return 0`, which
-silences the host library's own logcat output. Java and plugin logs are not
-affected; they use their own paths.
-
-The host library carries an external-reports endpoint at
-`https://phoenix-external-reports.vibeyard.tools/v1/reports`. Its host is
-rewritten to an unresolvable name so reports cannot leave the device. The
-string patches below search for the exact URL or route text and require the
-expected occurrence count, so they survive a version bump as long as the text
-is still there.
+358.7 removed the old instruction telemetry flag, the `/beaker` endpoint, the
+Adjust and Spotify hosts, the typing route and the `__android_log_write`
+import. The external-reports host is the remaining native egress; the Java,
+dex and network rules cover the rest.
 
 Usage: phoenix.py <decompiled-base-dir>
 """
 
 import os
-import struct
+import re
 import sys
 
 HOST = "lib/arm64-v8a/liblibdiscord_wasm_host.so"
 
-# 358.4 Alpha (358204). Every entry is (virtual address, expected bytes,
-# replacement bytes, label). A mismatch is a build failure: this is a core
-# privacy patch, not a best-effort edit.
-PATCHES = [
-    (
-        0x1F64FC0,
-        bytes.fromhex("6a921839"),  # strb w10, [x19, #0x624]
-        bytes.fromhex("7f921839"),  # strb wzr, [x19, #0x624]
-        "client telemetry flag -> off at construction",
-    ),
-    (
-        0x1F625C4,
-        bytes.fromhex("09020036"),  # tbz w9, #0, +0x40 (after ldrb [x0,#0x624])
-        bytes.fromhex("10000014"),  # b +0x40 (always take the disabled path)
-        "client_telemetry -> always returns the disabled result",
-    ),
-    (
-        0x5B20C10,
-        bytes.fromhex("701f00b011ea44f9"),  # PLT: adrp x16, ...; ldr x17, [x16]
-        bytes.fromhex("00008052c0035fd6"),  # mov w0, #0; ret
-        "__android_log_write PLT -> return 0 (native logcat off)",
-    ),
-]
-# Plain data patches searched by content: (needle, replacement, expected
-# occurrence count, label). Every replacement is the same length as its
-# needle, so no reference or string-table offset moves. A count mismatch is a
-# build failure; `invalid.invali` matches the length of `vibeyard.tools`.
-STRING_PATCHES = [
-    (
-        b"https://phoenix-external-reports.vibeyard.tools",
-        b"https://phoenix-external-reports.invalid.invali",
-        1,
-        "external reports host -> unreachable",
-    ),
-    (
-        b"https://app.adjust.com",
-        b"https://invalid.invali",
-        1,
-        "Adjust attribution host -> unreachable",
-    ),
-    (
-        b"https://api.spotify.com",
-        b"https://invalid.invalid",
-        1,
-        "Spotify API host -> unreachable",
-    ),
-    (
-        b"/channels/\xc0\x07/typing",
-        b"/channels/\xc0\x07/typinX",
-        1,
-        "typing broadcast route -> unreachable",
-    ),
-    (
-        b"/beaker",
-        b"/beakeX",
-        1,
-        "client telemetry endpoint -> unreachable",
-    ),
-]
+REPORTS = (
+    b"https://phoenix-external-reports.vibeyard.tools",
+    b"https://phoenix-external-reports.invalid.invali",
+    1,
+    "external reports host -> unreachable",
+)
 
-def va_to_offset(data, va):
-    phoff = struct.unpack_from("<Q", data, 32)[0]
-    phnum = struct.unpack_from("<H", data, 56)[0]
-    phentsize = struct.unpack_from("<H", data, 54)[0]
-    for i in range(phnum):
-        p_type, _, p_off, p_vaddr, _, p_filesz = struct.unpack_from(
-            "<IIQQQQ", data, phoff + i * phentsize
-        )
-        if p_type == 1 and p_vaddr <= va < p_vaddr + p_filesz:
-            return va - p_vaddr + p_off
-    raise ValueError(f"{va:#x} is not in a loadable segment")
+
+def build_version(base):
+    try:
+        with open(os.path.join(base, "apktool.yml"), encoding="utf-8") as source:
+            match = re.search(
+                r"^\s*versionCode:\s*['\"]?(\d+)", source.read(), re.M
+            )
+        return match.group(1) if match else None
+    except OSError:
+        return None
 
 
 def main():
     base = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
-    path = os.path.join(base, HOST)
     print("=== PHOENIX NATIVE TELEMETRY / LOGS ===")
+    version = build_version(base)
+    if version != "358207":
+        print(
+            f"  [FAIL] unsupported Discord build {version or 'unknown'}; "
+            "only 358207 is supported"
+        )
+        return 1
+    path = os.path.join(base, HOST)
     if not os.path.exists(path):
         print(f"  [SKIP] {HOST} not present (arm64 build?)")
         return 0
-
     with open(path, "rb") as source:
         data = bytearray(source.read())
     if data[:4] != b"\x7fELF" or data[4] != 2:
         print("  [FAIL] host library is not ELF64")
         return 1
 
-    failures = 0
-    for va, expected, replacement, label in PATCHES:
-        try:
-            off = va_to_offset(data, va)
-        except ValueError as exc:
-            print(f"  [FAIL] {label}: {exc}")
-            failures += 1
-            continue
-        current = bytes(data[off : off + len(expected)])
-        # The replacement can be shorter than the expected instruction (the
-        # log stub is 8 bytes over a 12-byte PLT entry), so compare only the
-        # bytes that are actually rewritten.
-        if current[: len(replacement)] == replacement:
+    needle, replacement, count, label = REPORTS
+    found = []
+    start = 0
+    while (at := data.find(needle, start)) >= 0:
+        found.append(at)
+        start = at + 1
+    if not found:
+        if data.count(replacement):
             print(f"  [OK] {label} (already patched)")
-            continue
-        if current != expected:
-            print(
-                f"  [FAIL] {label}: expected {expected.hex()} at "
-                f"{va:#x}, found {current.hex()}"
-            )
-            failures += 1
-            continue
-        data[off : off + len(replacement)] = replacement
-        print(f"  [OK] {label} ({va:#x})")
-
-    for needle, replacement, count, label in STRING_PATCHES:
-        found = []
-        start = 0
-        while (at := data.find(needle, start)) >= 0:
-            found.append(at)
-            start = at + 1
-        if not found:
-            patched = data.count(replacement)
-            if patched:
-                print(f"  [OK] {label} (already patched)")
-                continue
-            print(f"  [FAIL] {label}: {needle!r} not found")
-            failures += 1
-            continue
-        if len(found) != count:
-            print(
-                f"  [FAIL] {label}: {needle!r} appears {len(found)} time(s), "
-                f"expected {count}"
-            )
-            failures += 1
-            continue
-        for at in found:
-            data[at : at + len(replacement)] = replacement
-        print(f"  [OK] {label} ({', '.join(f'{at:#x}' for at in found)})")
-
-    if failures:
+            return 0
+        print(f"  [FAIL] {label}: {needle!r} not found")
         return 1
-    with open(path, "wb") as f:
-        f.write(data)
+    if len(found) != count:
+        print(
+            f"  [FAIL] {label}: {needle!r} appears {len(found)} time(s), "
+            f"expected {count}"
+        )
+        return 1
+    for at in found:
+        data[at : at + len(replacement)] = replacement
+    print(f"  [OK] {label} ({', '.join(f'{at:#x}' for at in found)})")
+    with open(path, "wb") as target:
+        target.write(data)
     return 0
 
 

@@ -15,7 +15,7 @@ use std::{
     io::Read,
     sync::{
         LazyLock, Mutex, OnceLock, PoisonError,
-        atomic::{AtomicI32, Ordering},
+        atomic::{AtomicBool, AtomicI32, Ordering},
     },
 };
 
@@ -34,10 +34,8 @@ const ACTIVE_GAP_Y: u16 = 35;
 const ACTIVE_HEIGHT: u16 = 38;
 const ACTIVE_HIDDEN: u16 = 39;
 const ACTIVE_MARGIN: u16 = 42;
-const ACTIVE_OPACITY: u16 = 49;
 const ACTIVE_PADDING: u16 = 50;
 const ACTIVE_WIDTH: u16 = 60;
-const ALPHA: u16 = 67;
 const ANIMATE: u16 = 71;
 const ANIMATED: u16 = 73;
 const ARTBOARD: u16 = 77;
@@ -71,7 +69,6 @@ const MIN_HEIGHT: u16 = 299;
 const MIN_WIDTH: u16 = 301;
 const MUTED: u16 = 312;
 const ON: u16 = 320;
-const OPACITY: u16 = 322;
 const PADDING: u16 = 332;
 const PARITY_EXPLICIT_LABEL: u16 = 342;
 const PARITY_LABEL: u16 = 343;
@@ -85,9 +82,6 @@ const REFERENCED_ASSETS: u16 = 396;
 const ROLE: u16 = 414;
 const ROW_ACCESSIBILITY_ACTIONS: u16 = 421;
 const ROW_ACTIONS: u16 = 422;
-const SCALE: u16 = 428;
-const SCALE_X: u16 = 430;
-const SCALE_Y: u16 = 431;
 const SHRINK: u16 = 460;
 const SRC: u16 = 471;
 const STATE_MACHINE: u16 = 478;
@@ -294,16 +288,33 @@ fn has(haystack: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() || haystack.len() < needle.len() {
         return false;
     }
-    haystack.windows(needle.len()).any(|w| w == needle)
+    memchr::memmem::find(haystack, needle).is_some()
 }
 
 fn has_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() || haystack.len() < needle.len() {
+    let Some((&first, _)) = needle.split_first() else {
+        return false;
+    };
+    if haystack.len() < needle.len() {
         return false;
     }
-    haystack
-        .windows(needle.len())
-        .any(|w| w.eq_ignore_ascii_case(needle))
+    let lower = first.to_ascii_lowercase();
+    let upper = first.to_ascii_uppercase();
+    let mut start = 0;
+    while start + needle.len() <= haystack.len() {
+        let Some(at) = memchr::memchr2(lower, upper, &haystack[start..]) else {
+            return false;
+        };
+        let pos = start + at;
+        if pos + needle.len() > haystack.len() {
+            return false;
+        }
+        if haystack[pos..pos + needle.len()].eq_ignore_ascii_case(needle) {
+            return true;
+        }
+        start = pos + 1;
+    }
+    false
 }
 
 fn filter_invoke(frame: &[u8]) -> Action {
@@ -1010,9 +1021,15 @@ fn encode_ops(ops: &[Op]) -> Vec<u8> {
 /// because the dispatch sink reads it while a UI batch is being filtered.
 static SLEEPY_ROW: AtomicI32 = AtomicI32::new(-1);
 
-/// Maximum tracked UI nodes before pruning non-detached entries; a new Root
-/// clears the entire tree anyway.
+/// Set when the mirror is over its cap; UI filtering stops for the process
+/// rather than rewriting a partial tree.
+static UI_FILTER_OFF: AtomicBool = AtomicBool::new(false);
+
+/// Maximum tracked UI nodes before UI filtering is turned off; a partial
+/// mirror must not rewrite a live child list.
 const MAX_TRACKED_NODES: usize = 16_384;
+const MAX_HIDDEN: usize = 8_192;
+const MAX_FILTER_OPS: usize = 4_096;
 const MAX_DETACHED_PARENTS: usize = 2_048;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -2615,12 +2632,6 @@ fn hide_props() -> Vec<(u16, Value)> {
         (ACTIVE_GAP_X, Value::F64(0.0)),
         (ACTIVE_GAP_Y, Value::F64(0.0)),
         (BORDER_WIDTH, Value::F64(0.0)),
-        (OPACITY, Value::F64(0.0)),
-        (ALPHA, Value::F64(0.0)),
-        (ACTIVE_OPACITY, Value::F64(0.0)),
-        (SCALE, Value::F64(0.0)),
-        (SCALE_X, Value::F64(0.0)),
-        (SCALE_Y, Value::F64(0.0)),
         (MARGIN, Value::Rect([0.0; 4])),
         (PADDING, Value::Rect([0.0; 4])),
         (ACTIVE_MARGIN, Value::Rect([0.0; 4])),
@@ -2708,27 +2719,12 @@ impl UiTree {
     }
 
     fn prune_if_needed(&mut self) {
-        if self.nodes.len() <= MAX_TRACKED_NODES && self.hidden.len() <= 8192 {
+        if self.nodes.len() <= MAX_TRACKED_NODES && self.hidden.len() <= MAX_HIDDEN {
             return;
         }
-        if self.detached_parents.is_empty() {
-            self.clear();
-            return;
-        }
-        let mut keep_nodes = HashSet::new();
-        let mut keep_hidden = HashSet::new();
-        for &p in &self.detached_parents {
-            keep_nodes.insert(p);
-            if let Some(info) = self.nodes.get(&p) {
-                for &c in &info.children {
-                    if self.hidden.contains(&c) {
-                        keep_hidden.insert(c);
-                    }
-                }
-            }
-        }
-        self.nodes.retain(|id, _| keep_nodes.contains(id));
-        self.hidden = keep_hidden;
+        UI_FILTER_OFF.store(true, Ordering::Release);
+        self.clear();
+        warn!("quiet: UI tree over cap; UI filtering off until restart");
     }
 
     fn can_detach_children(&self, parent_id: i32) -> bool {
@@ -2818,11 +2814,13 @@ impl UiTree {
                 && !info.id_deco
                 && !info.id_tag
                 && id_props(props).any(is_banner_container_id);
-            info.profile_surface |= !excl_subtree && id_props(props).any(is_profile_or_row_surface_id);
+            let cosmetic_id = id_deco || id_tag || bare_tag;
+            info.profile_surface |=
+                !excl_subtree && !cosmetic_id && id_props(props).any(is_profile_or_row_surface_id);
             info.profile_card_surface |=
-                !excl_subtree && id_props(props).any(is_profile_card_surface_id);
+                !excl_subtree && !cosmetic_id && id_props(props).any(is_profile_card_surface_id);
             info.row_nameplate_surface |=
-                !excl_subtree && id_props(props).any(is_row_nameplate_surface_id);
+                !excl_subtree && !cosmetic_id && id_props(props).any(is_row_nameplate_surface_id);
             info.non_cosmetic_anim_id |= id_props(props).any(is_non_cosmetic_anim_id);
             info.protected |= !info.id_deco
                 && !info.id_tag
@@ -3466,7 +3464,6 @@ impl UiTree {
             };
             if parent.kind != NodeKind::View
                 || parent.protected
-                || parent.profile_surface
                 || parent.banner_container
                 || parent.excluded_surface
                 || parent.non_server_tag_surface
@@ -3480,6 +3477,13 @@ impl UiTree {
             if hops < 2 && !parent.has_visual_bg {
                 cur_parent = parent.parent;
                 continue;
+            }
+            if parent.profile_surface {
+                let text = self.nodes.get(&text_id);
+                let compact = text.is_some_and(|n| n.short_tag_text && !n.is_row_name_text);
+                if compact && !self.subtree_has_protected_or_real_content(parent_id, true) {
+                    return true;
+                }
             }
             return false;
         }
@@ -3875,6 +3879,10 @@ fn filter_segment(
                     deleted.insert(*id);
                 }
             }
+            Op::NodeOp11 { id } => {
+                tree.hidden.remove(id);
+                tree.detached_parents.remove(id);
+            }
             _ => {}
         }
     }
@@ -4018,6 +4026,9 @@ fn process_node_props(
 }
 
 fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
+    if UI_FILTER_OFF.load(Ordering::Acquire) {
+        return Action::Pass;
+    }
     let sleepy_row = SLEEPY_ROW.load(Ordering::Acquire);
     if !flags.declutter
         && !flags.pending
@@ -4040,6 +4051,15 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
     let mut changed = false;
     let mut collapsed = 0usize;
     let mut tree = UI_TREE.lock().unwrap_or_else(PoisonError::into_inner);
+    if ops.len() > MAX_FILTER_OPS
+        || tree.nodes.len().saturating_add(ops.len()) > MAX_TRACKED_NODES
+        || tree.hidden.len() > MAX_HIDDEN
+    {
+        UI_FILTER_OFF.store(true, Ordering::Release);
+        tree.clear();
+        warn!("quiet: UI batch/tree over cap; UI filtering off until restart");
+        return Action::Pass;
+    }
     let mut out_ops = Vec::with_capacity(ops.len());
     let mut start = 0usize;
 
@@ -4216,6 +4236,17 @@ mod tests {
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
+    fn needle_matchers_keep_case_and_bounds() {
+        assert!(has(b"discord.com/api/", b"/api/"));
+        assert!(!has(b"discord.com/api", b"/api/"));
+        assert!(has_ignore_ascii_case(b"API.SPOTIFY.COM", b"api.spotify.com"));
+        assert!(has_ignore_ascii_case(b"api.spotify.com", b"API.SPOTIFY.COM"));
+        assert!(!has_ignore_ascii_case(b"api.spotify.co", b"api.spotify.com"));
+        assert!(!has_ignore_ascii_case(b"x", b""));
+        assert!(!has(b"", b"x"));
+    }
+
+    #[test]
     fn decoration_and_server_tag_matchers_cover_profile_ids() {
         let with_id = |id: &str| vec![(ACCESSIBILITY_ID, Value::Str(id.to_owned()))];
         for id in [
@@ -4358,6 +4389,133 @@ mod tests {
         assert!(!matches_server_tag(&settings_with_tag_text));
     }
 
+    #[test]
+    fn hides_profile_header_server_tag_text_and_collapses_gap() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        let ops = batch(&[
+            Op::Create {
+                id: 1,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("user-profile-popout".to_owned()))],
+            },
+            Op::Create {
+                id: 2,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-header".to_owned()))],
+            },
+            Op::Create {
+                id: 3,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("sleepy".to_owned())),
+                    (FONT_SIZE, Value::F64(20.0)),
+                ],
+            },
+            Op::Create {
+                id: 4,
+                kind: "view".to_owned(),
+                props: vec![(WIDTH, Value::F64(6.0)), (HEIGHT, Value::F64(1.0))],
+            },
+            Op::Create {
+                id: 5,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("profile-server-tag".to_owned())),
+                    (BACKGROUND, Value::I32(0x22ffffff)),
+                    (RADIUS, Value::F64(4.0)),
+                ],
+            },
+            Op::Create {
+                id: 6,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("DEV".to_owned())),
+                    (FONT_SIZE, Value::F64(14.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                    (SHRINK, Value::Bool(true)),
+                ],
+            },
+            Op::Create { id: 7, kind: "image".to_owned(), props: vec![(URI, Value::Str(TEST_CLAN_BADGE.to_owned()))] },
+            Op::Children { id: 5, ids: vec![7, 6] },
+            Op::Children { id: 2, ids: vec![3, 4, 5] },
+            Op::Children { id: 1, ids: vec![2] },
+        ]);
+        let Action::Replace(out) = super::filter_ops(&ops) else {
+            panic!("expected profile header server tag to filter");
+        };
+        let decoded = decode_ops(&out).unwrap();
+        // tag container detached from profile header children
+        for op in &decoded {
+            if let Op::Children { id, ids } = op {
+                if *id == 2 {
+                    assert!(ids.contains(&3), "username must remain");
+                    assert!(!ids.contains(&5), "server tag container must be detached");
+                    assert!(!ids.contains(&4), "gap spacer before tag should collapse");
+                }
+            }
+        }
+        // tag text hidden
+        for id in [5, 6, 7] {
+            assert!(is_node_hidden(&decoded, id), "tag node {id} should be hidden");
+        }
+    }
+
+    #[test]
+    fn hides_animated_avatar_decoration_inside_its_profile_container() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        let ops = batch(&[
+            Op::Create {
+                id: 1,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("profile-main".to_owned()))],
+            },
+            Op::Create {
+                id: 2,
+                kind: "view".to_owned(),
+                props: vec![(
+                    ACCESSIBILITY_ID,
+                    Value::Str("profile-avatar-decoration".to_owned()),
+                )],
+            },
+            Op::Create {
+                id: 3,
+                kind: "vector_anim".to_owned(),
+                props: vec![
+                    (SRC, Value::Str("res://decoration.riv".to_owned())),
+                    (AUTOPLAY, Value::Bool(true)),
+                ],
+            },
+            Op::Create {
+                id: 4,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Jo".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Children { id: 2, ids: vec![3] },
+            Op::Children { id: 1, ids: vec![4, 2] },
+        ]);
+        let Action::Replace(out) = super::filter_ops(&ops) else {
+            panic!("expected animated avatar decoration to be hidden");
+        };
+        let decoded = decode_ops(&out).unwrap();
+        for id in [2, 3] {
+            assert!(
+                is_node_hidden(&decoded, id),
+                "animated decoration node {id} should be hidden"
+            );
+        }
+        let decoration = node_props(&decoded, 3).unwrap();
+        assert!(!has_prop(decoration, SRC));
+        assert_eq!(prop_bool_val(decoration, AUTOPLAY), Some(false));
+        assert!(!is_node_hidden(&decoded, 1), "profile main must remain");
+        assert!(!is_node_hidden(&decoded, 4), "username must remain");
+    }
+
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -4424,6 +4582,26 @@ mod tests {
         let ops = decode_ops(&out).unwrap();
         assert!(is_node_hidden(&ops, 8));
         assert!(!has_prop(node_props(&ops, 8).unwrap(), URI));
+    }
+
+    #[test]
+    fn revive_clears_hidden_state() {
+        let mut tree = UiTree::default();
+        tree.hidden.insert(42);
+        tree.detached_parents.insert(42);
+        let mut ops = [Op::NodeOp11 { id: 42 }];
+        let mut changed = false;
+        let mut collapsed = 0;
+        let flags = FilterFlags {
+            declutter: false,
+            pending: false,
+            haptics: false,
+            decorations: false,
+            server_tags: false,
+        };
+        let _ = filter_segment(&mut ops, &mut tree, flags, &mut changed, &mut collapsed);
+        assert!(!tree.hidden.contains(&42));
+        assert!(!tree.detached_parents.contains(&42));
     }
 
     #[test]

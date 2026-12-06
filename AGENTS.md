@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Sleepy patches the Discord Android client with a native Rust sink. The target
-is Discord 358.4 Alpha (358204) on arm64. There is no added JavaScript runtime and no
+is Discord 358.7 Alpha (358207) on arm64. There is no added JavaScript runtime and no
 plugin catalog. Read this file before changing anything.
 
 ## Hard rules
@@ -41,13 +41,13 @@ plugin catalog. Read this file before changing anything.
 
 ```sh
 discord/tools/build-quiet.sh
-discord/scripts/02-patch.sh discord/build/358204
-discord/scripts/03-build.sh discord/build/358204 discord-alpha-358.4-patched
+discord/scripts/02-patch.sh discord/build/358207
+discord/scripts/03-build.sh discord/build/358207 discord-alpha-358.7-patched
 # Only when ADB lists the phone:
 PATH="$HOME/.local/opt/platform-tools:$PATH" \
-  NAME=discord-alpha-358.4-patched-phone-signed.apk \
+  NAME=discord-alpha-358.7-patched-phone-signed.apk \
   discord/tools/install-phone.sh \
-  discord/build/358204/out/discord-alpha-358.4-patched-unsigned.apk
+  discord/build/358207/out/discord-alpha-358.7-patched-unsigned.apk
 ```
 
 `build-quiet.sh` copies the sink source into the phoenix-unlock workspace,
@@ -77,7 +77,7 @@ copy lands in `discord/dist/`.
 ## Device facts
 
 - Target phone: Pixel 10 Pro, arm64. The last confirmed install is 358.2
-  (`358200`); verify `versionCode=358204` after the next phone install.
+  (`358200`); verify `versionCode=358207` after the next phone install.
 - ADB: `$HOME/.local/opt/platform-tools/adb` or
   `$HOME/portable-tools/android-sdk/platform-tools/adb`.
 - Settings: `dev.sleepy.discord.SleepySettingsActivity` (launcher label

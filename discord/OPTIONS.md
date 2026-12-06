@@ -1,6 +1,6 @@
 # Options
 
-This is the option list for Discord 358.2 - Alpha (`com.discord`).
+This is the option list for Discord 358.7 - Alpha (`com.discord`).
 
 Change an option with the patch manager. It writes `options.json`; the next `scripts/02-patch.sh` run applies it:
 

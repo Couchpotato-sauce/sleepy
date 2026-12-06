@@ -18,11 +18,29 @@ Write entries for the reader, not for the author:
 
 ### Changed
 
+- **Only Discord 358.7 (`358207`) is supported now.** The 358.2, 358.3 and 358.4 patch profiles and fallbacks are gone.
+- **Your UI filter no longer keeps a revived node hidden.** A revive clears the sink's hidden and detached state.
+- **Your UI filter forwards and turns itself off at its cap.** It no longer rewrites a partial child list, and the opacity, alpha and scale hide props are gone.
+- **The rebuilt 358207 unsigned APK is `fe31387e…` (271,931,980 bytes).** Sign it with Sleepy Signer over `com.discord`.
+- **Your rebuilt 358207 APK is phone-signed and installed.** Sleepy Signer used `CN=sleepy`, and `adb install` kept `com.discord` at `versionCode=358207`; the tap and call checks remain.
+- **Your sink matches host and path needles with the SIMD searcher.** The per-needle window scans are gone, and the matcher tests cover case and bounds.
+- **Your Android tooling no longer carries duplicate target keys, an unused counter or a FIPS-failing SHA-1 call.** The Hermes footer checksum now declares that it is not a security use.
+- **You can build for Discord 358.7 Alpha (`358207`) on arm64.** The tracker base and splits verify, the patch suite applies 63 targets with no failures, and the unsigned APK is staged for Sleepy Signer.
+- **Your Phoenix unlock follows the 358.7 host change.** Access moved to the bundle's rollout config, so the patcher skips the removed host anchors and keeps the `PhoenixLaunch` patch.
+- **Your network blocklist and keychain patches follow the 358.7 renames.** The OkHttp chain proceed, stats registration and `SecretKeySpec` accessor are matched by shape.
+- **Your sink loads through `libjnigraphics` when the host drops `liblog`.** The renamed dependency keeps the host's AndroidBitmap imports resolvable.
+- **The gateway message filter is off when this build has no message slots.** The 358207 host registry omits `MESSAGE_CREATE` and `MESSAGE_UPDATE`; cosmetic gateway events still run and the UI filters remain. See the [358207 note](reference/android-358207-2026-12-06.md).
 - **You can build for Discord 358.4 Alpha (`358204`) on arm64.** The tracker base and splits verify, the patch suite applies 70 targets with no failures, and the unsigned APK is ready for Sleepy Signer.
 - **Your 358.4 APK is phone-signed and installed.** Sleepy Signer used the phone's `CN=sleepy` key, and `adb install -r` kept `com.discord` and its data at `versionCode=358204`; visual checks are pending.
 - **Your network blocklist follows the 358.4 OkHttp rename.** All four stats interceptors sit on the application list again.
 - **Your native telemetry and log patches follow the 358.4 host layout.** The new instruction addresses are verified byte for byte before writing.
 - **Your UI filters keep working on 358.4.** The Leyline bridge, the version 1 wire format, and opcode 11 (`revive`) match the new tree; the sink decoder is unchanged.
+- **Your rebuilt 358.4 APK is installed for the profile cosmetic follow-up.** The phone-signed build is `732caf87…` (267,128,673 bytes); the unsigned build is `4e1838e9…`, and the sink template is `b6efe335…`.
+
+### Fixed
+
+- **The server-tag word and its gap stay hidden in your profile.** Cosmetic ids no longer mark a profile, card or row surface, so the tag pill's row-sized text reaches the tag-text check instead of being treated as profile content. The profile-header regression test fails on the old guard and passes now; the animated-decoration check still needs a visual pass. See the [358.4 note](reference/android-358204-2026-12-04.md).
+- **The phone installer no longer pulls a half-written APK.** It waits 30 s of stable Sleepy Signer output instead of 10 s, which covers the pause before the trailing signature block.
 
 ## [358.3 Alpha] - 2026-12-03
 

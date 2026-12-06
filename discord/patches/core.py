@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Core patch set for Discord 358.4 Alpha (versionCode 358204).
+"""Core patch set for Discord 358.7 Alpha (versionCode 358207).
 
 358.2 ships the Phoenix native client behind an access gate. The unlock stage
 (``scripts/00-unlock.sh``) forces Phoenix on before this suite runs, so the
@@ -95,7 +95,6 @@ def opt_bool(key, default):
 
 ok = 0
 fail = 0
-skipped = 0
 
 SMALI_DIRS = ["smali", "smali_classes2", "smali_classes3", "smali_classes4"]
 
@@ -420,9 +419,10 @@ def patch_js_sentry_dsn(base):
     with open(path, "rb") as f:
         data = f.read()
     if b"https://0.0.0.0/000" in data:
-        if hashlib.sha1(data[:-20]).digest() != data[-20:]:
+        # The Hermes footer is a format checksum, not a security use.
+        if hashlib.sha1(data[:-20], usedforsecurity=False).digest() != data[-20:]:
             with open(path, "wb") as f:
-                f.write(data[:-20] + hashlib.sha1(data[:-20]).digest())
+                f.write(data[:-20] + hashlib.sha1(data[:-20], usedforsecurity=False).digest())
             print("  [OK] JS Sentry DSN already nulled; Hermes footer rehashed")
         else:
             print("  [SKIP] JS Sentry DSN already nulled")
@@ -444,7 +444,7 @@ def patch_js_sentry_dsn(base):
     # last
     # 20 bytes; an in-place edit invalidates it and makes HBC tooling refuse the
     # file, so recompute it.
-    data = data[:-20] + hashlib.sha1(data[:-20]).digest()
+    data = data[:-20] + hashlib.sha1(data[:-20], usedforsecurity=False).digest()
     with open(path, "wb") as f:
         f.write(data)
     ok += 1
@@ -505,25 +505,9 @@ def patch_js(base):
 
     # function id -> name the decompiler prints for it (346.2 bundle).
     TARGETS = {
-"61647": "MobileShopButtonCoachmark",
-        "61647": "MobileShopButtonCoachmark",
-        "61646": "CollectiblesShopEntryButton",
-        "61646": "CollectiblesShopEntryButton",
         "70499": "BalanceWidgetMenuWrapper",
-        "70499": "BalanceWidgetMenuWrapper",
-        "67698": "UserSettingsEditUserProfile",
-        "67698": "UserSettingsEditUserProfile",
         "61217": "GiftPurchaseButton",
         "55167": "OrbsPriceTag",
-        "55167": "OrbsPriceTag",
-        "64153": "AddToWishlistGrid",
-        "64153": "AddToWishlistGrid",
-        "59379": "ChatInputActionButtonGiftOrThread",
-        "59379": "ChatInputActionButtonGiftOrThread",
-        "60926": "QuestOrbsRewardModal",
-        "60926": "QuestOrbsRewardModal",
-        "50956": "NitroUpsellButton",
-        "50956": "NitroUpsellButton",
         # Logger.tsx - every non-error logging level. Only `warn` and `error`
         # are kept, so genuine problems still surface.
         "77967": "logDangerously",
@@ -601,7 +585,6 @@ def patch_js(base):
         # `useVirtualCurrencyMobileEnabled` {enabled:false} stub, which is the
         # source rather than a screen.
         "60926": "QuestOrbsRewardModal",
-        "60926": "QuestOrbsRewardModal",
         # --- Profile customization. `canUsePremiumProfileCustomization` looks
         # like the gate but covers one section of five, and the `*AbstractUI`
         # illustrations share a 99-way *live image* body that must not be
@@ -612,12 +595,8 @@ def patch_js(base):
         # guilds/icymi/notifications; RootNavigator has you/settings), so these
         # are the entry points and the screen itself.
         "61646": "CollectiblesShopEntryButton",
-        "61646": "CollectiblesShopEntryButton",
-        "61647": "MobileShopButtonCoachmark",
         "61647": "MobileShopButtonCoachmark",
         "70860": "CollectiblesShopInternal",
-        "70860": "CollectiblesShopInternal",
-        "70858": "CollectiblesShopV2",
         "70858": "CollectiblesShopV2",
         # --- Shop surfaces OUTSIDE the shop screen.
         #
@@ -650,15 +629,10 @@ def patch_js(base):
         # live one) with the compiled sibling listed too, so a flag flip cannot
         # bring any of them back.
         "70855": "CollectiblesShopScreen",
-        "70855": "CollectiblesShopScreen",
-        "63748": "ShopThisLookActionSheet",
         "63748": "ShopThisLookActionSheet",
         "63764": "ShopThisLookMarketingCoachmark",
-        "63764": "ShopThisLookMarketingCoachmark",
-        "61492": "GameProfileShopCarousel",
         "61492": "GameProfileShopCarousel",
         # --- Wishlist
-        "64153": "AddToWishlistGrid",
         "64153": "AddToWishlistGrid",
         "64154": "AddToWishlistItemCard",
         # --- Quests, in Settings.
@@ -678,7 +652,6 @@ def patch_js(base):
         # unpatchable - offset 1fd3172 has exactly one function on it.
         # It is stubbed in FALSE_TARGETS below, not here: the harness compares
         # with `false ===`, so returning undefined would leave the row visible.
-        "68629": "QuestHomeSetting",
         "68629": "QuestHomeSetting",
         # LogAggregator.tsx - feeds the debug panel's log buffer.
         # --- modules/app_analytics/AppAnalyticsManager.tsx
@@ -3239,11 +3212,19 @@ def main():
     global ok, fail
     base = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_BASE)
 
-    is_3583_plus = bool(re.search(
-        r"^\s*versionCode:\s*['\"]?35820[34]['\"]?\s*$",
+    version = re.search(
+        r"^\s*versionCode:\s*['\"]?(\d+)",
         rd(os.path.join(base, "apktool.yml")),
         re.M,
-    ))
+    )
+    version_code = version.group(1) if version else None
+    if version_code != "358207":
+        print(
+            f"  [FAIL] unsupported Discord build {version_code or 'unknown'}; "
+            "only 358207 is supported"
+        )
+        return 1
+    is_3583_plus = True
 
     print("=== OPTIONS ===")
     try:

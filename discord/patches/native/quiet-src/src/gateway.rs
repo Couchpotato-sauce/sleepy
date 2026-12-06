@@ -31,6 +31,10 @@ pub fn install() {
         warn!("quiet: host library is not the build this APK was patched for; gateway filters off");
         return;
     }
+    if cfg.registry_anchor == 0 {
+        warn!("quiet: no gateway anchor in this build; gateway filters off");
+        return;
+    }
     let Some(anchor) = host.base.checked_add(cfg.registry_anchor as usize) else {
         warn!("quiet: gateway anchor overflows the host address space");
         return;

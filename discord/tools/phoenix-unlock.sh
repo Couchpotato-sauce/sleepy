@@ -59,6 +59,20 @@ if [ "$(git -C "$DEST" rev-parse HEAD 2>/dev/null || true)" != "$COMMIT" ]; then
   git -C "$DEST" -c advice.detachedHead=false checkout --quiet --force "$COMMIT"
 fi
 
+# 358207 moved the Phoenix access gate into the JS bundle's rollout config and
+# dropped the old host experiment and dev-tools staff row. Apply the tracked
+# patch so the host patcher skips absent anchors instead of aborting; the dex
+# PhoenixLaunch patch still runs.
+PATCH_FILE="$TOOLS/../patches/native/phoenix-unlock-optional-host.patch"
+if [ -f "$PATCH_FILE" ]; then
+  if git -C "$DEST" apply --check "$PATCH_FILE" 2>/dev/null; then
+    git -C "$DEST" apply "$PATCH_FILE"
+  elif ! git -C "$DEST" apply --reverse --check "$PATCH_FILE" 2>/dev/null; then
+    echo "[phoenix-unlock] cannot apply $(basename "$PATCH_FILE")" >&2
+    exit 1
+  fi
+fi
+
 CONFIGS=()
 for f in "$APK"/config.*.apk; do
   [ "$(basename "$f")" = "config.$ABI.apk" ] && continue

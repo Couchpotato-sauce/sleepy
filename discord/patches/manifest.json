@@ -3,8 +3,8 @@
   "app": {
     "package": "com.discord",
     "name": "Discord",
-    "version": "358.2 - Alpha",
-    "version_code": 358200
+    "version": "358.7 - Alpha",
+    "version_code": 358207
   },
   "categories": [
     {

@@ -22,10 +22,33 @@ const view = new DataView(u8.buffer, u8.byteOffset + note.off);
 const [nameSize, descSize] = [view.getUint32(0, true), view.getUint32(4, true)];
 const at = note.off + 12 + ((nameSize + 3) & ~3);
 const build = u8.slice(at, at + descSize);
-const anchor = findRegistrySlots(u8, ['MESSAGE_CREATE']).MESSAGE_CREATE;
+// 358207 drops the MESSAGE_CREATE handler but keeps the same registry table
+// for cosmetic events. Any entry's handler field anchors the whole table, so
+// fall back to READY_SUPPLEMENTAL and let the sink report the missing message
+// slots.
+let anchor = 0;
+let event = null;
+for (const name of [
+  'MESSAGE_CREATE',
+  'READY_SUPPLEMENTAL',
+  'READY',
+  'GUILD_MEMBER_UPDATE',
+]) {
+  try {
+    anchor = findRegistrySlots(u8, [name])[name];
+    event = name;
+    break;
+  } catch {
+    // try the next known event; the registry table is shared
+  }
+}
+if (anchor === 0) {
+  console.error('[registry] no gateway anchor found; gateway filters will be off');
+}
 console.log(
   JSON.stringify({
     buildId: Buffer.from(build).toString('hex'),
     anchor,
+    event,
   }),
 );

@@ -1,9 +1,50 @@
 # Android — task board
 
-Updated: 2026-12-04
+Updated: 2026-12-06
 
 ## Current requests
 
+- [x] **Bump to Discord 358207.**
+      The Vendetta tracker base and splits verify with the stock certificate;
+      the optional-host unlock, patch changes, sink injection and build gates
+      pass. The unsigned APK is `fe31387e…` (271,931,980 bytes) at
+      `discord/dist/discord-alpha-358.7-patched-unsigned.apk`; no phone was
+      attached, so signing and install are pending. The 358207 host registry
+      has no `MESSAGE_CREATE`/`MESSAGE_UPDATE` slots, so the gateway message
+      filter is off; cosmetic gateway events still run. See the
+      [358207 note](discord/reference/android-358207-2026-12-06.md).
+- [x] **Remove older Android build support.**
+      `core.py`, `phoenix.py` and `blocklist.py` accept only 358207; the 3582,
+      3583 and 3584 OkHttp profiles, instruction patches and string profiles
+      are gone, and the phone installer defaults to 358.7.
+- [x] **Fix the call-time channel tap and UI-filter freeze paths.**
+      The 358207 UI wire is still version 1; revive clears the sink's hidden
+      state, the UI filter forwards at its cap instead of pruning live rows,
+      and the opacity/alpha/scale hide props are gone. Sink template
+      `a9170ff4…`; the rebuilt APK is `fe31387e…` (271,931,980 bytes). See the
+      [call UI note](discord/reference/android-call-ui-2026-12-06.md).
+- [x] **Run the Android tooling audit.**
+      Tinsel found the duplicate `TARGETS` keys, the unused `skipped` global,
+      the SHA-1 footer call and the stale blocklist comment; the fixes are in.
+      The sink now uses `memchr::memmem`/`memchr2` for needle searches and has
+      a bounds/case test. Sink template `a9170ff4…` (556,584 bytes), packaged
+      sink `7534fc48…`, APK `fe31387e…` (271,931,980 bytes); 51 quiet and 6
+      hook tests pass. See the
+      [358207 note](discord/reference/android-358207-2026-12-06.md).
+- [ ] **Verify taps and calls on the phone.**
+      The rebuilt APK is signed (`0c6cbf45…`, 273,112,294 bytes, `CN=sleepy`)
+      and installed at `versionCode=358207`; run the tap, call and PiP tests in
+      the call UI note.
+- [x] **Investigate black screens and PIP with free Tinsel Alpha subagents.**
+      The PiP black screen matches the Android 17 DP11 HWUI
+      `AutoBackendTextureRelease` abort, with the stock
+      `VideoStreamViewManager` and no Sleepy PiP edit. The Flint 1.1 retries
+      flagged two candidates. The opacity/alpha/scale hide props are now
+      gone as part of the call UI fix; that is hardening, not a verified PiP
+      fix. MainActivity `configChanges` still omits density,
+      layoutDirection, colorMode and fontScale (low), and stays unchanged
+      without a device trace. See the
+      [audit note](discord/reference/android-blackscreen-pip-2026-12-06.md).
 - [x] **Rebase to Discord 358204 and validate the unsigned APK.** The Vendetta
   tracker base and arm64, English, hdpi, and xxhdpi splits verify with the stock
   certificate. The unlock, decode, native sink and patch suite pass (70 applied,
@@ -19,6 +60,17 @@ Updated: 2026-12-04
   member list, the DM header, and message authors with both cosmetic switches
   on, then verify the preserved tags, media, activity, and message content.
   The 358.3 visual checklist carries over.
+- [ ] **Profile cosmetic leak follow-up.** The first 358.4 install still drew
+  animated profile decorations and the profile server-tag word plus its gap.
+  The sink now excludes cosmetic ids from profile/card/row surface marks and
+  lets compact non-username tag text under a profile surface count as a tag
+  leaf. A profile-header regression test fails on the old guard and passes
+  now; the animated-decoration test passes on both shapes. The rebuilt sink
+  is `b6efe335…`, the unsigned APK is `4e1838e9…`, and the phone-signed
+  `732caf87…` (267,128,673 bytes) is installed at 20:55. Visual verification
+  of animated decorations and the tag gap is pending. The installer now waits
+  30 s of stable signer output instead of 10 s, after the first pull came back
+  truncated.
 - [x] **Rebase to Discord 358203 and validate the unsigned APK.** Started and
   staged December 3. The rebase fixes the moved Leyline bridge and opcode,
   clears matched gateway cosmetics, and guards the native chat author binder.

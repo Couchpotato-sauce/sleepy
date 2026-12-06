@@ -1,0 +1,41 @@
+diff --git a/web/lib/arm64.js b/web/lib/arm64.js
+index 3bcf2a8..9b39c72 100644
+--- a/web/lib/arm64.js
++++ b/web/lib/arm64.js
+@@ -288,13 +288,27 @@ export function renameNeeded(u8, from, to) {
+ export function patchHostLib(u8, log = () => {}) {
+   const e = new Elf(u8);
+   if (e.rtype !== 1027) throw new Error('not an arm64 library');
+-  const acc = findAccess(e);
+-  e.write(acc, [0x52800020, 0xd65f03c0]); // mov w0,#1; ret
+-  log(`access evaluator @ 0x${acc.toString(16)} -> Some(true)`);
+-  const s = parseIsStaff(e, findIsStaff(e));
+-  const code = hook(s);
+-  if (code.length * 4 > s.size) throw new Error('hook does not fit in is_staff');
+-  e.write(s.func, code);
+-  log(`is_staff @ 0x${s.func.toString(16)} (flag_override +0x${s.tag.toString(16)}/+0x${s.val.toString(16)}) -> staff hook`);
+-  return { access: acc, ...s };
++  let acc = null;
++  try {
++    acc = findAccess(e);
++  } catch (err) {
++    log(`access evaluator: ${err.message}; skipping host access patch`);
++  }
++  if (acc !== null) {
++    e.write(acc, [0x52800020, 0xd65f03c0]); // mov w0,#1; ret
++    log(`access evaluator @ 0x${acc.toString(16)} -> Some(true)`);
++  }
++  let s = null;
++  try {
++    s = parseIsStaff(e, findIsStaff(e));
++  } catch (err) {
++    log(`is_staff: ${err.message}; skipping staff hook`);
++  }
++  if (s !== null) {
++    const code = hook(s);
++    if (code.length * 4 > s.size) throw new Error('hook does not fit in is_staff');
++    e.write(s.func, code);
++    log(`is_staff @ 0x${s.func.toString(16)} (flag_override +0x${s.tag.toString(16)}/+0x${s.val.toString(16)}) -> staff hook`);
++  }
++  return { access: acc, ...(s || {}) };
+ }

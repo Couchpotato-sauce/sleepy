@@ -7,7 +7,7 @@ lives), the media download client, the bundle updater and Fresco. Requests whose
 URL matches a tracking / monetisation entry are answered with a synthetic HTTP
 204 instead of being sent.
 
-The recorder's obfuscated interceptor is `ke/e` in 358.2 through 358.4.
+The recorder's obfuscated interceptor is `ke/e` on 358207.
 Its argument is the Chain interface; the replacement casts it to the concrete
 RealInterceptorChain before reading its request field. All four clients must
 register it as an application interceptor before it can return a synthetic 204.
@@ -26,7 +26,8 @@ import tempfile
 
 SMALI_DIRS = ["smali", "smali_classes2", "smali_classes3", "smali_classes4"]
 
-# Host patterns: matched anywhere in the request string.
+# Host patterns: matched against the request's extracted authority
+# (host[:port]) after `hostOf()`; paths are not considered.
 # NOTE: api.spotify.com / dealer.spotify.com are blocked on purpose — breaking
 # the Spotify integration (REST + listen-along WebSocket) is intended, not an
 # oversight. An audit flagged it as a feature regression; the user confirmed the
@@ -248,63 +249,8 @@ DEFAULT_BASE = os.path.join(
 )
 
 
-# Obfuscated descriptors verified against each decoded tree before writing.
-OKHTTP_358200 = {
-    "response": "j90/n0",
-    "response_ctor": (
-        "(Lj90/h0;Lj90/g0;Ljava/lang/String;ILj90/v;Lj90/w;Lj90/p0;"
-        "Lj90/n0;Lj90/n0;Lj90/n0;JJLn90/e;)V"
-    ),
-    "protocol": "j90/g0",
-    "protocol_field": "i",          # HTTP_1_1
-    "request": "j90/h0",
-    "request_url_field": "a",
-    "request_url_field_type": "Lj90/x;",
-    "url": "j90/x",
-    "headers": "j90/w",
-    "chain": "o90/e",
-    "chain_field": "w",             # Lj90/h0; (Request)
-    "chain_proceed": "E0",          # E0(Request)Response
-    "interceptor": "ke/e",
-    "interceptor_method": "a",
-    "interceptor_modifiers": "public final",
-    "interceptor_desc": "(Lj90/y;)Lj90/n0;",
-    # The interceptor method takes the Chain *interface*, so the body must
-    # cast the argument before reading the RealInterceptorChain request field.
-    "chain_cast": True,
-    # The interceptor is an instance method, so p0 is `this` and the chain is
-    # p1. Using p0 here is a VerifyError, not a silent miss.
-    "chain_reg": "p1",
-    "interfaces": ("j90/z", "j90/a0"),
-    "registration_interface": "j90/z",
-    "builder": "j90/e0",
-    "registrations": ("rw/a", "hi/h", "q9/p", "cf/n"),
-}
-
-OKHTTP_358203 = {
-    **OKHTTP_358200,
-    "response": "k90/o0",
-    "response_ctor": (
-        "(Lk90/i0;Lk90/h0;Ljava/lang/String;ILk90/v;Lk90/x;Lk90/q0;"
-        "Lk90/o0;Lk90/o0;Lk90/o0;JJLcom/discord/nativeapp/leyline/i4;)V"
-    ),
-    "protocol": "k90/h0",
-    "request": "k90/i0",
-    "request_url_field_type": "Lk90/y;",
-    "url": "k90/y",
-    "headers": "k90/x",
-    "chain": "p90/e",
-    "chain_proceed": "c",
-    "interceptor_desc": "(Lk90/z;)Lk90/o0;",
-    "interfaces": ("k90/z", "k90/a0"),
-    "registration_interface": "k90/a0",
-    "builder": "k90/f0",
-    "registrations": ("gf/f", "q9/o", "r4/k", "cf/n"),
-}
-
-
-OKHTTP_358204 = {
-    **OKHTTP_358203,
+# Obfuscated descriptors verified against the 358207 tree before writing.
+OKHTTP_358207 = {
     "response": "k90/n0",
     "response_ctor": (
         "(Lk90/h0;Lk90/g0;Ljava/lang/String;ILk90/v;Lk90/w;Lk90/p0;"
@@ -318,18 +264,22 @@ OKHTTP_358204 = {
     "url": "k90/x",
     "headers": "k90/w",
     "chain": "p90/e",
-    "chain_proceed": "c",
+    "chain_field": "w",             # Lk90/h0; (Request)
+    "chain_proceed": "d",           # p90/e->d(Lk90/h0;)Lk90/n0;
+    "interceptor": "ke/e",
+    "interceptor_method": "a",
+    "interceptor_modifiers": "public final",
     "interceptor_desc": "(Lk90/y;)Lk90/n0;",
+    # The interceptor method takes the Chain *interface*, so the body must
+    # cast the argument before reading the RealInterceptorChain request field.
+    "chain_cast": True,
+    # The interceptor is an instance method, so p0 is `this` and the chain is
+    # p1. Using p0 here is a VerifyError, not a silent miss.
+    "chain_reg": "p1",
     "interfaces": ("k90/z",),
     "registration_interface": "k90/z",
     "builder": "k90/e0",
-    "registrations": ("kc/a2", "q9/o", "r4/k", "cf/n"),
-}
-
-PROFILES = {
-    "358204": OKHTTP_358204,
-    "358203": OKHTTP_358203,
-    "358200": OKHTTP_358200,
+    "registrations": ("kc/e", "q9/o", "r4/k", "cf/n"),
 }
 
 
@@ -366,19 +316,9 @@ def discover_okhttp(base):
     alternative to checking is writing a descriptor that assembles to a
     NoClassDefFoundError on every request, which is how 347.5 shipped once.
     """
-    version = build_version(base)
-    chosen = PROFILES.get(version)
-    candidates = (
-        [chosen]
-        if chosen is not None
-        else [
-            p for p in (OKHTTP_358204, OKHTTP_358203, OKHTTP_358200)
-            if find_class(base, p["response"] + ".smali") is not None
-        ]
-    )
-    if len(candidates) != 1:
+    if build_version(base) != "358207":
         return None
-    profile = candidates[0]
+    profile = OKHTTP_358207
     need = [
         profile["response"],
         profile["protocol"],

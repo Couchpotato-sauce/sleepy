@@ -49,20 +49,28 @@ sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
 
 ## Desktop specifics
 
-- **The shipped target is Phoenix 0.1.0.2498.** The app tree is
-  `discord/build/desktop-current -> desktop-2498` (version
-  `0.1.0-dev.20261202182935.gd033504`, build ID `d4213d3f…`); the loader is
-  `fe7cf2fe…` (1,201,880 bytes); the package is `0.1.0.2498-7`
-  (`a8743b31…`, 365,018,178 bytes). The `-5` build remains the installed
-  rootless and system copy until you install `-7`. See the
-  [2498 release verification](discord/reference/codex-final-2026-12-04.md) and
-  the [loader optimization note](discord/reference/desktop-perf-audit-2026-12-04.md)
-  for full hashes and gate results. The only target feature is
-  `phoenix-2498`; the 2334 and 2383 recipes were dropped, and the desktop
-  reaction-image fixes were removed. The 2498 server-tag, store-persist,
-  access-gate, GPUI-builder and pending/relationship-count recipes are
-  included. The loader misses only the five known locators listed under the
-  validation gates.
+- **The installed app tree is now Phoenix 2.0.100825.** The tree is
+  `discord/build/desktop-current -> desktop-100825` (version
+  `0.1.0-dev.20261206022811.g66c2368`, build ID `d63169ef…`). The loader
+  supports 2498 in full and 100825 with only the access-gate and build-expiry
+  patches, so the new tree passes Phoenix's gate and otherwise runs stock
+  until the feature port lands. The 2498 tree remains at `desktop-2498` as the
+  porting reference. The installed rootless loader is `00f9b088…` (1,186,208
+  bytes), the latest build with the audit fixes and the 100825 gate; see the
+  [2498 release verification](discord/reference/codex-final-2026-12-04.md),
+  the [loader optimization note](discord/reference/desktop-perf-audit-2026-12-04.md),
+  the [embed font note](discord/reference/desktop-embed-font-2026-12-04.md),
+  the [Orb note](discord/reference/desktop-orbs-2026-12-04.md) and the
+  [badge note](discord/reference/desktop-profile-badges-2026-12-04.md) and the
+  [hoisting note](discord/reference/desktop-voice-hoisting-2026-12-05.md) for
+  hashes and gate results. The loader's only target feature is
+  `phoenix-2498`; the 2334 and 2383 recipes were dropped. The 2498
+  server-tag, store-persist, access-gate, GPUI-builder and
+  pending/relationship-count recipes are included, and it misses only the
+  five known locators listed under the validation gates. The 100825 port
+  resolves 11 of 27 locators; only the gate and expiry are enabled there, and
+  the feature hooks must stay off until their locators and patch bytes pass.
+  Package `0.1.0.2498-7` still carries the older 2498 app and loader.
 - `~/.local/bin/discord-phoenix` runs the extracted Phoenix tree with a
   disk-backed data directory. `install-user.sh` installs the launcher, loader
   and seed. The system package installs the same files under `/usr` and the
@@ -136,11 +144,18 @@ sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
   2334-only Server Boosts section, header and goal patches are gone; the
   section is left stock and boost rows are hidden by their Div ids where the
   client builds them.
-- The gateway sorts each guild snapshot's `channels` array by `position`
-  with the channel id as a stable tiebreak. A joined voice channel keeps its
-  place when the server sends the same positions in a different array order.
-  The experiment `2025-12_voice_channel_hoisting` only styles the row, so the
-  loader does not patch it.
+- The gateway can sort each guild snapshot's `channels` array by `position`
+  with the channel id as a stable tiebreak, but `sortGuildChannels` now
+  defaults off: the rewrite made the 2498 channel list jump to the bottom, and
+  turning it off fixed that. Set the key to `true` only to test snapshot
+  reorder handling. The gateway still forces the per-guild `channel_hoisting`
+  user setting off in `READY`, `READY_SUPPLEMENTAL` and
+  `USER_GUILD_SETTINGS_UPDATE`, and the HTTP filter does the same on
+  `GET /users/@me/guilds/settings`, but the 2498 store does not carry that
+  key and a joined voice channel still moves to the top through the native
+  active-now path. The `2025-12_voice_channel_hoisting` experiment assignment
+  is removed; that experiment only styles the row. Server position changes
+  control the ordinary order.
 - The launcher re-enforces five Performance settings on idle launches when the `desktop.performance` object exists (deleting it opts out) and keeps animated media unfrozen so animated emojis keep working; it also keeps
   `device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
   at `0600`.
@@ -153,11 +168,12 @@ sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saved about 56 KB but raised the
   2383 warm prepare to 17 ms; `s` kept it around 4.9 ms. The stripped 2498
-  loader is 1,201,880 bytes; a small custom instruction formatter replaced
+  loader is 1,196,768 bytes; a small custom instruction formatter replaced
   the iced Intel formatter and its `intel` feature. Earlier networkless runs
   measured a 2.93 ms warm prepare (249 ms cold) and a 4.86 ms seed-reuse
-  prepare. The verified release prepares in 4.014 ms with the seed and a
-  font override. These are not desktop measurements.
+  prepare. The verified release prepares in 3.91 ms median (3.81–4.41 ms,
+  six sandbox runs) with the seed and a font override. These are not desktop
+  measurements.
 - The source coalesces Phoenix's store persist actor on the exact 2498 build:
   the dirty debounce moves from 2 s to 120 s and the SQLite page cache from
   2,000 KiB to 16,384 KiB. Clean shutdown and a >20,000-item backlog still
@@ -166,8 +182,9 @@ sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
   `SLEEPY_STORE_PERSIST_SECS` overrides the interval (1–3600). See the
   [2498 note](discord/reference/desktop-2498-2026-12-03.md).
 - The shipped seed is keyed to the 2498 build
-  (`21:2498:3b0ee7f20d848c80:467412408:7171117527284592882`, 22,104 bytes),
-  so a normal start reuses it and revalidates every hit. The `div_push_any`/
+  (`21:2498:3c4dd7b370cbdc43:467412408:7171117527284592882`, 22,147 bytes,
+  `7045b45b…`, 17 entries including `scan:font-style-default`), so a normal
+  start reuses it and revalidates every hit. The `div_push_any`/
   `str_into_any` searches are `sigscan`-only; the runtime hooks never read
   them.
 - The launcher copies the packaged seed only when the cache is missing or

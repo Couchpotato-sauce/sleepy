@@ -16,7 +16,7 @@ use std::sync::{
 
 use phoenix_hook::image::Image;
 
-use crate::{config, font};
+use crate::{config, contains_ignore_ascii_case, font};
 
 type IdFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
 type IdElemFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8) -> *mut u8;
@@ -30,6 +30,7 @@ static IMAGE: std::sync::atomic::AtomicPtr<Image<'static>> =
 
 static STYLE_MUT: AtomicUsize = AtomicUsize::new(0);
 static DISPLAY: AtomicUsize = AtomicUsize::new(0);
+static SIZE_HEIGHT: AtomicUsize = AtomicUsize::new(0);
 
 /// The two `Div::id(&str)` monomorphizations in 2233 share this 20-byte entry.
 const PROLOGUE: [u8; 20] = [
@@ -48,103 +49,112 @@ const ELEM_OFFSET: [u8; 7] = [0x49, 0x81, 0xC4, 0x90, 0x03, 0x00, 0x00];
 
 /// Other marketing and upsell surfaces that are siblings of the sidebar
 /// rows: premium rows, Orbs, wishlists and full-page offers.
-const UPSELL_PREFIXES: &[&[u8]] = &[
-   b"dm-nitro",
-   b"dm-shop",
-   b"dm-quests",
-   b"dm-orbs",
-   b"dm-wishlist",
-   b"dm-premium",
-   b"dm-store",
-   b"dm-family-center",
-   b"nitro",
-   b"premium",
-   b"promo-",
-   b"upsell",
-   b"upgrade",
-   b"trial-",
-   b"bundle-",
-   b"gift-promo",
-   b"server-tag-upsell",
-   b"profile-upsell",
-   b"guild-profile-cta",
-   b"collectibles-shop",
-   b"storefront-",
-   b"plan-select",
-   b"mkt-nav-",
-   b"acct-upsell-",
-   b"prof-shop-upsell",
-   b"game-shop-",
-   b"gdm-nitro-",
-   b"banner-get-nitro",
-   b"get_nitro",
-   b"boost-tab",
-   b"quests-tab",
-   b"collectibles-tab",
-   b"quest-",
-   b"wishlist",
-   b"pdp-wishlist",
-   b"orb-wallet",
-   b"collectible-shop",
-   b"name-style-nitro",
-   b"shop-",
-   b"shop_",
-];
+const UPSELL_PREFIXES: &[u8] = packed!(
+   "dm-nitro",
+   "dm-shop",
+   "dm-quests",
+   "dm-orbs",
+   "dm-wishlist",
+   "dm-premium",
+   "dm-store",
+   "dm-family-center",
+   "nitro",
+   "premium",
+   "promo-",
+   "upsell",
+   "upgrade",
+   "trial-",
+   "bundle-",
+   "gift-promo",
+   "server-tag-upsell",
+   "profile-upsell",
+   "guild-profile-cta",
+   "collectibles-shop",
+   "storefront-",
+   "plan-select",
+   "mkt-nav-",
+   "acct-upsell-",
+   "prof-shop-upsell",
+   "game-shop-",
+   "gdm-nitro-",
+   "banner-get-nitro",
+   "get_nitro",
+   "boost-tab",
+   "quests-tab",
+   "collectibles-tab",
+   "quest-",
+   "wishlist",
+   "pdp-wishlist",
+   "orb-wallet",
+   "collectible-shop",
+   "name-style-nitro",
+   "shop-",
+   "shop_",
+)
+.as_bytes();
 
 /// The DM-header and member-row "Not Staff" pills. They are separate from the
 /// experiments switch but share the `staffTag` setting.
-const STAFF_PREFIXES: &[&[u8]] = &[
-   b"dm-header-staff-tag",
-   b"member-group-staff-tag",
-   b"staff-tag",
-   b"non-staff",
-   b"not-staff",
-];
+const STAFF_PREFIXES: &[u8] = packed!(
+   "dm-header-staff-tag",
+   "member-group-staff-tag",
+   "staff-tag",
+   "non-staff",
+   "not-staff",
+)
+.as_bytes();
 
-/// `orbs-` and `quest-home` are separate so the `declutter.orbs` switch can
-/// own them without changing the row matcher.
-const ORB_PREFIXES: [&[u8]; 1] = [b"orbs-"];
+/// Orb surfaces outside the DM row: balances, wallet claims, the Orb Void
+/// stage and its terms, volume and tally views, and the game-shop balance
+/// cards. `declutter.orbs` owns these; `promoRows` also hides them because
+/// `is_row` shares the list.
+const ORB_PREFIXES: &[u8] = packed!(
+   "orb-",
+   "orb_",
+   "orbs-",
+   "orbs_",
+   "balance-orb",
+   "balance_orb",
+   "xgp-orb",
+   "nitro-orb",
+   "pdp-orb",
+   "account-orb",
+   "acct-orb",
+   "profile-orb",
+   "virtual-currency",
+   "virtual_currency",
+)
+.as_bytes();
 
 /// Profile decoration, nameplate and banner surfaces. The data filters remove
 /// the fields, but streamed user bodies and cached rows can still build these
 /// layers, so hide them by id as a fallback.
-const DECORATION_PREFIXES: &[&[u8]] = &[
-   b"avatar-decoration",
-   b"avatar_decoration",
-   b"decoration-layer",
-   b"profile-decoration",
-   b"profile_effect",
-   b"profile-effect",
-   b"profile_frame",
-   b"profile-frame",
-   b"nameplate",
-   b"profile-banner",
-   b"profile_banner",
-   b"you-banner",
-   b"you_banner",
-   b"collectible-effect-layer",
-   b"effect-layer",
-   b"effect_layer",
-   b"member-decoration",
-   b"us-profile-card-decoration",
-   b"profile-card-decoration",
-   b"profile-embed-card-decoration",
-   b"identity-decoration",
-   b"identity-nameplate",
-   b"avatar-decoration-button",
-   b"fw-avatar-decoration",
-   b"a11y-preview-avatar-decoration",
-   b"profile-effects",
-   b"profile_effects",
-];
+const DECORATION_PREFIXES: &[u8] = packed!(
+   "you-banner",
+   "you_banner",
+   "profile-badge",
+   "profile_badge",
+   "profile-card-badge",
+   "profile-card_badge",
+   "profile-embed-badge",
+   "profile_embed_badge",
+   "username-badges",
+   "acct-badge",
+   "account-badge",
+   "account-popout-edit-profile-new-badge",
+   "badge-staff",
+   "acct-edit",
+   "account-edit",
+)
+.as_bytes();
 
-fn starts_with_any(id: &[u8], prefixes: &[&[u8]]) -> bool {
+fn starts_with_any(id: &[u8], prefixes: &[u8]) -> bool {
    let Some(&first) = id.first() else {
       return false;
    };
-   prefixes
-      .iter()
-      .any(|prefix| prefix.first() == Some(&first) && id.starts_with(prefix))
+   prefixes.split(|&byte| byte == b'\n').any(|prefix| {
+      prefix.first() == Some(&first) && !prefix.is_empty() && id.starts_with(prefix)
+   })
 }
 
 fn is_decoration(id: &[u8]) -> bool {
@@ -163,16 +173,11 @@ fn is_decoration(id: &[u8]) -> bool {
 }
 
 pub(crate) fn is_row(id: &[u8]) -> bool {
-   starts_with_any(id, UPSELL_PREFIXES) || starts_with_any(id, &ORB_PREFIXES)
+   starts_with_any(id, UPSELL_PREFIXES) || is_orb(id)
 }
 
-fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
-   if needle.is_empty() || haystack.len() < needle.len() {
-      return false;
-   }
-   haystack
-      .windows(needle.len())
-      .any(|window| window.eq_ignore_ascii_case(needle))
+fn is_orb(id: &[u8]) -> bool {
+   starts_with_any(id, ORB_PREFIXES)
 }
 
 /// A channel or DM row keeps its own id; the catch-all below must not touch
@@ -180,17 +185,17 @@ fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
 fn is_channel_or_user_row(id: &[u8]) -> bool {
    starts_with_any(
       id,
-      &[b"channel-", b"dm-", b"member-", b"user-", b"guild-member-"],
+      packed!("channel-", "dm-", "member-", "user-", "guild-member-").as_bytes(),
    )
 }
 
 pub(crate) fn is_boost(id: &[u8]) -> bool {
-   starts_with_any(id, &BOOST_PREFIXES)
+   starts_with_any(id, BOOST_PREFIXES)
       || (!is_channel_or_user_row(id) && contains_ignore_ascii_case(id, b"boost"))
 }
 
 pub(crate) fn is_shop(id: &[u8]) -> bool {
-   starts_with_any(id, &SHOP_PREFIXES)
+   starts_with_any(id, SHOP_PREFIXES)
       || (!is_channel_or_user_row(id) && contains_ignore_ascii_case(id, b"shop"))
 }
 
@@ -202,24 +207,25 @@ pub(crate) fn is_staff(id: &[u8]) -> bool {
 /// profiles, member rows and the profile editor; the settings, coachmarks and
 /// adopt flow use the same families. Hiding the element removes its layout
 /// slot, not only its paint.
-const TAG_PREFIXES: &[&[u8]] = &[
-   b"dm-tag",
-   b"friend-tag",
-   b"gdm-tag",
-   b"guild-tag",
-   b"guild_tag",
-   b"clan-tag",
-   b"clan_tag",
-   b"server-tag",
-   b"server_tag",
-   b"profile-guild-tag",
-   b"shell-profile-server-tag",
-   b"live-clan-tag",
-   b"no-server-tag",
-   b"wysiwyg-server-tag",
-   b"wys-server-tag",
-   b"tag-picker-create",
-];
+const TAG_PREFIXES: &[u8] = packed!(
+   "dm-tag",
+   "friend-tag",
+   "gdm-tag",
+   "guild-tag",
+   "guild_tag",
+   "clan-tag",
+   "clan_tag",
+   "server-tag",
+   "server_tag",
+   "profile-guild-tag",
+   "shell-profile-server-tag",
+   "live-clan-tag",
+   "no-server-tag",
+   "wysiwyg-server-tag",
+   "wys-server-tag",
+   "tag-picker-create",
+)
+.as_bytes();
 
 pub(crate) fn is_server_tag(id: &[u8]) -> bool {
    starts_with_any(id, TAG_PREFIXES)
@@ -228,70 +234,73 @@ pub(crate) fn is_server_tag(id: &[u8]) -> bool {
 /// Composer controls that exist only to sell gifts or send a voice message.
 /// The prefix is matched on the Div id, so the icon, label and hit target go
 /// together.
-const COMPOSER_PREFIXES: [&[u8]; 7] = [
-   b"composer.gift",
-   b"composer-gift",
-   b"gift-button",
-   b"gift-box",
-   b"gift-icon",
-   b"voice-message-send",
-   b"composer-voice-message",
-];
+const COMPOSER_PREFIXES: &[u8] = packed!(
+   "composer.gift",
+   "composer-gift",
+   "gift-button",
+   "gift-box",
+   "gift-icon",
+   "voice-message-send",
+   "composer-voice-message",
+)
+.as_bytes();
 
 /// Server boost surfaces: the boost tab, the server settings page, the goal
 /// menu, applied boost cards and the boost marketing page.
-const BOOST_PREFIXES: [&[u8]; 21] = [
-   b"guild-powerups",
-   b"boost-goal",
-   b"applied-boosts",
+const BOOST_PREFIXES: &[u8] = packed!(
+   "guild-powerups",
+   "boost-goal",
+   "applied-boosts",
    // The Guild Boosting component family: applied, unapplied and recommended
    // cards, video cards, the public-servers CTA and the get-Nitro prompt.
-   b"gb-",
-   b"guild-header-coachmark",
-   b"tab-boost",
-   b"guild.action:server_boosts",
-   b"bm-",
-   b"channel-list-boost",
-   b"boost-row",
-   b"boost-banner",
-   b"boost-progress",
-   b"guild-boost",
-   b"premium-guild-",
-   b"channel_list_boost",
-   b"boost_goal",
-   b"boost_row",
-   b"boost_banner",
-   b"boost_progress",
-   b"guild_boost",
-   b"premium_guild",
-];
+   "gb-",
+   "guild-header-coachmark",
+   "tab-boost",
+   "guild.action:server_boosts",
+   "bm-",
+   "channel-list-boost",
+   "boost-row",
+   "boost-banner",
+   "boost-progress",
+   "guild-boost",
+   "premium-guild-",
+   "channel_list_boost",
+   "boost_goal",
+   "boost_row",
+   "boost_banner",
+   "boost_progress",
+   "guild_boost",
+   "premium_guild",
+)
+.as_bytes();
 
 /// Guild Shop surfaces: the tab, page, hero, product rows and checkout.
-const SHOP_PREFIXES: [&[u8]; 23] = [
-   b"guild-shop",
-   b"server-shop",
-   b"game-server-shop",
-   b"game-shop-",
-   b"game_shop-",
-   b"tab-shop",
-   b"guild.action:server_shop",
-   b"guild.action:guild_shop",
-   b"shop-",
-   b"shop_",
-   b"store-",
-   b"store_",
-   b"storefront-",
-   b"storefront_",
-   b"collectibles-shop",
-   b"collectibles_shop",
-   b"channel-list-shop",
-   b"channel-list-store",
-   b"server_shop",
-   b"guild_shop",
-   b"game_server_shop",
-   b"server_store",
-   b"guild_store",
-];
+const SHOP_PREFIXES: &[u8] = packed!(
+   "guild-shop",
+   "server-shop",
+   "game-server-shop",
+   "game-shop-",
+   "game_shop-",
+   "tab-shop",
+   "guild.action:server_shop",
+   "guild.action:guild_shop",
+   "shop-",
+   "shop_",
+   "store-",
+   "store_",
+   "storefront-",
+   "storefront_",
+   "collectibles-shop",
+   "collectibles_shop",
+   "channel-list-shop",
+   "channel-list-store",
+   "server_shop",
+   "guild_shop",
+   "game_server_shop",
+   "server_store",
+   "guild_store",
+)
+.as_bytes();
 
 pub fn install(image: &Image<'static>) {
    let funcs = crate::locs::find_bytes(image, "scan:divhide-prologue", &PROLOGUE)
@@ -318,6 +327,7 @@ pub fn install(image: &Image<'static>) {
    };
    STYLE_MUT.store(gpui.div_style_mut, Ordering::Release);
    DISPLAY.store(style.display, Ordering::Release);
+   SIZE_HEIGHT.store(style.size[1], Ordering::Release);
    IMAGE.store(
       std::ptr::from_ref(image).cast_mut(),
       Ordering::Release,
@@ -482,6 +492,7 @@ struct IdFlags {
    staff:    bool,
    tag:      bool,
    cosmetic: bool,
+   orbs:     bool,
 }
 
 impl IdFlags {
@@ -493,21 +504,20 @@ impl IdFlags {
          || self.staff
          || self.tag
          || self.cosmetic
+         || self.orbs
    }
 }
 
 fn classify(id: &[u8], settings: config::Flags) -> IdFlags {
    let result = IdFlags {
       row:      settings.promo_rows && is_row(id),
-      composer: settings.composer_buttons
-         && COMPOSER_PREFIXES
-            .iter()
-            .any(|prefix| id.starts_with(prefix)),
+      composer: settings.composer_buttons && starts_with_any(id, COMPOSER_PREFIXES),
       boost:    settings.server_boost && is_boost(id),
       shop:     settings.server_shop && is_shop(id),
       staff:    settings.staff_tag && is_staff(id),
       tag:      settings.server_tags && is_server_tag(id),
       cosmetic: settings.profile_decorations && is_decoration(id),
+      orbs:     settings.orbs && is_orb(id),
    };
    log_ui(id, result.hidden());
    result
@@ -644,8 +654,10 @@ unsafe extern "C" fn detour_elem(out: *mut u8, div: *mut u8, id: *const u8) -> *
 #[cfg(test)]
 mod tests {
    use super::{
-      Image, element_name, is_boost, is_decoration, is_row, is_server_tag, is_shop, is_staff,
+      Image, classify, element_name, is_boost, is_decoration, is_orb, is_row, is_server_tag,
+      is_shop, is_staff,
    };
+   use crate::config;
 
    #[test]
    fn hides_decoration_and_banner_layers() {
@@ -663,6 +675,15 @@ mod tests {
          &b"profile-embed-card-decoration"[..],
          &b"identity-nameplate-tile"[..],
          &b"identity-decoration"[..],
+         &b"profile-badges"[..],
+         &b"profile_badge_row"[..],
+         &b"profile-card-badges"[..],
+         &b"profile-embed-badges-unread-dot"[..],
+         &b"username-badges-row"[..],
+         &b"acct-badges-count"[..],
+         &b"account-badges-list-item"[..],
+         &b"acct-edit"[..],
+         &b"account-edit-list-item"[..],
       ] {
          assert!(is_decoration(id), "{:?} was kept", String::from_utf8_lossy(id));
       }
@@ -670,6 +691,8 @@ mod tests {
          &b"channel-1"[..],
          &b"dm-friends"[..],
          &b"settings-row"[..],
+         &b"unread-badge"[..],
+         &b"notification-badge"[..],
       ] {
          assert!(!is_decoration(id), "{:?} was hidden", String::from_utf8_lossy(id));
       }
@@ -714,6 +737,39 @@ mod tests {
       }
    }
 
+
+   #[test]
+   fn orbs_switch_hides_orb_surfaces_even_without_promo_rows() {
+      let orbs = config::Flags {
+         orbs: true,
+         ..config::Flags::default()
+      };
+      for id in [
+         &b"orb-void-stage"[..],
+         &b"orb-wallet"[..],
+         &b"balance-orb-loop"[..],
+         &b"orbs-balance"[..],
+         &b"orb_void_volume"[..],
+         &b"account-orb-wallet"[..],
+         &b"account-orbs-list-item"[..],
+         &b"acct-orbs"[..],
+         &b"virtual-currency-card"[..],
+      ] {
+         assert!(
+            classify(id, orbs).hidden(),
+            "{:?} was kept",
+            String::from_utf8_lossy(id)
+         );
+      }
+      assert!(!is_orb(b"orbit-card"));
+      assert!(!is_orb(b"absorb"));
+      assert!(!classify(b"orb-void-stage", config::Flags::default()).hidden());
+      let promo = config::Flags {
+         promo_rows: true,
+         ..config::Flags::default()
+      };
+      assert!(classify(b"orb-void-stage", promo).hidden());
+   }
 
    #[test]
    fn classifies_server_tag_surfaces() {

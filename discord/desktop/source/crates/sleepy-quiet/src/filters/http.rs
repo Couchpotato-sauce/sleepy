@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::{
-   config,
+   config, contains_ignore_ascii_case,
    filters::{declutter, notrack, urls},
    net::RequestAction,
 };
@@ -58,7 +58,8 @@ fn rewrite_message_body(body: &[u8], config: &config::Config) -> RequestAction {
 
 /// Hosts that never need to be reached by a privacy build. These are checked
 /// on the full URL because they are not Discord API paths.
-const BLOCKED_HOSTS: &[&str] = &[
+const BLOCKED_HOSTS: &str = packed!(
+
    "app.adjust.com",
    "api.spotify.com",
    "braintreegateway.com",
@@ -118,12 +119,13 @@ const BLOCKED_HOSTS: &[&str] = &[
    "amplitude.com",
    "segment.io",
    "qualtrics.com",
-];
+);
 
 /// Paths that are pure promotion, quest, Orb or shop surfaces. Dropping the
 /// request (rather than only emptying the reply) keeps them off the network
 /// and stops retries from re-fetching them.
-const BLOCKED_PATHS: &[&str] = &[
+const BLOCKED_PATHS: &str = packed!(
+
    // Analytics, science and error reporting. These cover both the direct
    // routes and the hyphenated spellings used by the mobile bundle. The
    // `/science` route stays with `notrack`, which keeps the badge policy.
@@ -145,13 +147,16 @@ const BLOCKED_PATHS: &[&str] = &[
    "/ads/",
    // Promotion, quest, Orb, wishlist and shop surfaces.
    "/quest",
-   "/storefront",
    "/shop",
    "/game-shop",
    "/collectibles",
    "/users/@me/claim-premium-collectibles-product",
    "/users/@me/valid-collectibles-gift-recipients-batch",
    "/orbs",
+   "/orb-void",
+   "/orb_void",
+   "/orb-wallet",
+   "/orb_wallet",
    "/wishlist",
    "/virtual-currency",
    "/virtual_currency",
@@ -176,7 +181,6 @@ const BLOCKED_PATHS: &[&str] = &[
    "/creator-monetization",
    // Billing, checkout and entitlements.
    "/billing",
-   "/billing/promotions",
    "/users/@me/billing",
    "/gift",
    "/subscription",
@@ -201,7 +205,7 @@ const BLOCKED_PATHS: &[&str] = &[
    "/partner-sdk/storefront",
    "/users/@me/entitlements",
    "/entitlement",
-];
+);
 
 /// The authority (`host[:port]`) of an absolute URL.
 fn authority(url: &str) -> &str {
@@ -210,29 +214,36 @@ fn authority(url: &str) -> &str {
    &rest[..end]
 }
 
+fn has_domain_suffix(hostname: &str, suffix: &str) -> bool {
+   let host = hostname.as_bytes();
+   let suffix = suffix.as_bytes();
+   if host.len() <= suffix.len() {
+      return false;
+   }
+   let at = host.len() - suffix.len();
+   host[at - 1] == b'.' && host[at..].eq_ignore_ascii_case(suffix)
+}
+
 /// The host and URL gate before the API-only filters run.
 pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
    let authority = authority(url);
    // Userinfo is not part of the host; a URL such as
    // `https://user@sentry.io/x` must still match the blocked host.
-   let host = authority
-      .rsplit_once('@')
-      .map_or(authority, |(_, host)| host)
-      .to_ascii_lowercase();
-   let hostname = host.split(':').next().unwrap_or(&host).trim_end_matches('.');
+   let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+   let hostname = host.split(':').next().unwrap_or(host).trim_end_matches('.');
    let path = url.split_once("://").map_or(url, |(_, rest)| {
       rest.find('/').map_or("", |at| &rest[at..])
    });
-   let paypal_logger = hostname == "www.paypal.com"
+   let paypal_logger = hostname.eq_ignore_ascii_case("www.paypal.com")
       && clean_path(path).contains("/xoplatform/logger");
-   let blocked = BLOCKED_HOSTS.iter().any(|blocked| {
-      if blocked.contains('.') {
-         hostname == *blocked
-            || hostname
-               .strip_suffix(blocked)
-               .is_some_and(|prefix| prefix.ends_with('.'))
+   let blocked = BLOCKED_HOSTS.split('\n').any(|blocked| {
+      if blocked.is_empty() {
+         false
+      } else if blocked.contains('.') {
+         hostname.eq_ignore_ascii_case(blocked)
+            || has_domain_suffix(hostname, blocked)
       } else {
-         hostname.contains(blocked)
+         contains_ignore_ascii_case(hostname.as_bytes(), blocked.as_bytes())
       }
    });
    if paypal_logger || blocked {
@@ -242,7 +253,8 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
    // the API. Blocking them keeps already-cached user objects from painting a
    // decoration whose data the streamed-body filter could not reach. Tag badge
    // images follow `serverTags`.
-   let cdn = hostname == "cdn.discordapp.com" || hostname == "media.discordapp.net";
+   let cdn = hostname.eq_ignore_ascii_case("cdn.discordapp.com")
+      || hostname.eq_ignore_ascii_case("media.discordapp.net");
    if cdn {
       let flags = config::flags();
       let asset = clean_path(path);
@@ -278,8 +290,8 @@ pub fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
    if clean.contains("/powerups")
       || (!clean.starts_with("/channels/")
          && BLOCKED_PATHS
-            .iter()
-            .any(|blocked| clean.starts_with(blocked)))
+            .split('\n')
+            .any(|blocked| !blocked.is_empty() && clean.starts_with(blocked)))
    {
       return RequestAction::Drop;
    }
@@ -402,9 +414,14 @@ pub fn on_response(path: &str, status: u16, body: &[u8]) -> Option<Vec<u8>> {
       return None;
    }
    let mut value = serde_json::from_slice::<Value>(body).ok()?;
-   declutter::response(&mut value, path, &config::get())
-      .then(|| serde_json::to_vec(&value).ok())
-      .flatten()
+   let config = config::get();
+   let mut changed = declutter::response(&mut value, path, &config);
+   // The bulk user-guild-settings fetch can arrive after READY and would
+   // otherwise restore the client's hoisting default for every guild.
+   if path == "/users/@me/guilds/settings" {
+      changed |= super::gateway::force_channel_hoisting(&mut value);
+   }
+   changed.then(|| serde_json::to_vec(&value).ok()).flatten()
 }
 
 #[cfg(test)]
@@ -573,12 +590,23 @@ mod tests {
    }
 
    #[test]
+   fn guild_settings_responses_lose_channel_hoisting() {
+      let settings = br#"[{"guild_id":"1","muted":false,"channel_hoisting":true},{"guild_id":"2","muted":true,"channel_hoisting":false}]"#;
+      let out =
+         on_response("/users/@me/guilds/settings", 200, settings).expect("a replacement");
+      let value: Value = serde_json::from_slice(&out).unwrap();
+      assert_eq!(value[0]["channel_hoisting"], false);
+      assert_eq!(value[1]["channel_hoisting"], false);
+   }
+
+   #[test]
    fn response_filters_only_watch_known_paths() {
       for (method, path) in [
          ("GET", "/quests/@me"), ("GET", "/users/@me"), ("GET", "/channels"),
          ("GET", "/channels/42/messages"), ("POST", "/users/@me/messages/search/tabs"),
          ("PATCH", "/channels/42/messages/1"), ("GET", "/relationships"),
          ("GET", "/users/@me/relationships"), ("GET", "/private-channels"),
+         ("GET", "/users/@me/guilds/settings"),
       ] {
          assert_eq!(response_path(method, path).as_deref(), Some(path));
       }

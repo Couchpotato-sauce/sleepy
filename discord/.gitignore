@@ -15,3 +15,6 @@ desktop/arch/src/
 
 # Webhook credential — never commit.
 .webhook
+
+# Local loader comparison builds.
+desktop/source/lib-*.so

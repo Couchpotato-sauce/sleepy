@@ -29,6 +29,15 @@
 #[cfg(not(feature = "phoenix-2498"))]
 compile_error!("sleepy-quiet is built for Phoenix 0.1.0.2498; enable `phoenix-2498`");
 
+/// Joins string literals into one newline-delimited blob. A packed list ships
+/// one separator byte per entry instead of a 16-byte slice header; the
+/// helpers skip the empty line left by the trailing separator.
+macro_rules! packed {
+   ($($entry:literal),* $(,)?) => {
+      concat!($($entry, "\n"),*)
+   };
+}
+
 mod composer;
 mod config;
 mod cosmetic_assets;
@@ -137,6 +146,16 @@ pub(crate) fn fallback_base() -> std::path::PathBuf {
 
 /// An environment path only when it is absolute. A relative value would let
 /// a planted working directory supply config, cache or logs.
+/// Returns whether `haystack` contains `needle`, ignoring ASCII case.
+pub(crate) fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+   if needle.is_empty() || haystack.len() < needle.len() {
+      return false;
+   }
+   haystack
+      .windows(needle.len())
+      .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
 pub(crate) fn absolute(value: &OsStr) -> Option<std::path::PathBuf> {
    let path = std::path::PathBuf::from(value);
    path.is_absolute().then_some(path)
@@ -373,11 +392,21 @@ fn prepare(path: String) -> Result<(), String> {
    // `prepare` returns. Leak the descriptor, not the mapping: the segments
    // point into the process executable, which lives for the whole process.
    let image = &*Box::leak(Box::new(image));
-   // The locator recipes are verified for exactly one build. Patching a
-   // different Phoenix would mix stock code with 2498 offsets, so the loader
-   // stays inert until the app tree is the supported build.
-   if !phoenix_sigs::desktop::is_2498(image) {
-      log::warn!("quiet: unsupported Phoenix build; the loader only patches 0.1.0.2498");
+   // The full locator recipes are verified for exactly one build. 100825
+   // gets only the build-independent gate and expiry patches until the rest
+   // of the port lands; a wrong-build mix would corrupt the client.
+   let build_2498 = phoenix_sigs::desktop::is_2498(image);
+   let build_100825 = phoenix_sigs::desktop::is_100825(image);
+   if !build_2498 && !build_100825 {
+      log::warn!(
+         "quiet: unsupported Phoenix build; the loader patches 0.1.0.2498 and 2.0.100825"
+      );
+      return Ok(());
+   }
+   if build_100825 {
+      timed!("build expiry", expiry::install(image));
+      timed!("access gate", open_access_gate(image));
+      log::info!("quiet: 2.0.100825 gate and expiry only; feature hooks wait for the port");
       return Ok(());
    }
    timed!("cosmetic assets", cosmetic_assets::install(image));

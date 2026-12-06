@@ -1,5 +1,11 @@
 # Voice channel hoisting — 2026-11-29
 
+> Superseded by
+> [`desktop-voice-hoisting-2026-12-05.md`](desktop-voice-hoisting-2026-12-05.md).
+> The experiment only styles the row, but the per-guild `channel_hoisting`
+> setting is the ordering switch. The loader now forces that setting off and
+> removes the experiment assignment, and keeps the snapshot position sort.
+
 ## Symptom
 
 Joining a custom voice channel can show that channel at the top of the guild's

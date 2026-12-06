@@ -1,10 +1,10 @@
 # Desktop joined-voice-channel hoisting — 2026-11-29
 
 > Superseded by
-> [`desktop-voice-hoisting-2026-11-29.md`](desktop-voice-hoisting-2026-11-29.md).
-> The experiment only styles the row; it does not order the list. The final
-> loader sorts guild channel snapshots by position and leaves the experiment
-> and its assignment stock.
+> [`desktop-voice-hoisting-2026-12-05.md`](desktop-voice-hoisting-2026-12-05.md).
+> The per-guild `channel_hoisting` setting is the ordering switch; the
+> experiment only styles the row. The final loader forces the setting off and
+> removes the experiment assignment, and keeps the snapshot position sort.
 
 ## Symptom
 

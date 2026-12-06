@@ -5,26 +5,46 @@ pub mod pattern;
 #[cfg(target_arch = "x86_64")]
 pub mod x86;
 
-#[derive(Debug, flub::Error)]
+#[derive(Debug)]
 pub enum Error {
-   #[error("could not hook {target:#x}: {message}")]
    Attach {
       target: usize,
       message: &'static str,
    },
-   #[error("{addr:#x} is not in any mapping")]
-   Unmapped { addr: usize },
-   #[error("could not restore page {addr:#x} ({state})")]
+   Unmapped {
+      addr: usize,
+   },
    Restore {
-      addr: usize,
+      addr:  usize,
       state: &'static str,
-      #[source]
       source: std::io::Error,
    },
-   #[error("mprotect {addr:#x}")]
    Protect {
-      addr: usize,
-      #[source]
+      addr:   usize,
       source: std::io::Error,
    },
+}
+
+impl std::fmt::Display for Error {
+   fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      match self {
+         Self::Attach { target, message } => {
+            write!(formatter, "could not hook {target:#x}: {message}")
+         },
+         Self::Unmapped { addr } => write!(formatter, "{addr:#x} is not in any mapping"),
+         Self::Restore { addr, state, .. } => {
+            write!(formatter, "could not restore page {addr:#x} ({state})")
+         },
+         Self::Protect { addr, .. } => write!(formatter, "mprotect {addr:#x}"),
+      }
+   }
+}
+
+impl std::error::Error for Error {
+   fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+      match self {
+         Self::Restore { source, .. } | Self::Protect { source, .. } => Some(source),
+         Self::Attach { .. } | Self::Unmapped { .. } => None,
+      }
+   }
 }

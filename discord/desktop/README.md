@@ -24,11 +24,16 @@ which removes the Server Shop row next to Browse Channels at its source. The
 stock on 2498 and boost rows are hidden by their Div ids where the client
 builds them. The gateway filter normalizes live guild premium fields.
 
-The gateway also keeps voice channel order stable. Each guild snapshot's
-`channels` array is sorted by `position`, with the channel id as a stable
-tiebreak, so a server array reorder with unchanged positions does not move
-the joined channel. The `2025-12_voice_channel_hoisting` experiment only
-supplies waveform and highlight flags; the loader does not patch it.
+The gateway also handles voice channel order. It can sort each guild
+snapshot's `channels` array by `position`, with the channel id as a stable
+tiebreak, but `sortGuildChannels` now defaults off: the rewrite made the
+channel list jump to the bottom, and the live test with it off stopped the
+jump. The per-guild `channel_hoisting` user setting is forced off in `READY`,
+`READY_SUPPLEMENTAL`, `USER_GUILD_SETTINGS_UPDATE` and the
+`GET /users/@me/guilds/settings` response, and the
+`2025-12_voice_channel_hoisting` experiment assignment is removed; that
+experiment only styles the row. A joined voice channel still moves to the top
+through the native active-now path, which needs a trace before a patch.
 
 The loader also injects a native **Sleepy** tab into User Settings page 24.
 Its Mana switches write `quiet.json` directly; the filters reload it. The page

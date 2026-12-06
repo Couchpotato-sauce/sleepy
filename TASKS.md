@@ -1,9 +1,152 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-12-04
+Updated: 2026-12-06
 
 ## Current requests
 
+- [x] **Stage Phoenix 2.0.100825 and open its gate.**
+      Full tree installed at `discord/build/desktop-current ->
+      desktop-100825` (build `d63169ef…`). The minimal loader `00f9b088…`
+      opens the access gate and disables build expiry; the whole stock client
+      was gate-blocked, so those two patches are required. A no-loader launcher
+      remains at `~/.local/bin/discord-phoenix-stock` for the raw comparison.
+- [ ] **Compare 100825 and port only the fixes that are still needed.**
+      With the gate-only loader, observe the channel-list bottom jump and the
+      joined-voice-channel move; the gateway, Div, TextBlock and HTTP hooks are
+      off. Port the remaining locators and drop 2498 after the comparison.
+- [x] **Run Tinsel and Flint audits on desktop and Android.**
+      Desktop Tinsel returned five findings; the duplicate helper and missing
+      doc comment are fixed, the hot-path matcher stays measure-first, and the
+      argv/length warnings were verified safe. Android Tinsel returned the
+      duplicate target map, unused counter, SHA-1 FIPS call, stale comment and
+      needle-scan findings; all are fixed and the APK is rebuilt. See the
+      [desktop](discord/reference/desktop-audits-2026-12-06.md) note and
+      `sleepy-android/discord/reference/android-audits-2026-12-06.md`.
+- [ ] **Push the desktop and Android branches.**
+      Use the authorized PAT from the prior session with a URL-specific
+      credential helper; never print it.
+- [x] **Run free Tinsel Alpha audits for memory, performance and start speed.**
+      Tinsel Alpha stopped after a progress trace; the Flint 1.1 free retry
+      returned a report and claude-codex verified the low-risk items. The HTTP
+      allocation-free host check, launcher `cksum` merge and dead Home-count
+      cleanup are implemented; the current loader `00f9b088…` (1,186,208
+      bytes) also carries the sidebar fixes and the default-off channel sort,
+      and needs a restart. The rest are measure-first. See the
+      [performance note](discord/reference/desktop-perf-audit-2026-12-06.md).
+- [x] **Run a free security audit of the desktop loader and install path.**
+      The December 2 findings are fixed; no high issue was found. Same-user
+      cache trust, parser fuzzing and a fresh `cargo audit` remain. See the
+      [security note](discord/reference/desktop-security-audit-2026-12-06.md).
+- [x] **Run a free audit of desktop scrolling problems.**
+      Flint's retry ranks the default hide/font mutations first, then the
+      channel sort and store flush; no measured loader regression. Toggle the
+      quiet.json keys or `SLEEPY_NO_STORE_COALESCE=1` and capture an A/B trace
+      before changing code. See the
+      [scrolling note](discord/reference/desktop-scrolling-2026-12-06.md).
+- [x] **Stop the channel list from jumping to the bottom.**
+      Turning off the loader's gateway channel-array sort stopped the jump, so
+      the sort was the cause. `sortGuildChannels` now defaults off; loader
+      `00f9b088…` (1,186,208 bytes) is installed and needs a restart. See the
+      [scrolling note](discord/reference/desktop-scrolling-2026-12-06.md).
+- [x] **Check the development Linux manifest for a newer Phoenix build.**
+      The development channel serves `0.1.0-dev.20261206022811.g66c2368`
+      (build `d63169ef…`, 414,224,112 bytes). The loader is gated to
+      2498/`d4213d3f…`, so the tree is staged at
+      `discord/build/desktop-100825-dl/` and not installed. See the
+      [manifest note](discord/reference/desktop-manifest-2026-12-06.md).
+- [ ] **Port the desktop loader to the December 6 build (`d63169ef…`).**
+      `sigscan` resolves 11 locators and misses 16, including the HTTP
+      transport/responses, host allocator, server tags, store persist and
+      count builders. See the [port assessment](discord/reference/desktop-100825-port-2026-12-06.md).
+- [x] **Remove older desktop build targets.**
+      Only `phoenix-2498` remains; the runtime refuses another build ID and
+      the 2334/2383 recipes are gone.
+- [x] **Match the voice-hoisting experiment's numeric hash and add the sort gate.**
+      The guild-experiment wire shape uses Murmur3 hash `2268936098` in tuple
+      slot 0; the matcher accepts it and the gateway logs whether it rewrites
+      channel order, forces `channel_hoisting` off or strips the experiment.
+      The live test showed the sort caused the bottom jump, so
+      `sortGuildChannels` now defaults off. Loader `00f9b088…` (1,186,208
+      bytes) is installed; restart to map it. See the
+      [sidebar note](discord/reference/desktop-sidebar-hoist-2026-12-06.md).
+- [ ] **Stop the native voice-channel pin.**
+      The loader's `channel_hoisting` override and experiment strip are active,
+      and the experiment is ruled out as the cause. The native active-now path
+      can contain a channel's only row, so a `Div::id` hide or branch flip is
+      unsafe without a trace. The live test with the sort off confirmed the pin
+      is not the sort or the experiment; the 2498 store also has no
+      `channel_hoisting` key. Codex found no verified safe patch for 2498:
+      `+0x48` alone is ORed with the candidate count, and Active Now emits
+      after the ordinary ranges. The exact gated trace points and pass/fail are
+      in the [sidebar note](discord/reference/desktop-sidebar-hoist-2026-12-06.md);
+      capture that trace before any patch.
+- [x] **Stop the channel list from jumping when you join voice (superseded).**
+      The gateway `channel_hoisting` override and the experiment strip did not
+      stop the 2498 hoist; the store carries no such key and the native
+      active-now path remains. The live check is now the open pin task above.
+      See the [hoisting note](discord/reference/desktop-voice-hoisting-2026-12-05.md).
+- [x] **Pack the loader's string lists.** Prefix, path, host, marker and Orb
+      key lists now ship as newline-delimited blobs instead of 16-byte slice
+      headers, and decoration prefixes already covered by the contains checks
+      were removed. The loader fell from 1,212,576 to **1,196,768 bytes**
+      (`38b384be…`, -15,808 bytes) with the same tests and `sigscan` misses.
+      The seed key is unchanged. See the
+      [AVX-512 and size note](discord/reference/desktop-avx512-2026-12-04.md).
+- [x] **Use AVX-512 and drop loader dependencies.** The gateway declutter
+      prefilter uses a runtime-dispatched AVX-512 VBMI table with a scalar
+      fallback; the second-byte filter cuts a realistic presence payload from
+      9.1 s to 2.1 s per 400 MB, and the AVX path is 36× faster on no-marker
+      data. `flub`/`flub-derive` are gone from the loader graph by hand-written
+      `Display`/`Error` impls; `flub` is optional for the sigscan-only file
+      parser. The five known locator misses were reviewed and are not worth
+      locating for this work. See the
+      [AVX-512 note](discord/reference/desktop-avx512-2026-12-04.md).
+- [x] **Explain the desktop memory spike.** The first start after the embed
+      font fix cold-scanned the 467 MB binary for the new
+      `scan:font-style-default` key because the seed had no entry for it.
+      That faulted about 400 MB of binary pages into RSS (627 MB total). A
+      warm-cache restart measured 395 MB RSS / 362 MB PSS with the same
+      loader, and VRAM stayed at 70 MB. The seed now ships the 17-entry cache
+      (22,147 bytes, `7045b45b…`). A second cold scan happened when the
+      `flub` removal changed `phoenix_sigs::SOURCE` and invalidated the old
+      seed key; the seed was regenerated with the new key and a fresh start
+      reuses all 17 entries. See the
+      [memory note](discord/reference/desktop-memory-2026-12-04.md).
+- [x] **Hide Orb surfaces everywhere on the desktop.** `declutter.orbs` now
+      drives its own `Div` flag, and the matcher covers `orb-`, `orb_`,
+      `orbs-`, `orbs_`, `balance-orb`, `balance_orb`, `xgp-orb`, `nitro-orb`,
+      `pdp-orb`, and virtual-currency ids. Orb gateway/account keys and the
+      `/orb-void`, `/orb-wallet` request paths are stripped or dropped too.
+      Loader `38b384be…` (1,196,768 bytes) is installed; the running client maps its previous loader until the next restart; visual
+      verification is pending. See the
+      [Orb note](discord/reference/desktop-orbs-2026-12-04.md).
+- [x] **Hide profile and account badges.** The profile-decoration switch now
+      covers `profile-badge`, `profile_badge`, `profile-card-badge`,
+      `profile-embed-badge`, `username-badges`, `acct-badge`, `account-badge`
+      and the account pop-out badge prompt. The account menu's Edit Profile
+      row is hidden too. Generic unread and notification badges stay visible.
+      Loader `38b384be…` is installed; visual check is pending. The
+      account-menu separators remain: the parent-gated `Div::child` hook
+      never matched because the menu applies its ids after its children are
+      built, and the global 1 px replacement black-screened the client, so
+      both were removed. See the
+      [badge note](discord/reference/desktop-profile-badges-2026-12-04.md).
+- [x] **Check Sunbird PR 485.** It is an open Sunbird-only `no-telemetry`
+      plugin, not loadable by Sleepy. Its route table assumes `/metrics` and
+      `/applications/detectable`, while this 2498 tree uses `/metrics/v2` and
+      `/applications/non-games/detectable` (plus `/games/detectable`), and its
+      exact-path check would miss those subpaths. Sleepy already blocks
+      `/science`, `/analytics`, `/metrics`, `/track`, and `/telemetry` by
+      prefix and keeps the badge policy; no code was ported. See the
+      [PR review](discord/reference/sunbird-pr-485-2026-12-04.md).
+- [x] **Fix the embed title layout with the system font.** The title runs were
+      measured with the host family and drawn with the desktop family because
+      the font write landed after the text style copy. The loader now writes
+      the family into `StyleRefinement::default` before that copy, keeping the
+      `Div`/`TextBlock` writes as fallbacks. The fix shipped in `d0e82a40…`
+      (1,204,752 bytes) and is included in the installed `38b384be…` loader;
+      the live visual check is pending. See the
+      [embed font note](discord/reference/desktop-embed-font-2026-12-04.md).
 - [x] **Run the loader performance, memory and VRAM audit.** `claude-codex`
       hit the Codex weekly 429, so a fresh read-only subagent ran the same
       review. The loader is near its practical floor; the biggest safe win is
@@ -29,7 +172,8 @@ Updated: 2026-12-04
       [Sunbird check](discord/reference/sunbird-2026-12-04.md).
 - [x] **Update the Android tree to Discord 358.4 (358204).** The separate
       `../sleepy-android` tree staged an unsigned APK and passed the patch
-      suite; signing and the phone checks are pending. See its
+      suite. The phone-key signed APK is installed (267,128,673 bytes,
+      versionCode 358204); visual checks are pending. See its
       `discord/reference/android-358204-2026-12-04.md`.
 
 - [x] **Verify the Phoenix 2498 release.** Remove the banner jump into the
@@ -478,9 +622,11 @@ Updated: 2026-12-04
   so the section is never added to the layout vector; the builder header, row
   and label patches stay.
 - **Voice channel order.** The gateway sorts each guild snapshot's `channels`
-  array by `position` with the channel id as a tiebreak. The
-  `2025-12_voice_channel_hoisting` experiment only styles the row and is not
-  patched.
+  array by `position` with the channel id as a tiebreak, forces the per-guild
+  `channel_hoisting` setting off in `READY`, `READY_SUPPLEMENTAL` and
+  `USER_GUILD_SETTINGS_UPDATE`, and removes the
+  `2025-12_voice_channel_hoisting` experiment assignment. See the
+  [hoisting note](discord/reference/desktop-voice-hoisting-2026-12-05.md).
 - **DM recipient updates keep decorations and tags off.** The gateway filter
   covers `CHANNEL_RECIPIENT_ADD` and `CHANNEL_RECIPIENT_REMOVE` on desktop.
 - **Element-hiding review.** Sunbird, Phoenix forks, GPUI inspectors and the

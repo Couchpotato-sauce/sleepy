@@ -61,10 +61,21 @@ const LINUX_2498_BUILD_ID: [u8; 20] = [
    0x9d, 0xfa, 0x13, 0x51,
 ];
 
+const LINUX_100825_BUILD_ID: [u8; 20] = [
+   0xd6, 0x31, 0x69, 0xef, 0xf1, 0x2b, 0xb3, 0xb2, 0xd5, 0x58, 0xd4, 0x31, 0x23, 0x08, 0x59, 0xba,
+   0x1d, 0x53, 0x91, 0xa4,
+];
+
 /// Whether the image is the verified Linux 2498 build.
 #[must_use]
 pub fn is_2498(image: &Image<'_>) -> bool {
    image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_2498_BUILD_ID)
+}
+
+/// Whether the image is the installed Linux 2.0.100825 build.
+#[must_use]
+pub fn is_100825(image: &Image<'_>) -> bool {
+   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_100825_BUILD_ID)
 }
 
 /// Win64 `MessageRow::render` and `build_message_body` prologue: 8 pushes and

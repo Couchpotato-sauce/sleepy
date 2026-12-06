@@ -12,16 +12,29 @@ const SEED: &str = "MESSAGE_CREATE";
 const DOMAIN_SEED: &str = "READY_SUPPLEMENTAL";
 const MAX_NAME: usize = 64;
 
-#[derive(Debug, flub::Error)]
+#[derive(Debug)]
 pub enum Error {
-   #[error("no gateway table holds {seed}")]
-   NotFound { seed: &'static str },
-   #[error("{} gateway tables hold {seed}", .slots.len())]
+   NotFound {
+      seed: &'static str,
+   },
    Ambiguous {
       seed:  &'static str,
       slots: Vec<usize>,
    },
 }
+
+impl std::fmt::Display for Error {
+   fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      match self {
+         Self::NotFound { seed } => write!(formatter, "no gateway table holds {seed}"),
+         Self::Ambiguous { seed, slots } => {
+            write!(formatter, "{} gateway tables hold {seed}", slots.len())
+         },
+      }
+   }
+}
+
+impl std::error::Error for Error {}
 
 /// A gateway event that exists in the loaded target. Only
 /// [`GatewayRegistry`] makes these, so holding one proves the event is live.

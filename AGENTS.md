@@ -86,8 +86,8 @@ an optional upstream checkout for research only.
 | `Div::id` | `display: none` for promo rows and boost/shop families, including the `ElementId` variant and the Guild Powerups **Boost Goal** card; writes `font_family` on every named id'd Div |
 | `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block; color-emoji labels use the system font on 2498 |
 | pending-count builders | Hides friend and message request badges |
-| gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, channel-array position sort |
-| voice order | Sorts guild `channels` by position with id tiebreak; does not patch the visual experiment |
+| gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, opt-in channel-array position sort (default off) |
+| voice order | Forces `channel_hoisting` off and removes the visual experiment assignment; the joined row still hoists through the native active-now path |
 | HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing, and tag stripping |
 | server tag badges | Takes the client's own no-badge or empty path in the Friends, DM, tag-list, clan-tag, and row-tag builders, including the DM row's whole-pill absent path and the shared user record's absent tag field |
 | build expiry | Copies the Alpha state function's own "not expiring" return over its entry; `SLEEPY_NO_EXPIRY=1` leaves it |
@@ -95,11 +95,17 @@ an optional upstream checkout for research only.
 | startup cleanup | Returns the locator index and free allocator pages once |
 | log files | Opens under `discord-phoenix/logs/` go to `/dev/null`; the journal keeps errors and voice-jitter warnings |
 
-The gateway keeps voice channel order stable by sorting each guild snapshot's
-`channels` array by `position`, with the channel id as a stable tiebreak. A
-server array reorder with unchanged positions therefore does not move the
-joined channel. The `2025-12_voice_channel_hoisting` experiment only supplies
-waveform and highlight flags, so the loader does not patch it.
+The gateway can sort each guild snapshot's `channels` array by `position`,
+with the channel id as a stable tiebreak, but `sortGuildChannels` now defaults
+off: the rewrite made the 2498 channel list jump to the bottom, and the live
+test with it off stopped the jump. The gateway also forces the per-guild
+`channel_hoisting` user setting off in `READY`, `READY_SUPPLEMENTAL`,
+`USER_GUILD_SETTINGS_UPDATE` and the `GET /users/@me/guilds/settings`
+response, and removes the `2025-12_voice_channel_hoisting` assignment; that
+experiment only styles the row. The 2498 store does not carry the
+`channel_hoisting` key, and a joined voice channel still moves to the top
+through the native active-now path. The next step is a sanitized
+producer/renderer trace, not another guess.
 
 The server tag badge patch covers the rows whose streamed user objects the
 HTTP filter never sees. It is gated by `serverTags`, checks the exact Phoenix

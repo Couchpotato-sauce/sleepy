@@ -21,6 +21,10 @@ pub struct Config {
    pub declutter: Declutter,
    pub notrack: NoTrack,
    pub clear_urls: bool,
+   /// Sort guild snapshot channel arrays by `(position, id)`. Default off:
+   /// the rewrite caused the channel list to jump to the bottom on 2498.
+   /// Turn it on only to test snapshot reorder handling.
+   pub sort_guild_channels: bool,
    pub silent_typing: bool,
    pub fix_embeds: FixEmbeds,
    pub extras: Extras,
@@ -38,6 +42,7 @@ impl Default for Config {
          declutter: Declutter::default(),
          notrack: NoTrack::default(),
          clear_urls: true,
+         sort_guild_channels: false,
          silent_typing: true,
          fix_embeds: FixEmbeds::default(),
          extras: Extras::default(),
@@ -60,6 +65,7 @@ pub struct Flags {
    pub staff_tag: bool,
    pub server_tags: bool,
    pub profile_decorations: bool,
+   pub orbs: bool,
    pub system_font: bool,
    pub hide_friend_requests: bool,
    pub hide_message_requests: bool,
@@ -75,6 +81,7 @@ const FLAG_PROFILE_DECORATIONS: u16 = 1 << 6;
 const FLAG_HIDE_FRIEND_REQUESTS: u16 = 1 << 7;
 const FLAG_HIDE_MESSAGE_REQUESTS: u16 = 1 << 8;
 const FLAG_SERVER_TAGS: u16 = 1 << 9;
+const FLAG_ORBS: u16 = 1 << 10;
 const FLAGS_READY: u16 = 1 << 15;
 
 static FLAGS: AtomicU16 = AtomicU16::new(0);
@@ -102,6 +109,9 @@ fn flag_bits(config: &Config) -> u16 {
    if config.declutter.profile_decorations {
       bits |= FLAG_PROFILE_DECORATIONS;
    }
+   if config.declutter.orbs {
+      bits |= FLAG_ORBS;
+   }
    if config.system_font {
       bits |= FLAG_SYSTEM_FONT;
    }
@@ -123,6 +133,7 @@ fn flags_from_bits(bits: u16) -> Flags {
       staff_tag: bits & FLAG_STAFF_TAG != 0,
       server_tags: bits & FLAG_SERVER_TAGS != 0,
       profile_decorations: bits & FLAG_PROFILE_DECORATIONS != 0,
+      orbs: bits & FLAG_ORBS != 0,
       system_font: bits & FLAG_SYSTEM_FONT != 0,
       hide_friend_requests: bits & FLAG_HIDE_FRIEND_REQUESTS != 0,
       hide_message_requests: bits & FLAG_HIDE_MESSAGE_REQUESTS != 0,
@@ -426,6 +437,8 @@ type CacheEntry = Option<(Option<Stamp>, Instant, Arc<Config>)>;
 
 static CACHE: OnceLock<Mutex<CacheEntry>> = OnceLock::new();
 
+/// Returns the `quiet.json` path, honoring an absolute `QUIET_CONFIG`
+/// override.
 pub fn path() -> PathBuf {
    if let Some(path) = std::env::var_os("QUIET_CONFIG").and_then(|value| crate::absolute(&value)) {
       return path;
@@ -678,6 +691,14 @@ mod tests {
    }
 
    #[test]
+   fn orb_flag_follows_the_orbs_switch() {
+      let mut config = Config::default();
+      assert!(flags_from_bits(flag_bits(&config)).orbs);
+      config.declutter.orbs = false;
+      assert!(!flags_from_bits(flag_bits(&config)).orbs);
+   }
+
+   #[test]
    fn defaults_keep_the_privacy_filters_on() {
       let config = Config::default();
       assert!(config.notrack.disable_analytics);
@@ -699,5 +720,13 @@ mod tests {
             .expect("parse tag settings");
          assert_eq!(flags_from_bits(flag_bits(&config)).server_tags, expected);
       }
+   }
+
+   #[test]
+   fn sort_guild_channels_gate_defaults_off_and_parses_on() {
+      assert!(!Config::default().sort_guild_channels);
+      let config: Config = serde_json::from_str(r#"{"sortGuildChannels":true}"#)
+         .expect("parse the sort gate");
+      assert!(config.sort_guild_channels);
    }
 }

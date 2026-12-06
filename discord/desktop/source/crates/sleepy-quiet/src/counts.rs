@@ -8,10 +8,7 @@
 //! draws 0. The switches live under `hideCounts` in `quiet.json`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{
-   OnceLock,
-   atomic::{AtomicUsize, Ordering},
-};
+use std::sync::OnceLock;
 
 use phoenix_hook::image::Image;
 use phoenix_sigs::{
@@ -34,21 +31,13 @@ const TALLY_INCOMING: usize = 1;
 /// The tally's count after them, which its readers only add to the others.
 const TALLY_SUMMED: usize = 2;
 
-/// The Home badge's state when it shows a count.
-const STATE_COUNT: u32 = 2;
-/// The Home badge's state when it shows nothing.
-const STATE_NONE: u32 = 0;
-
 /// Linux builds draw each DM badge through its own copy of the badge.
 const BADGES: usize = 2;
 const BADGE_SLOTS: [&str; BADGES] = ["count_slots:dm_friends", "count_slots:dm_requests"];
 static BADGE: [OnceLock<BadgeFn>; BADGES] = [const { OnceLock::new() }; BADGES];
 const BADGE_DETOURS: [BadgeFn; BADGES] = [badge::<0>, badge::<1>];
 static FRIEND_REQUESTS: OnceLock<CountFn> = OnceLock::new();
-static HOME_COUNT: OnceLock<CountFn> = OnceLock::new();
 static TALLY: OnceLock<TallyFn> = OnceLock::new();
-/// The Home badge's trampoline, which [`home_badge_shim`] calls.
-static HOME_BADGE: AtomicUsize = AtomicUsize::new(0);
 
 /// Hooks what draws and computes the counts from [`crate::prepare`], before
 /// Discord's threads run.
@@ -60,20 +49,6 @@ pub fn install(image: &Image<'static>) {
          return;
       },
    };
-   // On 2498 the Home selectors, including the memoized badge builder, call
-   // the shared count. It is already filtered there, before the badge picks
-   // its count or unread-dot state; subtracting again would hide other counts.
-   #[cfg(feature = "phoenix-2498")]
-   let adjust_home = !phoenix_sigs::desktop::is_2498(image);
-   #[cfg(not(feature = "phoenix-2498"))]
-   let adjust_home = true;
-   // The legacy locators read the friend requests count's unpatched code.
-   let home = adjust_home.then(|| {
-      (
-         locs::home_count(image, found.friend_requests),
-         locs::home_badge(image, found.friend_requests),
-      )
-   });
 
    for (index, &func) in found.badges.iter().take(BADGES).enumerate() {
       // SAFETY: runs before Discord's threads, and the detour has the badge's
@@ -104,29 +79,6 @@ pub fn install(image: &Image<'static>) {
             let _ = FRIEND_REQUESTS.set(std::mem::transmute::<usize, CountFn>(original));
          },
       );
-   }
-   if let Some((home, home_state)) = home {
-      // SAFETY: as above, for the count's ABI and the shim which keeps the
-      // Home badge's registers.
-      unsafe {
-         hook(
-            image,
-            home,
-            "count_slots:home",
-            home_count as *const () as usize,
-            |original| {
-               // SAFETY: continuing in the Home button's count.
-               let _ = HOME_COUNT.set(std::mem::transmute::<usize, CountFn>(original));
-            },
-         );
-         hook(
-            image,
-            home_state,
-            "count_slots:home_badge",
-            home_badge_shim as *const () as usize,
-            |original| HOME_BADGE.store(original, Ordering::Release),
-         );
-      }
    }
    // SAFETY: as above, for the tally's ABI.
    unsafe {
@@ -232,12 +184,6 @@ extern "C" fn friend_requests(store: *const u8) -> u32 {
    unsafe { original(store) }
 }
 
-extern "C" fn home_count(store: *const u8) -> u32 {
-   // SAFETY: the trampoline runs the original with Phoenix's argument.
-   let count = unsafe { (*HOME_COUNT.wait())(store) };
-   catch_unwind(AssertUnwindSafe(|| without_friend_requests(store, count))).unwrap_or(count)
-}
-
 extern "C" fn tally(out: *mut u64, store: *const u8) -> *mut u64 {
    // SAFETY: the trampoline runs the original with Phoenix's arguments.
    let returned = unsafe { (*TALLY.wait())(out, store) };
@@ -253,54 +199,4 @@ extern "C" fn tally(out: *mut u64, store: *const u8) -> *mut u64 {
       }
    }));
    returned
-}
-
-/// `count` less the friend requests while they are hidden.
-fn without_friend_requests(store: *const u8, count: u32) -> u32 {
-   match FRIEND_REQUESTS.get() {
-      Some(requests) if config::flags().hide_friend_requests => {
-         // SAFETY: Phoenix passed the store the count came from.
-         count.saturating_sub(unsafe { requests(store) })
-      },
-      _ => count,
-   }
-}
-
-/// Takes the friend requests out of the Home badge the original returned and
-/// answers it as `state | count << 32`.
-extern "C" fn home_badge(store: *const u8, state: u32, count: u32) -> u64 {
-   let (state, count) = if state == STATE_COUNT {
-      let count = catch_unwind(AssertUnwindSafe(|| without_friend_requests(store, count)))
-         .unwrap_or(count);
-      // Phoenix looks for unread DMs only when it counts nothing, so a dot
-      // they would show is lost when only friend requests were counted.
-      (if count == 0 { STATE_NONE } else { STATE_COUNT }, count)
-   } else {
-      (state, count)
-   };
-   u64::from(state) | u64::from(count) << 32
-}
-
-/// [`home_badge_shim`] for the System V ABI, which passes the count in `edx`
-/// already.
-///
-/// # Safety
-///
-/// This replaces the same host function.
-#[unsafe(naked)]
-unsafe extern "C" fn home_badge_shim() {
-   core::arch::naked_asm!(
-      "push rbx",
-      "mov rbx, rdi",
-      "call qword ptr [rip + {original}]",
-      "mov rdi, rbx",
-      "mov esi, eax",
-      "call {adjust}",
-      "mov rdx, rax",
-      "shr rdx, 32",
-      "pop rbx",
-      "ret",
-      original = sym HOME_BADGE,
-      adjust = sym home_badge,
-   );
 }

@@ -30,16 +30,33 @@ fn is_quest_key(key: &str) -> bool {
       "quests" | "quest" | "quest_home" | "quest_id" | "quest_ids" | "bounties" | "special_events"
    )
 }
-const ORB_KEYS: &[&str] = &[
+const ORB_KEYS: &str = packed!(
    "orbs",
    "orb_balance",
    "orbs_balance",
    "orbBalance",
+   "orb_void",
+   "orbVoid",
+   "orbs_arcade",
+   "orbsArcade",
+   "orb_wallet",
+   "orbWallet",
+   "orb_pending_balance",
+   "pending_orb_balance",
+   "orb_quantity",
+   "premium_orb_quantity",
+   "orb_reward",
+   "orb_rewards",
    "totalOrbsRedeemed",
    "orbsRewardAmount",
    "orb_price",
    "premium_orbs",
-];
+   "virtual_currency",
+   "virtual_currency_balance",
+   "virtual_currency_config",
+   "virtualCurrency",
+   "virtualCurrencyBalance",
+);
 fn is_promo_key(key: &str) -> bool {
    matches!(
       key,
@@ -106,7 +123,7 @@ fn should_delete_non_cosmetic(key: &str, config: &Declutter) -> bool {
    (config.staff_tag && (key == "staff_badge" || key == "staff_badge_tooltip"))
       || (config.boost_info && is_boost_key(key))
       || (config.quests && is_quest_key(key))
-      || (config.orbs && ORB_KEYS.contains(&key))
+      || (config.orbs && ORB_KEYS.split('\n').any(|orb| orb == key))
       || (config.promotions && is_promo_key(key))
 }
 
@@ -241,10 +258,12 @@ fn empty_lists(body: &mut Map<String, Value>, keys: &[&str]) -> bool {
    changed
 }
 
-fn remove_keys(body: &mut Map<String, Value>, keys: &[&str]) -> bool {
+fn remove_keys(body: &mut Map<String, Value>, keys: &str) -> bool {
    let mut changed = false;
-   for key in keys {
-      changed = body.remove(*key).is_some() || changed;
+   for key in keys.split('\n') {
+      if !key.is_empty() {
+         changed = body.remove(key).is_some() || changed;
+      }
    }
    changed
 }
@@ -593,10 +612,18 @@ mod tests {
    #[test]
    fn empties_quest_lists() {
       let config = Config::default();
-      let mut value = serde_json::json!({"quests": [{"id": "1"}], "orbs": 4, "keep": true});
+      let mut value = serde_json::json!({
+         "quests": [{"id": "1"}],
+         "orbs": 4,
+         "virtual_currency": {"balance": 4},
+         "orb_void": {"stage": 1},
+         "keep": true
+      });
       assert!(response(&mut value, "/quests/@me", &config));
       assert_eq!(value["quests"], serde_json::json!([]));
-      assert!(value.get("orbs").is_none());
+      for key in ["orbs", "virtual_currency", "orb_void"] {
+         assert!(value.get(key).is_none(), "{key} was kept");
+      }
       assert_eq!(value["keep"], true);
    }
 

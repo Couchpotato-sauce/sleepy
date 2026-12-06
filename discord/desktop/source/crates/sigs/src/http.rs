@@ -102,19 +102,45 @@ impl DesktopHttpTransport {
 
       // 1. The unique anchor string inside `ReqwestTransport::send`.
       let anchor = crate::one("transport anchor", &image.find_bytes(HOST_FILE_ANCHOR))?;
-      let lea = *crate::desktop::lea_refs(image, anchor)
-         .first()
-         .ok_or("transport anchor is never loaded")?;
-      let (send_fn, send_end) = image
-         .function_bounds(lea)
-         .ok_or("ReqwestTransport::send has no unwind entry")?;
-      let request = request_layout(
-         abi,
-         image
-            .read(send_fn, send_end - send_fn)
-            .ok_or("send is unreadable")?,
-         send_fn,
-      )?;
+      let mut candidates: Vec<(usize, usize)> = Vec::new();
+      for lea in crate::desktop::lea_refs(image, anchor) {
+         if let Some((start, end)) = image.function_bounds(lea)
+            && !candidates.iter().any(|&(seen, _)| seen == start)
+         {
+            candidates.push((start, end));
+         }
+      }
+      if candidates.is_empty() {
+         return Err("transport anchor is never loaded".to_owned());
+      }
+      let mut last_error = "no ReqwestTransport::send candidate".to_owned();
+      for (send_fn, send_end) in candidates {
+         let Some(code) = image.read(send_fn, send_end - send_fn) else {
+            continue;
+         };
+         let request = match request_layout(abi, code, send_fn) {
+            Ok(request) => request,
+            Err(err) => {
+               last_error = err;
+               continue;
+            },
+         };
+         match Self::from_send(image, abi, send_fn, send_end, request) {
+            Ok(found) => return Ok(found),
+            Err(err) => last_error = err,
+         }
+      }
+      Err(last_error)
+   }
+
+   /// Finishes discovery from one `ReqwestTransport::send` candidate.
+   fn from_send(
+      image: &Image<'_>,
+      abi: Abi,
+      send_fn: usize,
+      send_end: usize,
+      request: RequestLayout,
+   ) -> Found<Self> {
 
       // 2. Every `dyn Transport` vtable slot in `.rdata` pointing to `send_fn`.
       // Those slots are diagnostics for `sigscan`; the loader only patches the

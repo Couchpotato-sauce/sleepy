@@ -4,10 +4,23 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Fixed
+
+- Your channel list no longer jumps to the bottom. The gateway channel-array sort is off by default; set `sortGuildChannels` to `true` only to test snapshot reorder handling.
+
 ### Changed
 
-- You run Phoenix 0.1.0.2498: the app tree is staged as `desktop-current`, the loader targets 2498, and the old 2334 and 2383 recipes are gone.
+- Your loader checks blocked hosts without a per-request lowercase copy; the HTTP gate compares case-insensitively and keeps the blocked lists static.
+- Your launcher computes the idle checksum stamps in one `cksum` call and falls back per file for missing or ambiguous inputs.
+- Your loader no longer carries the pre-2498 Home-count hook; the 2498 shared count already covers Home, and the offline locators stay for `sigscan`.
+- You run Phoenix 2.0.100825: the app tree is `desktop-current -> desktop-100825`, and the loader opens its access gate and disables build expiry. The other Sleepy feature hooks stay off until the 100825 port lands.
 - Package `0.1.0.2498-7` ships the 1,201,880-byte optimized loader (`fe7cf2fe…`); the package is `a8743b31…` (365,018,178 bytes). See the [loader optimization note](reference/desktop-perf-audit-2026-12-04.md) for hashes and gates.
+- The installed loader keeps the embed font, Orb, profile-badge and voice-hoisting fixes, the AVX-512 prefilter, the HTTP host allocation fix, the launcher checksum merge, the dead Home-count cleanup, the numeric guild-experiment hash and the `sortGuildChannels` gate, and adds the 100825 gate and expiry; it is `00f9b088…` (1,186,208 bytes), and restart Discord to map it. Package `2498-7` still carries `fe7cf2fe…` until it is rebuilt.
+- Your loader logs when it rewrites channel order, forces `channel_hoisting` off or strips the voice-hoisting experiment, and the `sortGuildChannels` quiet.json key turns the channel sort on for a test.
+- The gateway declutter prefilter checks 64 bytes at a time with AVX-512 VBMI when the CPU supports it, and uses a second-byte filter before the marker loop; the scalar path remains for other CPUs. See the [AVX-512 note](reference/desktop-avx512-2026-12-04.md).
+- The loader no longer builds `flub` or `flub-derive`; `phoenix-hook` and the gateway registry use hand-written `Display`/`Error` impls, and `flub` is optional for the sigscan-only file parser.
+- The loader's string lists are packed into newline-delimited blobs, and the decoration prefixes that the existing contains checks already covered are removed. The loader is 15,808 bytes smaller than the `980c1047…` build.
+- The 1 px divider child hook was removed after it left the client with a black screen; the account-menu separators remain.
 - The launcher skips `quietctl.py _prepare` while a client is running and reuses a prepare stamp on idle launches; a changed helper, `quiet.json`, `device_prefs.json`, profile set or missing migration marker re-runs it.
 - Gateway events are parsed once from bytes, the declutter prefilter table is built at compile time, URL cleaning lowercases the host once and skips percent-decoding keys without `%`, and guild channel sorting parses each id once.
 - Cosmetic patch sites are verified first and written in one batch, so the nine-page set no longer re-reads `/proc/self/maps` for every site.
@@ -47,6 +60,11 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Fixed
 
+- **Joining a voice channel no longer moves it to the top of the channel list.** The gateway forces the per-guild `channel_hoisting` user setting off in `READY`, `READY_SUPPLEMENTAL` and `USER_GUILD_SETTINGS_UPDATE`, the HTTP filter does the same for `GET /users/@me/guilds/settings`, and the `2025-12_voice_channel_hoisting` experiment assignment is removed. The channel-array position sort stays for snapshot reorders. Restart to map the new loader. See the [hoisting note](reference/desktop-voice-hoisting-2026-12-05.md).
+- **The first start after the loader update no longer keeps about 200 MB of the binary resident.** The new font locator was missing from the seed, so that start scanned the whole image and faulted its read-only and executable pages into RSS. The seed now carries the 17th entry (`2aa15212…`, 22,147 bytes); a warm restart measured 395 MB RSS / 362 MB PSS, with VRAM unchanged at 70 MB. See the [memory note](reference/desktop-memory-2026-12-04.md).
+- **Orbs stay hidden across the client.** The Orbs switch now hides Orb Void, balance, wallet, account pop-out, profile badge and virtual-currency surfaces by id, and the gateway and request filters strip the matching data and routes. See the [Orb note](reference/desktop-orbs-2026-12-04.md).
+- **Profile and account badges are hidden with profile decorations.** The profile badge row, card and embed badges, username badges, the account pop-out badge count and list item, the account menu's Edit Profile row no longer draws; unread and notification badges stay. See the [badge note](reference/desktop-profile-badges-2026-12-04.md).
+- **Link embed titles keep their own line layout with the system font.** The family is now written into every default `StyleRefinement` before a text style copies it, so a wrapped title run is not measured with one family and painted with another. The fix landed in `d0e82a40…` and is part of the installed `38b384be…` loader; the live visual check is pending. See the [embed font note](reference/desktop-embed-font-2026-12-04.md).
 - Your animated emojis keep animating in performance mode: the launcher leaves Discord's media freeze off while the other five Performance switches stay on.
 - Your profile-card decoration and effect patches honor **Profile decorations** at the next launch without skipping the bot app button or changing banner-tab layout.
 - Your one-time media-cache purge skips symlinked directories and retries incomplete deletions before marking the purge complete.

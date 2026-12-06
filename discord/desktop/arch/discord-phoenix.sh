@@ -205,13 +205,59 @@ if [ "$running" = 0 ] && [ -x /usr/bin/python3 ] && [ "$safe_helper" = 1 ]; then
   prefs_sum=missing
   helper_sum=missing
   if command -v cksum >/dev/null 2>&1; then
-    if [ -f "$config_file" ] && [ ! -L "$config_file" ]; then
+    cfg_ok=0
+    prefs_ok=0
+    helper_ok=0
+    if [ -f "$config_file" ] && [ ! -L "$config_file" ]; then cfg_ok=1; fi
+    if [ -f "$prefs" ] && [ ! -L "$prefs" ]; then prefs_ok=1; fi
+    if [ -f "$helper" ] && [ ! -L "$helper" ]; then helper_ok=1; fi
+    if [ "$cfg_ok" = 1 ] && [ "$prefs_ok" = 1 ] && [ "$helper_ok" = 1 ]; then
+      sums=$(cksum "$config_file" "$prefs" "$helper" 2>/dev/null) || sums=
+      sum1= sum2= sum3= sum4=
+      {
+        IFS= read -r sum1 || sum1=
+        IFS= read -r sum2 || sum2=
+        IFS= read -r sum3 || sum3=
+        IFS= read -r sum4 || sum4=
+      } <<EOF
+$sums
+EOF
+      if [ -n "$sum1" ] && [ -n "$sum2" ] && [ -n "$sum3" ] && [ -z "$sum4" ] &&
+         [ "${sum1#* }" != "$sum1" ] &&
+         [ "${sum2#* }" != "$sum2" ] &&
+         [ "${sum3#* }" != "$sum3" ]; then
+        cfg_sum=${sum1%% *}
+        rest=${sum1#* }
+        cfg_sum="$cfg_sum ${rest%% *}"
+        prefs_sum=${sum2%% *}
+        rest=${sum2#* }
+        prefs_sum="$prefs_sum ${rest%% *}"
+        helper_sum=${sum3%% *}
+        rest=${sum3#* }
+        helper_sum="$helper_sum ${rest%% *}"
+      fi
+      case "$cfg_sum" in
+        [0-9]*' '[0-9]*) ;;
+        *) cfg_sum=missing ;;
+      esac
+      case "$prefs_sum" in
+        [0-9]*' '[0-9]*) ;;
+        *) prefs_sum=missing ;;
+      esac
+      case "$helper_sum" in
+        [0-9]*' '[0-9]*) ;;
+        *) helper_sum=missing ;;
+      esac
+    fi
+    # Fall back per file for a missing, symlinked, unreadable or ambiguous
+    # input; the single call is the common path.
+    if [ "$cfg_ok" = 1 ] && [ "$cfg_sum" = missing ]; then
       cfg_sum=$(cksum < "$config_file" 2>/dev/null) || cfg_sum=missing
     fi
-    if [ -f "$prefs" ] && [ ! -L "$prefs" ]; then
+    if [ "$prefs_ok" = 1 ] && [ "$prefs_sum" = missing ]; then
       prefs_sum=$(cksum < "$prefs" 2>/dev/null) || prefs_sum=missing
     fi
-    if [ -f "$helper" ] && [ ! -L "$helper" ]; then
+    if [ "$helper_ok" = 1 ] && [ "$helper_sum" = missing ]; then
       helper_sum=$(cksum < "$helper" 2>/dev/null) || helper_sum=missing
     fi
     prefs_mode=1

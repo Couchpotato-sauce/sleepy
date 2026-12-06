@@ -10,12 +10,12 @@ default = ["phoenix-2498"]
 # The shipped target is Phoenix 0.1.0.2498. Old build recipes are not kept.
 phoenix-2498 = []
 # Offline ELF, PE, and Mach-O parsing for sigscan.
-file = ["dep:object"]
+file = ["dep:object", "dep:flub"]
 # Diagnostic-only builder fields that the runtime never reads.
 sigscan = []
 
 [dependencies]
-flub         = { workspace = true }
+flub         = { optional = true, workspace = true }
 memchr       = { workspace = true }
 object       = { optional = true, workspace = true }
 phoenix-hook = { workspace = true }

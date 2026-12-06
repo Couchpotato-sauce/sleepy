@@ -1,12 +1,14 @@
 //! Draws Discord's text with the desktop's default font.
 //!
 //! GPUI resolves a `SharedString` family name through the system font
-//! database. The loader rewrites the family field on every `Div` and
-//! `TextBlock` style it already hooks, so the whole client follows the
-//! desktop font without a second font stack or a bundled typeface.
+//! database. The loader rewrites the family field on the default
+//! `StyleRefinement`, so every style starts with the desktop family before a
+//! text layout copies it. The `Div` and `TextBlock` hooks keep the same
+//! write as a fallback for styles built without the default constructor.
 
 use std::{
    fs,
+   panic::{AssertUnwindSafe, catch_unwind},
    path::PathBuf,
    process::{Child, Command, Stdio},
    sync::{
@@ -15,7 +17,7 @@ use std::{
    },
 };
 
-use phoenix_hook::image::Image;
+use phoenix_hook::{image::Image, pattern::Pattern};
 
 /// `StyleRefinement.text.font_family`, and the byte width of the refinement.
 static FONT_OFFSET: AtomicUsize = AtomicUsize::new(0);
@@ -26,6 +28,20 @@ static FAMILY: OnceLock<&'static str> = OnceLock::new();
 /// A family reused from the font cache, so `start` can skip `fc-match`.
 static CACHED: OnceLock<String> = OnceLock::new();
 const CACHE_FILE: &str = "font-family";
+
+/// `StyleRefinement::default` on 2498. The displaced bytes end on an
+/// instruction boundary: `mov rax,rdi; xorps xmm0,xmm0;
+/// movups xmm0,-0x10(rsp); movl $2,0x108(rdi)`.
+const STYLE_DEFAULT_PROLOGUE: &str =
+   "48 89 f8 0f 57 c0 0f 11 44 24 f0 c7 87 08 01 00 00 02 00 00 00";
+const STYLE_DEFAULT_LEN: usize = 21;
+const STYLE_DEFAULT_BYTES: [u8; STYLE_DEFAULT_LEN] = [
+   0x48, 0x89, 0xf8, 0x0f, 0x57, 0xc0, 0x0f, 0x11, 0x44, 0x24, 0xf0, 0xc7, 0x87, 0x08, 0x01,
+   0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+];
+
+type StyleDefaultFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
+static ORIGINAL_STYLE_DEFAULT: OnceLock<StyleDefaultFn> = OnceLock::new();
 
 /// Uses an absolute fontconfig binary when one exists, so a writable `PATH`
 /// entry cannot supply `fc-match`.
@@ -102,6 +118,74 @@ pub fn install(image: &Image<'static>, pending: Option<Child>) {
    let family: &'static str = Box::leak(family.into_boxed_str());
    let _ = FAMILY.set(family);
    log::info!("system font: {family}");
+   install_style_default(image);
+}
+
+/// Puts the family into every default style before a text element copies it.
+///
+/// `Div::id` and `TextBlock::new` run after their styles (and sometimes their
+/// text children) are built. Writing only those live styles leaves earlier
+/// copies on the host family, so a wrapped run is measured with one family
+/// and painted with another. The default constructor runs first for both
+/// sides of that copy.
+fn install_style_default(image: &Image<'static>) {
+   let offset = FONT_OFFSET.load(Ordering::Acquire);
+   if offset == 0 || offset > 0x7f {
+      return;
+   }
+   let hits = crate::locs::find_bytes(
+      image,
+      "scan:font-style-default",
+      &STYLE_DEFAULT_BYTES,
+   );
+   let mut candidates = hits.into_iter().filter(|&addr| {
+      image.is_function(addr)
+         && image.function_bounds(addr).is_some_and(|(start, _)| start == addr)
+         && image.read(addr, 0x200).is_some_and(|code| {
+            code.windows(4)
+               .any(|window| window == [0xc6, 0x47, offset as u8, 0xff])
+         })
+   });
+   let Some(addr) = candidates.next() else {
+      log::warn!("system font: style default not found");
+      return;
+   };
+   if candidates.next().is_some() {
+      log::warn!("system font: style default is ambiguous");
+      return;
+   }
+   // SAFETY: constructor time, before Discord's threads. The trampoline is
+   // published before the entry patch.
+   let hooked = unsafe {
+      image.hook_entry_with(
+         addr,
+         Pattern::new(STYLE_DEFAULT_PROLOGUE),
+         STYLE_DEFAULT_LEN,
+         style_default_detour as *const () as usize,
+         |trampoline| {
+            // SAFETY: the trampoline replays the displaced prologue.
+            let original = std::mem::transmute::<usize, StyleDefaultFn>(trampoline);
+            let _ = ORIGINAL_STYLE_DEFAULT.set(original);
+         },
+      )
+   };
+   match hooked {
+      Ok(_) => log::info!("system font: style default hooked @ {addr:#x}"),
+      Err(err) => log::warn!("system font: style default: {err}"),
+   }
+}
+
+unsafe extern "C" fn style_default_detour(out: *mut u8) -> *mut u8 {
+   let original = *ORIGINAL_STYLE_DEFAULT.wait();
+   // SAFETY: forwards `StyleRefinement::default`'s own argument.
+   let ret = unsafe { original(out) };
+   let _ = catch_unwind(AssertUnwindSafe(|| {
+      if !ret.is_null() && crate::config::flags().system_font {
+         // SAFETY: `ret` is the live refinement this call initialized.
+         unsafe { apply(ret) };
+      }
+   }));
+   ret
 }
 
 /// The family from a lookup already started by [`start`].
@@ -251,7 +335,16 @@ unsafe fn replace_family(field: *mut u8, family: &'static str) {
 mod tests {
    use std::mem::MaybeUninit;
 
-   use super::{parse_cache, replace_family};
+   use phoenix_hook::pattern::Pattern;
+
+   use super::{
+      STYLE_DEFAULT_BYTES, STYLE_DEFAULT_PROLOGUE, parse_cache, replace_family,
+   };
+
+   #[test]
+   fn style_default_prologue_matches_its_search_bytes() {
+      assert!(Pattern::new(STYLE_DEFAULT_PROLOGUE).matches_at(&STYLE_DEFAULT_BYTES));
+   }
 
    #[test]
    fn cache_requires_the_current_stamp() {

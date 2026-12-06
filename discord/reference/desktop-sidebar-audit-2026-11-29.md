@@ -2,9 +2,10 @@
 
 > Final state: the loader uses the kind branch below and sorts guild
 > `channels` by position with an id tiebreak. It does not rewrite or remove
-> positions and does not patch the visual experiment. Voice ordering remains
-> server-position-driven until a logged-in check distinguishes an array
-> reorder from a position change.
+> positions. Voice ordering remains server-position-driven for real server
+> moves. The later [hoisting fix](desktop-voice-hoisting-2026-12-05.md) forces
+> the per-guild `channel_hoisting` setting off and removes the experiment
+> assignment; the sort stays.
 
 This audit starts at loader commit `13360ac` and distinguishes later working
 copy changes from that commit. The stock Linux x86-64 Phoenix 0.1.0.2334 ELF

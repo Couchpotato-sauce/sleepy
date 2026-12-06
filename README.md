@@ -27,8 +27,8 @@ for artifact hashes.
 
 | Workload | Result |
 | --- | ---: |
-| Stripped 2498 loader size (loader `fe7cf2fe…`, staged `2498-7`) | 1,201,880 bytes |
-| Warm loader prepare, 2498 release with seed + font override (`fe7cf2fe…`, 6 runs) | 3.81 ms median (3.65–4.29 ms) |
+| Stripped 2498 loader size (installed `00f9b088…`; package `2498-7` builds `fe7cf2fe…`) | 1,186,208 bytes |
+| Warm loader prepare, 2498 with seed + font override (`38b384be…`, 6 runs) | 3.91 ms median (3.81–4.41 ms) |
 | Cosmetic patch installation, same sandbox | 165 µs median (149–183 µs; 922 µs before batching) |
 | Warm loader prepare, 2498 sandbox (networkless, font pre-resolved) | 2.93 ms |
 | Cold loader prepare, 2498 sandbox | 249 ms |
@@ -43,6 +43,9 @@ for artifact hashes.
 | Desktop RSS / PSS / VRAM, live `c646fefe…` (idle) | 376,872 kB / 351,189 kB / 69,936 KiB (1.36 GiB board) |
 | Desktop RSS / PSS / VRAM, live `c646fefe…` (active) | 407,644 kB / 383,334 kB / 113,892 KiB |
 | Desktop RSS / PSS / VRAM, live `fe7cf2fe…` (idle) | 355,232 kB / 338,639 kB / 70,056 KiB (589,960 KiB / 0.56 GiB board) |
+| Desktop RSS / PSS / VRAM, live `594321d8…` (warm locator cache) | 395,336 kB / 362,453 kB / 70,112 KiB (1,131,840 KiB / 1.08 GiB board) |
+| Desktop RSS after a cold locator scan, `594321d8…` | 627,084 kB (about 400 MB binary PSS; restart clears it) |
+| Desktop RSS after a cold locator scan, `980c1047…` (stale seed) | 608,672 kB / 577,556 kB PSS (restart clears it) |
 | Live loader prepare at desktop start, `fe7cf2fe…` | 3.55 ms (latest start) |
 | Android PSS / RSS / swap, installed sample (December 2) | 381,017 kB / 559,628 kB / 0 kB; 58,056 kB GL mtrack; 183 ms cold start |
 
@@ -90,6 +93,17 @@ measured RSS 355,232 kB, PSS 338,639 kB, anonymous 106,496 kB, swap 0;
 process VRAM/GTT 70,056/2,052 KiB; board VRAM used 589,960 KiB of 15.92 GiB.
 The loader prepared in 3.55 ms at that start. The active row above is the
 previous-loader session; no active re-measurement was taken.
+
+On the installed loader, the first start after the locator key
+changed cold-scanned the 467 MB binary and settled at 608,672 kB RSS /
+577,556 kB PSS, because the shipped seed still carried the old
+`phoenix_sigs::SOURCE` key. The seed is regenerated (`7045b45b…`, 22,147
+bytes) and now reuses all 17 entries. The warm-cache sample above (395,336 kB
+RSS / 362,453 kB PSS, 121,992 kB anonymous, 70,112 KiB process VRAM) is from
+the `594321d8…` build over the same seed-reuse path. The `38b384be…` build
+packs the loader's string lists; a 1 px divider hook was removed after it
+left the client with a black screen, so the account-menu separators remain. See the
+[memory note](discord/reference/desktop-memory-2026-12-04.md).
 
 Detailed `smaps` totals in the idle breakdown came from a 364,804 kB RSS /
 338,983 kB PSS (`92,528 kB` anon, `246,454 kB` file) snapshot right after the

@@ -631,22 +631,6 @@ pub fn count_hook_point(
    }
 }
 
-pub fn home_count(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
-   get_validated(
-      "home_count",
-      || desktop::home_count(image, friend_requests),
-      |&func| image.is_function(func),
-   )
-}
-
-pub fn home_badge(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
-   get_validated(
-      "home_badge",
-      || desktop::home_badge(image, friend_requests),
-      |&func| image.is_function(func),
-   )
-}
-
 pub fn relationship_counts(image: &Image<'_>) -> Found<usize> {
    get_validated(
       "relationship_counts",
@@ -804,11 +788,11 @@ mod bench {
       let home = pending
          .as_ref()
          .ok()
-         .map(|pending| super::home_count(image, pending.friend_requests));
+         .map(|pending| desktop::home_count(image, pending.friend_requests));
       let badge = pending
          .as_ref()
          .ok()
-         .map(|pending| super::home_badge(image, pending.friend_requests));
+         .map(|pending| desktop::home_badge(image, pending.friend_requests));
       let values = (
          gpui,
          style,

@@ -6,7 +6,6 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
-flub   = { workspace = true }
 memchr = { workspace = true }
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]

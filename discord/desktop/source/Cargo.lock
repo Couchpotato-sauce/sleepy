@@ -75,7 +75,6 @@ dependencies = [
 name = "phoenix-hook"
 version = "0.1.0"
 dependencies = [
- "flub",
  "iced-x86",
  "libc",
  "memchr",

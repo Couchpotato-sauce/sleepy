@@ -105,11 +105,136 @@ fn replace_message(value: &mut Value, config: &config::Config, strip_declutter: 
    }
 }
 
-/// Declutter, optionally followed by the guild channel order.
-fn strip_and_maybe_sort(value: &mut Value, config: &config::Config, sort: bool) -> Action {
+/// Sets `channel_hoisting` false on every user-guild-settings object. The
+/// client pins the joined voice channel to the top of the channel list unless
+/// this per-guild setting is off. The key alone identifies a partial update;
+/// otherwise the object is the one with `guild_id` plus `muted` or
+/// `message_notifications`.
+pub(crate) fn force_channel_hoisting(value: &mut Value) -> bool {
+   match value {
+      Value::Object(object) => {
+         let settings = object.contains_key("channel_hoisting")
+            || (object.contains_key("guild_id")
+               && (object.contains_key("muted") || object.contains_key("message_notifications")));
+         let mut changed = false;
+         if settings && object.get("channel_hoisting") != Some(&Value::Bool(false)) {
+            object.insert("channel_hoisting".to_owned(), Value::Bool(false));
+            changed = true;
+         }
+         for child in object.values_mut() {
+            changed |= force_channel_hoisting(child);
+         }
+         changed
+      },
+      Value::Array(items) => {
+         let mut changed = false;
+         for item in items {
+            changed |= force_channel_hoisting(item);
+         }
+         changed
+      },
+      _ => false,
+   }
+}
+
+/// The guild experiment that styles the hoisted row. Removing its assignment
+/// leaves the experiment at its default, where neither the waveform icon nor
+/// the highlight is on.
+const VOICE_HOISTING_EXPERIMENT: &str = "2025-12_voice_channel_hoisting";
+/// The guild-experiment wire shape uses the Murmur3 hash in tuple slot 0.
+const VOICE_HOISTING_EXPERIMENT_HASH: u64 = 2_268_936_098;
+const VOICE_HOISTING_EXPERIMENT_HASH_TEXT: &str = "2268936098";
+
+fn is_voice_hoisting_assignment(entry: &Value) -> bool {
+   entry
+      .as_array()
+      .and_then(|fields| {
+         fields
+            .first()
+            .and_then(|first| {
+               first
+                  .as_str()
+                  .map(|name| name == VOICE_HOISTING_EXPERIMENT)
+                  .or_else(|| first.as_u64().map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH))
+            })
+      })
+      .unwrap_or(false)
+      || entry
+         .get("id")
+         .and_then(|id| {
+            id.as_str()
+               .map(|name| name == VOICE_HOISTING_EXPERIMENT)
+               .or_else(|| id.as_u64().map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH))
+         })
+         .unwrap_or(false)
+      || entry
+         .get("experiment_id")
+         .and_then(|id| {
+            id.as_str()
+               .map(|name| name == VOICE_HOISTING_EXPERIMENT)
+               .or_else(|| id.as_u64().map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH))
+         })
+         .unwrap_or(false)
+}
+
+fn strip_voice_hoisting(value: &mut Value) -> bool {
+   fn walk(value: &mut Value, depth: u8) -> bool {
+      if depth > 12 {
+         return false;
+      }
+      match value {
+         Value::Object(object) => {
+            let mut changed = false;
+            for (key, child) in object {
+               if key == "guild_experiments" || key == "experiments" {
+                  if let Some(items) = child.as_array_mut() {
+                     let before = items.len();
+                     items.retain(|entry| !is_voice_hoisting_assignment(entry));
+                     changed |= items.len() != before;
+                  } else if let Some(map) = child.as_object_mut() {
+                     changed |= map.remove(VOICE_HOISTING_EXPERIMENT).is_some();
+                     changed |= map.remove(VOICE_HOISTING_EXPERIMENT_HASH_TEXT).is_some();
+                  }
+               }
+               changed |= walk(child, depth + 1);
+            }
+            changed
+         },
+         Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+               changed |= walk(item, depth + 1);
+            }
+            changed
+         },
+         _ => false,
+      }
+   }
+   walk(value, 0)
+}
+
+/// Declutter, the hoisting override and the guild channel order.
+fn strip_and_maybe_sort(
+   name: &str,
+   value: &mut Value,
+   config: &config::Config,
+   sort: bool,
+   hoisting: bool,
+) -> Action {
    let stripped = declutter::strip(value, config);
-   let sorted = sort && sort_guild_channels(value);
-   if stripped || sorted {
+   let forced = hoisting && force_channel_hoisting(value);
+   let experiment = hoisting && strip_voice_hoisting(value);
+   let sorted = sort && config.sort_guild_channels && sort_guild_channels(value);
+   if forced {
+      log::info!("gateway: {name} channel_hoisting forced off");
+   }
+   if experiment {
+      log::info!("gateway: {name} voice hoisting experiment stripped");
+   }
+   if sorted {
+      log::info!("gateway: {name} channel order rewritten");
+   }
+   if stripped || forced || experiment || sorted {
       match serde_json::to_string(value) {
          Ok(json) => Action::Replace(json),
          Err(_) => Action::Keep,
@@ -176,71 +301,180 @@ fn sort_guild_channels(value: &mut Value) -> bool {
       _ => false,
    }
 }
+
 /// Whether a payload can contain a field [`declutter::strip`] removes.
 ///
 /// Presence, voice-state and member-list events arrive constantly in a voice
 /// channel. Most carry none of the cosmetic fields, and parsing every one into
 /// a `Value` was measurable allocator churn; a substring test over the raw
 /// bytes is enough to skip the parse.
-fn may_have_declutter(data: &[u8]) -> bool {
-   const MARKERS: &[&[u8]] = &[
-      // Unicode escapes can spell any of the keys below.
-      b"\\u",
-      b"decoration",
-      b"collectibles",
-      b"nameplate",
-      b"banner",
-      b"display_name_styles",
-      b"profile_effect",
-      b"theme_colors",
-      b"profile_frame",
-      b"staff_badge",
-      b"primary_guild",
-      b"guild_tag",
-      b"clan_tag",
-      b"features",
-      b"premium_",
-      b"boost",
-      b"quest",
-      b"bount",
-      b"orb",
-      b"Orbs",
-      b"promotion",
-      b"outbound_promotion",
-      b"user_offers",
-      b"special_events",
-      b"trial",
-      b"upsell",
-      b"gift_promo",
-   ];
-   const fn first_table(markers: &[&[u8]]) -> [bool; 256] {
+const DECLUTTER_MARKERS: &[u8] = packed!(
+   // Unicode escapes can spell any of the keys below.
+   "\\u",
+   "decoration",
+   "collectibles",
+   "nameplate",
+   "banner",
+   "display_name_styles",
+   "profile_effect",
+   "theme_colors",
+   "profile_frame",
+   "staff_badge",
+   "primary_guild",
+   "guild_tag",
+   "clan_tag",
+   "features",
+   "premium_",
+   "boost",
+   "quest",
+   "bount",
+   "orb",
+   "Orbs",
+   "virtual_currency",
+   "virtualCurrency",
+   "promotion",
+   "outbound_promotion",
+   "user_offers",
+   "special_events",
+   "trial",
+   "upsell",
+   "gift_promo",
+)
+.as_bytes();
+/// The distinct first bytes of `DECLUTTER_MARKERS`, for the AVX-512 scan.
+/// Derived at compile time, so a new marker cannot silently disappear from
+/// the AVX path. A sixteenth distinct first byte fails the build.
+const fn declutter_first() -> [u8; 15] {
+   let mut table = [0u8; 15];
+   let mut seen = [false; 256];
+   let mut count = 0;
+   let mut at = 0;
+   while at < DECLUTTER_MARKERS.len() {
+      let byte = DECLUTTER_MARKERS[at];
+      if !seen[byte as usize] {
+         seen[byte as usize] = true;
+         table[count] = byte;
+         count += 1;
+      }
+      while at < DECLUTTER_MARKERS.len() && DECLUTTER_MARKERS[at] != b'\n' {
+         at += 1;
+      }
+      at += 1;
+   }
+   table
+}
+const DECLUTTER_FIRST: [u8; 15] = declutter_first();
+
+const fn second_table() -> [u32; 256] {
+   let mut table = [0u32; 256];
+   let mut at = 0;
+   while at < DECLUTTER_MARKERS.len() {
+      let mut end = at;
+      while end < DECLUTTER_MARKERS.len() && DECLUTTER_MARKERS[end] != b'\n' {
+         end += 1;
+      }
+      if end > at + 1 {
+         table[DECLUTTER_MARKERS[at] as usize] |=
+            1 << (DECLUTTER_MARKERS[at + 1] & 31);
+      }
+      at = end + 1;
+   }
+   table
+}
+const DECLUTTER_SECOND: [u32; 256] = second_table();
+
+fn starts_marker(data: &[u8], at: usize) -> bool {
+   data.get(at + 1).is_some_and(|second| {
+      DECLUTTER_SECOND[data[at] as usize] & (1 << (second & 31)) != 0
+   }) && DECLUTTER_MARKERS
+      .split(|&byte| byte == b'\n')
+      .any(|marker| !marker.is_empty() && data[at..].starts_with(marker))
+}
+
+fn may_have_declutter_scalar(data: &[u8]) -> bool {
+   const fn first_table(markers: &[u8]) -> [bool; 256] {
       let mut table = [false; 256];
-      let mut index = 0;
-      while index < markers.len() {
-         let marker = markers[index];
-         if let Some(&first) = marker.first() {
-            table[first as usize] = true;
+      let mut at = 0;
+      while at < markers.len() {
+         table[markers[at] as usize] = true;
+         while at < markers.len() && markers[at] != b'\n' {
+            at += 1;
          }
-         index += 1;
+         at += 1;
       }
       table
    }
-   const FIRST: [bool; 256] = first_table(MARKERS);
-   // One pass over the bytes, with a compile-time first-byte table, instead
-   // of one full `contains` scan per marker. Presence and voice events are
-   // large and frequent; this is the hot skip path.
+   const FIRST: [bool; 256] = first_table(DECLUTTER_MARKERS);
    let mut at = 0;
    while at < data.len() {
-      if FIRST[data[at] as usize]
-         && MARKERS
-            .iter()
-            .any(|marker| data[at..].starts_with(marker))
-      {
+      if FIRST[data[at] as usize] && starts_marker(data, at) {
          return true;
       }
       at += 1;
    }
    false
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw,avx512vbmi")]
+unsafe fn may_have_declutter_avx512(data: &[u8]) -> bool {
+   use std::arch::x86_64::{
+      __m512i, _mm512_cmpneq_epi8_mask, _mm512_loadu_si512, _mm512_permutex2var_epi8,
+      _mm512_setzero_si512,
+   };
+
+   const fn first_table() -> [u8; 128] {
+      let mut table = [0u8; 128];
+      let mut index = 0;
+      while index < DECLUTTER_FIRST.len() {
+         table[DECLUTTER_FIRST[index] as usize] = 1;
+         index += 1;
+      }
+      table
+   }
+   const FIRST_TABLE: [u8; 128] = first_table();
+   // The first bytes are all below 128; VPERMI2B indexes the two 64-byte
+   // halves with the low seven bits of each input byte. Bytes above 127 may
+   // alias a low index, but that only adds a candidate for the bytewise
+   // marker check below.
+   // SAFETY: both 64-byte table halves are readable constants.
+   // SAFETY: both 64-byte table halves are readable constants.
+   let low = unsafe { _mm512_loadu_si512(FIRST_TABLE.as_ptr().cast()) };
+   // SAFETY: the second half is inside the same 128-byte table.
+   let high = unsafe { _mm512_loadu_si512(FIRST_TABLE.as_ptr().add(64).cast()) };
+   let mut at = 0;
+   while at + 64 <= data.len() {
+      // SAFETY: 64 readable bytes start at `at`.
+      let block: __m512i = unsafe { _mm512_loadu_si512(data.as_ptr().add(at).cast()) };
+      let mut mask = _mm512_cmpneq_epi8_mask(
+         _mm512_permutex2var_epi8(low, block, high),
+         _mm512_setzero_si512(),
+      );
+      while mask != 0 {
+         let bit = mask.trailing_zeros() as usize;
+         let pos = at + bit;
+         // SAFETY: `pos` is inside `data`, and the marker check is bytewise.
+         if starts_marker(data, pos) {
+            return true;
+         }
+         mask &= mask - 1;
+      }
+      at += 64;
+   }
+   may_have_declutter_scalar(&data[at..])
+}
+
+fn may_have_declutter(data: &[u8]) -> bool {
+   #[cfg(target_arch = "x86_64")]
+   if data.len() >= 256
+      && std::arch::is_x86_feature_detected!("avx512f")
+      && std::arch::is_x86_feature_detected!("avx512bw")
+      && std::arch::is_x86_feature_detected!("avx512vbmi")
+   {
+      // SAFETY: the runtime check above covers every required feature.
+      return unsafe { may_have_declutter_avx512(data) };
+   }
+   may_have_declutter_scalar(data)
 }
 
 /// A gateway payload larger than this is forwarded without parsing. A
@@ -266,10 +500,14 @@ fn run_with_config(
       name,
       "READY" | "READY_SUPPLEMENTAL" | "GUILD_CREATE" | "GUILD_UPDATE" | "INITIAL_GUILD"
    );
+   let hoisting = matches!(
+      name,
+      "READY" | "READY_SUPPLEMENTAL" | "USER_GUILD_SETTINGS_UPDATE"
+   );
    let message = matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE");
    // Any event can update the store. Skip parsing events that have no
-   // message/order filter and don't name a removable field.
-   let strip = sort || may_have_declutter(data);
+   // message/order/hoisting filter and don't name a removable field.
+   let strip = sort || hoisting || may_have_declutter(data);
    if !message && !strip {
       return Action::Keep;
    }
@@ -280,13 +518,16 @@ fn run_with_config(
    if message {
       replace_message(&mut value, &config, strip)
    } else {
-      strip_and_maybe_sort(&mut value, &config, sort)
+      strip_and_maybe_sort(name, &mut value, &config, sort, hoisting)
    }
 }
 
 #[cfg(test)]
 mod prefilter_tests {
-   use super::{Action, may_have_declutter, replace_message, run_with_config, sort_guild_channels};
+   use super::{
+      Action, force_channel_hoisting, may_have_declutter, replace_message, run_with_config,
+      sort_guild_channels, strip_voice_hoisting,
+   };
    use crate::config::Config;
    use serde_json::Value;
    use std::sync::Arc;
@@ -316,6 +557,96 @@ mod prefilter_tests {
          .collect();
       assert_eq!(ids, ["10", "5", "20", "30"]);
       assert!(!sort_guild_channels(&mut value));
+   }
+
+   #[test]
+   fn sort_gate_off_keeps_channel_order() {
+      let data = r#"{"channels":[
+         {"id":"30","type":2,"position":2},
+         {"id":"10","type":0,"position":0}
+      ]}"#;
+      let config = Config {
+         sort_guild_channels: false,
+         ..Config::default()
+      };
+      assert!(matches!(
+         run_with_config("GUILD_CREATE", data.as_bytes(), || Arc::new(config.clone())),
+         Action::Keep
+      ));
+   }
+
+   #[test]
+   fn forces_channel_hoisting_off() {
+      let mut value = serde_json::json!({
+         "user_guild_settings": [
+            {"guild_id": "1", "muted": false},
+            {"guild_id": "2", "muted": true, "channel_hoisting": true},
+            {"guild_id": "4", "channel_hoisting": true},
+            {"id": "3", "name": "a channel"}
+         ]
+      });
+      assert!(force_channel_hoisting(&mut value));
+      assert_eq!(value["user_guild_settings"][0]["channel_hoisting"], false);
+      assert_eq!(value["user_guild_settings"][1]["channel_hoisting"], false);
+      assert_eq!(value["user_guild_settings"][2]["channel_hoisting"], false);
+      // A channel object is not a settings object.
+      assert!(
+         value["user_guild_settings"][3]
+            .get("channel_hoisting")
+            .is_none()
+      );
+      assert!(!force_channel_hoisting(&mut value));
+   }
+
+   #[test]
+   fn rewrites_a_user_guild_settings_update() {
+      let Action::Replace(json) = run(
+         "USER_GUILD_SETTINGS_UPDATE",
+         r#"{"guild_id":"2","channel_hoisting":true}"#,
+      ) else {
+         panic!("USER_GUILD_SETTINGS_UPDATE kept channel_hoisting on");
+      };
+      let value: Value = serde_json::from_str(&json).unwrap();
+      assert_eq!(value["channel_hoisting"], false);
+      assert!(
+         matches!(
+            run("USER_GUILD_SETTINGS_UPDATE", r#"{"guild_id":"2","channel_hoisting":false}"#),
+            Action::Keep
+         ),
+         "an already forced update was rewritten"
+      );
+   }
+
+   #[test]
+   fn removes_the_voice_hoisting_experiment() {
+      let mut value = serde_json::json!({
+         "guild_experiments": [
+            ["2025-12_voice_channel_hoisting", 123, 1, [], [], [], null, null, null, null],
+            [2_268_936_098_u64, 1, 1, [], [], [], null, null, null, null],
+            ["another_experiment", 456, 1, [], [], [], null, null, null, null]
+         ],
+         "experiments": [
+            {"id": "2025-12_voice_channel_hoisting"},
+            {"id": 2_268_936_098_u64}
+         ]
+      });
+      assert!(strip_voice_hoisting(&mut value));
+      let guild = value["guild_experiments"].as_array().unwrap();
+      assert_eq!(guild.len(), 1);
+      assert_eq!(guild[0][0], "another_experiment");
+      assert!(value["experiments"].as_array().unwrap().is_empty());
+      assert!(!strip_voice_hoisting(&mut value));
+   }
+
+   #[test]
+   fn forces_hoisting_off_in_ready() {
+      let data = r#"{"user_guild_settings":[{"guild_id":"1","muted":false,"channel_hoisting":true}],"guild_experiments":[[2268936098,1,1]]}"#;
+      let Action::Replace(json) = run("READY", data) else {
+         panic!("READY kept hoisting on");
+      };
+      let value: Value = serde_json::from_str(&json).unwrap();
+      assert_eq!(value["user_guild_settings"][0]["channel_hoisting"], false);
+      assert!(value["guild_experiments"].as_array().unwrap().is_empty());
    }
 
    #[test]
@@ -372,6 +703,90 @@ mod prefilter_tests {
    }
 
    #[test]
+   fn avx512_prefilter_agrees_with_scalar() {
+      #[cfg(target_arch = "x86_64")]
+      if std::arch::is_x86_feature_detected!("avx512f")
+         && std::arch::is_x86_feature_detected!("avx512bw")
+         && std::arch::is_x86_feature_detected!("avx512vbmi")
+      {
+         let mut payload = vec![b'x'; 700];
+         for (offset, marker) in [
+            (0, &b"quests"[..]),
+            (63, &b"orb_balance"[..]),
+            (64, &b"clan_tag"[..]),
+            (300, &b"virtual_currency"[..]),
+            (690, &b"banner"[..]),
+         ] {
+            payload[offset..offset + marker.len()].copy_from_slice(marker);
+            // SAFETY: the runtime check covers the required features.
+            assert_eq!(unsafe { super::may_have_declutter_avx512(&payload) }, super::may_have_declutter_scalar(&payload));
+            payload[offset..offset + marker.len()].fill(b'x');
+         }
+         let long = vec![b'x'; 4096 + 17];
+         // SAFETY: the runtime check covers the required features.
+         assert_eq!(unsafe { super::may_have_declutter_avx512(&long) }, super::may_have_declutter_scalar(&long));
+         let high = vec![0xFF; 1024];
+         // SAFETY: the runtime check covers the required features.
+         assert_eq!(unsafe { super::may_have_declutter_avx512(&high) }, super::may_have_declutter_scalar(&high));
+      }
+   }
+
+   #[test]
+   #[ignore = "manual prefilter benchmark"]
+   fn bench_prefilter() {
+      #[cfg(target_arch = "x86_64")]
+      if std::arch::is_x86_feature_detected!("avx512f")
+         && std::arch::is_x86_feature_detected!("avx512bw")
+         && std::arch::is_x86_feature_detected!("avx512vbmi")
+      {
+         let data = vec![b'x'; 2 << 20];
+         let rounds = 200;
+         let scalar = std::time::Instant::now();
+         for _ in 0..rounds {
+            std::hint::black_box(super::may_have_declutter_scalar(std::hint::black_box(&data)));
+         }
+         let scalar = scalar.elapsed();
+         let avx = std::time::Instant::now();
+         for _ in 0..rounds {
+            // SAFETY: the runtime check covers the required features.
+            std::hint::black_box(unsafe { super::may_have_declutter_avx512(std::hint::black_box(&data)) });
+         }
+         let avx = avx.elapsed();
+         let payload = br#"{"status":"online","activities":[],"client_status":{"desktop":"online"}}"#;
+         let mut realistic = Vec::with_capacity(payload.len() * 20_000);
+         while realistic.len() < (2 << 20) {
+            realistic.extend_from_slice(payload);
+         }
+         let scalar2 = std::time::Instant::now();
+         for _ in 0..rounds {
+            std::hint::black_box(super::may_have_declutter_scalar(std::hint::black_box(&realistic)));
+         }
+         let scalar2 = scalar2.elapsed();
+         let avx2 = std::time::Instant::now();
+         for _ in 0..rounds {
+            // SAFETY: the runtime check covers the required features.
+            std::hint::black_box(unsafe { super::may_have_declutter_avx512(std::hint::black_box(&realistic)) });
+         }
+         let avx2 = avx2.elapsed();
+         eprintln!("prefilter nohit scalar={scalar:?} avx512={avx:?}");
+         eprintln!("prefilter realistic scalar={scalar2:?} avx512={avx2:?}");
+      }
+   }
+
+   #[test]
+   fn avx_first_byte_table_covers_every_marker() {
+      for marker in super::DECLUTTER_MARKERS.split(|&byte| byte == b'\n') {
+         if let Some(&first) = marker.first() {
+            assert!(
+               super::DECLUTTER_FIRST.contains(&first),
+               "marker {:?} is missing from the AVX table",
+               String::from_utf8_lossy(marker)
+            );
+         }
+      }
+   }
+
+   #[test]
    fn finds_every_declutter_family() {
       for data in [
          r#"{"boost_goal":1}"#,
@@ -380,6 +795,7 @@ mod prefilter_tests {
          r#"{"clan_tag":"x"}"#,
          r#"{"quests":[]}"#,
          r#"{"orb_balance":0}"#,
+         r#"{"virtual_currency":{"balance":4}}"#,
          r#"{"promotions":[]}"#,
          r#"{"outbound_promotion":{}}"#,
          r#"{"trial_offer":{}}"#,

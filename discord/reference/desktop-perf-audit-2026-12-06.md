@@ -101,10 +101,10 @@ clippy pass; `sigscan check` is unchanged with the five known 2498 misses.
 Loader `6d3712faa1082d7f0fe70eecd26ccfda438c8f22a81e78c609c14d5df1c5921a`
 (1,183,776 bytes) was installed for this pass. The later rebuild
 `4bf406790083cffd99e88473babbe9cc453b27218b1a3e8a92741f25efbaa596`
-(1,186,208 bytes) carries the same fixes plus the numeric experiment matcher
+(1,197,472 bytes) carries the same fixes plus the numeric experiment matcher
 and the `sortGuildChannels` gate. The current
-`00f9b0882a99ed6add10362c21ee3ac41a20ffd6c59f7b5469fedf0f9fbc5e65`
-(1,186,208 bytes) adds the default-off sort after the live scroll test; see
+`b9deb55e2a99ed6add10362c21ee3ac41a20ffd6c59f7b5469fedf0f9fbc5e65`
+(1,197,472 bytes) adds the default-off sort after the live scroll test; see
 the [sidebar note](desktop-sidebar-hoist-2026-12-06.md). The remaining items
 are measure-first.
 

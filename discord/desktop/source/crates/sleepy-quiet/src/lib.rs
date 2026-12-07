@@ -392,9 +392,8 @@ fn prepare(path: String) -> Result<(), String> {
    // `prepare` returns. Leak the descriptor, not the mapping: the segments
    // point into the process executable, which lives for the whole process.
    let image = &*Box::leak(Box::new(image));
-   // The full locator recipes are verified for exactly one build. 100825
-   // gets only the build-independent gate and expiry patches until the rest
-   // of the port lands; a wrong-build mix would corrupt the client.
+   // The locator recipes are verified for the supported builds. A wrong-build
+   // mix would corrupt the client, so any other image stays untouched.
    let build_2498 = phoenix_sigs::desktop::is_2498(image);
    let build_100825 = phoenix_sigs::desktop::is_100825(image);
    if !build_2498 && !build_100825 {
@@ -404,10 +403,7 @@ fn prepare(path: String) -> Result<(), String> {
       return Ok(());
    }
    if build_100825 {
-      timed!("build expiry", expiry::install(image));
-      timed!("access gate", open_access_gate(image));
-      log::info!("quiet: 2.0.100825 gate and expiry only; feature hooks wait for the port");
-      return Ok(());
+      log::info!("quiet: 2.0.100825 recipes; emoji check stays on its inline fallback");
    }
    timed!("cosmetic assets", cosmetic_assets::install(image));
    timed!("locators", locs::load(image));

@@ -16,7 +16,7 @@ use phoenix_hook::image::{
    Image,
 };
 
-use super::LINUX_2498_BUILD_ID;
+use super::{LINUX_2498_BUILD_ID, LINUX_100825_BUILD_ID};
 use crate::Found;
 
 const PERSIST_DEBOUNCE_IMM_OFFSET: usize = 5;
@@ -37,6 +37,7 @@ struct Recipe {
    build_id:       &'static [u8; 20],
    runtime:        usize,
    timers:         usize,
+   timers_stock:   &'static [u8],
    runtime_head:   [u8; 30],
    sqlite_options: usize,
    sqlite_stock:   [u8; 77],
@@ -47,6 +48,7 @@ const RECIPES: &[Recipe] = &[
       build_id:       &LINUX_2498_BUILD_ID,
       runtime:        0x186b_32f0,
       timers:         0x186b_35d0,
+      timers_stock:   &PERSIST_TIMERS_STOCK,
       runtime_head:   [
          0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xf0, 0x01, 0x00,
          0x00, 0x48, 0x89, 0xf3, 0x49, 0x89, 0xfe, 0x48, 0x8d, 0x7c, 0x24, 0x30, 0xff, 0x15,
@@ -62,6 +64,26 @@ const RECIPES: &[Recipe] = &[
          0xd8, 0x48, 0x83, 0xc4, 0x30, 0x5b, 0xc3,
       ],
    },
+   Recipe {
+      build_id:       &LINUX_100825_BUILD_ID,
+      runtime:        0x1531_c310,
+      timers:         0x1531_c6a8,
+      timers_stock:   &PERSIST_TIMERS_STOCK_100825,
+      runtime_head:   [
+         0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x08,
+         0x02, 0x00, 0x00, 0x49, 0x89, 0xcf, 0x48, 0x89, 0xd3, 0x49, 0x89, 0xf4, 0x49, 0x89,
+         0xfe, 0x48,
+      ],
+      sqlite_options: 0x15ce_6490,
+      sqlite_stock:   [
+         0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xfb, 0x48, 0xc7, 0x44, 0x24, 0x18, 0x00,
+         0x00, 0x00, 0x02, 0x48, 0xb8, 0xd0, 0x07, 0x00, 0x00, 0xe8, 0x03, 0x00, 0x00, 0x48,
+         0x89, 0x44, 0x24, 0x20, 0xc7, 0x44, 0x24, 0x28, 0x00, 0x20, 0x00, 0x00, 0x48, 0xc7,
+         0x44, 0x24, 0x08, 0x05, 0x00, 0x00, 0x00, 0xc7, 0x44, 0x24, 0x10, 0x00, 0x00, 0x00,
+         0x00, 0x48, 0x8d, 0x4c, 0x24, 0x08, 0xff, 0x15, 0x4c, 0x49, 0xcf, 0x02, 0x48, 0x89,
+         0xd8, 0x48, 0x83, 0xc4, 0x30, 0x5b, 0xc3,
+      ],
+   },
 ];
 
 // `mov qword ptr [rsp+30h], 2` (timer_A secs, at +5..+9)
@@ -72,6 +94,14 @@ const PERSIST_TIMERS_STOCK: [u8; 34] = [
    0x48, 0xc7, 0x44, 0x24, 0x30, 0x02, 0x00, 0x00, 0x00, 0xc7, 0x44, 0x24, 0x38, 0x00, 0x00, 0x00,
    0x00, 0x48, 0xc7, 0x44, 0x24, 0x40, 0x2c, 0x01, 0x00, 0x00, 0xc7, 0x44, 0x24, 0x48, 0x00, 0x00,
    0x00, 0x00,
+];
+
+// Same timer pair in build 100825: `[rsp+78h]` (`disp8`) and `[rsp+80h..+90h]`
+// (`disp32`).
+const PERSIST_TIMERS_STOCK_100825: [u8; 43] = [
+   0x48, 0xc7, 0x44, 0x24, 0x78, 0x02, 0x00, 0x00, 0x00, 0xc7, 0x84, 0x24, 0x80, 0x00, 0x00, 0x00,
+   0x00, 0x00, 0x00, 0x00, 0x48, 0xc7, 0x84, 0x24, 0x88, 0x00, 0x00, 0x00, 0x2c, 0x01, 0x00, 0x00,
+   0xc7, 0x84, 0x24, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
 /// Verified immediate addresses inside Phoenix's persist runtime and SQLite option defaults.
@@ -111,11 +141,11 @@ fn debounce_site(image: &Image<'_>, base: usize, recipe: &Recipe) -> Option<usiz
    let (start, end) = image.function_bounds(site)?;
    if start != func
       || func.checked_add(recipe.runtime_head.len())? > end
-      || site.checked_add(PERSIST_TIMERS_STOCK.len())? > end
+      || site.checked_add(recipe.timers_stock.len())? > end
       || !image.is_code(func)
       || !image.is_code(site)
       || image.read(func, recipe.runtime_head.len())? != recipe.runtime_head
-      || image.read(site, PERSIST_TIMERS_STOCK.len())? != PERSIST_TIMERS_STOCK
+      || image.read(site, recipe.timers_stock.len())? != recipe.timers_stock
    {
       return None;
    }
@@ -143,22 +173,25 @@ mod tests {
 
    #[test]
    fn patched_debounce_keeps_timer_instruction_boundaries() {
-      let mut code = PERSIST_TIMERS_STOCK;
       let secs_hex = format!("{DEFAULT_DEBOUNCE_SECS:X}h");
-      code[PERSIST_DEBOUNCE_IMM_OFFSET..PERSIST_DEBOUNCE_IMM_OFFSET + 4]
-         .copy_from_slice(&DEFAULT_DEBOUNCE_SECS.to_le_bytes());
+      for recipe in RECIPES {
+         let mut code = recipe.timers_stock.to_vec();
+         code[PERSIST_DEBOUNCE_IMM_OFFSET..PERSIST_DEBOUNCE_IMM_OFFSET + 4]
+            .copy_from_slice(&DEFAULT_DEBOUNCE_SECS.to_le_bytes());
 
-      let at = RECIPES[0].timers;
-      let stock = phoenix_hook::x86::disasm(&PERSIST_TIMERS_STOCK, at, usize::MAX);
-      let patched = phoenix_hook::x86::disasm(&code, at, usize::MAX);
-      assert_eq!(stock.len(), 4);
-      assert_eq!(patched.len(), 4);
-      assert_eq!(patched[0].addr, stock[0].addr);
-      assert_eq!(patched[0].len, stock[0].len);
-      assert_eq!(patched[0].text, format!("mov qword ptr [rsp+30h],{secs_hex}"));
-      for i in 1..4 {
-         assert_eq!(patched[i].addr, stock[i].addr);
-         assert_eq!(patched[i].text, stock[i].text);
+         let at = recipe.timers;
+         let stock = phoenix_hook::x86::disasm(recipe.timers_stock, at, usize::MAX);
+         let patched = phoenix_hook::x86::disasm(&code, at, usize::MAX);
+         assert_eq!(stock.len(), 4);
+         assert_eq!(patched.len(), 4);
+         assert_eq!(patched[0].addr, stock[0].addr);
+         assert_eq!(patched[0].len, stock[0].len);
+         assert!(patched[0].text.starts_with("mov qword ptr [rsp+"));
+         assert!(patched[0].text.ends_with(&format!(",{secs_hex}")));
+         for i in 1..4 {
+            assert_eq!(patched[i].addr, stock[i].addr);
+            assert_eq!(patched[i].text, stock[i].text);
+         }
       }
    }
 
@@ -204,9 +237,13 @@ mod tests {
          pointer_width: 8,
       };
       let unsupported = "no verified store persist sites for this build";
-      assert_eq!(store_persist(&image).unwrap_err(), unsupported);
-      image.build_id = Some(BuildId::from_bytes(RECIPES[0].build_id).unwrap());
-      image.eh_frame_hdr = None;
-      assert_eq!(store_persist(&image).unwrap_err(), unsupported);
+      for recipe in RECIPES {
+         image.build_id = None;
+         image.eh_frame_hdr = Some(0x1000);
+         assert_eq!(store_persist(&image).unwrap_err(), unsupported);
+         image.build_id = Some(BuildId::from_bytes(recipe.build_id).unwrap());
+         image.eh_frame_hdr = None;
+         assert_eq!(store_persist(&image).unwrap_err(), unsupported);
+      }
    }
 }

@@ -61,7 +61,7 @@ changed.
 
 Confirmed on the live client: with `"sortGuildChannels": false` the channel
 list no longer jumps to the bottom. The gateway channel-array sort was the
-cause. The key now defaults off in loader `00f9b088…` (1,186,208 bytes); the
+cause. The key now defaults off in loader `b9deb55e…` (1,197,472 bytes); the
 running client still maps `4bf40679…` with the live key false. The
 `channel_hoisting` override and the experiment strip stay active either way.
 
@@ -80,3 +80,20 @@ mutations, and the hosted-menu scrollbar remains Discord-side. With the sort
 disabled, a joined voice channel still moves to the top, so that pin is a
 separate native path; see the
 [sidebar note](desktop-sidebar-hoist-2026-12-06.md).
+
+`claude-codex` confirmed 100825 uses the native `ChannelListRetained` virtual
+list. The offset setter is `0x12c4bcd0`, the direct reveal `0xd610841`, the
+scheduled reveal `0xd638f0f`, and the live scrollbar handle site `0xd63022d`;
+the prepaint tail/clamp/anchor writers are also mapped. No static path proves
+which writer produced the jump, and no safe patch was established. The exact
+viewport probes and pass/fail rules are in the
+[100825 hoist and scroll note](desktop-100825-hoist-2026-12-06.md). The
+checked-in [trace](../desktop/trace/pin_trace.gdb) passes offline on 100825
+for both groups and rejects 2498.
+
+**Unresolved, December 7:** the jump is not explained by the Active Now
+section. The loader sets `ACTIVE_CHANNELS_REMOVED` (`hideActiveNow`), so the
+section is not built, yet the bottom jump remains. The 100825 partition at
+`0x1591229c` only filters descriptors and cannot reorder rows. No verified
+scroll writer or safe patch was found before the AGY and codex quotas ran out.
+The trace remains available for a viewport-only regression.

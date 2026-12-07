@@ -30,13 +30,13 @@ use phoenix_hook::{
    pattern::Pattern,
    x86::{
       Abi,
+      Line,
       Register,
       call_target,
+      disasm,
       jump_target,
    },
 };
-
-use phoenix_hook::x86::{Line, disasm};
 
 use crate::{
    Found,
@@ -291,7 +291,7 @@ pub mod layout {
 /// [`call_target`] into code, or every RIP-relative `lea`. One pass replaces a
 /// `.text` scan per lookup, about a second each on `Discord.exe`.
 struct RefIndex {
-   key:  (usize, usize),
+   key:  (usize, usize, u64),
    base: usize,
    refs: Vec<u64>,
 }
@@ -318,7 +318,12 @@ fn ref_index(
       .filter(|segment| segment.executable)
       .map(|segment| segment.bytes.len())
       .sum();
-   let key = (base, code_len);
+   let build = image.build_id.as_ref().map_or(0, |id| {
+      id.as_bytes().iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+         (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+      })
+   });
+   let key = (base, code_len, build);
    let mut cached = cache.lock().unwrap_or_else(PoisonError::into_inner);
    if let Some(index) = cached.as_ref().filter(|index| index.key == key) {
       return Arc::clone(index);
@@ -917,17 +922,34 @@ pub fn settings_label_parts(image: &Image<'_>) -> Found<SettingsLabel> {
 /// The `cmp <arg2>, 0xf` immediate in `is_page_visible`, which the runtime
 /// lowers so page 24 is always shown.
 pub fn settings_visibility(image: &Image<'_>) -> Found<usize> {
-   // `movzx ecx, <page>; mov al, 1; lea <arg2>, [rcx-9]; cmp <arg2>, 0xf; ja ...`
-   let (guard, imm) = match Abi::of(image) {
+   // `movzx r1, <page>; mov al, 1; lea r2, [r1-9]; cmp r2, 0xf; ja ...`
+   match Abi::of(image) {
       Abi::Win64 => {
-         (
-            Pattern::new("0F B6 C9 B0 01 44 8D 41 F7 41 83 F8 0F 77"),
-            12,
-         )
+         let guard = Pattern::new("0F B6 C9 B0 01 44 8D 41 F7 41 83 F8 0F 77");
+         Ok(one("settings visibility guard", &image.scan(guard))? + 12)
       },
-      Abi::SysV => (Pattern::new("40 0F B6 CF B0 01 8D 51 F7 83 FA 0F 77"), 11),
-   };
-   Ok(one("settings visibility guard", &image.scan(guard))? + imm)
+      Abi::SysV => {
+         let guard = Pattern::new("40 0F B6 ?? B0 01 8D ?? F7 83 ?? 0F 77");
+         let hits: Vec<usize> = image
+            .scan(guard)
+            .into_iter()
+            .filter(|&at| {
+               let Some(bytes) = image.read(at, 13) else {
+                  return false;
+               };
+               // `movzx r1, dil` -> `lea r2, [r1 - 9]` -> `cmp r2, 0xf`.
+               let (zx, lea, cmp) = (bytes[3], bytes[7], bytes[10]);
+               let r1 = (zx >> 3) & 7;
+               let r2 = (lea >> 3) & 7;
+               zx & 0xC7 == 0xC7
+                  && lea & 0xC7 == 0x40 | r1
+                  && r1 != 4
+                  && cmp == 0xF8 | r2
+            })
+            .collect();
+         Ok(one("settings visibility guard", &hits)? + 11)
+      },
+   }
 }
 
 /// `host::section`, which renders a settings page, and where its state keeps
@@ -941,8 +963,16 @@ pub struct Section {
 pub fn settings_section(image: &Image<'_>) -> Found<Section> {
    /// `mov bl, [r15 + disp32]`, loading `self.active_page`.
    const ACTIVE_PAGE_LOAD: Pattern = Pattern::new("41 8A 9F ?? ?? ?? ??");
-   let anchor = one("account-loading", &image.find_bytes(b"account-loading"))?;
-   let lea = one("account-loading load", &lea_refs(image, anchor))?;
+   let anchors = image.find_bytes(b"account-loading");
+   let (name, anchor) = if anchors.is_empty() {
+      (
+         "set-devmode",
+         one("set-devmode", &image.find_bytes(b"set-devmodeDeveloper Mode"))?,
+      )
+   } else {
+      ("account-loading", one("account-loading", &anchors)?)
+   };
+   let lea = one(&format!("{name} load"), &lea_refs(image, anchor))?;
    let (func, _) = image
       .function_bounds(lea)
       .ok_or("settings section has no unwind entry")?;
@@ -1028,7 +1058,7 @@ pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
    };
    let friend_requests = count_source(image, friends_call)?;
    function_code(image, friend_requests, "friend requests count")?;
-   if !counts_incoming(image, friend_requests) {
+   if !counts_incoming(image, friend_requests) && split_requests(image, friend_requests).is_none() {
       return Err(format!(
          "friend requests count at {friend_requests:#x} compares no type with 3"
       ));
@@ -1041,14 +1071,22 @@ pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
    if is_2498(image) && !pending_counts_ok(image, &found) {
       return Err("pending counts: 2498 argument registers do not match".to_owned());
    }
+   if is_100825(image) && !pending_counts_ok(image, &found) {
+      return Err("pending counts: 100825 argument registers do not match".to_owned());
+   }
    Ok(found)
 }
 
-/// Recheck the entries, and on 2498 the arguments read at each entry. The
-/// badges save the two `&str` registers and `ecx`; the shared count reads the
-/// relationship map through `rdi` and compares its type with 3.
+/// Recheck the entries, and on verified Linux builds the argument registers read
+/// at each entry. The badges save the two `&str` registers and `ecx`; the
+/// shared count reads the relationship map through `rdi`.
 #[must_use]
 pub fn pending_counts_ok(image: &Image<'_>, counts: &PendingCounts) -> bool {
+   const BADGE_SYSV: Pattern = Pattern::new(
+      "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? \
+       4D 89 CD 4D 89 C6 49 89 D7 49 89 F4 48 89 FB 89 4C 24 ??",
+   );
+   const SPLIT_COUNT_ENTRY: Pattern = Pattern::new("53 48 81 EC ?? ?? ?? ?? 48 89 FB");
    let badges = counts.badges.as_slice();
    if !matches!(badges, [_] | [_, _])
       || !badges
@@ -1060,10 +1098,6 @@ pub fn pending_counts_ok(image: &Image<'_>, counts: &PendingCounts) -> bool {
    }
    #[cfg(feature = "phoenix-2498")]
    if is_2498(image) {
-      const BADGE: Pattern = Pattern::new(
-         "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? \
-          4D 89 CD 4D 89 C6 49 89 D7 49 89 F4 48 89 FB 89 4C 24 ??",
-      );
       const COUNT: Pattern = Pattern::new(
          "55 41 57 41 56 41 55 41 54 53 48 83 EC 18 \
           4C 8B B7 ?? ?? ?? ?? 4D 85 F6 48 89 7C 24 10",
@@ -1072,13 +1106,26 @@ pub fn pending_counts_ok(image: &Image<'_>, counts: &PendingCounts) -> bool {
          && image.pointer_width == 8
          && matches!(badges, [first, second] if first != second)
          && badges.iter().all(|&badge| {
-            function_code(image, badge, "DM badge").is_ok_and(|code| BADGE.matches_at(code))
+            function_code(image, badge, "DM badge").is_ok_and(|code| BADGE_SYSV.matches_at(code))
          })
          && function_code(image, counts.friend_requests, "friend requests count")
             .is_ok_and(|code| COUNT.matches_at(code))
          && counts_incoming(image, counts.friend_requests);
    }
-   true
+   if is_100825(image) {
+      return Abi::of(image) == Abi::SysV
+         && image.pointer_width == 8
+         && matches!(badges, [first, second] if first != second)
+         && badges.iter().all(|&badge| {
+            function_code(image, badge, "DM badge").is_ok_and(|code| BADGE_SYSV.matches_at(code))
+         })
+         && function_code(image, counts.friend_requests, "friend requests count")
+            .is_ok_and(|code| SPLIT_COUNT_ENTRY.matches_at(code))
+         && split_requests(image, counts.friend_requests).is_some();
+   }
+   // Unknown builds fail closed: the basic shape checks above are not enough
+   // to accept a cached entry for an image the recipes were not verified on.
+   false
 }
 
 /// The mnemonic of `text`, without a `lock`, `rep` or `repne` prefix.
@@ -1125,6 +1172,9 @@ pub fn home_count(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
    if is_2498(image) {
       return home_2498(image, friend_requests, false);
    }
+   if let Some((regular, game)) = split_requests(image, friend_requests) {
+      return home_split(image, friend_requests, regular, game, false);
+   }
    let game_requests = game_requests(image, friend_requests)?;
    let counts = callers(image, game_requests)
       .into_iter()
@@ -1144,12 +1194,48 @@ pub fn home_badge(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
    if is_2498(image) {
       return home_2498(image, friend_requests, true);
    }
+   if let Some((regular, game)) = split_requests(image, friend_requests) {
+      return home_split(image, friend_requests, regular, game, true);
+   }
    let game_requests = game_requests(image, friend_requests)?;
    let badges = callers(image, game_requests)
       .into_iter()
       .filter(|&func| func != friend_requests && returns_badge(image, func))
       .collect::<Vec<_>>();
    one("Home badge", &badges)
+}
+
+/// Selectors that inline the split regular/game tallies: each opens by calling
+/// `regular` and `game`, then a third unread/DM selector, clamping to `u32::MAX`.
+fn home_split(
+   image: &Image<'_>,
+   friend_requests: usize,
+   regular: usize,
+   game: usize,
+   badge: bool,
+) -> Found<usize> {
+   let name = if badge { "Home badge" } else { "Home count" };
+   let game_callers = callers(image, game);
+   let found = callers(image, regular)
+      .into_iter()
+      .filter(|&func| {
+         if func == friend_requests || !game_callers.contains(&func) {
+            return false;
+         }
+         let calls = straight_calls(image, func);
+         let [(_, c0), (_, c1), (_, c2)] = calls[..] else {
+            return false;
+         };
+         if c0 != regular || c1 != game || c2 == regular || c2 == game {
+            return false;
+         }
+         function_code(image, func, name).is_ok_and(|code| {
+            code.windows(4).any(|w| w == [0xFF, 0xFF, 0xFF, 0xFF])
+               && returns_split_badge(image, func) == badge
+         })
+      })
+      .collect::<Vec<_>>();
+   one(name, &found)
 }
 
 /// Both 2498 selectors save `rdi` in `rbx`, call the friend requests count
@@ -1210,9 +1296,9 @@ const PENDING_TAB: &[u8] = b"FRIENDS_SECTION_PENDING";
 /// tally is the callee of the page which sorts relationships by type.
 pub fn relationship_counts(image: &Image<'_>) -> Found<usize> {
    #[cfg(feature = "phoenix-2498")]
-   let new_tally = is_2498(image);
+   let new_tally = is_2498(image) || is_100825(image);
    #[cfg(not(feature = "phoenix-2498"))]
-   let new_tally = false;
+   let new_tally = is_100825(image);
    let mut counts = image
       .find_bytes(PENDING_TAB)
       .into_iter()
@@ -1243,7 +1329,63 @@ pub fn relationship_counts_ok(image: &Image<'_>, func: usize) -> bool {
    if is_2498(image) {
       return tally_2498(image, func);
    }
+   if is_100825(image) {
+      return tally_100825(image, func);
+   }
    sorts_relationships(image, func)
+}
+
+/// Whether `code` writes every qword in `0..words` of its `sret` argument (`rdi`).
+fn fills_sret_words(code: &[u8], func: usize, words: usize) -> bool {
+   const WORD: usize = size_of::<u64>();
+   let slot = phoenix_hook::x86::arg_use(Abi::SysV, 0, code, func);
+   slot.extent == words * WORD
+      && (0..words).all(|word| {
+         let offset = word * WORD;
+         slot.stores.iter().any(|store| {
+            store.size >= WORD
+               && store.offset <= offset
+               && store.offset + store.size >= offset + WORD
+         })
+      })
+}
+
+/// Whether `code` compares a `movzx` relationship type (`1`, `3`, `4`) within
+/// `limit` bytes of `func`.
+fn sorts_game_types(code: &[u8], func: usize, limit: usize) -> bool {
+   phoenix_hook::x86::disasm(code, func, limit)
+      .windows(7)
+      .any(|lines| {
+         lines[0].text.starts_with("movzx eax,byte ptr [")
+            && lines[1].text == "cmp eax,1"
+            && lines[2].text.starts_with("je ")
+            && lines[3].text == "cmp eax,3"
+            && lines[4].text.starts_with("je ")
+            && lines[5].text == "cmp eax,4"
+            && lines[6].text.starts_with("jne ")
+      })
+}
+
+/// The 100825 tally calls the regular-relationship tally first, then walks the
+/// game relationships inline (`1`, `3`, `4`) and fills all 8 qwords of `sret`.
+fn tally_100825(image: &Image<'_>, func: usize) -> bool {
+   const ENTRY: Pattern = Pattern::new(
+      "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 49 89 F5 49 89 FE",
+   );
+   if Abi::of(image) != Abi::SysV || image.pointer_width != 8 {
+      return false;
+   }
+   let Ok(code) = function_code(image, func, "relationship tally") else {
+      return false;
+   };
+   if !ENTRY.matches_at(code) || !sorts_game_types(code, func, usize::MAX) {
+      return false;
+   }
+   let calls = decoded_calls(image, func, func + code.len().min(0x40), usize::MAX);
+   let Some(&(_, regular)) = calls.first() else {
+      return false;
+   };
+   sorts_relationships(image, regular) && fills_sret_words(code, func, 8)
 }
 
 /// The 2498 tally branches on types 3 and 4 instead of using a jump table.
@@ -1251,8 +1393,6 @@ pub fn relationship_counts_ok(image: &Image<'_>, func: usize) -> bool {
 /// qwords. Check the stores through that pointer, not unrelated frame stores.
 #[cfg(feature = "phoenix-2498")]
 fn tally_2498(image: &Image<'_>, func: usize) -> bool {
-   const WORD: usize = size_of::<u64>();
-   const WORDS: usize = 5;
    // After the frame setup, save the store from `rsi` and the slot from `rdi`.
    const ENTRY: Pattern = Pattern::new(
       "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 48 89 F3 49 89 FE",
@@ -1274,17 +1414,7 @@ fn tally_2498(image: &Image<'_>, func: usize) -> bool {
             && lines[2].text == "cmp eax,4"
             && lines[3].text.starts_with("jne ")
       });
-   if !sorts {
-      return false;
-   }
-   let slot = phoenix_hook::x86::arg_use(Abi::SysV, 0, code, func);
-   slot.extent == WORDS * WORD
-      && (0..WORDS).all(|word| {
-         slot
-            .stores
-            .iter()
-            .any(|store| store.offset == word * WORD && store.size == WORD)
-      })
+   sorts && fills_sret_words(code, func, 5)
 }
 
 /// Whether `func` switches on a relationship type, 1 to 4, through a jump
@@ -1311,6 +1441,41 @@ fn game_requests(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
       ));
    };
    Ok(game_requests)
+}
+
+/// Whether `func` splits incoming friend requests into `(regular_tally,
+/// game_tally)` and clamps their sum to `u32::MAX`.
+fn split_requests(image: &Image<'_>, func: usize) -> Option<(usize, usize)> {
+   let code = function_code(image, func, "").ok()?;
+   if code.len() > 0x80 || !code.windows(4).any(|w| w == [0xFF, 0xFF, 0xFF, 0xFF]) {
+      return None;
+   }
+   let calls = straight_calls(image, func);
+   let [(_, regular), (_, game)] = calls[..] else {
+      return None;
+   };
+   let game_ok = function_code(image, game, "")
+      .is_ok_and(|game_code| sorts_game_types(game_code, game, 0xC0));
+   (regular != game && sorts_relationships(image, regular) && game_ok).then_some((regular, game))
+}
+
+/// Whether a split-tally selector returns badge state 2 in `eax` with `edx`
+/// tested before jumping to the unread path.
+fn returns_split_badge(image: &Image<'_>, func: usize) -> bool {
+   let Ok(code) = function_code(image, func, "") else {
+      return false;
+   };
+   let lines = phoenix_hook::x86::disasm(code, func, usize::MAX);
+   returns_split_badge_lines(&lines)
+}
+
+fn returns_split_badge_lines(lines: &[phoenix_hook::x86::Line]) -> bool {
+   let Some(ret) = lines.iter().position(|line| is_ret(&line.text)) else {
+      return false;
+   };
+   lines[..ret].windows(3).any(|w| {
+      w[0].text == "mov eax,2" && w[1].text == "test edx,edx" && w[2].text.starts_with("je ")
+   })
 }
 
 /// Whether `func` compares a relationship type with 3, an incoming request, as
@@ -1634,11 +1799,19 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
       .first()
       .ok_or("alloc_or_oom not found in Switch::on_change")?;
 
-   let btn = one(
-      "tester-updates-sign-in",
-      &literal(image, b"tester-updates-sign-in"),
-   )?;
-   let lea_btn = one("tester-updates-sign-in load", &lea_refs(image, btn))?;
+   let tester_btns = literal(image, b"tester-updates-sign-in");
+   let (btn_name, btn) = if tester_btns.is_empty() {
+      (
+         "phoenix-updates-sign-out",
+         one(
+            "tester-updates-sign-in",
+            &literal(image, b"phoenix-updates-sign-out"),
+         )?,
+      )
+   } else {
+      ("tester-updates-sign-in", one("tester-updates-sign-in", &tester_btns)?)
+   };
+   let lea_btn = one(&format!("{btn_name} load"), &lea_refs(image, btn))?;
    let (_, btn_end) = image.function_bounds(lea_btn).ok_or("TesterUpdates page has no bounds")?;
    let after_btn = gpui_calls(image, lea_btn, btn_end.min(lea_btn + 0x1D0));
    // `ActionRow` is the callee that opens with `div_new` and `flex`.
@@ -3817,5 +3990,86 @@ mod hook_slot_tests {
             ..good
          }
       ));
+   }
+
+   #[test]
+   fn settings_visibility_handles_sysv_register_variants_and_rejects_mismatches() {
+      let make_image = |bytes: Vec<u8>| Image {
+         path:          String::new(),
+         build_id:      None,
+         segments:      vec![Segment {
+            addr:        0x1000,
+            bytes:       bytes.into(),
+            executable:  true,
+            writable:    false,
+         }],
+         eh_frame_hdr:  None,
+         arm_exidx:     None,
+         pdata:         None,
+         pointer_width: 8,
+      };
+      // Build 2498 (`ecx`, `edx`).
+      let img_2498 = make_image(vec![
+         0x40, 0x0F, 0xB6, 0xCF, 0xB0, 0x01, 0x8D, 0x51, 0xF7, 0x83, 0xFA, 0x0F, 0x77,
+      ]);
+      assert_eq!(settings_visibility(&img_2498), Ok(0x100B));
+      // Build 2.0.100825 (`edx`, `edi`).
+      let img_100825 = make_image(vec![
+         0x40, 0x0F, 0xB6, 0xD7, 0xB0, 0x01, 0x8D, 0x7A, 0xF7, 0x83, 0xFF, 0x0F, 0x77,
+      ]);
+      assert_eq!(settings_visibility(&img_100825), Ok(0x100B));
+      // Mismatched `movzx ecx, dil` vs `lea edx, [edx - 9]`.
+      let mismatched_lea = make_image(vec![
+         0x40, 0x0F, 0xB6, 0xCF, 0xB0, 0x01, 0x8D, 0x52, 0xF7, 0x83, 0xFA, 0x0F, 0x77,
+      ]);
+      assert!(settings_visibility(&mismatched_lea).is_err());
+      // Disallowed `rsp` (`r1 == 4`) encoding.
+      let rsp_encoding = make_image(vec![
+         0x40, 0x0F, 0xB6, 0xE7, 0xB0, 0x01, 0x8D, 0x54, 0xF7, 0x83, 0xFA, 0x0F, 0x77,
+      ]);
+      assert!(settings_visibility(&rsp_encoding).is_err());
+   }
+
+   #[test]
+   fn count_helpers_verify_game_types_badge_state_and_eight_word_sret() {
+      // `movzx eax, byte [r15+32h]; cmp eax, 1; je +2; cmp eax, 3; je +2; cmp eax, 4; jne +2`.
+      let game_types = [
+         0x41, 0x0F, 0xB6, 0x47, 0x32,
+         0x83, 0xF8, 0x01, 0x74, 0x02,
+         0x83, 0xF8, 0x03, 0x74, 0x02,
+         0x83, 0xF8, 0x04, 0x75, 0x02,
+      ];
+      assert!(sorts_game_types(&game_types, 0x1000, usize::MAX));
+      let mut broken = game_types;
+      broken[12] = 0x02; // cmp eax, 2 instead of 3
+      assert!(!sorts_game_types(&broken, 0x1000, usize::MAX));
+
+      let badge_lines = disasm(
+         &[
+            0xB8, 0x02, 0x00, 0x00, 0x00, // mov eax, 2
+            0x85, 0xD2,                   // test edx, edx
+            0x74, 0x01,                   // je +1
+            0xC3,                         // ret
+         ],
+         0x1000,
+         usize::MAX,
+      );
+      assert!(returns_split_badge_lines(&badge_lines));
+      let count_lines = disasm(&[0x31, 0xC0, 0xC3], 0x1000, usize::MAX);
+      assert!(!returns_split_badge_lines(&count_lines));
+
+      // 8-word sret covered by four 8-byte stores and two 16-byte SIMD stores.
+      let sret_8 = [
+         0x49, 0x89, 0xFE,                         // mov r14, rdi
+         0x49, 0x89, 0x06,                         // mov [r14], rax
+         0x49, 0x89, 0x46, 0x08,                   // mov [r14+8], rax
+         0x41, 0x0F, 0x11, 0x46, 0x10,             // movups [r14+0x10], xmm0
+         0x49, 0x89, 0x46, 0x20,                   // mov [r14+0x20], rax
+         0x49, 0x89, 0x46, 0x28,                   // mov [r14+0x28], rax
+         0x41, 0x0F, 0x11, 0x4E, 0x30,             // movups [r14+0x30], xmm1
+      ];
+      assert!(fills_sret_words(&sret_8, 0x1000, 8));
+      assert!(!fills_sret_words(&sret_8, 0x1000, 5));
+      assert!(!fills_sret_words(&sret_8[..sret_8.len() - 5], 0x1000, 8));
    }
 }

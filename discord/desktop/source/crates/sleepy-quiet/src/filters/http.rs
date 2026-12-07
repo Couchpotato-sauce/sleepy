@@ -230,7 +230,12 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
    // Userinfo is not part of the host; a URL such as
    // `https://user@sentry.io/x` must still match the blocked host.
    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
-   let hostname = host.split(':').next().unwrap_or(host).trim_end_matches('.');
+   let hostname = if let Some(rest) = host.strip_prefix('[') {
+      rest.split_once(']').map_or(rest, |(inside, _)| inside)
+   } else {
+      host.split(':').next().unwrap_or(host)
+   }
+   .trim_end_matches('.');
    let path = url.split_once("://").map_or(url, |(_, rest)| {
       rest.find('/').map_or("", |at| &rest[at..])
    });
@@ -421,6 +426,17 @@ pub fn on_response(path: &str, status: u16, body: &[u8]) -> Option<Vec<u8>> {
    if path == "/users/@me/guilds/settings" {
       changed |= super::gateway::force_channel_hoisting(&mut value);
    }
+   // The channel-list fetch can arrive after READY; keep the Active Now
+   // membership flags consistent with the gateway snapshots.
+   let guild_channels = config.hide_active_now
+      && path
+         .split('?')
+         .next()
+         .is_some_and(|clean| clean.starts_with("/guilds/") && clean.trim_end_matches('/').ends_with("/channels"));
+   if guild_channels {
+      changed |= super::gateway::mark_channel_array(&mut value);
+      changed |= super::gateway::mark_active_channels_removed(&mut value);
+   }
    changed.then(|| serde_json::to_vec(&value).ok()).flatten()
 }
 
@@ -587,6 +603,26 @@ mod tests {
       let out = on_response("/private-channels", 200, channels).expect("a replacement");
       let value: Value = serde_json::from_slice(&out).unwrap();
       assert!(value[0]["recipients"][0]["primary_guild"].is_null());
+   }
+
+   #[test]
+   fn guild_channel_responses_mark_active_removed() {
+      let body = br#"[{"id":"10","guild_id":"1","type":0,"flags":0},{"id":"11","guild_id":"1","type":2,"name":"voice"}]"#;
+      let out = on_response("/guilds/1/channels", 200, body).expect("a replacement");
+      let value: Value = serde_json::from_slice(&out).unwrap();
+      assert_eq!(value[0]["flags"], 4);
+      assert_eq!(value[1]["flags"], 4);
+   }
+
+   #[test]
+   fn bare_guild_channel_array_marks_active_removed() {
+      // The endpoint's channel objects need no `guild_id` for the bare-array
+      // path; each entry still gets the flag without touching its other bits.
+      let body = br#"[{"id":"10","type":0,"flags":0},{"id":"11","type":2,"flags":2}]"#;
+      let out = on_response("/guilds/1/channels", 200, body).expect("a replacement");
+      let value: Value = serde_json::from_slice(&out).unwrap();
+      assert_eq!(value[0]["flags"], 4);
+      assert_eq!(value[1]["flags"], 6);
    }
 
    #[test]

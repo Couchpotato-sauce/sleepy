@@ -4,19 +4,19 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-### Fixed
-
-- Your channel list no longer jumps to the bottom. The gateway channel-array sort is off by default; set `sortGuildChannels` to `true` only to test snapshot reorder handling.
-
 ### Changed
 
+- Your channel list does not build the Active Now section: the loader sets `ACTIVE_CHANNELS_REMOVED` on guild channels, and `hideActiveNow` turns it off. This does not stop a joined voice channel from moving to the top of its category.
+- The gateway channel-array sort is off by default; set `sortGuildChannels` to `true` only to test snapshot reorder handling.
 - Your loader checks blocked hosts without a per-request lowercase copy; the HTTP gate compares case-insensitively and keeps the blocked lists static.
+- The HTTP channel-list filter marks bare guild channel arrays for Active Now removal and preserves their other flag bits.
+- The HTTP host check handles bracketed IPv6 host literals instead of splitting them at the first colon.
 - Your launcher computes the idle checksum stamps in one `cksum` call and falls back per file for missing or ambiguous inputs.
 - Your loader no longer carries the pre-2498 Home-count hook; the 2498 shared count already covers Home, and the offline locators stay for `sigscan`.
-- You run Phoenix 2.0.100825: the app tree is `desktop-current -> desktop-100825`, and the loader opens its access gate and disables build expiry. The other Sleepy feature hooks stay off until the 100825 port lands.
+- You run Phoenix 2.0.100825: the app tree is `desktop-current -> desktop-100825`, and the loader opens its access gate, disables build expiry and runs the ported gateway, HTTP, tags, persist, counts, settings, GPUI, text-block and div-row hooks. Cosmetic asset sites and the ElementId Div variant stay stock.
 - Package `0.1.0.2498-7` ships the 1,201,880-byte optimized loader (`fe7cf2fe…`); the package is `a8743b31…` (365,018,178 bytes). See the [loader optimization note](reference/desktop-perf-audit-2026-12-04.md) for hashes and gates.
-- The installed loader keeps the embed font, Orb, profile-badge and voice-hoisting fixes, the AVX-512 prefilter, the HTTP host allocation fix, the launcher checksum merge, the dead Home-count cleanup, the numeric guild-experiment hash and the `sortGuildChannels` gate, and adds the 100825 gate and expiry; it is `00f9b088…` (1,186,208 bytes), and restart Discord to map it. Package `2498-7` still carries `fe7cf2fe…` until it is rebuilt.
-- Your loader logs when it rewrites channel order, forces `channel_hoisting` off or strips the voice-hoisting experiment, and the `sortGuildChannels` quiet.json key turns the channel sort on for a test.
+- The installed loader keeps the embed font, Orb, profile-badge and voice-hoisting fixes, the AVX-512 prefilter, the HTTP host allocation fix, the launcher checksum merge, the dead Home-count cleanup, the numeric guild-experiment hash and the `sortGuildChannels` gate, and adds the full 100825 port; it is `82df11af…` (1,197,328 bytes), and restart Discord to map it. Package `2498-7` still carries `fe7cf2fe…` until it is rebuilt.
+- Your loader logs when it rewrites channel order, forces `channel_hoisting` off or strips the voice-hoisting experiment.
 - The gateway declutter prefilter checks 64 bytes at a time with AVX-512 VBMI when the CPU supports it, and uses a second-byte filter before the marker loop; the scalar path remains for other CPUs. See the [AVX-512 note](reference/desktop-avx512-2026-12-04.md).
 - The loader no longer builds `flub` or `flub-derive`; `phoenix-hook` and the gateway registry use hand-written `Display`/`Error` impls, and `flub` is optional for the sigscan-only file parser.
 - The loader's string lists are packed into newline-delimited blobs, and the decoration prefixes that the existing contains checks already covered are removed. The loader is 15,808 bytes smaller than the `980c1047…` build.
@@ -60,7 +60,6 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Fixed
 
-- **Joining a voice channel no longer moves it to the top of the channel list.** The gateway forces the per-guild `channel_hoisting` user setting off in `READY`, `READY_SUPPLEMENTAL` and `USER_GUILD_SETTINGS_UPDATE`, the HTTP filter does the same for `GET /users/@me/guilds/settings`, and the `2025-12_voice_channel_hoisting` experiment assignment is removed. The channel-array position sort stays for snapshot reorders. Restart to map the new loader. See the [hoisting note](reference/desktop-voice-hoisting-2026-12-05.md).
 - **The first start after the loader update no longer keeps about 200 MB of the binary resident.** The new font locator was missing from the seed, so that start scanned the whole image and faulted its read-only and executable pages into RSS. The seed now carries the 17th entry (`2aa15212…`, 22,147 bytes); a warm restart measured 395 MB RSS / 362 MB PSS, with VRAM unchanged at 70 MB. See the [memory note](reference/desktop-memory-2026-12-04.md).
 - **Orbs stay hidden across the client.** The Orbs switch now hides Orb Void, balance, wallet, account pop-out, profile badge and virtual-currency surfaces by id, and the gateway and request filters strip the matching data and routes. See the [Orb note](reference/desktop-orbs-2026-12-04.md).
 - **Profile and account badges are hidden with profile decorations.** The profile badge row, card and embed badges, username badges, the account pop-out badge count and list item, the account menu's Edit Profile row no longer draws; unread and notification badges stay. See the [badge note](reference/desktop-profile-badges-2026-12-04.md).
@@ -99,6 +98,8 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Security
 
+- Your loader fails closed when a pending-count cache entry belongs to a build the recipes were not verified on.
+- The shared call index is keyed by build ID as well as base address and text length, so two images cannot collide.
 - The loader always takes the response record under its lock, so a stale count cannot skip a filtered response.
 - When the in-flight response table is full, the oldest record is evicted instead of leaving the new response unfiltered.
 - The spawn interposers resolve their next symbols in the constructor, so a forked child does not call `dlsym`.

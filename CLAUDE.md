@@ -52,11 +52,10 @@ sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
 - **The installed app tree is now Phoenix 2.0.100825.** The tree is
   `discord/build/desktop-current -> desktop-100825` (version
   `0.1.0-dev.20261206022811.g66c2368`, build ID `d63169ef…`). The loader
-  supports 2498 in full and 100825 with only the access-gate and build-expiry
-  patches, so the new tree passes Phoenix's gate and otherwise runs stock
-  until the feature port lands. The 2498 tree remains at `desktop-2498` as the
-  porting reference. The installed rootless loader is `00f9b088…` (1,186,208
-  bytes), the latest build with the audit fixes and the 100825 gate; see the
+  supports 2498 in full and 100825 through the ported recipes. The 2498 tree
+  remains at `desktop-2498` as the porting reference. The installed rootless
+  loader is `82df11af…` (1,197,328 bytes), the latest build with the audit
+  fixes and the full 100825 port; see the
   [2498 release verification](discord/reference/codex-final-2026-12-04.md),
   the [loader optimization note](discord/reference/desktop-perf-audit-2026-12-04.md),
   the [embed font note](discord/reference/desktop-embed-font-2026-12-04.md),
@@ -68,9 +67,10 @@ sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
   server-tag, store-persist, access-gate, GPUI-builder and
   pending/relationship-count recipes are included, and it misses only the
   five known locators listed under the validation gates. The 100825 port
-  resolves 11 of 27 locators; only the gate and expiry are enabled there, and
-  the feature hooks must stay off until their locators and patch bytes pass.
-  Package `0.1.0.2498-7` still carries the older 2498 app and loader.
+  runs the gateway, HTTP, tags, persist, counts, settings, GPUI, text-block and
+  div-row hooks; cosmetic asset sites and the ElementId Div variant stay
+  stock. `sigscan check` reports 22 ok and the five known misses. Package
+  `0.1.0.2498-7` still carries the older 2498 app and loader.
 - `~/.local/bin/discord-phoenix` runs the extracted Phoenix tree with a
   disk-backed data directory. `install-user.sh` installs the launcher, loader
   and seed. The system package installs the same files under `/usr` and the
@@ -147,15 +147,18 @@ sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
 - The gateway can sort each guild snapshot's `channels` array by `position`
   with the channel id as a stable tiebreak, but `sortGuildChannels` now
   defaults off: the rewrite made the 2498 channel list jump to the bottom, and
-  turning it off fixed that. Set the key to `true` only to test snapshot
-  reorder handling. The gateway still forces the per-guild `channel_hoisting`
-  user setting off in `READY`, `READY_SUPPLEMENTAL` and
-  `USER_GUILD_SETTINGS_UPDATE`, and the HTTP filter does the same on
-  `GET /users/@me/guilds/settings`, but the 2498 store does not carry that
-  key and a joined voice channel still moves to the top through the native
-  active-now path. The `2025-12_voice_channel_hoisting` experiment assignment
-  is removed; that experiment only styles the row. Server position changes
-  control the ordinary order.
+  turning it off stopped that jump in the 2498 test, but the 100825 list still
+  jumps. Set the key to `true` only to test snapshot reorder handling. The
+  gateway still forces the per-guild `channel_hoisting` user setting off in
+  `READY`, `READY_SUPPLEMENTAL` and `USER_GUILD_SETTINGS_UPDATE`, and the HTTP
+  filter does the same on `GET /users/@me/guilds/settings`; that setting is not
+  persisted, so the gateway and `GET /guilds/{id}/channels` filters also set
+  `ACTIVE_CHANNELS_REMOVED` (bit 2) on guild channels. `hideActiveNow`
+  (default on) stops the Active Now section from being built, but it does not
+  keep a joined voice channel in its ordinary position. The
+  `2025-12_voice_channel_hoisting` experiment assignment is removed; that
+  experiment only styles the row. The 100825 reorder and bottom jump remain
+  unresolved. Server position changes control the ordinary order.
 - The launcher re-enforces five Performance settings on idle launches when the `desktop.performance` object exists (deleting it opts out) and keeps animated media unfrozen so animated emojis keep working; it also keeps
   `device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
   at `0600`.

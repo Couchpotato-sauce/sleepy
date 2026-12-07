@@ -25,6 +25,10 @@ pub struct Config {
    /// the rewrite caused the channel list to jump to the bottom on 2498.
    /// Turn it on only to test snapshot reorder handling.
    pub sort_guild_channels: bool,
+   /// Set `ACTIVE_CHANNELS_REMOVED` on guild channels so the channel list
+   /// does not build the Active Now section that pins a joined voice channel
+   /// to the top.
+   pub hide_active_now: bool,
    pub silent_typing: bool,
    pub fix_embeds: FixEmbeds,
    pub extras: Extras,
@@ -43,6 +47,7 @@ impl Default for Config {
          notrack: NoTrack::default(),
          clear_urls: true,
          sort_guild_channels: false,
+         hide_active_now: true,
          silent_typing: true,
          fix_embeds: FixEmbeds::default(),
          extras: Extras::default(),
@@ -637,9 +642,10 @@ pub fn get() -> Arc<Config> {
    }
    let path = path();
    let current = stamp(&path);
-   let unchanged = matches!(guard.as_ref(), Some((known, _, _)) if *known == current);
-   if unchanged {
-      let config = Arc::clone(&guard.as_ref().expect("checked above").2);
+   if let Some((known, _, config)) = guard.as_ref()
+      && *known == current
+   {
+      let config = Arc::clone(config);
       *guard = Some((current, now, Arc::clone(&config)));
       return config;
    }
@@ -720,6 +726,14 @@ mod tests {
             .expect("parse tag settings");
          assert_eq!(flags_from_bits(flag_bits(&config)).server_tags, expected);
       }
+   }
+
+   #[test]
+   fn hide_active_now_defaults_on_and_parses_off() {
+      assert!(Config::default().hide_active_now);
+      let config: Config = serde_json::from_str(r#"{"hideActiveNow":false}"#)
+         .expect("parse the Active Now gate");
+      assert!(!config.hide_active_now);
    }
 
    #[test]

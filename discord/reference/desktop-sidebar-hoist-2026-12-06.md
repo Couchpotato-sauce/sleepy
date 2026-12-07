@@ -39,8 +39,8 @@
 - The gateway logs, at info level, when it rewrites channel order, forces
   `channel_hoisting` off or strips the voice-hoisting experiment. The lines
   contain the event name only.
-- Loader `00f9b0882a99ed6add10362c21ee3ac41a20ffd6c59f7b5469fedf0f9fbc5e65`
-  (1,186,208 bytes) is installed with the default-off sort. The client that
+- Loader `b9deb55e2a99ed6add10362c21ee3ac41a20ffd6c59f7b5469fedf0f9fbc5e65`
+  (1,197,472 bytes) is installed with the default-off sort. The client that
   started at 12:26 still maps `4bf40679…`; restart to map the new build.
 
 ## Test steps
@@ -106,5 +106,22 @@ viewport or alternate rendering instead.
 
 The loader's channel sort is gated by `sortGuildChannels` (now default off)
 and is set to `false` in the live config. The live test with it off confirmed
-the pin is native; the trace above, or the codex instrumentation pass, is the
-next step.
+the pin is native.
+
+`claude-codex` mapped the 100825 path: the producer is `0x15912916`, the
+joined comparison `0x15913556`, the grouping helper `0x1590003d`, the append
+`0x1590449b`, and the descriptor builder `0xd59f239`. Active Now is still a
+tail, emitted after the ordinary ranges, so the branch alone does not explain
+a top pin. Clearing the model flag alone cannot stop grouping. **No safe patch
+was established.** The exact paired descriptor/admission probes and pass/fail
+rules are in the [100825 hoist and scroll note](desktop-100825-hoist-2026-12-06.md).
+The checked-in trace is [`desktop/trace/pin_trace.gdb`](../desktop/trace/pin_trace.gdb);
+both `voice` and `scroll` groups pass offline on 100825 and reject 2498.
+
+**Unresolved, December 7:** the Active Now guess was wrong. Setting
+`ACTIVE_CHANNELS_REMOVED` stops that section from being built, but a joined
+voice channel still moves to the top and the list still jumps. The partition
+at `0x1591229c` only filters descriptors and cannot promote a row. AGY and
+codex quota exhaustion stopped the binary trace before a verified promotion
+path or patch was found, so no candidate ships. The trace and holder probes
+above remain diagnostics for the viewport path only.

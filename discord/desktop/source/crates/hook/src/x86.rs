@@ -732,6 +732,12 @@ impl ArgTracker {
          target,
       ) {
          (Mnemonic::Lea, Some((1, offset)), Some(target)) => Some((target, Holds::Pointer(offset))),
+         (Mnemonic::Lea, None, Some(target))
+            if !instruction.is_ip_rel_memory_operand()
+               && instruction.memory_index() == Register::None =>
+         {
+            Some((target, Holds::Value(self.value(instruction.memory_base())?)))
+         },
          (Mnemonic::Mov, Some((1, offset)), Some(target))
             if instruction.code() == Code::Mov_r64_rm64 =>
          {
@@ -742,6 +748,37 @@ impl ArgTracker {
                && instruction.op1_kind() == OpKind::Register =>
          {
             Some((target, self.holds(instruction.op1_register())?))
+         },
+         (Mnemonic::Add | Mnemonic::Sub, None, Some(target))
+            if matches!(
+               instruction.op1_kind(),
+               OpKind::Immediate8
+                  | OpKind::Immediate8to32
+                  | OpKind::Immediate8to64
+                  | OpKind::Immediate32
+                  | OpKind::Immediate32to64
+            ) =>
+         {
+            Some((target, Holds::Value(self.value(target)?)))
+         },
+         (mnemonic, None, Some(target))
+            if is_cmov(mnemonic) && instruction.op1_kind() == OpKind::Register =>
+         {
+            let source = instruction.op1_register();
+            if let Some(offset) = self.value(source)
+               && !matches!(
+                  self.holds(target),
+                  Some(Holds::Pointer(_) | Holds::Slot(_))
+               )
+            {
+               Some((target, Holds::Value(offset)))
+            } else if let Some(offset) = self.value(target)
+               && self.holds(source).is_none()
+            {
+               Some((target, Holds::Value(offset)))
+            } else {
+               None
+            }
          },
          (_, Some((1, offset)), Some(target)) if sixteen => Some((target, Holds::Value(offset))),
          (..)
@@ -779,6 +816,29 @@ impl ArgTracker {
    }
 }
 
+/// Whether `mnemonic` is a conditional move (`cmovcc`).
+const fn is_cmov(mnemonic: Mnemonic) -> bool {
+   matches!(
+      mnemonic,
+      Mnemonic::Cmova
+         | Mnemonic::Cmovae
+         | Mnemonic::Cmovb
+         | Mnemonic::Cmovbe
+         | Mnemonic::Cmove
+         | Mnemonic::Cmovg
+         | Mnemonic::Cmovge
+         | Mnemonic::Cmovl
+         | Mnemonic::Cmovle
+         | Mnemonic::Cmovne
+         | Mnemonic::Cmovno
+         | Mnemonic::Cmovnp
+         | Mnemonic::Cmovns
+         | Mnemonic::Cmovo
+         | Mnemonic::Cmovp
+         | Mnemonic::Cmovs
+   )
+}
+
 /// Reads [`ArgUse`] for the struct the `index`th argument points at in `code`
 /// at `ip`.
 #[must_use]
@@ -788,6 +848,7 @@ pub fn arg_use(abi: Abi, index: usize, code: &[u8], ip: usize) -> ArgUse {
    let mut decoder = Decoder::with_ip(64, code, ip as u64, DecoderOptions::NONE);
    let mut factory = InstructionInfoFactory::new();
    let mut constants = Constants::default();
+   let mut pending_constants: Vec<(usize, Vec<(Register, u64)>)> = Vec::new();
    let mut tracker = ArgTracker {
       held: vec![(abi.arg(index), Holds::Pointer(0))],
       constant: Vec::new(),
@@ -798,6 +859,27 @@ pub fn arg_use(abi: Abi, index: usize, code: &[u8], ip: usize) -> ArgUse {
       let instruction = decoder.decode();
       if instruction.is_invalid() {
          break;
+      }
+      let current_ip = addr(instruction.ip());
+      for at in (0..pending_constants.len()).rev() {
+         if pending_constants[at].0 <= current_ip {
+            let (target, saved) = pending_constants.swap_remove(at);
+            if target == current_ip {
+               for (register, value) in saved {
+                  if tracker.constant(register).is_none() {
+                     tracker.constant.push((register, value));
+                  }
+               }
+            }
+         }
+      }
+      if instruction.mnemonic() == Mnemonic::Jmp {
+         let target = addr(instruction.near_branch_target());
+         if target > current_ip && target < ip + code.len() && !tracker.constant.is_empty() {
+            pending_constants.push((target, tracker.constant.clone()));
+         }
+         tracker.constant.clear();
+         continue;
       }
       if instruction.mnemonic() == Mnemonic::Call {
          tracker.call(abi);
@@ -1374,5 +1456,46 @@ mod tests {
          }]
       );
       assert_eq!(debug_fields(Abi::Win64, &code, 0x1546_E250), []);
+   }
+
+   #[test]
+   fn arg_use_tracks_value_through_sub_lea_and_cmov_dispatch() {
+      // Body-tag jump-table clamp in 2.0.100825 `ReqwestTransport::send`:
+      // `sub` + `cmovae` + `lea` must keep `Holds::Value(0x78)` intact through
+      // `movsxd`.
+      let code = [
+         0x48, 0x8B, 0x47, 0x78,             // mov rax, [rdi+0x78]
+         0x48, 0x83, 0xE8, 0x02,             // sub rax, 2
+         0x6A, 0x03,                         // push 3
+         0x59,                               // pop rcx
+         0x48, 0x0F, 0x43, 0xC8,             // cmovae rcx, rax
+         0x48, 0x8D, 0x51, 0x01,             // lea rdx, [rcx+1]
+         0x49, 0x0F, 0x47, 0xD0,             // cmova rdx, r8
+         0x48, 0x63, 0x0C, 0x96,             // movsxd rcx, [rsi+rdx*4]
+      ];
+      let used = arg_use(Abi::SysV, 0, &code, 0x1000);
+      assert_eq!(used.dispatches, [0x78]);
+   }
+
+   #[test]
+   fn arg_use_restores_forward_jmp_constants_across_overwritten_path() {
+      // `SendFuture::poll` sets the `Err` tag before jumping over an `Ok` path
+      // that clobbers the register linearly before converging at `mov [r14], r13`.
+      let code = [
+         0x49, 0x89, 0xFE,       // 0x1000: mov r14, rdi
+         0x6A, 0x02,             // 0x1003: push 2
+         0x41, 0x5D,             // 0x1005: pop r13
+         0xEB, 0x03,             // 0x1007: jmp 0x100C
+         0x4D, 0x8B, 0x2F,       // 0x1009: mov r13, [r15]
+         0x4D, 0x89, 0x2E,       // 0x100C: mov [r14], r13
+      ];
+      assert_eq!(
+         arg_use(Abi::SysV, 0, &code, 0x1000).stores,
+         [Store {
+            offset:   0,
+            size:     8,
+            constant: Some(2),
+         }]
+      );
    }
 }

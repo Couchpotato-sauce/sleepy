@@ -90,7 +90,9 @@ fn replace_message(value: &mut Value, config: &config::Config, strip_declutter: 
    // clone the message to compare it afterwards. MESSAGE_CREATE is the hottest
    // event in a busy account, and the old three clones per message were pure
    // allocator churn.
-   let object = value.as_object_mut().expect("checked above");
+   let Some(object) = value.as_object_mut() else {
+      return Action::Keep;
+   };
    let Some(changed) = filter_message(object, config) else {
       return Action::Drop;
    };
@@ -140,6 +142,89 @@ pub(crate) fn force_channel_hoisting(value: &mut Value) -> bool {
 /// The guild experiment that styles the hoisted row. Removing its assignment
 /// leaves the experiment at its default, where neither the waveform icon nor
 /// the highlight is on.
+/// Discord's per-channel flag that excludes a channel from the guild's
+/// active channels. The channel list builds its Active Now section from the
+/// channels that do not carry it.
+const ACTIVE_CHANNELS_REMOVED: u64 = 1 << 2;
+
+/// Sets [`ACTIVE_CHANNELS_REMOVED`] on guild channel objects. It walks
+/// `channels` arrays and standalone channel events, leaving guild, role,
+/// member and user `flags` fields alone.
+fn mark_channel_flags(object: &mut serde_json::Map<String, Value>) -> bool {
+   let flags = object.get("flags").and_then(Value::as_u64).unwrap_or(0);
+   if flags & ACTIVE_CHANNELS_REMOVED == 0 {
+      object.insert(
+         "flags".to_owned(),
+         Value::from(flags | ACTIVE_CHANNELS_REMOVED),
+      );
+      true
+   } else {
+      false
+   }
+}
+
+/// Marks a bare array of guild channel objects, as returned by
+/// `GET /guilds/{id}/channels`. That payload has no `channels` wrapper, so the
+/// recursive walk alone would miss entries without a `guild_id`.
+pub(crate) fn mark_channel_array(value: &mut Value) -> bool {
+   let Some(items) = value.as_array_mut() else {
+      return false;
+   };
+   let mut changed = false;
+   for item in items {
+      if let Some(channel) = item.as_object_mut()
+         && channel.contains_key("id")
+         && channel.get("type").is_some_and(Value::is_number)
+      {
+         changed |= mark_channel_flags(channel);
+      }
+   }
+   changed
+}
+
+pub(crate) fn mark_active_channels_removed(value: &mut Value) -> bool {
+   fn is_channel(object: &serde_json::Map<String, Value>) -> bool {
+      object.contains_key("id") && object.get("type").is_some_and(Value::is_number)
+   }
+   fn is_channel_event(object: &serde_json::Map<String, Value>) -> bool {
+      object.contains_key("guild_id")
+         && object.contains_key("id")
+         && object.get("type").is_some_and(Value::is_number)
+   }
+   fn walk(value: &mut Value) -> bool {
+      match value {
+         Value::Object(object) => {
+            let mut changed = false;
+            if let Some(Value::Array(items)) = object.get_mut("channels") {
+               for item in items {
+                  if let Some(channel) = item.as_object_mut()
+                     && is_channel(channel)
+                  {
+                     changed |= mark_channel_flags(channel);
+                  }
+               }
+            }
+            if is_channel_event(object) {
+               changed |= mark_channel_flags(object);
+            }
+            for child in object.values_mut() {
+               changed |= walk(child);
+            }
+            changed
+         },
+         Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+               changed |= walk(item);
+            }
+            changed
+         },
+         _ => false,
+      }
+   }
+   walk(value)
+}
+
 const VOICE_HOISTING_EXPERIMENT: &str = "2025-12_voice_channel_hoisting";
 /// The guild-experiment wire shape uses the Murmur3 hash in tuple slot 0.
 const VOICE_HOISTING_EXPERIMENT_HASH: u64 = 2_268_936_098;
@@ -220,11 +305,13 @@ fn strip_and_maybe_sort(
    config: &config::Config,
    sort: bool,
    hoisting: bool,
+   active_now: bool,
 ) -> Action {
    let stripped = declutter::strip(value, config);
    let forced = hoisting && force_channel_hoisting(value);
    let experiment = hoisting && strip_voice_hoisting(value);
    let sorted = sort && config.sort_guild_channels && sort_guild_channels(value);
+   let active = active_now && config.hide_active_now && mark_active_channels_removed(value);
    if forced {
       log::info!("gateway: {name} channel_hoisting forced off");
    }
@@ -234,7 +321,10 @@ fn strip_and_maybe_sort(
    if sorted {
       log::info!("gateway: {name} channel order rewritten");
    }
-   if stripped || forced || experiment || sorted {
+   if active {
+      log::info!("gateway: {name} active channels marked removed");
+   }
+   if stripped || forced || experiment || sorted || active {
       match serde_json::to_string(value) {
          Ok(json) => Action::Replace(json),
          Err(_) => Action::Keep,
@@ -343,7 +433,9 @@ const DECLUTTER_MARKERS: &[u8] = packed!(
 .as_bytes();
 /// The distinct first bytes of `DECLUTTER_MARKERS`, for the AVX-512 scan.
 /// Derived at compile time, so a new marker cannot silently disappear from
-/// the AVX path. A sixteenth distinct first byte fails the build.
+/// the AVX path. A sixteenth distinct first byte fails the build. Unused
+/// slots stay zero, which only adds byte 0 as an AVX candidate; the bytewise
+/// marker check rejects it.
 const fn declutter_first() -> [u8; 15] {
    let mut table = [0u8; 15];
    let mut seen = [false; 256];
@@ -438,7 +530,6 @@ unsafe fn may_have_declutter_avx512(data: &[u8]) -> bool {
    // alias a low index, but that only adds a candidate for the bytewise
    // marker check below.
    // SAFETY: both 64-byte table halves are readable constants.
-   // SAFETY: both 64-byte table halves are readable constants.
    let low = unsafe { _mm512_loadu_si512(FIRST_TABLE.as_ptr().cast()) };
    // SAFETY: the second half is inside the same 128-byte table.
    let high = unsafe { _mm512_loadu_si512(FIRST_TABLE.as_ptr().add(64).cast()) };
@@ -504,10 +595,20 @@ fn run_with_config(
       name,
       "READY" | "READY_SUPPLEMENTAL" | "USER_GUILD_SETTINGS_UPDATE"
    );
+   let active_now = matches!(
+      name,
+      "READY"
+         | "READY_SUPPLEMENTAL"
+         | "GUILD_CREATE"
+         | "GUILD_UPDATE"
+         | "INITIAL_GUILD"
+         | "CHANNEL_CREATE"
+         | "CHANNEL_UPDATE"
+   );
    let message = matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE");
    // Any event can update the store. Skip parsing events that have no
-   // message/order/hoisting filter and don't name a removable field.
-   let strip = sort || hoisting || may_have_declutter(data);
+   // message/order/hoisting/active filter and don't name a removable field.
+   let strip = sort || hoisting || active_now || may_have_declutter(data);
    if !message && !strip {
       return Action::Keep;
    }
@@ -518,7 +619,7 @@ fn run_with_config(
    if message {
       replace_message(&mut value, &config, strip)
    } else {
-      strip_and_maybe_sort(name, &mut value, &config, sort, hoisting)
+      strip_and_maybe_sort(name, &mut value, &config, sort, hoisting, active_now)
    }
 }
 
@@ -534,6 +635,33 @@ mod prefilter_tests {
 
    fn run(name: &str, body: &str) -> Action {
       run_with_config(name, body.as_bytes(), || Arc::new(Config::default()))
+   }
+
+   #[test]
+   fn marks_guild_channels_active_removed() {
+      let body = r#"{"id":"1","channels":[
+         {"id":"10","type":0,"flags":2},
+         {"id":"11","type":2,"name":"voice"},
+         {"id":"12","type":0,"name":"text"}
+      ],"roles":[{"id":"3","flags":0}]}"#;
+      let Action::Replace(out) = run("GUILD_CREATE", body) else {
+         panic!("expected the Active Now flags to change");
+      };
+      let value: Value = serde_json::from_str(&out).unwrap();
+      assert_eq!(value["channels"][0]["flags"], 6);
+      assert_eq!(value["channels"][1]["flags"], 4);
+      assert_eq!(value["channels"][2]["flags"], 4);
+      assert_eq!(value["roles"][0]["flags"], 0);
+   }
+
+   #[test]
+   fn marks_standalone_channel_events() {
+      let body = r#"{"id":"11","type":2,"guild_id":"1","name":"voice","flags":1}"#;
+      let Action::Replace(out) = run("CHANNEL_CREATE", body) else {
+         panic!("expected the channel flag to change");
+      };
+      let value: Value = serde_json::from_str(&out).unwrap();
+      assert_eq!(value["flags"], 5);
    }
 
    #[test]
@@ -567,6 +695,7 @@ mod prefilter_tests {
       ]}"#;
       let config = Config {
          sort_guild_channels: false,
+         hide_active_now: false,
          ..Config::default()
       };
       assert!(matches!(

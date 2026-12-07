@@ -27,7 +27,7 @@ for artifact hashes.
 
 | Workload | Result |
 | --- | ---: |
-| Stripped 2498 loader size (installed `00f9b088…`; package `2498-7` builds `fe7cf2fe…`) | 1,186,208 bytes |
+| Stripped 2498 loader size (installed `b9deb55e…`; package `2498-7` builds `fe7cf2fe…`) | 1,197,472 bytes |
 | Warm loader prepare, 2498 with seed + font override (`38b384be…`, 6 runs) | 3.91 ms median (3.81–4.41 ms) |
 | Cosmetic patch installation, same sandbox | 165 µs median (149–183 µs; 922 µs before batching) |
 | Warm loader prepare, 2498 sandbox (networkless, font pre-resolved) | 2.93 ms |

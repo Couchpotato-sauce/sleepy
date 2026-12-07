@@ -6,14 +6,44 @@ Updated: 2026-12-06
 
 - [x] **Stage Phoenix 2.0.100825 and open its gate.**
       Full tree installed at `discord/build/desktop-current ->
-      desktop-100825` (build `d63169ef…`). The minimal loader `00f9b088…`
-      opens the access gate and disables build expiry; the whole stock client
-      was gate-blocked, so those two patches are required. A no-loader launcher
-      remains at `~/.local/bin/discord-phoenix-stock` for the raw comparison.
-- [ ] **Compare 100825 and port only the fixes that are still needed.**
-      With the gate-only loader, observe the channel-list bottom jump and the
-      joined-voice-channel move; the gateway, Div, TextBlock and HTTP hooks are
-      off. Port the remaining locators and drop 2498 after the comparison.
+      desktop-100825` (build `d63169ef…`). Loader `82df11af…` opens the access
+      gate, disables build expiry and runs the ported feature hooks. A
+      no-loader launcher remains at `~/.local/bin/discord-phoenix-stock` for
+      the raw comparison.
+- [x] **Resolve the 12 missing 100825 locators with Hydrogen xhigh.**
+      The merged port resolves 11 of the 12; only `emoji check` is infeasible
+      because 100825 inlines the leaf. `sigscan check` is 22 ok and 5 misses on
+      both builds (the four older misses plus `emoji check`). The full loader
+      `82df11af…` installs the gateway, HTTP, tags, persist, counts, settings,
+      GPUI, text-block and div-row hooks. Cosmetic asset sites and the
+      ElementId Div variant stay stock. See the
+      [port note](discord/reference/desktop-100825-port-2026-12-06.md).
+- [ ] **Fix the stock 100825 voice-channel hoist and bottom scroll.**
+      Unresolved. The Active Now flag (`hideActiveNow`,
+      `ACTIVE_CHANNELS_REMOVED`) is live and reaches the client store, but
+      both symptoms still reproduce on loader `b9deb55e…` (1,197,472 bytes).
+      The gateway `channel_hoisting` and experiment filters logged nothing on
+      100825. The partition at `0x1591229c` only filters descriptors and cannot
+      promote a row; a candidate one-byte patch was proven ineffective and
+      removed, and the clean loader no longer carries it. AGY and codex both
+      hit quota before a verified promotion or scroll writer was found, so no
+      patch ships. The evidence is in the
+      [sidebar note](discord/reference/desktop-sidebar-hoist-2026-12-06.md) and
+      [scrolling note](discord/reference/desktop-scrolling-2026-12-06.md).
+- [ ] **Investigate Android black screens and call freezes after desktop.**
+      Wait for the desktop port and UI work. Use the installed 358207 build and
+      the fixed sink; collect only sanitized status, never payloads.
+- [x] **Check the remaining model routes.**
+      `claude-command` lists Claude Opus 5.5 and Fable 5.2 on `/messages`,
+      but every request (Sonnet, Opus, Fable) fails with a 400
+      `messages.1.role` discriminator error, and bare mode falls back to an
+      unsupported `deepseek-v4-flash`; the credits do not help until that
+      request shape is fixed. Codex returns in about two hours. Free Tinsel and
+      Flint agents remain usable.
+- [ ] **Run the final audits last, on both platforms.**
+      After every fix: unused code, imports and declarations, duplicate code,
+      efficiency and caching, OWASP/CWE and Google style. Aim for zero
+      findings and zero avoidable locator misses.
 - [x] **Run Tinsel and Flint audits on desktop and Android.**
       Desktop Tinsel returned five findings; the duplicate helper and missing
       doc comment are fixed, the hot-path matcher stays measure-first, and the
@@ -22,14 +52,15 @@ Updated: 2026-12-06
       needle-scan findings; all are fixed and the APK is rebuilt. See the
       [desktop](discord/reference/desktop-audits-2026-12-06.md) note and
       `sleepy-android/discord/reference/android-audits-2026-12-06.md`.
-- [ ] **Push the desktop and Android branches.**
-      Use the authorized PAT from the prior session with a URL-specific
-      credential helper; never print it.
+- [x] **Push the desktop and Android branches.**
+      `desktop` (`f3d3a66`) and `android` (`6842d4d`) are on the fork remote;
+      the available PATs authenticate as the fork owner and are denied on the
+      second mirror (403), which needs a token for that account.
 - [x] **Run free Tinsel Alpha audits for memory, performance and start speed.**
       Tinsel Alpha stopped after a progress trace; the Flint 1.1 free retry
       returned a report and claude-codex verified the low-risk items. The HTTP
       allocation-free host check, launcher `cksum` merge and dead Home-count
-      cleanup are implemented; the current loader `00f9b088…` (1,186,208
+      cleanup are implemented; the current loader `b9deb55e…` (1,197,472
       bytes) also carries the sidebar fixes and the default-off channel sort,
       and needs a restart. The rest are measure-first. See the
       [performance note](discord/reference/desktop-perf-audit-2026-12-06.md).
@@ -46,7 +77,7 @@ Updated: 2026-12-06
 - [x] **Stop the channel list from jumping to the bottom.**
       Turning off the loader's gateway channel-array sort stopped the jump, so
       the sort was the cause. `sortGuildChannels` now defaults off; loader
-      `00f9b088…` (1,186,208 bytes) is installed and needs a restart. See the
+      `b9deb55e…` (1,197,472 bytes) is installed and needs a restart. See the
       [scrolling note](discord/reference/desktop-scrolling-2026-12-06.md).
 - [x] **Check the development Linux manifest for a newer Phoenix build.**
       The development channel serves `0.1.0-dev.20261206022811.g66c2368`
@@ -66,7 +97,7 @@ Updated: 2026-12-06
       slot 0; the matcher accepts it and the gateway logs whether it rewrites
       channel order, forces `channel_hoisting` off or strips the experiment.
       The live test showed the sort caused the bottom jump, so
-      `sortGuildChannels` now defaults off. Loader `00f9b088…` (1,186,208
+      `sortGuildChannels` now defaults off. Loader `b9deb55e…` (1,197,472
       bytes) is installed; restart to map it. See the
       [sidebar note](discord/reference/desktop-sidebar-hoist-2026-12-06.md).
 - [ ] **Stop the native voice-channel pin.**

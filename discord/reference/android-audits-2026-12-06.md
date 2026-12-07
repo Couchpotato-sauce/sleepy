@@ -46,3 +46,25 @@ inside it.
 The remaining audit items are measure-first: the desktop decoration matcher
 still performs several scans over short Div ids, and the Android patch
 scripts' subprocess calls are list-based. No high-severity issue was found.
+
+## December 7 final audit
+
+The tool-using free agents hung or exhausted their turn budget; an
+embedded-diff review returned the findings below, and the fixes were applied
+on the frozen tree.
+
+Fixed:
+
+- The libapp gate writes `libapp.so` through a temporary file and a rename,
+  checks both patch words, rejects a missing base path, bounds the node run
+  with a timeout and replaces undecodable output.
+- The DT_NEEDED rename supports a shorter target, so `libjnigraphics.so` can
+  become `libplg.so` on 358207.
+- The revive traversal keeps a visited set, and the test covers a grandchild
+  and a cycle.
+- The patch summary uses one counted log list and lists every log.
+
+Verification: 51 `quiet` and 6 `hook` tests pass, clippy is clean, `cargo
+audit` reports no vulnerabilities for 31 crates, the sink template is
+`8134dcb5…` (556,936 bytes), and the rebuilt unsigned APK is `cdc0dacc…`
+(271,992,820 bytes).

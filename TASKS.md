@@ -53,7 +53,7 @@ Updated: 2026-12-06
       [desktop](discord/reference/desktop-audits-2026-12-06.md) note and
       `sleepy-android/discord/reference/android-audits-2026-12-06.md`.
 - [x] **Push the desktop and Android branches.**
-      `desktop` (`f3d3a66`) and `android` (`6842d4d`) are on the fork remote;
+      `desktop` (`ab0d62b`) and `android` (`7e6bdfe`) are on the fork remote;
       the available PATs authenticate as the fork owner and are denied on the
       second mirror (403), which needs a token for that account.
 - [x] **Run free Tinsel Alpha audits for memory, performance and start speed.**

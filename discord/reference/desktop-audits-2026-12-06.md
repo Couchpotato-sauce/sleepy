@@ -49,3 +49,29 @@ this pass.
 `cargo test -p sleepy-quiet`: 74 passed; clippy with `-D warnings` is clean.
 The HTTP candidate-loop change keeps the 2498 locator at `0xb2e8519` with the
 same request and result layouts.
+
+## December 7 final audit
+
+Tinsel reviewed the uncommitted 100825 port and the new recipe and trace
+files. Fixed in this pass:
+
+- Pending-count cache validation fails closed for unverified builds.
+- The shared call index includes the build ID.
+- The HTTP guild-channel response marks bare channel arrays and preserves
+  other flag bits, with a test.
+- Bracketed IPv6 host literals parse without splitting at the first colon.
+- A duplicate `SAFETY` line, a split import, a misleading anchor label and
+  guarded `expect`s were cleaned up.
+- The trace README requires a clean `git diff` before a `sudo` run, documents
+  `scroll-switch`, and warns about key residency.
+- Changelog and reference claims that the hoist and bottom jump were fixed now
+  say unresolved.
+
+Accepted: the 64 MiB gateway and 16 MiB response bounds stay documented
+fail-open limits; the recursive gateway walks rely on serde_json's depth limit;
+the 2498/100825 recipe files share data declarations; the fused-walk and
+decoded-call allocation ideas stay measure-first.
+
+Verification: 79 `sleepy-quiet` tests pass, clippy with `-D warnings` is clean,
+`cargo audit` reports no vulnerabilities, and `sigscan check` returns 22 OK and
+the five known misses. The final loader is `82df11af…` (1,197,328 bytes).

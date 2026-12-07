@@ -29,11 +29,11 @@ second read. No file was changed by the audit itself.
 
 - `tools/build-quiet.sh`: 51 `quiet` tests and 6 `hook` tests pass; clippy
   with `-D warnings` is clean.
-- `02-patch.sh discord/build/358207`: 63 applied, 26 skipped, 0 failed.
+- `02-patch.sh discord/build/358207`: 64 applied, 26 skipped, 0 failed.
 - `03-build.sh`: 16 KiB zipalign check and `check-no-js.sh` pass; the APK is
   unsigned (`Missing META-INF/MANIFEST.MF`).
-- New artifacts: sink template `a9170ff4…` (556,584 bytes), packaged sink
-  `7534fc48…` (556,584 bytes), APK `fe31387e…` (271,931,980 bytes).
+- New artifacts: sink template `dd2d9ffd…` (556,840 bytes), packaged sink
+  `6e0d8f98…` (556,840 bytes), APK `e5d426b7…` (271,932,236 bytes).
 
 ## Security notes
 

@@ -28,21 +28,24 @@
 
 ## Fixes shipped in the sink
 
-- `NodeOp11` (`revive`) now clears the node's hidden and detached state.
+- `NodeOp11` (`revive`) now clears the whole subtree's hidden and detached
+  state, so descendants hidden by `collect_descendants_hidden` cannot keep a
+  revived call surface blank.
 - The UI filter forwards the batch and turns off UI filtering for the process
   when a batch exceeds 4,096 ops or the mirror exceeds 16,384 nodes / 8,192
   hidden. It no longer prunes a live tree into a partial child list.
 - `OPACITY`, `ALPHA`, `ACTIVE_OPACITY`, `SCALE`, `SCALE_X` and `SCALE_Y` are
   no longer written by `hide_props`; hidden/gone and zero-layout props remain.
-- Tests: 50 `quiet` + 6 `hook` pass; clippy clean. Sink template is
-  `a9170ff4…` (556,584 bytes; packaged sink `7534fc48…`).
+- Tests: 51 `quiet` + 6 `hook` pass; clippy clean. Sink template is
+  `dd2d9ffd…` (556,840 bytes; packaged sink `6e0d8f98…`).
 
 ## Artifact
 
-`discord/dist/discord-alpha-358.7-patched-unsigned.apk` is 271,931,980 bytes,
-SHA-256 `fe31387e8fff9668d3d58e848bfa0f07ce9c4b2c27e646b388fa8e22545ffcda`.
+`discord/dist/discord-alpha-358.7-patched-unsigned.apk` is 271,932,236 bytes,
+SHA-256 `e5d426b72b174ea78ea9597200cf3f6b4dbec67feabc76484d4e0abe829ed71f`.
 It is unsigned; sign it with Sleepy Signer over `com.discord` and never
-uninstall. No device was attached.
+uninstall. ADB disconnected before this build could be installed; the phone
+still has the earlier pre-gate build.
 
 ## Device checks
 

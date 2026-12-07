@@ -19,13 +19,17 @@ Write entries for the reader, not for the author:
 ### Changed
 
 - **Only Discord 358.7 (`358207`) is supported now.** The 358.2, 358.3 and 358.4 patch profiles and fallbacks are gone.
-- **Your UI filter no longer keeps a revived node hidden.** A revive clears the sink's hidden and detached state.
+- **Your UI filter no longer keeps a revived node hidden.** A revive clears the whole subtree's hidden and detached state.
+- **Your UI filter revive terminates on a cyclic child list.** The traversal keeps a visited set, and the test covers a grandchild and a cycle.
+- **The libapp gate patch writes the library atomically and checks both patch words.** A missing base path or a failed node run reports `[FAIL]`.
+- **The 358207 build no longer requires a `MESSAGE_CREATE` gateway anchor.** The unlock patch leaves the anchor at zero, and the sink disables its gateway filters.
 - **Your UI filter forwards and turns itself off at its cap.** It no longer rewrites a partial child list, and the opacity, alpha and scale hide props are gone.
-- **The rebuilt 358207 unsigned APK is `fe31387e…` (271,931,980 bytes).** Sign it with Sleepy Signer over `com.discord`.
+- **Your 358207 build can pass the Phoenix access gate again.** The gate moved to `libapp.so`; the patch opens its access evaluator and leaves the staff check stock.
+- **The rebuilt 358207 unsigned APK is `cdc0dacc…` (271,992,820 bytes).** Sign it with Sleepy Signer over `com.discord`.
 - **Your rebuilt 358207 APK is phone-signed and installed.** Sleepy Signer used `CN=sleepy`, and `adb install` kept `com.discord` at `versionCode=358207`; the tap and call checks remain.
 - **Your sink matches host and path needles with the SIMD searcher.** The per-needle window scans are gone, and the matcher tests cover case and bounds.
 - **Your Android tooling no longer carries duplicate target keys, an unused counter or a FIPS-failing SHA-1 call.** The Hermes footer checksum now declares that it is not a security use.
-- **You can build for Discord 358.7 Alpha (`358207`) on arm64.** The tracker base and splits verify, the patch suite applies 63 targets with no failures, and the unsigned APK is staged for Sleepy Signer.
+- **You can build for Discord 358.7 Alpha (`358207`) on arm64.** The tracker base and splits verify, the patch suite applies 64 targets with no failures, and the unsigned APK is staged for Sleepy Signer.
 - **Your Phoenix unlock follows the 358.7 host change.** Access moved to the bundle's rollout config, so the patcher skips the removed host anchors and keeps the `PhoenixLaunch` patch.
 - **Your network blocklist and keychain patches follow the 358.7 renames.** The OkHttp chain proceed, stats registration and `SecretKeySpec` accessor are matched by shape.
 - **Your sink loads through `libjnigraphics` when the host drops `liblog`.** The renamed dependency keeps the host's AndroidBitmap imports resolvable.

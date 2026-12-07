@@ -1,0 +1,33 @@
+diff --git a/web/lib/plugins.js b/web/lib/plugins.js
+index 1a8da3f..ba5384b 100644
+--- a/web/lib/plugins.js
++++ b/web/lib/plugins.js
+@@ -61,7 +61,12 @@ export function configurePlugins(hostLib, plugLib, enabled, scripts = [], log =
+   const v = new DataView(lib.buffer, lib.byteOffset + at);
+   const id = buildId(hostLib);
+   if (id.length !== 20) throw new Error(`unexpected build ID length ${id.length}`);
+-  const anchor = findRegistrySlots(hostLib, ['MESSAGE_CREATE']).MESSAGE_CREATE;
++  let anchor = 0;
++  try {
++    anchor = findRegistrySlots(hostLib, ['MESSAGE_CREATE']).MESSAGE_CREATE;
++  } catch (err) {
++    log(`gateway registry: ${err.message}; gateway filters off`);
++  }
+   v.setUint32(16, VERSION, true);
+   v.setUint32(20, chosen.some((p) => p.runtime) ? FLAG_RUNTIME : 0, true);
+   lib.set(id, at + 24);
+@@ -71,7 +76,13 @@ export function configurePlugins(hostLib, plugLib, enabled, scripts = [], log =
+ 
+   const bundle = enabled.includes('jsPlugins') ? scripts : [];
+   if (chosen.some((p) => p.id === 'frida')) renameNeeded(lib, 'liblog.so', GADGET);
+-  renameNeeded(hostLib, 'liblog.so', 'libplg.so');
++  try {
++    renameNeeded(hostLib, 'liblog.so', 'libplg.so');
++  } catch (err) {
++    // 358207 no longer links liblog; the host keeps libjnigraphics for the
++    // AndroidBitmap imports, so inject the sink through that entry.
++    renameNeeded(hostLib, 'libjnigraphics.so', 'libplg.so');
++  }
+   log(`plugins: ${chosen.map((p) => p.name).join(', ')} (host lib now loads libplg.so)`);
+   return { lib, bundle: bundle.length ? te.encode(JSON.stringify(bundle)) : null };
+ }

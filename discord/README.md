@@ -199,7 +199,7 @@ Build timings are from the 357.6 tree; sizes and test counts are for the current
 | Unchanged tree, cached APK | 1 s |
 | Sink-only change | 3 s |
 | Staged APK | 259 MiB |
-| Native sink `libplg.so` | 556,584 bytes |
+| Native sink `libplg.so` | 556,840 bytes |
 | Sink tests | 51 passed |
 
 The cache is keyed to the decoded tree by `tools/tree-manifest.py`; `libplg.so`

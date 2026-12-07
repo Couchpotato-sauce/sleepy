@@ -1,0 +1,26 @@
+diff --git a/web/lib/arm64.js b/web/lib/arm64.js
+index 3bcf2a8..4575354 100644
+--- a/web/lib/arm64.js
++++ b/web/lib/arm64.js
+@@ -268,9 +268,10 @@ export function findRegistrySlots(u8, names) {
+   return out;
+ }
+ 
+-/** Rename a DT_NEEDED entry in place (same length), e.g. liblog.so -> libplg.so. */
++/** Rename a DT_NEEDED entry in place, e.g. liblog.so -> libplg.so. A shorter
++ * target is NUL-terminated at the same offset; a longer one is rejected. */
+ export function renameNeeded(u8, from, to) {
+-  if (from.length !== to.length) throw new Error('DT_NEEDED rename must keep the length');
++  if (to.length > from.length) throw new Error('DT_NEEDED rename must not lengthen the name');
+   const e = new Elf(u8), dyn = e.sec['.dynamic'], str = e.sec['.dynstr'];
+   for (let o = dyn.off; o < dyn.off + dyn.size; o += 16) {
+     const tag = Number(e.v.getBigInt64(o, true));
+@@ -278,7 +279,7 @@ export function renameNeeded(u8, from, to) {
+     if (tag !== 1) continue;
+     const at = str.off + Number(e.v.getBigUint64(o + 8, true));
+     const cur = new TextDecoder().decode(u8.subarray(at, at + from.length + 1));
+-    if (cur === from + '\0') { u8.set(te.encode(to), at); return; }
++    if (cur === from + '\0') { u8.set(te.encode(to + '\0'), at); return; }
+     if (cur === to + '\0') return; // already done
+   }
+   throw new Error(`DT_NEEDED ${from} not found`);

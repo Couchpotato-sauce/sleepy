@@ -52,6 +52,10 @@ echo "### keychain.py"
 KEYCHAIN_LOG="$VDIR/patch-keychain.log"
 python3 -I "$PATCHES/keychain.py" "$BASE" 2>&1 | tee "$KEYCHAIN_LOG" || rc=1
 echo
+echo "### libapp-gate.py"
+GATE_LOG="$VDIR/patch-libapp-gate.log"
+python3 -I "$PATCHES/libapp-gate.py" "$BASE" 2>&1 | tee "$GATE_LOG" || rc=1
+echo
 echo "### native-sink.py"
 SINK_LOG="$VDIR/patch-native-sink.log"
 python3 -I "$PATCHES/native-sink.py" "$BASE" 2>&1 | tee "$SINK_LOG" || rc=1
@@ -64,11 +68,16 @@ echo "### system-font.py"
 python3 -I "$PATCHES/system-font.py" "$BASE" 2>&1 | tee "$FONT_LOG" || rc=1
 echo
 
-okn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" "$FONT_LOG" 2>/dev/null | grep -c '\[OK\]')
-skipn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" "$FONT_LOG" 2>/dev/null | grep -c '\[SKIP\]')
-failn=$(cat "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$SINK_LOG" "$SETTINGS_LOG" "$FONT_LOG" 2>/dev/null | grep -c '\[FAIL\]')
+count_token() {
+  token=$1
+  shift
+  cat "$@" 2>/dev/null | grep -c "\[$token\]"
+}
+okn=$(count_token OK "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$GATE_LOG" "$SINK_LOG" "$SETTINGS_LOG" "$FONT_LOG")
+skipn=$(count_token SKIP "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$GATE_LOG" "$SINK_LOG" "$SETTINGS_LOG" "$FONT_LOG")
+failn=$(count_token FAIL "$CORE_LOG" "$BLOCK_LOG" "$PHOENIX_LOG" "$KEYCHAIN_LOG" "$GATE_LOG" "$SINK_LOG" "$SETTINGS_LOG" "$FONT_LOG")
 echo "[patch] summary: $okn applied, $skipn skipped, $failn failed"
-echo "[patch] logs: $CORE_LOG, $BLOCK_LOG, $PHOENIX_LOG"
+echo "[patch] logs: $CORE_LOG, $BLOCK_LOG, $PHOENIX_LOG, $KEYCHAIN_LOG, $GATE_LOG, $SINK_LOG, $SETTINGS_LOG, $FONT_LOG"
 echo "[patch] first-pass log: $CORE_LOG_1"
 
 if [ "$rc" -ne 0 ] || [ "$failn" -gt 0 ]; then

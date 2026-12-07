@@ -3880,8 +3880,22 @@ fn filter_segment(
                 }
             }
             Op::NodeOp11 { id } => {
-                tree.hidden.remove(id);
-                tree.detached_parents.remove(id);
+                // A revive restores the whole subtree: descendants hidden by
+                // collect_descendants_hidden must not stay hidden after the
+                // container is revived. The visited set makes a malformed
+                // cyclic child list terminate instead of looping forever.
+                let mut seen = HashSet::new();
+                let mut stack = vec![*id];
+                while let Some(node) = stack.pop() {
+                    if !seen.insert(node) {
+                        continue;
+                    }
+                    tree.hidden.remove(&node);
+                    tree.detached_parents.remove(&node);
+                    if let Some(info) = tree.nodes.get(&node) {
+                        stack.extend(info.children.iter().copied());
+                    }
+                }
             }
             _ => {}
         }
@@ -4587,9 +4601,18 @@ mod tests {
     #[test]
     fn revive_clears_hidden_state() {
         let mut tree = UiTree::default();
+        // A grandchild and a cycle exercise the full traversal and the
+        // visited set; the test must terminate.
+        tree.set_children(7, &[42]);
+        tree.set_children(42, &[43]);
+        tree.set_children(43, &[7]);
+        tree.hidden.insert(7);
         tree.hidden.insert(42);
+        tree.hidden.insert(43);
+        tree.detached_parents.insert(7);
         tree.detached_parents.insert(42);
-        let mut ops = [Op::NodeOp11 { id: 42 }];
+        tree.detached_parents.insert(43);
+        let mut ops = [Op::NodeOp11 { id: 7 }];
         let mut changed = false;
         let mut collapsed = 0;
         let flags = FilterFlags {
@@ -4600,8 +4623,12 @@ mod tests {
             server_tags: false,
         };
         let _ = filter_segment(&mut ops, &mut tree, flags, &mut changed, &mut collapsed);
+        assert!(!tree.hidden.contains(&7));
         assert!(!tree.hidden.contains(&42));
+        assert!(!tree.hidden.contains(&43));
+        assert!(!tree.detached_parents.contains(&7));
         assert!(!tree.detached_parents.contains(&42));
+        assert!(!tree.detached_parents.contains(&43));
     }
 
     #[test]

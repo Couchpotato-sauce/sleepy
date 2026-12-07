@@ -4,10 +4,26 @@ Updated: 2026-12-06
 
 ## Current requests
 
+- [x] **Audit animated profile effects and server tags in the native sink.**
+      Every known surface identifier is covered: `matches_decoration_id`
+      covers `profile-effect-layer`, `profile-avatar-decoration`,
+      `profile-nameplate`, `profile-frame-*` and `row-name-effect`;
+      `matches_server_tag_id` covers the profile, member, DM, message-author
+      and chiplet tag ids; bare `TagText`/`TagIcon`/`TagGraphic`/`TagContainer`
+      use the contextual path. No new gap was found in the 358207 bundle. The
+      staged APK `cdc0dacc…` (271,992,820 bytes) carries the sink; ADB is still
+      disconnected, so an install watcher signs and installs it when the phone
+      appears.
+- [x] **Assess the Android black-screen and call-freeze paths.**
+      The revive-subtree, forward-at-cap and opacity/alpha/scale removals are
+      in the staged sink. The PiP black screen matches the Android 17 DP11 HWUI
+      `AutoBackendTextureRelease` abort in the stock video `TextureView` path;
+      no safe in-app fix exists without a device trace, so no video patch
+      ships. See the [black-screen note](discord/reference/android-blackscreen-pip-2026-12-06.md).
 - [x] **Bump to Discord 358207.**
       The Vendetta tracker base and splits verify with the stock certificate;
       the optional-host unlock, patch changes, sink injection and build gates
-      pass. The unsigned APK is `fe31387e…` (271,931,980 bytes) at
+      pass. The unsigned APK is `cdc0dacc…` (271,992,820 bytes) at
       `discord/dist/discord-alpha-358.7-patched-unsigned.apk`; no phone was
       attached, so signing and install are pending. The 358207 host registry
       has no `MESSAGE_CREATE`/`MESSAGE_UPDATE` slots, so the gateway message
@@ -21,16 +37,30 @@ Updated: 2026-12-06
       The 358207 UI wire is still version 1; revive clears the sink's hidden
       state, the UI filter forwards at its cap instead of pruning live rows,
       and the opacity/alpha/scale hide props are gone. Sink template
-      `a9170ff4…`; the rebuilt APK is `fe31387e…` (271,931,980 bytes). See the
+      `8134dcb5…`; the rebuilt APK is `cdc0dacc…` (271,992,820 bytes). See the
       [call UI note](discord/reference/android-call-ui-2026-12-06.md).
 - [x] **Run the Android tooling audit.**
       Tinsel found the duplicate `TARGETS` keys, the unused `skipped` global,
       the SHA-1 footer call and the stale blocklist comment; the fixes are in.
       The sink now uses `memchr::memmem`/`memchr2` for needle searches and has
-      a bounds/case test. Sink template `a9170ff4…` (556,584 bytes), packaged
-      sink `7534fc48…`, APK `fe31387e…` (271,931,980 bytes); 51 quiet and 6
+      a bounds/case test. Sink template `8134dcb5…` (556,936 bytes), packaged
+      sink `3b5dd513…`, APK `cdc0dacc…` (271,992,820 bytes); 51 quiet and 6
       hook tests pass. See the
       [358207 note](discord/reference/android-358207-2026-12-06.md).
+- [x] **Fix the 358207 Phoenix access gate.**
+      The gate moved to `libapp.so`; the only function referencing the
+      `2026-11-phoenix-app-access` table now returns `Some(true)` at RVA
+      `0x2878094`. The tracked `libapp-gate.py`/`.mjs` patch runs from
+      `02-patch.sh`; the staff check stays stock. The gate-fixed APK is
+      `cdc0dacc…` (271,992,820 bytes); ADB disconnected before sign/install.
+      See the [358207 note](discord/reference/android-358207-2026-12-06.md).
+- [x] **Audit the remaining call freezes and black screens.**
+      Flint found eight leads. The revive path only cleared the revived node,
+      not descendants hidden by `collect_descendants_hidden`; that is fixed and
+      tested. The sink template is `8134dcb5…`, the gate+revive APK is
+      `cdc0dacc…` (271,992,820 bytes). The child-list, zero-layout, cap,
+      gateway-call-event and panic-atomicity leads remain measure-first. The
+      APK still needs sign/install when ADB reconnects.
 - [ ] **Verify taps and calls on the phone.**
       The rebuilt APK is signed (`0c6cbf45…`, 273,112,294 bytes, `CN=sleepy`)
       and installed at `versionCode=358207`; run the tap, call and PiP tests in

@@ -60,18 +60,24 @@ if [ "$(git -C "$DEST" rev-parse HEAD 2>/dev/null || true)" != "$COMMIT" ]; then
 fi
 
 # 358207 moved the Phoenix access gate into the JS bundle's rollout config and
-# dropped the old host experiment and dev-tools staff row. Apply the tracked
-# patch so the host patcher skips absent anchors instead of aborting; the dex
-# PhoenixLaunch patch still runs.
-PATCH_FILE="$TOOLS/../patches/native/phoenix-unlock-optional-host.patch"
-if [ -f "$PATCH_FILE" ]; then
+# dropped the old host experiment and dev-tools staff row. It also has no
+# MESSAGE_CREATE registry slot. Apply the tracked patches so the host patcher
+# skips absent anchors and leaves the plugin gateway anchor at zero; the dex
+# PhoenixLaunch patch still runs and the native sink disables its gateway
+# filters when the anchor is zero.
+for patch in \
+  phoenix-unlock-optional-host.patch \
+  phoenix-unlock-short-rename.patch \
+  phoenix-unlock-optional-registry.patch; do
+  PATCH_FILE="$TOOLS/../patches/native/$patch"
+  [ -f "$PATCH_FILE" ] || continue
   if git -C "$DEST" apply --check "$PATCH_FILE" 2>/dev/null; then
     git -C "$DEST" apply "$PATCH_FILE"
   elif ! git -C "$DEST" apply --reverse --check "$PATCH_FILE" 2>/dev/null; then
-    echo "[phoenix-unlock] cannot apply $(basename "$PATCH_FILE")" >&2
+    echo "[phoenix-unlock] cannot apply $patch" >&2
     exit 1
   fi
-fi
+done
 
 CONFIGS=()
 for f in "$APK"/config.*.apk; do

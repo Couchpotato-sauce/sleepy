@@ -45,9 +45,9 @@ decorations**, **Server tags**, **Not Staff tag**, **Composer gift button**,
 **Boost info**, **Server boosts**, **Server shop**, **Block analytics**,
 **Clean tracking parameters**, **Hide typing indicator** and **Unlock stream
 quality**. Notifications stay with
-Discord's own notification settings and sounds. The settings-label locator
-still misses, so the row may keep its stock label; the section locator and the
-switches otherwise load. **Server tags** (`serverTags`, with legacy
+Discord's own notification settings and sounds. The locator set still misses
+Wayland frame, message body, message context menu, native text fields and
+emoji check; the settings section and its switches load. **Server tags** (`serverTags`, with legacy
 `clanTags` accepted) and **Profile decorations** strip guild and clan tags,
 avatar decorations, banners, nameplates, effects and frames from the gateway
 and HTTP payloads, including the `_id`/`_sku_id` variants and your own
@@ -193,7 +193,7 @@ Build and install the system package from the extracted tree:
 ```sh
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-7-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-8-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at

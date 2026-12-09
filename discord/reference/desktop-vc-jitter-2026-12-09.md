@@ -82,8 +82,8 @@ stops the repartition that shifted the list when other members joined or left
 active voice channels. `SLEEPY_NO_VOICE_PIN=1` keeps the stock branches.
 
 Sandbox start logged `voice pin: hoisted voice rows disabled @ 3 branches`
-and reused all 17 locators. Loader `c58c349e…` (1,202,520 bytes), package
-`0.1.0.101081-7` (`9ac30de7…`, 362,456,705 bytes), installed to the system and
+and reused all 17 locators. Loader `ffc3e6ce…` (1,202,704 bytes), package
+`0.1.0.101081-8` (`5875dcf4…`, 362,456,923 bytes), installed to the system and
 rootless paths. The live join/leave check is pending the next restart outside
 a voice call. The check must distinguish a row **order** change (the hoisted
 vector, fixed here) from a viewport **reveal** of the joined row: if the row
@@ -92,3 +92,23 @@ target is the reveal path at the retained list, not this producer. Also verify
 that the explicit **Pin to top** context action still moves its channel to the
 top; it is expected to use a separate path, and `SLEEPY_NO_VOICE_PIN=1`
 restores all three stock branches if the two behaviors turn out to share one.
+
+
+## Emitter and reveal, later on December 9
+
+The three producer admissions only empty the hoisted-pointer vector; the
+visible top-of-category promotion is the emitter's active-row path. The
+101081 emitter at `0xd50f440` reads snapshot byte `+0xcb` at `0xd50f864`
+(`45 8a be cb 00 00 00`) to choose the category/active row builder. The loader
+now writes `45 31 ff 90 90 90 90`, so the marker reads zero and the row takes
+the normal path. The scheduled reveal in `0xd5abfbf` builds the
+`channel-list-scroll` key and calls the seek at `0xd5ac1f5`
+(`ff 15 a5 a3 19 0b`), now six NOPs; the secondary registration at
+`0xd5ad22c` takes its null-result path (`74 46` to `eb 46` at `0xd5ad293`).
+All sites are guarded by the exact build ID, the enclosing function, the
+stock bytes and one `write_code_batch`; `SLEEPY_NO_VOICE_PIN=1` keeps the
+stock code. Loader `ffc3e6ce…` (1,202,704 bytes), seed `9b2d353b…` and
+package `0.1.0.101081-8` (`5875dcf4…`, 362,456,923 bytes) are installed; the
+joined-row and scroll checks remain for the next restart. The Div filter also
+covers the new `guild-badge` family ids for the server tags that reappeared in
+messages and the DM/Friends list.

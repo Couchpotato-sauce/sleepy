@@ -94,14 +94,6 @@ impl GatewayRegistry {
       self.by_name.get(name).copied()
    }
 
-   /// # Panics
-   ///
-   /// When `id` came from another registry, which one process never has.
-   #[must_use]
-   pub fn entry(&self, id: EventId) -> &GatewayEntry {
-      &self.entries[id.0]
-   }
-
    pub fn iter(&self) -> impl Iterator<Item = (EventId, &GatewayEntry)> {
       self
          .entries

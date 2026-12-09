@@ -1518,13 +1518,6 @@ pub struct Gpui {
    pub switch_label:     usize,
    pub switch_desc:      usize,
    pub switch_on_change: usize,
-   /// The `TesterUpdates` button calls are diagnostic-only, too.
-   #[cfg(feature = "sigscan")]
-   pub button_new:       usize,
-   #[cfg(feature = "sigscan")]
-   pub action_row:       usize,
-   #[cfg(feature = "sigscan")]
-   pub button_on_click:  usize,
 }
 
 /// The builders, from the Developer Mode row and the `TesterUpdates`
@@ -1595,19 +1588,6 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
             .then_some((at, calls))
       })
       .ok_or("ActionRow no longer calls div_new and flex first")?;
-   #[cfg(feature = "sigscan")]
-   let button_on_click = after_btn[1..row_at]
-      .iter()
-      .copied()
-      .rfind(|&callee| {
-         // The button stores an Rc callback and returns a copy. Nearby
-         // temporary drops do not have the same shape.
-         function_code(image, callee, "Button::on_click")
-            .ok()
-            .and_then(rc_store)
-            .is_some_and(|(field, size)| size.is_some_and(|bytes| field.saturating_add(16) <= bytes))
-      })
-      .ok_or("Button::on_click Rc store not found before ActionRow")?;
    let div_into_any = *after_btn
       .get(row_at + 1)
       .ok_or("Div::into_any_element not found after ActionRow")?;
@@ -1722,12 +1702,6 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
       switch_label,
       switch_desc,
       switch_on_change,
-      #[cfg(feature = "sigscan")]
-      button_new: after_btn[0],
-      #[cfg(feature = "sigscan")]
-      action_row: after_btn[row_at],
-      #[cfg(feature = "sigscan")]
-      button_on_click,
    })
 }
 

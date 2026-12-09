@@ -19,7 +19,12 @@
 //! hoisted appends leaves each channel once, in category order. The ordinary
 //! predicate and the channel records are untouched.
 //!
-//! Set `SLEEPY_NO_VOICE_PIN=1` to keep the stock jumps.
+//! The channel-list emitter marks the active/joined row with the snapshot
+//! byte `+0xcb`; forcing that read to zero in the emitter keeps the row on
+//! the ordinary path. The scheduled reveal (`"channel-list-scroll"`) is
+//! disabled too, so a voice-state update cannot seek the viewport.
+//!
+//! Set `SLEEPY_NO_VOICE_PIN=1` to keep the stock jumps, emitter and reveal.
 
 use phoenix_hook::image::Image;
 
@@ -31,6 +36,12 @@ const SITE_ACTIVE: usize = 0x1588_85b6;
 const SITE_JOINED: usize = 0x1588_85ff;
 /// Virtual address of the enclosing channel-list producer entry.
 const FUNCTION: usize = 0x1588_79bb;
+/// The channel-list emitter, which owns the `+0xcb` active-row read.
+const EMITTER: usize = 0x0d50_f440;
+/// The scheduled-reveal function and its seek call.
+const REVEAL: usize = 0x0d5a_bfbf;
+/// The secondary reveal registration function.
+const REVEAL_B: usize = 0x0d5a_d22c;
 
 /// `cmp byte ptr [rsp+0x4a8], 0; jne push`.
 const STOCK_FLAG: [u8; 10] = [
@@ -50,6 +61,20 @@ const PATCH_ACTIVE: [u8; 2] = [0xeb, 0x2f];
 /// Fall through to the ordinary-path jump instead of the hoisted push.
 const PATCH_JOINED: [u8; 2] = [0x90, 0x90];
 
+/// `mov r15b, [r14+0xcb]`: the active/joined row marker.
+const STOCK_CB: [u8; 7] = [0x45, 0x8a, 0xbe, 0xcb, 0x00, 0x00, 0x00];
+/// `xor r15d, r15d` plus four NOPs: read the marker as zero.
+const PATCH_CB: [u8; 7] = [0x45, 0x31, 0xff, 0x90, 0x90, 0x90, 0x90];
+/// `call *[rip+disp]` scheduling the `channel-list-scroll` seek.
+const STOCK_REVEAL: [u8; 6] = [0xff, 0x15, 0xa5, 0xa3, 0x19, 0x0b];
+/// No seek.
+const PATCH_REVEAL: [u8; 6] = [0x90; 6];
+/// `je` to the reveal null-result cleanup.
+const STOCK_REVEAL_B: [u8; 2] = [0x74, 0x46];
+/// Always take that cleanup path.
+const PATCH_REVEAL_B: [u8; 2] = [0xeb, 0x46];
+
+
 /// Installs the hoist patch when the exact producer shape is present.
 pub fn install(image: &Image<'static>) {
    if std::env::var_os("SLEEPY_NO_VOICE_PIN").is_some() {
@@ -62,39 +87,41 @@ pub fn install(image: &Image<'static>) {
       log::warn!("voice pin: no image base; leaving the stock jumps");
       return;
    };
-   let Some(function) = base.checked_add(FUNCTION) else {
-      log::warn!("voice pin: producer address overflowed; leaving the stock jumps");
-      return;
-   };
    let sites = [
-      (SITE_FLAG, &STOCK_FLAG[..], &PATCH_FLAG[..], 8),
-      (SITE_ACTIVE, &STOCK_ACTIVE[..], &PATCH_ACTIVE[..], 2),
-      (SITE_JOINED, &STOCK_JOINED[..], &PATCH_JOINED[..], 12),
+      (SITE_FLAG, &STOCK_FLAG[..], &PATCH_FLAG[..], 8, FUNCTION),
+      (SITE_ACTIVE, &STOCK_ACTIVE[..], &PATCH_ACTIVE[..], 2, FUNCTION),
+      (SITE_JOINED, &STOCK_JOINED[..], &PATCH_JOINED[..], 12, FUNCTION),
+      (0x0d50_f864, &STOCK_CB[..], &PATCH_CB[..], 0, EMITTER),
+      (0x0d5a_c1f5, &STOCK_REVEAL[..], &PATCH_REVEAL[..], 0, REVEAL),
+      (0x0d5a_d293, &STOCK_REVEAL_B[..], &PATCH_REVEAL_B[..], 0, REVEAL_B),
    ];
    let mut writes = Vec::with_capacity(sites.len());
-   for &(rva, stock, patch, context) in &sites {
-      let (Some(site), Some(context_start)) =
-         (base.checked_add(rva), base.checked_add(rva - context))
-      else {
-         log::warn!("voice pin: branch address overflowed; leaving the stock jumps");
+   for &(rva, stock, patch, context, function) in &sites {
+      let (Some(site), Some(context_start), Some(expected)) = (
+         base.checked_add(rva),
+         base.checked_add(rva - context),
+         base.checked_add(function),
+      ) else {
+         log::warn!("voice pin: site address overflowed; leaving the stock code");
          return;
       };
       let bounds = image.function_bounds(site);
-      if bounds.map(|(start, _)| start) != Some(function) {
-         log::warn!("voice pin: producer bounds {bounds:?} changed; leaving the stock jumps");
+      if bounds.map(|(start, _)| start) != Some(expected) {
+         log::warn!("voice pin: function bounds {bounds:?} changed; leaving the stock code");
          return;
       }
       if !image.is_code(site) || image.read(context_start, stock.len()) != Some(stock) {
-         log::warn!("voice pin: branch bytes changed @ {site:#x}; leaving the stock jumps");
+         log::warn!("voice pin: bytes changed @ {site:#x}; leaving the stock code");
          return;
       }
       writes.push((site, patch));
    }
-   // SAFETY: the exact build, enclosing function, code mappings and surrounding
-   // bytes are checked above. The two-byte writes keep instruction lengths and
-   // run in the constructor before Discord starts its threads.
+   // SAFETY: the exact build, enclosing function, code mappings and
+   // surrounding bytes are checked above. The two-byte writes keep
+   // instruction lengths and run in the constructor before Discord starts
+   // its threads.
    match unsafe { image.write_code_batch(&writes) } {
-      Ok(()) => log::info!("voice pin: hoisted voice rows disabled @ 3 branches"),
+      Ok(()) => log::info!("voice pin: hoisted rows, emitter marker and reveal disabled"),
       Err(err) => log::warn!("voice pin: {err}"),
    }
 }

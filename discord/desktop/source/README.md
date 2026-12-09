@@ -39,8 +39,8 @@ loader.
 
 The 101081 build includes the server-tag, store-persist, access-gate,
 GPUI-builder, pending/relationship-count and gateway-registry recipes. The
-desktop reaction-image fixes, cosmetic asset sites and the ElementId Div
-variant are gone or stay stock. `sigscan` misses only the five known locators:
+desktop reaction-image fixes and cosmetic asset sites are gone or stay stock;
+both ElementId Div variants are hooked. `sigscan` misses only the five known locators:
 Wayland frame, message body, message context menu, native text fields, and
 emoji check. See the
 [101081 evidence](../../reference/desktop-101081-port-2026-12-09.md). Generic Div id
@@ -61,5 +61,5 @@ before use.
 
 ## Dependencies
 
-The workspace pins `iced-x86`, `serde`, `serde_json`, `flub`, `object`,
-`misstep` and `libc` in `Cargo.lock`. There are no git dependencies.
+The loader links `iced-x86`, `serde`, `serde_json`, `memchr`, `log` and
+`libc`. `flub`, `object` and `misstep` are sigscan-only (`file` feature). There are no git dependencies.

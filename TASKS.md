@@ -4,14 +4,24 @@ Updated: 2026-12-09
 
 ## Current requests
 
+- [ ] **Fix the live VC pin, jitter, tag and font gaps.**
+      The three hoisted admissions alone cannot explain the top-of-category
+      move; the emitter's `+0xcb` active-row marker and the scheduled
+      `channel-list-scroll` reveal are now covered too, and the new
+      `guild-badge`/`gp-guild-badge`/`guild-header-badge`/`guild-tag-badge`/
+      `clan-badge` Div ids are hidden. Loader `ffc3e6ce…`, seed `9b2d353b…`
+      and package `0.1.0.101081-8` are installed; live verification is
+      pending the next restart. Hiding participants remains off the table.
+      `resolve_font` receives only `gg sans` on the live client; the
+      remaining font-looking text is still under review.
 - [x] **Remove the retired Windows paths from the loader.**
       The Win64 argument, prologue and pattern variants, the PE `.pdata`
       lookup and the duplicated FNV-1a hash are removed; every System V
       locator result is unchanged and `sigscan check` still reports only the
       five known misses. The rebuilt loader is 4,256 bytes smaller
-      (1,202,520 bytes, `c58c349e…`); the seed was regenerated
-      (`8056309b…`, 17 entries) and package `0.1.0.101081-7`
-      (`9ac30de7…`) is installed under `/usr` and `~/.local`. See the
+      (1,202,704 bytes, `ffc3e6ce…`); the seed was regenerated
+      (`9b2d353b…`, 17 entries) and package `0.1.0.101081-8`
+      (`5875dcf4…`) is installed under `/usr` and `~/.local`. See the
       [cleanup note](discord/reference/desktop-win64-cleanup-2026-12-09.md).
 - [x] **Stop the voice-row hoist and the VC-list jitter.**
       The channel-list producer appends every channel to the ordinary vector,
@@ -19,16 +29,16 @@ Updated: 2026-12-09
       loader now skips all three hoisted admissions (`0x1588_85a1`,
       `0x1588_85b6`, `0x1588_85ff`), so joining a VC no longer moves its row
       and other members joining or leaving no longer repartition the list.
-      Loader `c58c349e…` (1,202,520 bytes) and package `0.1.0.101081-7`
-      (`9ac30de7…`) carry it; live check after the next restart. See the
+      Loader `ffc3e6ce…` (1,202,704 bytes) and package `0.1.0.101081-8`
+      (`5875dcf4…`) carry it; live check after the next restart. See the
       [jitter review](discord/reference/desktop-vc-jitter-2026-12-09.md).
 - [x] **Clean both branch trees and fix the system-font embed layout.**
       Removed the iOS/Android locators, the PE/Mach-O/ARM/APS2 parsers, the
       Android-only notes and the stale TODO. The system font now swaps
       `gg sans` and `ABC Ginto` families at `TextSystem::resolve_font`, before
       GPUI's caches, so embed runs share one family; `gg sans mono` stays
-      stock. Loader `c58c349e…` (1,202,520 bytes), seed `8056309b…` (17
-      entries) and package `0.1.0.101081-7` (`9ac30de7…`) are built and
+      stock. Loader `ffc3e6ce…` (1,202,704 bytes), seed `9b2d353b…` (17
+      entries) and package `0.1.0.101081-8` (`5875dcf4…`) are built and
       installed. The two `--help` aborts are a Mesa VAAPI exit race, not a
       loader crash. See the [branch audit](discord/reference/desktop-branch-audit-2026-12-09.md),
       [embed font note](discord/reference/desktop-embed-font-2026-12-09.md)
@@ -86,7 +96,7 @@ Updated: 2026-12-09
       top-level README now has a layout table. No tracked build path moved.
 - [ ] **Verify the desktop loader on the live client.**
       The running client still maps the older loader; the installed copy is
-      `c58c349e…` with seed `8056309b…`. Restart only after any active voice
+      `ffc3e6ce…` with seed `9b2d353b…`. Restart only after any active voice
       call ends, then check server tags, the Sleepy tab, pending counts,
       server boosts, the VC-list jitter, the joined-row position, embed fonts
       and store write frequency. The five known-stock sites stay stock.

@@ -22,7 +22,7 @@ Builds and verifies Sleepy's native `LD_PRELOAD` loader (`libphoenix.so`) for th
 Desktop progress:
 - [ ] 1. Test, clippy and cargo audit
 - [ ] 2. Verify locators with check-fixture.sh (five known misses only)
-- [ ] 3. Build release loader (1,202,520 B) and regenerate seed if scans changed
+- [ ] 3. Build release loader (1,202,704 B) and regenerate seed if scans changed
 - [ ] 4. Install system package or rootless copy (never during a call)
 - [ ] 5. Verify logs and settings after user restarts
 - [ ] 6. Finish: TASKS.md, CHANGELOG.md, gates, AGY audit (if requested), publish
@@ -32,14 +32,15 @@ Desktop progress:
 
 ```sh
 cd discord/desktop/source
-cargo test --locked --workspace --all-features
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked -p sleepy-quiet
+cargo clippy --locked -p sleepy-quiet --all-targets -- -D warnings
+cargo clippy --locked -p phoenix-hook --all-targets -- -D warnings
 cargo test --locked --release -p phoenix-hook -p phoenix-sigs
 cargo clippy --locked --release -p phoenix-sigs -p sigscan -- -D warnings
 cargo audit
 ```
 
-`cargo audit` must report 0 vulnerabilities across the 23 locked crates.
+`cargo audit` must report 0 vulnerabilities across the 23 locked crates. Do not build the loader with a workspace-wide `--all-features`; `build.sh` uses the per-crate gates above.
 
 ### 2. Verify locators
 
@@ -58,9 +59,9 @@ discord/desktop/source/build.sh
 ```
 
 Current 101081 baseline outputs:
-- Stripped `discord/desktop/native/libphoenix.so`: **1,202,520 bytes** (SHA-256 `c58c349e…`).
-- Packaged seed `discord/desktop/native/quiet-locators.json`: **22,816 bytes** (`8056309b…`), **17 results**, key `24:101081:fd6ccac3d8819d6d:…`.
-- Warm prepare: **3.4–3.6 ms** with 17 reused locators; a cold scan took about 728 ms. Release profile builds deps at `opt-level = "z"` and `sleepy-quiet` at `s` (full `z` raised prepare to 17 ms).
+- Stripped `discord/desktop/native/libphoenix.so`: **1,202,704 bytes** (SHA-256 `ffc3e6ce…`).
+- Packaged seed `discord/desktop/native/quiet-locators.json`: **22,816 bytes** (`9b2d353b…`), **17 results**, key `24:101081:c747c90653c26e72:…`.
+- Warm prepare: **4.16–4.79 ms** with 17 reused locators; a cold scan took about 749 ms. Release profile builds deps at `opt-level = "z"` and `sleepy-quiet` at `s` (full `z` raised prepare to 17 ms).
 - Size/speed baseline: custom x86 formatter (`crates/hook/src/x86.rs`) replaced iced's Intel formatter and `intel` feature; the `resolve_font` family swap replaced the `Div`/`TextBlock` style writes; dead scrollbar patch and its scans are gone.
 
 Regenerate `native/quiet-locators.json` whenever `phoenix-sigs` or a loader-local scan changes:
@@ -77,7 +78,7 @@ Note: the launcher copies the packaged seed only when the user cache is missing 
 # System package (installs /opt/discord-phoenix, /usr/bin/discord-phoenix, /usr/lib/discord-phoenix)
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-7-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-8-x86_64.pkg.tar.zst
 
 # Or rootless copy under ~/.local from repo root:
 discord/desktop/install-user.sh
@@ -109,10 +110,10 @@ Expect:
 | `Div::id` (`&str` + `ElementId`) | `display: none` for promo/boost/shop families (`GuildBoostGoal` forced `None`, `SLEEPY_NO_BOOST_GOAL=1` opt-out) |
 | `TextBlock::new` | Hides "Not Staff" and exact boost labels |
 | `TextSystem::resolve_font` | Swaps `gg sans` and `ABC Ginto` families in `Font.family` for the `fc-match` family before GPUI's caches, so every embed run measures and paints alike; `gg sans mono` stays stock |
-| Store persist | Coalesces the 2334 flush timer from 2 s to 120 s and the SQLite page cache to 16,384 KiB; `SLEEPY_NO_STORE_COALESCE=1` opts out, `SLEEPY_STORE_PERSIST_SECS` sets the interval |
-| Server Boosts sidebar | Kind-`0x0a` branch unconditional (`SLEEPY_NO_BOOST_HEADER=1` opt-out) |
-| Pending counts & tags | Takes client's no-badge/empty paths (`is_2334` checked) + gateway/HTTP/SQLite tag stripping (`declutter.serverTags`, legacy `clanTags`) |
-| Gateway & HTTP | Declutter, voice channel `position`+id sort, ClearURLs, SilenceUsers, StickerBlocker, NoTrack (early science drop), silent typing, heartbeat saver (`SLEEPY_KEEP_HEARTBEAT_PREFS=1`), `build_expiry` bypass (`SLEEPY_NO_EXPIRY=1`) |
+| Store persist | Coalesces the 101081 flush timer from 2 s to 120 s and the SQLite page cache to 16,384 KiB; `SLEEPY_NO_STORE_COALESCE=1` opts out, `SLEEPY_STORE_PERSIST_SECS` sets the interval |
+| Boost, shop and promo rows | Hidden by Div id and the gateway premium-field normalization; the Server Boosts section itself stays stock (`declutter.serverBoost`, `declutter.serverShop`, `declutter.promoRows`) |
+| Pending counts & tags | Takes the client's no-badge/empty paths (`is_101081` checked) + gateway/HTTP/SQLite tag stripping (`declutter.serverTags`, legacy `clanTags`) |
+| Gateway & HTTP | Declutter, the three voice-pin admissions (`SLEEPY_NO_VOICE_PIN=1` opt-out), ClearURLs, SilenceUsers, StickerBlocker, NoTrack (early science drop), silent typing, `build_expiry` bypass (`SLEEPY_NO_EXPIRY=1`) |
 | `va scaler` & logs | Skips `vapostproc` freeze; redirects `discord-phoenix/logs/`, `voice-logs/`, crash queue, `perf-run.json` to `/dev/null` |
 | Cleanup & font | Releases locator index and free allocator pages once (no trim thread or `MADV_DONTNEED`); `fc-match` cached with fontconfig stamp (`LD_PRELOAD` stripped, `SLEEPY_SYSTEM_FONT` override), applied at `resolve_font` |
 
@@ -128,8 +129,7 @@ Expect:
 ## References
 
 - [references/desktop-internals.md](references/desktop-internals.md)
-- `discord/reference/desktop-2383-2026-12-02.md`
-- `discord/reference/session-requests-2026-12-02.md`
-- `discord/reference/desktop-audit-2026-11-30.md`
-- `discord/reference/desktop-safety-2026-11-29.md`
+- [101081 port note](../../../discord/reference/desktop-101081-port-2026-12-09.md)
+- [branch audit](../../../discord/reference/desktop-branch-audit-2026-12-09.md)
+- [Win64 cleanup](../../../discord/reference/desktop-win64-cleanup-2026-12-09.md)
 - `discord/desktop/native/quietctl.py`

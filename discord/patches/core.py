@@ -1050,6 +1050,18 @@ def main():
         "",
         s,
     )
+    # Android 17 DP leaves SystemUI's PiP overlay and dim layers stuck after
+    # a call PiP transition: audio keeps running, the activity stays focused
+    # and fullscreen, but the screen shows a dim PiP scrim. Disabling PiP
+    # removes the transition that triggers it.
+    if ' android:supportsPictureInPicture="true"' in s:
+        s = s.replace(
+            ' android:supportsPictureInPicture="true"',
+            ' android:supportsPictureInPicture="false"',
+        )
+        print("  [OK] Android PiP disabled")
+    else:
+        print("  [SKIP] Android PiP already disabled")
     # Permissions the app no longer has any live use for. Each was verified
     # against the patched tree before being listed - a permission is only
     # removed when nothing reachable references it, because stripping one that

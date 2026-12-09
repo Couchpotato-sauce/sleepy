@@ -123,9 +123,9 @@ keys remain in `core.py`. `verify-splits.sh` matches the 359204 splits, the
 strengthened `check-no-js.sh` passes the built APK, and the host build of the
 updated sink passes all 58 tests. The official NDK r28c was fetched and the
 arm64 sink rebuilt (`02ec9728…`, 565,352 bytes); the unsigned APK is
-`d8059927…` (267,154,984 bytes) and the no-JS gate passes. The phone still has
-the previous signed build; sign the new unsigned APK with Sleepy Signer, then
-run the call, PiP and channel-switch checks.
+`d8059927…` (267,154,984 bytes) and the no-JS gate passes. Sleepy Signer signed
+it as `b68ba196…` (268,334,722 bytes) and installed it over `com.discord` at
+21:01; run the call, PiP and channel-switch checks on this build.
 
 ## Second pass: call and PiP leads, December 9, 2026
 

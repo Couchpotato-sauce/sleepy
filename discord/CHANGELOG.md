@@ -43,7 +43,7 @@ Write entries for the reader, not for the author:
 - **The UI filter stops decoding one op past its cap.** A 16 MiB frame of tiny ops cannot allocate millions of `Op` values, and the caller still fails closed.
 - **The patch suite keeps only the live 359.4 patches.** The dead Hermes stub tables, remap tooling, `.hasm` images and ten no-op options are gone; `EXTERNAL_BROWSER` is the only toggle left.
 - **A call, video or PiP batch is forwarded untouched.** The UI filter no longer rewrites batches carrying call-view, video-call, screen-share, PiP or screen-share markers, so a bad hide cannot blank the call surface. The UI-tree lock is released before encoding and logging.
-- **The rebuilt unsigned 359.4 APK is `d8059927…` (267,154,984 bytes).** The sink is `02ec9728…` (565,352 bytes). Sign it with Sleepy Signer over `com.discord`.
+- **The rebuilt 359.4 APK is installed.** The unsigned build is `d8059927…` (267,154,984 bytes), the phone-signed copy is `b68ba196…` (268,334,722 bytes), and the sink is `02ec9728…` (565,352 bytes).
 - **You can build for Discord 358.7 Alpha (`358207`) on arm64.** The tracker base and splits verify, the patch suite applies 64 targets with no failures, and the unsigned APK is staged for Sleepy Signer.
 - **Your Phoenix unlock follows the 358.7 host change.** Access moved to the bundle's rollout config, so the patcher skips the removed host anchors and keeps the `PhoenixLaunch` patch.
 - **Your network blocklist and keychain patches follow the 358.7 renames.** The OkHttp chain proceed, stats registration and `SecretKeySpec` accessor are matched by shape.

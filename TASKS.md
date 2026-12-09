@@ -26,9 +26,10 @@ Updated: 2026-12-09
       are removed; the manifest is 11 patches with one toggle. Call, video and
       PiP batches are forwarded untouched, and the UI-tree lock is released
       before encoding. The arm64 sink `02ec9728…` (565,352 bytes) and unsigned
-      APK `d8059927…` (267,154,984 bytes) are rebuilt; sign the APK with Sleepy
-      Signer over `com.discord`. The 58 host tests and the no-JS gate pass;
-      device call/PiP checks remain. See the
+      APK `d8059927…` (267,154,984 bytes) are rebuilt; Sleepy Signer signed it
+      as `b68ba196…` (268,334,722 bytes) and installed it over `com.discord`
+      at 21:01. The 58 host tests and the no-JS gate pass; device call/PiP
+      checks remain. See the
       [branch audit](discord/reference/android-branch-audit-2026-12-09.md).
 - [x] **Keep the reference and dist trees navigable.**
       Added `discord/reference/README.md` with the current rebase and audit

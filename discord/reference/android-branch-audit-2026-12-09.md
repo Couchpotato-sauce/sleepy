@@ -85,7 +85,7 @@ being deleted with the Android evidence they also carry. The branch has no
 
 - The top-level README now points at `patches/native/quiet-src` as the sink
   source, lists all eight patch scripts, reports the current APK and sink
-  sizes with 54 host tests, and replaces the 357.6 limits with the 359.4
+  sizes with 58 host tests, and replaces the 357.6 limits with the 359.4
   native-sink limits. The `PHOENIX_ENABLE_OTA` bypass instruction is gone:
   `core.py` pins the bundle unconditionally, and there is no enable option.
 - A second Stealth Glyph pass found no broken relative links and confirmed
@@ -121,9 +121,9 @@ these costs, deferred until a device trace can show which ones matter:
 `python3` compiles `core.py` and `apkmirror_dl.py`, and no duplicate string
 keys remain in `core.py`. `verify-splits.sh` matches the 359204 splits, the
 strengthened `check-no-js.sh` passes the built APK, and the host build of the
-updated sink passes all 54 tests. The official NDK r28c was fetched and the
-arm64 sink rebuilt (`e5065948…`, 564,784 bytes); the unsigned APK is
-`443bb2b4…` (267,154,416 bytes) and the no-JS gate passes. The phone still has
+updated sink passes all 58 tests. The official NDK r28c was fetched and the
+arm64 sink rebuilt (`21d7a96b…`, 565,240 bytes); the unsigned APK is
+`d2330011…` (267,154,872 bytes) and the no-JS gate passes. The phone still has
 the previous signed build; sign the new unsigned APK with Sleepy Signer, then
 run the call, PiP and channel-switch checks.
 

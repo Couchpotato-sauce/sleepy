@@ -25,9 +25,9 @@ Updated: 2026-12-09
       Hermes stub tables, `.hasm` images, remap tools and ten no-op options
       are removed; the manifest is 11 patches with one toggle. Call, video and
       PiP batches are forwarded untouched, and the UI-tree lock is released
-      before encoding. The arm64 sink `e5065948…` (564,784 bytes) and unsigned
-      APK `443bb2b4…` (267,154,416 bytes) are rebuilt; sign the APK with Sleepy
-      Signer over `com.discord`. The 54 host tests and the no-JS gate pass;
+      before encoding. The arm64 sink `21d7a96b…` (565,240 bytes) and unsigned
+      APK `d2330011…` (267,154,872 bytes) are rebuilt; sign the APK with Sleepy
+      Signer over `com.discord`. The 58 host tests and the no-JS gate pass;
       device call/PiP checks remain. See the
       [branch audit](discord/reference/android-branch-audit-2026-12-09.md).
 - [x] **Keep the reference and dist trees navigable.**

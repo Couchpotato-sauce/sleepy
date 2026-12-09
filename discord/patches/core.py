@@ -1024,7 +1024,6 @@ def main():
             "only 359204 is supported"
         )
         return 1
-    is_3583_plus = True
 
     print("=== OPTIONS ===")
     try:
@@ -1127,7 +1126,6 @@ def main():
     # untouched so push notification registration keeps working.
     if s != before:
         wr(p, s)
-        ok_ = 1
         print(
             "  [OK] manifest cleaned (splits, AD_ID, 5 dead permissions, "
             "sentry providers and DSN, GA)"
@@ -1390,14 +1388,13 @@ def main():
                 + body[r + len("return-void") :]
             )
             wr(p, s[:a] + body + s[e:])
-            ok_ = 1
             print("  [OK] JSWatchdogManager.updateStallTime guard")
         else:
             print("  [SKIP] JSWatchdogManager guard (pattern changed)")
     else:
         print("  [SKIP] JSWatchdogManager (not present)")
-    # The 358.3 release moved the ring to t and its init config to z.
-    ring_class, ring_config = ("t", "z") if is_3583_plus else ("s", "y")
+    # The 359.4 release keeps the ring in t and its init config in z.
+    ring_class, ring_config = "t", "z"
     ring = sfile(base, f"com/discord/crash_reporting/{ring_class}.smali")
     noop_sig(
         ring,
@@ -1651,9 +1648,8 @@ def main():
     print("=== JS TELEMETRY / LOGGING (Hermes bytecode) ===")
     print("  [SKIP] 359.4 uses the native sink; the legacy Hermes stub tables are gone")
 
-    if is_3583_plus:
-        print("=== NATIVE CHAT COSMETICS ===")
-        patch_chat_cosmetic_accessors(base)
+    print("=== NATIVE CHAT COSMETICS ===")
+    patch_chat_cosmetic_accessors(base)
 
     print("=== JS DIAGNOSTIC POLLS (NetStats / RN Sentry bridge) ===")
     # `modules/network/NetStats.android.tsx` polls the native module every few

@@ -18,24 +18,9 @@
       "description": "Storefront, Nitro, quests, orbs, and promotion surfaces."
     },
     {
-      "id": "calls",
-      "name": "Calls & stability",
-      "description": "Voice, video, foreground-service, and main-thread behaviour."
-    },
-    {
       "id": "interface",
       "name": "Interface",
       "description": "What the app shows and how it opens links."
-    },
-    {
-      "id": "sleepy",
-      "name": "Sleepy mod set",
-      "description": "The rest of sleepy's Discord patch set, beyond the privacy and interface defaults."
-    },
-    {
-      "id": "media",
-      "name": "Media & data",
-      "description": "Animations, uploads, streams, and translations."
     },
     {
       "id": "network",
@@ -70,7 +55,7 @@
     {
       "id": "strip-phoenix-telemetry",
       "name": "Turn off Phoenix telemetry and native logs",
-      "summary": "The Phoenix host library's telemetry gate is forced off at construction, and its native logcat writer is silenced.",
+      "summary": "The Phoenix host library's external-reports endpoint is rewritten to an unreachable name, and the native sink replaces the plugin host.",
       "category": "privacy",
       "type": "core",
       "default": true,

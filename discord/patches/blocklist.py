@@ -420,7 +420,7 @@ def application_registrations(base, profile):
 
 
 def build_interceptor(profile):
-    """The 354.1 blocklist body.
+    """The 359.4 blocklist body.
 
     Structure: read the request URL (never Request.toString(), which renders
     every header including X-Super-Properties), apply the host/API rules, then

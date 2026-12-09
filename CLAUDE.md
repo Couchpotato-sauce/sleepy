@@ -41,7 +41,7 @@ PATH="$HOME/.local/opt/platform-tools:$PATH" \
 ```
 
 `02-patch.sh` runs `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`,
-`native-sink.py`, `settings.py` and `system-font.py`. The last two compile
+`libapp-gate.py`, `native-sink.py`, `settings.py` and `system-font.py`. The last two compile
 `classes5.dex` and patch Phoenix's Typeface resolver.
 
 ## Layout
@@ -60,8 +60,10 @@ PATH="$HOME/.local/opt/platform-tools:$PATH" \
 
 ## Android specifics
 
-- The sink verifies the host build ID and the `MESSAGE_CREATE` registry anchor
-  in `PHXPLUG-CONFIG2`. A mismatch runs without gateway filters.
+- The sink verifies the host build ID and the gateway registry anchor in
+  `PHXPLUG-CONFIG2`; on 359204 the anchor comes from `READY_SUPPLEMENTAL`
+  because `MESSAGE_CREATE` and `MESSAGE_UPDATE` are absent. A mismatch runs
+  without gateway filters.
 - UI promos are matched by exact accessibility id, family prefix or a
   multi-word label. Never add a single-word label such as `Shop`; it hides real
   channels. Single-word ids such as `Shop` and `Quests` are the Settings rows.

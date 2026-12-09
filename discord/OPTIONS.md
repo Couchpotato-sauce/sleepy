@@ -34,7 +34,7 @@ These are always applied.
 
 - **Remove crash reporting** (safe). Sentry's Java and JavaScript SDKs are disabled, every DSN is blanked, and the native crash-reporting libraries are removed.
 - **Remove telemetry and analytics** (safe). Analytics events, metrics, jank reports, NetStats, watchdog traces, and the telemetry ring are stubbed.
-- **Turn off Phoenix telemetry and native logs** (safe). The Phoenix host library's telemetry gate is forced off at construction, and its native logcat writer is silenced.
+- **Turn off Phoenix telemetry and native logs** (safe). The Phoenix host library's external-reports endpoint is rewritten to an unreachable name, and the native sink replaces the plugin host.
 - **Disable ad and attribution SDKs** (safe). AppsFlyer, Google Analytics, Firebase Analytics, Install Referrer, and the advertising ID are disabled.
 - **Close privacy side channels** (safe). No address-book read, no installed-app enumeration, no exported Discord RPC service, and dead permissions removed.
 - **Block tracking and storefront endpoints** (safe). A rebuilt OkHttp interceptor answers analytics, storefront, quest, promotion, and Spotify requests with a local 204.

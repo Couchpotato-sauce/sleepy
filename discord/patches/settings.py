@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Sleepy settings activity into classes4.dex and add it to the manifest.
+"""Build the Sleepy settings activity into the next free classesN.dex and add it to the manifest.
 
 The activity is a plain Android Activity in the `:sleepy` process, so it does
 not depend on Phoenix or on Discord's Application state. Compiling it here
@@ -86,7 +86,7 @@ def main() -> int:
 
     version_dir = os.path.dirname(os.path.dirname(base))
     # Pick the dex slot after the decoded tree's highest smali_classesN:
-    # 357.6 ships four dex files, so the activity goes into classes5.dex.
+    # 359.4 ships four dex files, so the activity goes into classes5.dex.
     highest = 1
     for name in os.listdir(base):
         match = re.fullmatch(r"smali_classes(\d+)", name)

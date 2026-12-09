@@ -122,8 +122,8 @@ these costs, deferred until a device trace can show which ones matter:
 keys remain in `core.py`. `verify-splits.sh` matches the 359204 splits, the
 strengthened `check-no-js.sh` passes the built APK, and the host build of the
 updated sink passes all 58 tests. The official NDK r28c was fetched and the
-arm64 sink rebuilt (`11d54935…`, 565,768 bytes); the unsigned APK is
-`31d38227…` (267,155,400 bytes) and the no-JS gate passes. The phone still has
+arm64 sink rebuilt (`02ec9728…`, 565,352 bytes); the unsigned APK is
+`d8059927…` (267,154,984 bytes) and the no-JS gate passes. The phone still has
 the previous signed build; sign the new unsigned APK with Sleepy Signer, then
 run the call, PiP and channel-switch checks.
 
@@ -234,3 +234,28 @@ rebuilt, signed or installed; the arm64 `libplg.so` in `patches/native/`
 is now older than the source and needs `build-quiet.sh` before the next
 patch run. Device call, PiP and channel-switch checks remain open; no
 device trace was available to this pass.
+
+## Final sweep, docs and dead metadata
+
+A final Ember pass found no unused imports, dependencies or dead constants,
+and a short list of stale claims. Corrected:
+
+- `CLAUDE.md` now lists `libapp-gate.py` in the patch stage and says the sink
+  verifies the gateway anchor from `READY_SUPPLEMENTAL` on 359204, where
+  `MESSAGE_CREATE` and `MESSAGE_UPDATE` are absent.
+- `AGENTS.md` lists `libapp-gate.py` and `libapp-gate.mjs`.
+- `README.md` says the settings activity goes into the next free
+  `classesN.dex` (classes5 on this tree) and that silence and sticker filters
+  run on message create and update events.
+- `manifest.json` no longer describes a Phoenix telemetry gate the current
+  scripts do not patch, and the `calls`, `media` and `sleepy` categories are
+  removed because no patch uses them. `OPTIONS.md` was regenerated.
+- `native-sink.py` and the sink module doc now name `libjnigraphics.so`; the
+  unreachable `liblog.so` candidate and the duplicated `set_string_prop`
+  helper are gone.
+- `core.py` drops the always-true `is_3583_plus` branch and two unused `ok_`
+  writes; `settings.py` and `blocklist.py` docstrings name 359.4.
+
+The sink and APK were rebuilt after the code changes; the current sink is
+`02ec9728…` (565,352 bytes) and the unsigned APK is `d8059927…`
+(267,154,984 bytes), with 58 host tests passing.

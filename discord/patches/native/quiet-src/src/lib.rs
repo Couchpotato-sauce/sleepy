@@ -2,7 +2,7 @@
 //! QuickJS.
 //!
 //! This is a `libplg.so` replacement. The patcher renames the host library's
-//! `liblog.so` DT_NEEDED entry to `libplg.so` and fills the `sigs` config
+//! `libjnigraphics.so` DT_NEEDED entry to `libplg.so` and fills the `sigs` config
 //! block with the gateway registry anchor, so our constructor can hook the
 //! event table before Phoenix handles its first event. `hook::jni` patches
 //! ART's JNI table for UI batches and host calls, exactly as the JavaScript
@@ -2569,14 +2569,6 @@ fn strip_haptics(props: &mut Vec<(u16, Value)>) -> bool {
     props.len() != before
 }
 
-fn set_string_prop(props: &mut Vec<(u16, Value)>, key: u16, value: &str) {
-    if let Some(slot) = props.iter_mut().find(|(candidate, _)| *candidate == key) {
-        slot.1 = Value::Str(value.to_owned());
-    } else {
-        props.push((key, Value::Str(value.to_owned())));
-    }
-}
-
 /// The native Settings row that opens Phoenix's Early Access page. The
 /// minimal build has no Phoenix plugins, so this row becomes the Sleepy
 /// settings entry; its press is intercepted in the dispatch sink.
@@ -2607,8 +2599,12 @@ fn matches_sleepy_row(props: &[(u16, Value)], is_pressable: bool) -> bool {
 fn rewrite_sleepy_row(props: &mut Vec<(u16, Value)>) -> bool {
     let mut changed = prop_str(props, ACCESSIBILITY_LABEL) != Some(SLEEPY_LABEL)
         || prop_str(props, ACCESSIBILITY_ID) != Some(SLEEPY_ID);
-    set_string_prop(props, ACCESSIBILITY_LABEL, SLEEPY_LABEL);
-    set_string_prop(props, ACCESSIBILITY_ID, SLEEPY_ID);
+    set_prop(
+        props,
+        ACCESSIBILITY_LABEL,
+        Value::Str(SLEEPY_LABEL.to_owned()),
+    );
+    set_prop(props, ACCESSIBILITY_ID, Value::Str(SLEEPY_ID.to_owned()));
     if let Some(Value::Str(text)) = props
         .iter_mut()
         .find(|(key, _)| *key == TEXT)

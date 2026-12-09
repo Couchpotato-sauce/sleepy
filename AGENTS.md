@@ -27,7 +27,7 @@ plugin catalog. Read this file before changing anything.
 
 | Path | What |
 | --- | --- |
-| `discord/patches/` | APK patch suite: `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`, `native-sink.py`, `settings.py`, `system-font.py`, `manifest.json`. |
+| `discord/patches/` | APK patch suite: `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`, `libapp-gate.py`, `libapp-gate.mjs`, `native-sink.py`, `settings.py`, `system-font.py`, `manifest.json`. |
 | `discord/patches/native/quiet-src/` | Native sink source, built into `libplg.so`. |
 | `discord/patches/native/helper/Sleepy.java` | `phx.Sleepy.openSettings` helper dex. |
 | `discord/patches/settings/SleepySettingsActivity.java` | AMOLED settings activity and system-font helper. |

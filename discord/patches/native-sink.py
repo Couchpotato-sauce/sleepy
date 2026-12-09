@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Replace Phoenix's QuickJS host with the native UI/host-call sink.
 
-The host library names a loadable library in DT_NEEDED (liblog.so on 358.4,
-libjnigraphics.so on 359.4). Rename that entry, in place, to libplg.so and
-install the small native library; libplg.js.so must not exist. The sink links
-the renamed dependency so the host's imports still resolve.
+The 359.4 host library names libjnigraphics.so in DT_NEEDED. Rename that
+entry, in place, to libplg.so and install the small native library;
+libplg.js.so must not exist. The sink links the renamed dependency so the
+host's imports still resolve.
 """
 
 import json
@@ -69,18 +69,14 @@ def configure(lib: str, host: str, abi: str) -> None:
     )
 
 
-NEEDED_CANDIDATES = (
-    b"liblog.so\x00",
-    b"libjnigraphics.so\x00",
-)
+NEEDED_CANDIDATES = (b"libjnigraphics.so\x00",)
 
 
 def find_needed(blob: bytes) -> tuple[int, bytes] | None:
     """Return the offset and original name of a replaceable DT_NEEDED entry.
 
-    359204 does not link liblog. It does link libjnigraphics, and libplg
-    depends on libjnigraphics so renaming that entry keeps the host's
-    AndroidBitmap imports resolvable.
+    359204 links libjnigraphics, and libplg depends on it, so renaming that
+    entry keeps the host's AndroidBitmap imports resolvable.
     """
     if b"libplg.so\x00" in blob:
         return None

@@ -169,8 +169,8 @@ These figures are from the current 359.4 tree:
 
 | Artifact | Result |
 | --- | ---: |
-| Staged APK | 267,155,400 bytes (255 MiB) |
-| Native sink `libplg.so` | 565,768 bytes |
+| Staged APK | 267,154,984 bytes (255 MiB) |
+| Native sink `libplg.so` | 565,352 bytes |
 | Sink host tests | 58 passed |
 
 The cache is keyed to the decoded tree by `tools/tree_manifest.py`; `libplg.so`
@@ -186,7 +186,7 @@ and `build/` are outside the key.
 | `keychain.py` | keeps the secure-storage data key stable across AndroidKeyStore resets |
 | `libapp-gate.py` | opens the 359204 Phoenix access gate in `libapp.so`; the staff check stays stock |
 | `native-sink.py` | renames the host's `DT_NEEDED` entry and installs `libplg.so`; no `libplg.js.so` |
-| `settings.py` | compiles the Sleepy settings activity into `classes4.dex` and the manifest |
+| `settings.py` | compiles the Sleepy settings activity into the next free `classesN.dex` and the manifest |
 | `system-font.py` | routes Phoenix's native `Typeface` lookup through the Sleepy system-font helper |
 
 The only option is opening links in the system browser. See
@@ -233,7 +233,7 @@ Check `com.discord`, `versionCode=359204`, and `arm64-v8a` with `aapt2 dump badg
   Cloudflare Access. The local bundle pin does not grant Vibeyard access;
   without a staff token the server serves no manifest or build override.
 - The Equicord port is partial. Link cleaning covers message links only; the
-  silence and sticker filters run on `MESSAGE_CREATE` only; voice-join
+  silence and sticker filters run on message create and update events; voice-join
   messages are one-to-one DM features. Notifications and their sounds stay
   with Discord. Voice rejoin, scheduled messages, voice transcription and
   embed fixes have no Phoenix equivalent.

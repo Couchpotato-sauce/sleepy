@@ -40,10 +40,15 @@ builder `0x10b0279c`. The ClanTag render at `0xc345ede` builds the
   `gp-preview-tag` from the user record's tag field. The recipe forces that
   optional-field test to its absent path (`0f 84 5f 02 00 00` to
   `90 e9 5f 02 00 00`), and `gp-preview-tag` joins the Div id prefixes.
+- The `ElementId` decoder now reads all three SmolStr forms. Inline names
+  (tag 0..=23) keep their bytes in the id struct, static names (0x18) point
+  into rodata, and heap `Arc<str>` names (0x19) point into caller-owned
+  memory. Formatted ids such as `server-tag-command-…` are inline and were
+  previously skipped, so their Divs never met the hide rules.
 
-Loader `3ea23457…` (1,209,728 bytes), seed `31b13f4f…` (22,892 bytes, 18
-entries, key `26:101081:c92dcb7525520c01:…`) and package `0.1.0.101081-13`
-(`20eb9eb2…`, 362,459,414 bytes) are installed to the system and rootless
+Loader `d9d1d005…` (1,209,760 bytes), seed `31b13f4f…` (22,892 bytes, 18
+entries, key `26:101081:c92dcb7525520c01:…`) and package `0.1.0.101081-14`
+(`e610a772…`, 362,459,544 bytes) are installed to the system and rootless
 paths; live verification is pending the next restart outside a voice call.
 
 ## Remaining checks

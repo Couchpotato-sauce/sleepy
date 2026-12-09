@@ -9,12 +9,14 @@ Updated: 2026-12-09
       marker and reveal patches; the top-of-category move was the category
       follow setting, so no pin code is needed. The message tag path now
       forces the untagged branch and the later `gp-preview-tag` gate, hides
-      the shared `ElementId::Name` `gp-guild-badge` and hooks the
-      `NamedInteger` tuple ids; loader `3ea23457…`, seed `31b13f4f…`
-      (18 entries) and package `0.1.0.101081-13` are installed, with the
-      message-pill check pending the next restart outside a voice call. Hiding participants remains off the
-      table. `resolve_font` receives only `gg sans` on the live client; the
-      remaining font-looking text is still under review.
+      the shared `ElementId::Name` `gp-guild-badge`, hooks the `NamedInteger`
+      tuple ids, and decodes inline, heap and static `ElementId` names so
+      generated `server-tag-…` ids meet the hide rules; loader `d9d1d005…`,
+      seed `31b13f4f…` (18 entries) and package `0.1.0.101081-14` are
+      installed, with the message-pill check pending the next restart outside
+      a voice call. Hiding participants remains off the table. `resolve_font`
+      receives only `gg sans` on the live client; the remaining font-looking
+      text is still under review.
 - [x] **Remove the retired Windows paths from the loader.**
       The Win64 argument, prologue and pattern variants, the PE `.pdata`
       lookup and the duplicated FNV-1a hash are removed; every System V
@@ -97,7 +99,7 @@ Updated: 2026-12-09
       top-level README now has a layout table. No tracked build path moved.
 - [ ] **Verify the desktop loader on the live client.**
       The running client still maps the older loader; the installed copy is
-      `3ea23457…` with seed `31b13f4f…`. Restart only after any active voice
+      `d9d1d005…` with seed `31b13f4f…`. Restart only after any active voice
       call ends, then check server tags, the Sleepy tab, pending counts,
       server boosts, the VC-list jitter, the joined-row position, embed fonts
       and store write frequency. The five known-stock sites stay stock.

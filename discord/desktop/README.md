@@ -193,7 +193,7 @@ Build and install the system package from the extracted tree:
 ```sh
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-13-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-14-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at

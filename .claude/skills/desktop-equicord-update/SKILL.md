@@ -22,7 +22,7 @@ Builds and verifies Sleepy's native `LD_PRELOAD` loader (`libphoenix.so`) for th
 Desktop progress:
 - [ ] 1. Test, clippy and cargo audit
 - [ ] 2. Verify locators with check-fixture.sh (five known misses only)
-- [ ] 3. Build release loader (1,209,728 B) and regenerate seed if scans changed
+- [ ] 3. Build release loader (1,209,760 B) and regenerate seed if scans changed
 - [ ] 4. Install system package or rootless copy (never during a call)
 - [ ] 5. Verify logs and settings after user restarts
 - [ ] 6. Finish: TASKS.md, CHANGELOG.md, gates, AGY audit (if requested), publish
@@ -59,7 +59,7 @@ discord/desktop/source/build.sh
 ```
 
 Current 101081 baseline outputs:
-- Stripped `discord/desktop/native/libphoenix.so`: **1,209,728 bytes** (SHA-256 `3ea23457…`).
+- Stripped `discord/desktop/native/libphoenix.so`: **1,209,760 bytes** (SHA-256 `d9d1d005…`).
 - Packaged seed `discord/desktop/native/quiet-locators.json`: **22,892 bytes** (`31b13f4f…`), **18 results**, key `26:101081:c92dcb7525520c01:…`.
 - Warm prepare: **3.06–4.44 ms** with 18 reused locators; a cold scan took about 764 ms. Release profile builds deps at `opt-level = "z"` and `sleepy-quiet` at `s` (full `z` raised prepare to 17 ms).
 - Size/speed baseline: custom x86 formatter (`crates/hook/src/x86.rs`) replaced iced's Intel formatter and `intel` feature; the `resolve_font` family swap replaced the `Div`/`TextBlock` style writes; dead scrollbar patch and its scans are gone.
@@ -78,7 +78,7 @@ Note: the launcher copies the packaged seed only when the user cache is missing 
 # System package (installs /opt/discord-phoenix, /usr/bin/discord-phoenix, /usr/lib/discord-phoenix)
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-13-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-14-x86_64.pkg.tar.zst
 
 # Or rootless copy under ~/.local from repo root:
 discord/desktop/install-user.sh

@@ -40,7 +40,7 @@ are historical.
 
 | Workload | Result |
 | --- | ---: |
-| Stripped 101081 loader size (`3ea23457…`) | 1,209,728 bytes |
+| Stripped 101081 loader size (`d9d1d005…`) | 1,209,760 bytes |
 | Warm loader prepare, 101081 with the packaged seed (3 runs) | 3.06–4.44 ms |
 | Cold loader prepare, 101081 sandbox | 251–764 ms |
 | Stripped 2498 loader size (historical, `fe7cf2fe…`) | 1,197,472 bytes |

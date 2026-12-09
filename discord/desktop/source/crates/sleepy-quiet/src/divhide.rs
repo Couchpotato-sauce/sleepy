@@ -785,14 +785,21 @@ unsafe fn handle(
    ret
 }
 
-/// The SmolStr tag every static `ElementId` name uses. Inline and heap names
-/// are rejected because only a static name points into the image's rodata.
+/// The SmolStr tags for a static name and for a heap `Arc<str>` name. Tags
+/// 0..=23 are an inline name: the tag is the length and the bytes follow it.
+/// Both pointer tags store a pointer and length at the same offsets.
 const STATIC_STR_TAG: u8 = 0x18;
+const HEAP_STR_TAG: u8 = 0x19;
+const INLINE_MAX_LEN: u8 = 23;
 
-/// Reads a static `ElementId` name. `ElementId` is a 0x28-byte enum: the
+/// Reads an `ElementId` name. `ElementId` is a 0x28-byte enum: the
 /// discriminant is the first byte, `Name` (2) carries a SmolStr at `+8`, and
 /// `NamedInteger` (5) carries a u64 at `+8` and the SmolStr at `+0x10`. The
 /// SmolStr is a tag byte, then a pointer and length on the next 16 bytes.
+/// Tags 0..=23 are an inline name: the tag is the length and the bytes follow
+/// it. Static names (tag `0x18`) point into the image's rodata; heap
+/// `Arc<str>` names (tag `0x19`) point into caller-owned memory. All three are
+/// live for the `Div::id` call.
 ///
 /// # Safety
 ///
@@ -805,7 +812,18 @@ unsafe fn element_name<'a>(id: *const u8, image: &'a Image<'_>) -> Option<&'a [u
       _ => return None,
    };
    // SAFETY: the tag byte is inside the same live struct.
-   if unsafe { *id.add(tag_at) } != STATIC_STR_TAG {
+   let tag = unsafe { *id.add(tag_at) };
+   if tag <= INLINE_MAX_LEN {
+      // Inline names keep their bytes in the struct, right after the length
+      // byte, so they stay live for the Div::id call.
+      let len = usize::from(tag);
+      if len == 0 {
+         return None;
+      }
+      // SAFETY: the bytes are inside the same live struct.
+      return Some(unsafe { std::slice::from_raw_parts(id.add(tag_at + 1), len) });
+   }
+   if tag != STATIC_STR_TAG && tag != HEAP_STR_TAG {
       return None;
    }
    // SAFETY: the pointer word is inside the same live struct.
@@ -815,6 +833,16 @@ unsafe fn element_name<'a>(id: *const u8, image: &'a Image<'_>) -> Option<&'a [u
    let end = ptr.checked_add(len)?;
    if ptr == 0 || len == 0 || len >= 64 {
       return None;
+   }
+   if tag == HEAP_STR_TAG {
+      // The caller owns this heap `Arc<str>` for the Div::id call, so the
+      // bytes stay live through the classification. Reject anything outside
+      // the canonical user range instead of trusting a wild pointer.
+      if end >= 0x0000_8000_0000_0000 {
+         return None;
+      }
+      // SAFETY: a live heap SmolStr for this call; the string is immutable.
+      return Some(unsafe { std::slice::from_raw_parts(ptr as *const u8, len) });
    }
    // Only read immutable, non-executable image bytes. This rejects .data,
    // .bss and .got, which other threads can write.
@@ -1127,5 +1155,28 @@ mod tests {
       image.segments[0].writable = true;
       // SAFETY: only the segment's writable flag changed; the struct is live.
       assert!(unsafe { element_name(id.as_ptr(), &image) }.is_none());
+
+      let inline = b"server-tag-command-1";
+      id[0] = 2;
+      id[8] = u8::try_from(inline.len()).unwrap();
+      id[9..9 + inline.len()].copy_from_slice(inline);
+      // SAFETY: the inline bytes and the 0x28-byte ElementId are live here.
+      assert_eq!(
+         // SAFETY: the inline name is inside the live struct.
+         unsafe { element_name(id.as_ptr(), &image) }.unwrap(),
+         inline
+      );
+
+      let heap = String::from("server-tag-command-1");
+      id[0] = 2;
+      id[8] = 0x19;
+      id[0x10..0x18].copy_from_slice(&(heap.as_ptr() as usize).to_ne_bytes());
+      id[0x18..0x20].copy_from_slice(&heap.len().to_ne_bytes());
+      // SAFETY: the heap string and the 0x28-byte ElementId are live here.
+      assert_eq!(
+         // SAFETY: the heap name is live for this call.
+         unsafe { element_name(id.as_ptr(), &image) }.unwrap(),
+         heap.as_bytes()
+      );
    }
 }

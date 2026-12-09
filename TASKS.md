@@ -4,6 +4,17 @@ Updated: 2026-12-09
 
 ## Current requests
 
+- [x] **Verify the call and PiP audit leads and prune the remaining dead tools.**
+      Mixed-case call-surface ids now forward (`CallView`, `PIPWindow`), the
+      prop-overflow check runs before the mirror is touched, streaming
+      parents keep their child lists, hidden media nodes keep their source,
+      and a reused Sleepy-row id clears on Create. The sticky-flag,
+      `filter_invoke`, lock-hold and unmirrored-call-batch leads are recorded
+      with code evidence in the [branch audit](discord/reference/android-branch-audit-2026-12-09.md);
+      a protected-parent detach guard was tried and rejected by seven tests.
+      `notify.sh` and `apkmirror_recon.py` are removed; all five sink
+      dependencies are used. 58 host tests and strict Clippy pass; no APK
+      was rebuilt, and device call/PiP checks remain.
 - [x] **Audit the mobile tree for desktop leftovers and ASVS hygiene.**
       Removed the desktop `plugin_set.py` helper and seven duplicate Hermes
       target keys. The APK download helper prints the SHA-256 and accepts an

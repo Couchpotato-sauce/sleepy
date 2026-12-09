@@ -58,12 +58,17 @@ Write entries for the reader, not for the author:
 
 ### Removed
 
+- **The unreferenced build notifier and APKMirror recon helper are removed.** No script or document calls either one.
 - **The desktop `plugin_set.py` helper is removed.** The branch carries no desktop tooling.
 - **The Hermes body-edit harness, remap tools and `.hasm` images are removed.** 359.4 has no JavaScript function stubs.
 - **The unreferenced `changes-artifact.html` is removed.** It advertised the retired plugin host.
 
 ### Fixed
 
+- **Your call, video and PiP batches now forward however Discord capitalises their ids.** The surface check ignores ASCII case, so a mixed-case call id cannot be rewritten by a hide.
+- **A batch with too many props no longer leaves your UI mirror half-updated.** The check runs before the mirror is touched, and the forwarded frame matches what the mirror recorded.
+- **A streaming parent keeps all of its children, and a hidden media node keeps its source.** Detaching or media-stripping now skips stream surfaces, while profile and row tag gaps still collapse.
+- **A reused settings-row id no longer rewrites an unrelated node.** A fresh node that reuses the Sleepy row's id clears the stale row instead of taking its label.
 - **The server-tag word and its gap stay hidden in your profile.** Cosmetic ids no longer mark a profile, card or row surface, so the tag pill's row-sized text reaches the tag-text check instead of being treated as profile content. The profile-header regression test fails on the old guard and passes now; the animated-decoration check still needs a visual pass. See the [358.4 note](reference/android-358204-2026-12-04.md).
 - **The phone installer no longer pulls a half-written APK.** It waits 30 s of stable Sleepy Signer output instead of 10 s, which covers the pause before the trailing signature block.
 

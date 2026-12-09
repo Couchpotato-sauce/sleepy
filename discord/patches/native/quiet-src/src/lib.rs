@@ -2782,7 +2782,15 @@ impl UiTree {
         let Some(info) = self.nodes.get(&parent_id) else {
             return false;
         };
-        if !info.kind.is_detach_container() || info.has_row_actions {
+        // An excluded or streaming parent keeps its whole child list:
+        // detaching a hidden child from a call participant or stream
+        // surface can blank a tile. Protected containers (profile, DM and
+        // channel rows) still detach, so their tag gaps collapse.
+        if !info.kind.is_detach_container()
+            || info.has_row_actions
+            || info.excluded_subtree
+            || info.has_stream_id
+        {
             return false;
         }
         self.detached_parents.contains(&parent_id)
@@ -3955,7 +3963,7 @@ fn filter_segment(
                 let is_pressable = pressable(props);
                 tree.upsert_props(*id, Some(NodeKind::from_wire(kind)), props, is_pressable);
                 touched.push(*id);
-                process_node_props(*id, props, is_pressable, flags.haptics, changed);
+                process_node_props(*id, props, is_pressable, flags.haptics, changed, true);
             }
             Op::Update { id, props } => {
                 created_or_updated.insert(*id);
@@ -3963,7 +3971,7 @@ fn filter_segment(
                 let is_pressable = pressable(props);
                 tree.upsert_props(*id, None, props, is_pressable);
                 touched.push(*id);
-                process_node_props(*id, props, is_pressable, flags.haptics, changed);
+                process_node_props(*id, props, is_pressable, flags.haptics, changed, false);
             }
             Op::Children { id, ids } => {
                 tree.set_children(*id, ids);
@@ -4026,9 +4034,17 @@ fn filter_segment(
             Op::Create { id, props, .. } | Op::Update { id, props } => {
                 if tree.hidden.contains(id) {
                     let info = tree.nodes.get(id);
-                    let strip_media =
-                        info.is_some_and(|n| n.cosmetic_hidden || n.kind.is_anim_or_image());
-                    let stop_anim = info.is_some_and(|n| n.kind.is_anim_or_image());
+                    // A hidden node that carries real media, a stream id or a
+                    // protected surface keeps its media props and playback:
+                    // zero-sizing it is the hide; stripping the source would
+                    // blank a video tile the host still owns.
+                    let real_media = info.is_some_and(|n| {
+                        n.has_non_cosmetic_media || n.has_stream_id || n.protected
+                    });
+                    let strip_media = !real_media
+                        && info.is_some_and(|n| n.cosmetic_hidden || n.kind.is_anim_or_image());
+                    let stop_anim =
+                        !real_media && info.is_some_and(|n| n.kind.is_anim_or_image());
                     apply_hide(props, strip_media, stop_anim);
                     *collapsed += 1;
                     *changed = true;
@@ -4137,9 +4153,20 @@ fn process_node_props(
     is_pressable: bool,
     haptics: bool,
     changed: &mut bool,
+    is_create: bool,
 ) {
     if haptics {
         *changed |= strip_haptics(props);
+    }
+    // A Create starts a fresh node. If its id is the recorded settings row
+    // but its props are not the settings row, the host reused the id; drop
+    // the stale row instead of rewriting an unrelated node. Updates carry
+    // partial props, so only a Create may clear the row this way.
+    if is_create
+        && SLEEPY_ROW.load(Ordering::Acquire) == id
+        && !matches_sleepy_row(props, is_pressable)
+    {
+        reset_sleepy_row();
     }
     if SLEEPY_ROW.load(Ordering::Acquire) == -1
         && matches_sleepy_row(props, is_pressable)
@@ -4175,17 +4202,19 @@ const CALL_SURFACE_MARKERS: [&[u8]; 11] = [
 
 fn touches_call_surface(batch: &[u8]) -> bool {
     // Every marker contains one of these cheaper roots; skip the full set on
-    // ordinary chat and channel-list batches.
-    if !has(batch, b"call")
-        && !has(batch, b"pip")
-        && !has(batch, b"picture")
-        && !has(batch, b"screen")
+    // ordinary chat and channel-list batches. Matching ignores ASCII case:
+    // host ids arrive in mixed case (`CallView`, `PIPWindow`), and a missed
+    // root would let a hide rewrite a live call surface.
+    if !has_ignore_ascii_case(batch, b"call")
+        && !has_ignore_ascii_case(batch, b"pip")
+        && !has_ignore_ascii_case(batch, b"picture")
+        && !has_ignore_ascii_case(batch, b"screen")
     {
         return false;
     }
     CALL_SURFACE_MARKERS
         .iter()
-        .any(|marker| has(batch, marker))
+        .any(|marker| has_ignore_ascii_case(batch, marker))
 }
 
 fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
@@ -4218,6 +4247,20 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
             return Action::Pass;
         }
     };
+    // The wire count is a u16 and a hide adds at most the hide and anim-stop
+    // props. Reject a near-cap batch before the mirror is touched, so the
+    // forwarded original frame never leaves a mutated mirror behind it.
+    let prop_headroom = hide_props().len() + ANIM_STOP_PROPS.len();
+    if ops.iter().any(|op| {
+        matches!(
+            op,
+            Op::Create { props, .. } | Op::Update { props, .. }
+                if props.len() > u16::MAX as usize - prop_headroom
+        )
+    }) {
+        warn!("quiet: too many props in a batch; frame forwarded");
+        return Action::Pass;
+    }
     let mut changed = false;
     let mut collapsed = 0usize;
     let mut tree = UI_TREE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -4276,7 +4319,12 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
                     if props.len() > u16::MAX as usize
             )
         }) {
+            // Safety net for the pre-mutation check above: never forward the
+            // original frame over a mirror that already recorded the hides.
             warn!("quiet: too many props in a filtered batch; frame forwarded");
+            let mut tree = UI_TREE.lock().unwrap_or_else(PoisonError::into_inner);
+            tree.clear();
+            reset_sleepy_row();
             return Action::Pass;
         }
         if collapsed > 0 {
@@ -5085,10 +5133,131 @@ mod tests {
             "screen-share",
             "screenshare",
             "pip-window",
+            "Call-View",
+            "VIDEO-CALL-Tile",
+            "Picture-In-Picture",
+            "PIP-Window",
+            "Screen-Share",
         ] {
             let data = batch(&[create(1, aid)]);
             assert!(matches!(filter_ops(&data), Action::Pass), "{aid}");
         }
+    }
+
+    #[test]
+    fn oversized_prop_batch_forwards_without_mutating_the_mirror() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        reset_sleepy_row();
+        // A promo node at the wire prop cap must forward untouched, and the
+        // mirror must not record the hide the host never received.
+        let filler: Vec<(u16, Value)> = (0..u16::MAX as usize - 1)
+            .map(|_| (1u16, Value::Null))
+            .chain(std::iter::once((
+                ACCESSIBILITY_ID,
+                Value::Str("dm-quests".to_owned()),
+            )))
+            .collect();
+        let big = batch(&[Op::Create {
+            id: 9,
+            kind: "view".to_owned(),
+            props: filler,
+        }]);
+        assert!(matches!(super::filter_ops(&big), Action::Pass));
+        let later = batch(&[Op::Update {
+            id: 9,
+            props: vec![(HEIGHT, Value::F64(44.0))],
+        }]);
+        assert!(matches!(super::filter_ops(&later), Action::Pass));
+    }
+
+    #[test]
+    fn streaming_parent_keeps_hidden_children_in_its_list() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        let data = batch(&[
+            Op::Create {
+                id: 20,
+                kind: "view".to_owned(),
+                props: vec![(STREAM_ID, Value::Str("stream-1".to_owned()))],
+            },
+            Op::Create {
+                id: 21,
+                kind: "view".to_owned(),
+                props: vec![
+                    (ACCESSIBILITY_ID, Value::Str("dm-quests".to_owned())),
+                    (HEIGHT, Value::F64(44.0)),
+                ],
+            },
+            Op::Create { id: 22, kind: "view".to_owned(), props: vec![] },
+            Op::Children {
+                id: 20,
+                ids: vec![21, 22],
+            },
+        ]);
+        let Action::Replace(out) = super::filter_ops(&data) else {
+            panic!("expected the promo child to collapse");
+        };
+        let ops = decode_ops(&out).unwrap();
+        assert!(is_node_hidden(&ops, 21));
+        assert_eq!(children_of(&ops, 20), Some(vec![21, 22]));
+    }
+
+    #[test]
+    fn hidden_node_with_real_media_keeps_its_source() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        let data = batch(&[Op::Create {
+            id: 30,
+            kind: "image".to_owned(),
+            props: vec![
+                (ACCESSIBILITY_ID, Value::Str("dm-quests".to_owned())),
+                (
+                    URI,
+                    Value::Str("https://cdn.discordapp.com/attachments/1/x.png".to_owned()),
+                ),
+                (HEIGHT, Value::F64(44.0)),
+            ],
+        }]);
+        let Action::Replace(out) = super::filter_ops(&data) else {
+            panic!("expected the promo image to collapse");
+        };
+        let ops = decode_ops(&out).unwrap();
+        let props = node_props(&ops, 30).unwrap();
+        assert_eq!(prop_bool(props, GONE), Some(true));
+        assert_eq!(
+            prop_str(props, URI),
+            Some("https://cdn.discordapp.com/attachments/1/x.png")
+        );
+    }
+
+    #[test]
+    fn recreated_sleepy_row_id_clears_the_stale_row() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        reset_sleepy_row();
+        let row = batch(&[Op::Create {
+            id: 40,
+            kind: "view".to_owned(),
+            props: vec![
+                (
+                    ACCESSIBILITY_LABEL,
+                    Value::Str("Phoenix, Early Access".to_owned()),
+                ),
+                (ON, Value::Arr(vec![Value::Str("press".to_owned())])),
+            ],
+        }]);
+        let _ = super::filter_ops(&row);
+        assert_eq!(sleepy_row(), Some(40));
+        // The host reuses id 40 for an unrelated node: the stale row goes.
+        let reused = batch(&[Op::Create {
+            id: 40,
+            kind: "view".to_owned(),
+            props: vec![(ACCESSIBILITY_LABEL, Value::Str("Billing".to_owned()))],
+        }]);
+        let _ = super::filter_ops(&reused);
+        assert_eq!(sleepy_row(), None);
+        reset_sleepy_row();
     }
 
     #[test]

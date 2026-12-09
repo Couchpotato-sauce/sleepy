@@ -126,3 +126,108 @@ arm64 sink rebuilt (`e5065948…`, 564,784 bytes); the unsigned APK is
 `443bb2b4…` (267,154,416 bytes) and the no-JS gate passes. The phone still has
 the previous signed build; sign the new unsigned APK with Sleepy Signer, then
 run the call, PiP and channel-switch checks.
+
+## Second pass: call and PiP leads, December 9, 2026
+
+A second read-only audit supplied eight leads. Each was verified against
+`quiet-src/src/lib.rs` and its tests before any change. Supported fixes
+shipped; the rest are recorded here with the code evidence, so a later
+device trace can reopen them.
+
+- **`touches_call_surface` missed mixed-case ids — fixed.** The prefilter
+  roots and the eleven markers matched lowercase bytes only, so `CallView`
+  or `PIPWindow` would not forward. Matching is now ASCII case-insensitive
+  (`has_ignore_ascii_case`) for roots and markers. Forwarding more batches
+  is the fail-safe direction. No new markers were invented; guessing
+  accessibility ids is out of scope.
+- **Prop-count overflow mutated the mirror — fixed.** The `u16::MAX` prop
+  check ran after `filter_segment`, so a forwarded original frame could
+  leave hidden and detached state recorded for nodes the host showed. The
+  check now runs on the decoded ops before the tree is touched, with
+  headroom for the hide and anim-stop props a hide can add; the late check
+  stays as a safety net and now clears the mirror if it ever fires.
+- **Streaming parents could lose children — fixed, narrowly.**
+  `can_detach_children` now refuses parents with a stream id or an excluded
+  subtree. A `protected` guard was tried and rejected: seven existing tests
+  (profile header, DM and channel rows, pop-out tags) rely on protected
+  containers detaching hidden tag children to collapse the gap, and that
+  behavior is device-verified. Call-participant parents without a stream id
+  or excluded mark remain detachable; a hidden child there still needs a
+  promo, decoration or tag match first.
+- **Hidden nodes with real media lost their source — fixed.**
+  `collect_descendants_hidden` already refuses protected, avatar, banner,
+  excluded, stream-id and non-cosmetic-media children, and the
+  decoration/tag hits already refuse real media. The gap was at apply
+  time: a node hidden by a promo match kept `strip_media` when its kind was
+  an image or animation. Media stripping and anim stopping now both skip
+  nodes with non-cosmetic media, a stream id or a protected surface. The
+  zero-size hide props still apply.
+- **`SLEEPY_ROW` id reuse — fixed for Create.** Delete, Root, prune and
+  the cap paths already clear the row. A fresh `Create` reusing the row id
+  for an unrelated node now clears it too, because only a Create carries
+  full props; partial Updates can neither clear nor be mistaken for reuse.
+- **`UI_TREE` lock hold — mostly stale, no change.** Decoding happens
+  before the lock, and the lock is dropped before encoding and logging.
+  The remaining calls under the lock are `hook::jni::listen`, which is a
+  single atomic counter increment in the hook crate, not a lock or a JNI
+  round trip, so it cannot stall the UI thread beyond the filter work
+  itself. The filter work on a large voice-switch batch is bounded by
+  `MAX_FILTER_OPS`, `MAX_UI_BATCH` and the tracked-node caps, which fail
+  closed to pass-through.
+- **Sticky cosmetic/promo flags — deferred, by design.** `upsert_props`
+  ORs flags because Updates carry partial props; clearing a flag on an
+  Update that omits the original id would unhide nodes the host only
+  delta-updated (the persistence tests cover exactly this). Flags reset on
+  Create, Delete, Root and revive. A voice-channel switch that reuses an
+  id through Updates only is the residual risk; reopen it only with a
+  device trace showing the reuse.
+- **`filter_invoke` substring needles — deferred, no evidence.** Path
+  needles require an API-looking frame and hosts are exact telemetry,
+  storefront and attribution names. No code or test shows a voice or RTC
+  host call carrying one of those needles, and invoke frames must not be
+  logged to look for one. An RTC exemption guessed here could pass real
+  telemetry; reopen only with a privacy-safe frame sample.
+- **Call batches are not mirrored — accepted as fail-safe.** A forwarded
+  call batch never enters the mirror, so later batches cannot detach or
+  hide its nodes through stale state; the cost is that later unmarked
+  batches for the same ids start from an empty mirror entry, which errs
+  toward showing, not hiding. Upserting call batches without filtering
+  would let a later unmarked batch hide a live tile, so it needs a design
+  and tests before it ships.
+
+## Dependencies and dead code, second pass
+
+- `quiet-src/Cargo.toml` keeps all five dependencies: `hook` (registry,
+  JNI listen, settings launch), `serde` with `derive` (`FileConfig`),
+  `serde_json` (config and gateway), `memchr` (`memmem` plus `memchr2` in
+  the case-insensitive search) and `sigs` (`gateway.rs` registry access).
+  No feature is unused and nothing was added. `panic = "unwind"` stays in
+  the workspace patch under `patches/native/`; the sink crate carries no
+  profile of its own.
+- An AST scan of every patch and tool script found no unused top-level
+  function, constant or import. The duplicated `smali_dirs` and
+  `build_version` helpers stay: `02-patch.sh` runs each script with
+  `python3 -I`, which removes the script directory from `sys.path`, so a
+  shared helper import would fail.
+- Removed `discord/scripts/notify.sh` and `discord/tools/apkmirror_recon.py`:
+  no script or document references either. `apkmirror_dl.py` stays as the
+  documented-style manual downloader with its SHA-256 pin, and
+  `telemetry_audit.py` and `verify.sh` stay because the README documents
+  them.
+- Current docs (README, SOURCE, OPTIONS, manifest, skill notes) describe no
+  removed feature as live; Hermes, QuickJS, remap and `plugin_set` appear
+  only as removals or negations. Historical changelog entries are unchanged.
+
+## Gates, second pass
+
+The sink source was copied into the already-set-up phoenix-unlock
+workspace (its standard sync, no reset) and `cargo test -p quiet` passes
+58 tests, including four new ones (`streaming_parent_keeps_hidden_children_in_its_list`,
+`hidden_node_with_real_media_keeps_its_source`,
+`oversized_prop_batch_forwards_without_mutating_the_mirror`,
+`recreated_sleepy_row_id_clears_the_stale_row`) and mixed-case call-surface
+ids. `cargo clippy -p quiet --no-deps -- -D warnings` passes. No APK was
+rebuilt, signed or installed; the arm64 `libplg.so` in `patches/native/`
+is now older than the source and needs `build-quiet.sh` before the next
+patch run. Device call, PiP and channel-switch checks remain open; no
+device trace was available to this pass.

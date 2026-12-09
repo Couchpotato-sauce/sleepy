@@ -1,9 +1,51 @@
 # Android — task board
 
-Updated: 2026-12-06
+Updated: 2026-12-09
 
 ## Current requests
 
+- [x] **Keep the reference and dist trees navigable.**
+      Added `discord/reference/README.md` with the current rebase and audit
+      notes, and moved the pre-359204 APKs into `discord/dist/archive/` so
+      `dist/` holds only the installed 359.4 artifacts. No build path moved.
+- [x] **Run the 359204 security and performance audit.**
+      The patch suite applies 0 failures, the sink is 563,248 bytes with 53
+      quiet and 6 hook tests, and the signed APK is installed. ASVS, CWE,
+      OWASP and Google style have no high finding. See the
+      [audit note](discord/reference/android-audits-2026-12-09.md).
+- [x] **Rebase to Discord 359204.**
+      The Vendetta tracker base and splits verify; the OkHttp profile follows the
+      `l90` package, the gate is open at `libapp.so:0x1c30894`, and the suite
+      applies 65 targets initially and 0 failures on reapply. The current unsigned
+      APK is `7b414b81…` (267,152,880 bytes). See the
+      [rebase note](discord/reference/android-359204-2026-12-09.md).
+- [x] **Sign and install the 359204 APK on the phone.**
+      Sleepy Signer signed the staged copy with `CN=sleepy`; it is installed as
+      `com.discord`, `versionCode=359204`, and starts. The current signed APK
+      is `a2496fff…` (268,330,626 bytes); unsigned is `7b414b81…`. The phone
+      had only a separate `com.discord.phoenix` 358207 package, which was left
+      untouched. The profile tag check passed; the remaining visual, tap, call
+      and ANR checks remain for the user.
+- [x] **Hide the unlabelled profile tag chip.**
+      An ADB accessibility dump showed the visible chip has no resource id and
+      its text has row-name props, so the id matcher could not see it. The sink
+      now recognises the unstyled content row around a server-tag badge and a
+      short tag text, and hides the styled wrapper, its text and its padding;
+      usernames, role tags and short names outside a styled pill stay visible.
+      All 53 quiet tests and strict Clippy pass. The signed APK is installed;
+      the profile tag check passed.
+- [x] **Apply the Muse security fixes and stage the hardened APK.**
+      `init` and the row resets now fail closed, an oversized UI batch is
+      rejected before decoding, and the sink is `e5e94eb7…` (563,872 bytes).
+      The unsigned APK `cb291f12…` is staged; the phone was disconnected
+      before Sleepy Signer could install it.
+- [x] **Cache id tokens in the UI filter.**
+      `upsert_props` runs many matchers on the same accessibility id, and each
+      matcher rebuilt the lowercase token vector. The sink now caches the last
+      eight ids and their tokens per thread. A 200,000-lookup host benchmark
+      measured 34 ns cached against 879 ns uncached; the sink grows by 4,920
+      bytes to 563,248. All 53 tests and strict Clippy pass; the signed APK is
+      installed.
 - [x] **Audit animated profile effects and server tags in the native sink.**
       Every known surface identifier is covered: `matches_decoration_id`
       covers `profile-effect-layer`, `profile-avatar-decoration`,

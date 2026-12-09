@@ -96,7 +96,15 @@ def main() -> int:
             if m
             else os.path.basename(dl_url.split("?")[0]) or "download.bin"
         )
+        # A server-controlled Content-Disposition must not escape outdir.
+        name = os.path.basename(name.replace("\\", "/")).strip()
+        if not name or name in {".", ".."}:
+            name = "download.bin"
         out = os.path.join(outdir, name)
+        root = os.path.realpath(outdir)
+        if os.path.commonpath([root, os.path.realpath(out)]) != root:
+            print(f"[fetch] refusing unsafe filename {name!r}", file=sys.stderr)
+            return 1
         with open(out, "wb") as f:
             f.write(body)
         print(f"[fetch] SAVED {out} ({os.path.getsize(out)} bytes)", flush=True)

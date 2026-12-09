@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Sleepy patches the Discord Android client with a native Rust sink. The target
-is Discord 358.7 Alpha (358207) on arm64. There is no added JavaScript runtime and no
+is Discord 359.4 Alpha (359204) on arm64. There is no added JavaScript runtime and no
 plugin catalog. Read this file before changing anything.
 
 ## Hard rules
@@ -41,13 +41,13 @@ plugin catalog. Read this file before changing anything.
 
 ```sh
 discord/tools/build-quiet.sh
-discord/scripts/02-patch.sh discord/build/358207
-discord/scripts/03-build.sh discord/build/358207 discord-alpha-358.7-patched
+discord/scripts/02-patch.sh discord/build/359204
+discord/scripts/03-build.sh discord/build/359204 discord-alpha-359.4-patched
 # Only when ADB lists the phone:
 PATH="$HOME/.local/opt/platform-tools:$PATH" \
-  NAME=discord-alpha-358.7-patched-phone-signed.apk \
+  NAME=discord-alpha-359.4-patched-phone-signed.apk \
   discord/tools/install-phone.sh \
-  discord/build/358207/out/discord-alpha-358.7-patched-unsigned.apk
+  discord/build/359204/out/discord-alpha-359.4-patched-unsigned.apk
 ```
 
 `build-quiet.sh` copies the sink source into the phoenix-unlock workspace,
@@ -59,8 +59,9 @@ The default NDK is `.research/android-ndk/android-ndk-r28c`; set
 `ANDROID_NDK`, `ANDROID_SDK` or `ANDROID_JAR` to override the paths.
 
 The patch stage fills the sink's `PHXPLUG-CONFIG2` block with the host build
-ID and the `MESSAGE_CREATE` registry anchor. A build ID mismatch runs without
-gateway filters instead of patching the wrong bytes. `settings.py` compiles the
+ID and a gateway registry anchor. A build ID mismatch runs without gateway
+filters instead of patching the wrong bytes; 359204 has no `MESSAGE_CREATE`
+slot, so the anchor falls back to `READY_SUPPLEMENTAL`. `settings.py` compiles the
 AMOLED settings activity, and `system-font.py` routes the single Typeface
 resolver through `SleepySettingsActivity.systemFontTypeface`.
 
@@ -76,8 +77,8 @@ copy lands in `discord/dist/`.
 
 ## Device facts
 
-- Target phone: Pixel 10 Pro, arm64. The last confirmed install is 358.2
-  (`358200`); verify `versionCode=358207` after the next phone install.
+- Target phone: Pixel 10 Pro, arm64. The last confirmed install is 359204
+  (`com.discord`, `CN=sleepy`).
 - ADB: `$HOME/.local/opt/platform-tools/adb` or
   `$HOME/portable-tools/android-sdk/platform-tools/adb`.
 - Settings: `dev.sleepy.discord.SleepySettingsActivity` (launcher label

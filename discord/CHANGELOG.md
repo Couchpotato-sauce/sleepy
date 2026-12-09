@@ -18,7 +18,13 @@ Write entries for the reader, not for the author:
 
 ### Changed
 
-- **Only Discord 358.7 (`358207`) is supported now.** The 358.2, 358.3 and 358.4 patch profiles and fallbacks are gone.
+- **You can build for Discord 359.4 Alpha (`359204`) on arm64.** The tracker base and splits verify, the blocklist profile follows the `l90` OkHttp package, and the suite applies 65 targets with no failures.
+- **Your 359204 profile tags now hide their text and padding too.** The sink recognises the unlabelled tag chip around a server-tag badge and a short tag text, so the chip's text and padding go together, while usernames, role tags, bot tags, pickers and settings stay visible.
+- **Your UI filter reuses each accessibility id's tokens instead of rebuilding them for every matcher.** A cached lookup measured about 25 times faster than an uncached one, so tag and decoration checks allocate less while you scroll.
+- **The 359204 sink now fails closed around its constructor and resets its Sleepy row with the tree.** A panic in `init` cannot abort the host, a cleared or pruned tree clears the row and dispatch listener together, and an oversized UI batch is rejected before decoding. The hardened unsigned APK is `cb291f12…` (267,153,504 bytes); the signed install is pending adb.
+- **The rebuilt 359204 APK is phone-signed and installed.** Sleepy Signer used `CN=sleepy`; the signed copy is `a2496fff…` (268,330,626 bytes), installed as `com.discord` at `versionCode=359204`.
+- **Your 359204 gateway anchor falls back to `READY_SUPPLEMENTAL`.** `MESSAGE_CREATE` and `MESSAGE_UPDATE` are absent, so the gateway message filter stays off and the UI filters run.
+- **Only Discord 359.4 (`359204`) is supported now.** The 358.2 through 358.7 patch profiles and fallbacks are gone.
 - **Your UI filter no longer keeps a revived node hidden.** A revive clears the whole subtree's hidden and detached state.
 - **Your UI filter revive terminates on a cyclic child list.** The traversal keeps a visited set, and the test covers a grandchild and a cycle.
 - **The libapp gate patch writes the library atomically and checks both patch words.** A missing base path or a failed node run reports `[FAIL]`.

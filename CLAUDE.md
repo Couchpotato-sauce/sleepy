@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Sleepy patches the Discord Android client with a native Rust sink. The target
-is Discord 358.7 Alpha (358207) on arm64. Read `AGENTS.md` for the hard rules;
+is Discord 359.4 Alpha (359204) on arm64. Read `AGENTS.md` for the hard rules;
 this file is the fast path for daily work.
 
 ## Non-negotiables
@@ -28,16 +28,16 @@ this file is the fast path for daily work.
 # Native sink, helper dex, tests and lint
 discord/tools/build-quiet.sh
 
-# Unsigned APK from the decoded 358.7 tree
-discord/scripts/02-patch.sh discord/build/358207
-discord/scripts/03-build.sh discord/build/358207 \
-  discord-alpha-358.7-patched
+# Unsigned APK from the decoded 359.4 tree
+discord/scripts/02-patch.sh discord/build/359204
+discord/scripts/03-build.sh discord/build/359204 \
+  discord-alpha-359.4-patched
 
 # Only with the phone connected: sign and install over the existing app
 PATH="$HOME/.local/opt/platform-tools:$PATH" \
-  NAME=discord-alpha-358.7-patched-phone-signed.apk \
+  NAME=discord-alpha-359.4-patched-phone-signed.apk \
   discord/tools/install-phone.sh \
-  discord/build/358207/out/discord-alpha-358.7-patched-unsigned.apk
+  discord/build/359204/out/discord-alpha-359.4-patched-unsigned.apk
 ```
 
 `02-patch.sh` runs `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`,
@@ -50,7 +50,7 @@ PATH="$HOME/.local/opt/platform-tools:$PATH" \
 | --- | --- |
 | `discord/patches/native/quiet-src/` | Native sink source: UI-op, host-call and gateway filters. |
 | `discord/patches/settings/SleepySettingsActivity.java` | AMOLED settings activity and system-font helper. |
-| `discord/patches/system-font.py` | Patches `k9.e` to call the helper; idempotent. |
+| `discord/patches/system-font.py` | Patches the single Typeface resolver to call the helper; idempotent. |
 | `discord/patches/native/helper/Sleepy.java` | `phx.Sleepy.openSettings` helper dex. |
 | `discord/scripts/` | Unlock, decode, patch and build pipeline. |
 | `discord/tools/` | Portable toolchain and build helpers. |
@@ -91,7 +91,7 @@ discord/tools/smali-check.sh <file.smali>
 discord/tools/check-no-js.sh <apk>
 ```
 
-On device: check `versionCode=358207`, allowlisted `PhoenixJS` diagnostics,
+On device: check `versionCode=359204`, allowlisted `PhoenixJS` diagnostics,
 `quiet: system font active`, `quiet: collapsed N promotion node(s)`, and that
 **Settings > Sleepy settings** opens the AMOLED activity.
 

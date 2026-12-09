@@ -34,7 +34,7 @@ WRAP = re.compile(
     r"(?:\s*\.line \d+\n)*"
     r"    move-result-object v0\n"
 )
-# The accessor is `c()` on 358.4 and `b()` on 358.7; R8 may rename it again.
+# The accessor is `c()` on 359.4; R8 may rename it again.
 METHOD = re.compile(
     r"\.method public (?:final )?\w+\(\)"
     r"Ljavax/crypto/spec/SecretKeySpec;"

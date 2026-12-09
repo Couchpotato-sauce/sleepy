@@ -59,7 +59,7 @@ if [ "$(git -C "$DEST" rev-parse HEAD 2>/dev/null || true)" != "$COMMIT" ]; then
   git -C "$DEST" -c advice.detachedHead=false checkout --quiet --force "$COMMIT"
 fi
 
-# 358207 moved the Phoenix access gate into the JS bundle's rollout config and
+# 359204 moved the Phoenix access gate into the JS bundle's rollout config and
 # dropped the old host experiment and dev-tools staff row. It also has no
 # MESSAGE_CREATE registry slot. Apply the tracked patches so the host patcher
 # skips absent anchors and leaves the plugin gateway anchor at zero; the dex

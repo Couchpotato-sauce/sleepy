@@ -229,6 +229,12 @@ fn load_config() -> Config {
 static INIT: extern "C" fn() = init;
 
 extern "C" fn init() {
+    // The constructor runs under Bionic's dlopen lock. A panic in any setup
+    // step must not unwind across the C frame and abort the host.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(init_inner));
+}
+
+fn init_inner() {
     // Note on cache.sqlite: this sink cannot safely clean persisted rows at
     // startup because quiet depends only on hook/serde/sigs (no sqlite3 crate),
     // phx.Db is read-only and requires GUEST_HOST after Phoenix's store starts,
@@ -1021,6 +1027,14 @@ fn encode_ops(ops: &[Op]) -> Vec<u8> {
 /// because the dispatch sink reads it while a UI batch is being filtered.
 static SLEEPY_ROW: AtomicI32 = AtomicI32::new(-1);
 
+/// Clears the repurposed row and its dispatch listener together. A cleared UI
+/// mirror must not leave the old row routing presses to the settings activity.
+fn reset_sleepy_row() {
+    if SLEEPY_ROW.swap(-1, Ordering::AcqRel) != -1 {
+        hook::jni::listen(hook::jni::DISPATCH, -1);
+    }
+}
+
 /// Set when the mirror is over its cap; UI filtering stops for the process
 /// rather than rewriting a partial tree.
 static UI_FILTER_OFF: AtomicBool = AtomicBool::new(false);
@@ -1030,6 +1044,8 @@ static UI_FILTER_OFF: AtomicBool = AtomicBool::new(false);
 const MAX_TRACKED_NODES: usize = 16_384;
 const MAX_HIDDEN: usize = 8_192;
 const MAX_FILTER_OPS: usize = 4_096;
+/// Reject an oversized UI batch before decoding it into ops and strings.
+const MAX_UI_BATCH: usize = 16 << 20;
 const MAX_DETACHED_PARENTS: usize = 2_048;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -1494,7 +1510,31 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
 /// Splits an accessibility id on non-alphanumeric separators and camelCase or
 /// letter-digit boundaries into lowercase tokens so hyphen, underscore and
 /// camelCase ids match uniformly.
-fn tokenize_id(aid: &str) -> Vec<String> {
+///
+/// The id matchers run many times for the same props, so the last eight id
+/// strings and their tokens stay in a thread-local cache. A hit avoids
+/// rebuilding the token vector and its strings for every matcher.
+fn tokenize_id(aid: &str) -> std::rc::Rc<Vec<String>> {
+    use std::{cell::RefCell, rc::Rc};
+    thread_local! {
+        static CACHE: RefCell<Vec<(String, Rc<Vec<String>>)>> =
+            const { RefCell::new(Vec::new()) };
+    }
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((_, tokens)) = cache.iter().find(|(cached, _)| cached == aid) {
+            return Rc::clone(tokens);
+        }
+        let tokens = Rc::new(tokenize_id_uncached(aid));
+        if cache.len() == 8 {
+            cache.remove(0);
+        }
+        cache.push((aid.to_owned(), Rc::clone(&tokens)));
+        tokens
+    })
+}
+
+fn tokenize_id_uncached(aid: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut prev: Option<char> = None;
@@ -2471,7 +2511,12 @@ fn matches_server_tag_id(aid: &str) -> bool {
     {
         return true;
     }
-    false
+    // Profile tag pills can shorten their id to the text/container without a
+    // server, guild or clan word. Keep the profile context so settings, picker
+    // and role tag ids stay visible.
+    tokens.iter().any(|t| matches!(t.as_str(), "tag" | "tags"))
+        && tokens.iter().any(|t| matches!(t.as_str(), "profile" | "user"))
+        && !tokens.iter().any(|t| matches!(t.as_str(), "role" | "roles"))
 }
 
 fn is_tag_icon_id(aid: &str) -> bool {
@@ -2723,6 +2768,7 @@ impl UiTree {
             return;
         }
         UI_FILTER_OFF.store(true, Ordering::Release);
+        reset_sleepy_row();
         self.clear();
         warn!("quiet: UI tree over cap; UI filtering off until restart");
     }
@@ -3379,7 +3425,8 @@ impl UiTree {
             };
             if !is_root
                 && ((decorations && (info.direct_decoration() || info.cosmetic_hidden))
-                    || (server_tags && tree.is_node_direct_tag(id)))
+                    || (server_tags
+                        && (tree.is_node_direct_tag(id) || info.cosmetic_hidden)))
             {
                 return true;
             }
@@ -3490,6 +3537,69 @@ impl UiTree {
         false
     }
 
+    /// The accessibility ids on the profile tag pill disappear in current
+    /// builds: the visible chip is a styled pressable with a server-tag badge
+    /// image and a short text sibling, and the text may carry row-name props.
+    /// Accept that shape when a styled pill wraps it, so the chip's text and
+    /// padding hide together.
+    fn has_server_badge_sibling(&self, text_id: i32) -> bool {
+        let Some(text) = self.nodes.get(&text_id) else {
+            return false;
+        };
+        let Some(parent_id) = text.parent else {
+            return false;
+        };
+        let Some(parent) = self.nodes.get(&parent_id) else {
+            return false;
+        };
+        if parent.kind != NodeKind::View
+            || parent.protected
+            || parent.banner_container
+            || parent.excluded_surface
+            || parent.non_server_tag_surface
+            || parent.children.len() > 3
+            || self.is_in_excluded_context(parent_id)
+        {
+            return false;
+        }
+        let has_badge = parent.children.iter().any(|&sib| {
+            sib != text_id
+                && self.nodes.get(&sib).is_some_and(|info| {
+                    !info.excluded_subtree
+                        && !info.non_server_tag_surface
+                        && (info.asset_tag || info.hint_tag)
+                })
+        });
+        if !has_badge {
+            return false;
+        }
+        // The chip's content row is unstyled; the pill style (background,
+        // radius, padding) sits on the single wrapper above it. A styled row
+        // with the name text as its direct child is a header row, not a chip.
+        if parent.has_pill_style || parent.has_visual_bg {
+            return false;
+        }
+        let Some(anc_id) = parent.parent else {
+            return false;
+        };
+        let Some(anc) = self.nodes.get(&anc_id) else {
+            return false;
+        };
+        if anc.kind != NodeKind::View
+            || anc.protected
+            || anc.banner_container
+            || anc.excluded_surface
+            || anc.non_server_tag_surface
+            || anc.profile_surface
+            || self.is_in_excluded_context(anc_id)
+            || anc.children.len() != 1
+            || anc.children[0] != parent_id
+        {
+            return false;
+        }
+        anc.has_pill_style
+    }
+
     fn is_tag_text_leaf(&self, id: i32, depth: u8) -> bool {
         let Some(child) = self.nodes.get(&id) else {
             return false;
@@ -3500,7 +3610,9 @@ impl UiTree {
             && !child.protected
             && !child.non_server_tag_surface
         {
-            return !child.is_row_name_text || self.is_styled_tag_text_in_pill(id);
+            return !child.is_row_name_text
+                || self.is_styled_tag_text_in_pill(id)
+                || self.has_server_badge_sibling(id);
         }
         if depth < 2
             && child.kind == NodeKind::View
@@ -4043,6 +4155,10 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
     if UI_FILTER_OFF.load(Ordering::Acquire) {
         return Action::Pass;
     }
+    if batch.len() > MAX_UI_BATCH {
+        warn!("quiet: UI batch over cap; forwarding unchanged");
+        return Action::Pass;
+    }
     let sleepy_row = SLEEPY_ROW.load(Ordering::Acquire);
     if !flags.declutter
         && !flags.pending
@@ -4070,6 +4186,7 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
         || tree.hidden.len() > MAX_HIDDEN
     {
         UI_FILTER_OFF.store(true, Ordering::Release);
+        reset_sleepy_row();
         tree.clear();
         warn!("quiet: UI batch/tree over cap; UI filtering off until restart");
         return Action::Pass;
@@ -4097,9 +4214,7 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
         if let Some(at) = root_at {
             // A new tree can reuse ids; stale tree and collapse decisions must go.
             tree.clear();
-            if SLEEPY_ROW.swap(-1, Ordering::AcqRel) != -1 {
-                hook::jni::listen(hook::jni::DISPATCH, -1);
-            }
+            reset_sleepy_row();
             out_ops.push(ops[at].clone());
             start = at + 1;
         } else {
@@ -4318,19 +4433,19 @@ mod tests {
             "clanTagGraphic",
             "primaryGuildTagContainer",
             "primaryTagText",
+            "profile-tag",
+            "profileTagContainer",
+            "profile-popout-tag-text",
+            "profile-header-tag-icon",
         ] {
             assert!(matches_server_tag(&with_id(id)), "server tag missed: {id}");
         }
         for id in [
             "member-tag-container",
             "memberTag",
-            "profile-tag",
-            "profileTagContainer",
             "dm-tag",
             "dmTagContainer",
             "message-author-tag",
-            "profile-popout-tag-text",
-            "profile-header-tag-icon",
             "member-row-tag-graphic",
             "dm-tag-container",
             "TagTextInput",
@@ -4473,6 +4588,94 @@ mod tests {
         for id in [5, 6, 7] {
             assert!(is_node_hidden(&decoded, id), "tag node {id} should be hidden");
         }
+    }
+
+    #[test]
+    fn hides_unlabelled_profile_tag_chip_with_badge_and_padding() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        let ops = batch(&[
+            Op::Create {
+                id: 1,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("user-profile-popout".to_owned()))],
+            },
+            Op::Create {
+                id: 2,
+                kind: "view".to_owned(),
+                props: vec![
+                    (BACKGROUND, Value::I32(0x22ffffff)),
+                    (RADIUS, Value::F64(4.0)),
+                ],
+            },
+            Op::Create {
+                id: 3,
+                kind: "view".to_owned(),
+                props: vec![],
+            },
+            Op::Create {
+                id: 4,
+                kind: "image".to_owned(),
+                props: vec![(URI, Value::Str(TEST_CLAN_BADGE.to_owned()))],
+            },
+            Op::Create {
+                id: 5,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("VALT".to_owned())),
+                    (FONT_SIZE, Value::F64(14.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                    (SHRINK, Value::Bool(true)),
+                ],
+            },
+            Op::Children { id: 3, ids: vec![4, 5] },
+            Op::Children { id: 2, ids: vec![3] },
+            Op::Children { id: 1, ids: vec![2] },
+        ]);
+        let Action::Replace(out) = super::filter_ops(&ops) else {
+            panic!("expected unlabelled profile tag chip to filter");
+        };
+        let decoded = decode_ops(&out).unwrap();
+        for id in [2, 3, 4, 5] {
+            assert!(
+                is_node_hidden(&decoded, id),
+                "tag chip node {id} should be hidden"
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_short_name_next_to_badge_outside_a_styled_pill() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        let ops = batch(&[
+            Op::Create {
+                id: 1,
+                kind: "view".to_owned(),
+                props: vec![(ACCESSIBILITY_ID, Value::Str("member-row".to_owned()))],
+            },
+            Op::Create {
+                id: 2,
+                kind: "image".to_owned(),
+                props: vec![(URI, Value::Str(TEST_CLAN_BADGE.to_owned()))],
+            },
+            Op::Create {
+                id: 3,
+                kind: "text".to_owned(),
+                props: vec![
+                    (TEXT, Value::Str("Sleepy".to_owned())),
+                    (FONT_SIZE, Value::F64(16.0)),
+                    (ELLIPSIZE, Value::Str("tail".to_owned())),
+                ],
+            },
+            Op::Children { id: 1, ids: vec![2, 3] },
+        ]);
+        let Action::Replace(out) = super::filter_ops(&ops) else {
+            panic!("expected the badge icon to hide while the name stays");
+        };
+        let decoded = decode_ops(&out).unwrap();
+        assert!(!is_node_hidden(&decoded, 1), "member row must remain");
+        assert!(!is_node_hidden(&decoded, 3), "short name must remain");
     }
 
     #[test]

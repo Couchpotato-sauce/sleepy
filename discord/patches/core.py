@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Core patch set for Discord 358.7 Alpha (versionCode 358207).
+"""Core patch set for Discord 359.4 Alpha (versionCode 359204).
 
 358.2 ships the Phoenix native client behind an access gate. The unlock stage
 (``scripts/00-unlock.sh``) forces Phoenix on before this suite runs, so the
@@ -97,20 +97,28 @@ ok = 0
 fail = 0
 
 SMALI_DIRS = ["smali", "smali_classes2", "smali_classes3", "smali_classes4"]
+_SMALI_DIRS_CACHE = {}
 
 
 def smali_dirs(base):
     """Every ``smali*`` directory in this tree, in dex order.
 
     A build that adds ``smali_classes5`` must not make ``sfile`` miss a class.
-    The static list stays as the fallback for callers that have no tree.
+    The static list stays as the fallback for callers that have no tree. The
+    directory list does not change during one patch run, so cache it per tree.
     """
-    found = sorted(
-        d
-        for d in os.listdir(base)
-        if d == "smali" or re.fullmatch(r"smali_classes\d+", d)
+    cached = _SMALI_DIRS_CACHE.get(base)
+    if cached is not None:
+        return list(cached)
+    found = tuple(
+        sorted(
+            d
+            for d in os.listdir(base)
+            if d == "smali" or re.fullmatch(r"smali_classes\d+", d)
+        )
     )
-    return found or SMALI_DIRS
+    _SMALI_DIRS_CACHE[base] = found
+    return list(found or SMALI_DIRS)
 
 
 def sfile(base, rel):
@@ -3218,10 +3226,10 @@ def main():
         re.M,
     )
     version_code = version.group(1) if version else None
-    if version_code != "358207":
+    if version_code != "359204":
         print(
             f"  [FAIL] unsupported Discord build {version_code or 'unknown'}; "
-            "only 358207 is supported"
+            "only 359204 is supported"
         )
         return 1
     is_3583_plus = True

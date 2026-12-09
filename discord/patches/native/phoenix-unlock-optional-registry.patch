@@ -24,7 +24,7 @@ index 1a8da3f..ba5384b 100644
 +  try {
 +    renameNeeded(hostLib, 'liblog.so', 'libplg.so');
 +  } catch (err) {
-+    // 358207 no longer links liblog; the host keeps libjnigraphics for the
++    // 359204 no longer links liblog; the host keeps libjnigraphics for the
 +    // AndroidBitmap imports, so inject the sink through that entry.
 +    renameNeeded(hostLib, 'libjnigraphics.so', 'libplg.so');
 +  }

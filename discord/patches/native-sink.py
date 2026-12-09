@@ -2,7 +2,7 @@
 """Replace Phoenix's QuickJS host with the native UI/host-call sink.
 
 The host library names a loadable library in DT_NEEDED (liblog.so on 358.4,
-libjnigraphics.so on 358.7). Rename that entry, in place, to libplg.so and
+libjnigraphics.so on 359.4). Rename that entry, in place, to libplg.so and
 install the small native library; libplg.js.so must not exist. The sink links
 the renamed dependency so the host's imports still resolve.
 """
@@ -78,7 +78,7 @@ NEEDED_CANDIDATES = (
 def find_needed(blob: bytes) -> tuple[int, bytes] | None:
     """Return the offset and original name of a replaceable DT_NEEDED entry.
 
-    358207 does not link liblog. It does link libjnigraphics, and libplg
+    359204 does not link liblog. It does link libjnigraphics, and libplg
     depends on libjnigraphics so renaming that entry keeps the host's
     AndroidBitmap imports resolvable.
     """

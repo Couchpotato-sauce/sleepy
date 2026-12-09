@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Patch the Discord 358.7 (358207) native privacy sites.
+"""Patch the Discord 359.4 (359204) native privacy sites.
 
-358.7 removed the old instruction telemetry flag, the `/beaker` endpoint, the
-Adjust and Spotify hosts, the typing route and the `__android_log_write`
-import. The external-reports host is the remaining native egress; the Java,
+359.4 keeps only the external-reports host as the native egress; the Java,
+dex and network rules cover the rest. The external-reports host is the remaining native egress; the Java,
 dex and network rules cover the rest.
 
 Usage: phoenix.py <decompiled-base-dir>
@@ -38,10 +37,10 @@ def main():
     base = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
     print("=== PHOENIX NATIVE TELEMETRY / LOGS ===")
     version = build_version(base)
-    if version != "358207":
+    if version != "359204":
         print(
             f"  [FAIL] unsupported Discord build {version or 'unknown'}; "
-            "only 358207 is supported"
+            "only 359204 is supported"
         )
         return 1
     path = os.path.join(base, HOST)

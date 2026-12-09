@@ -7,7 +7,7 @@ lives), the media download client, the bundle updater and Fresco. Requests whose
 URL matches a tracking / monetisation entry are answered with a synthetic HTTP
 204 instead of being sent.
 
-The recorder's obfuscated interceptor is `ke/e` on 358207.
+The recorder's obfuscated interceptor is `le/e` on 359204.
 Its argument is the Chain interface; the replacement casts it to the concrete
 RealInterceptorChain before reading its request field. All four clients must
 register it as an application interceptor before it can return a synthetic 204.
@@ -249,37 +249,37 @@ DEFAULT_BASE = os.path.join(
 )
 
 
-# Obfuscated descriptors verified against the 358207 tree before writing.
-OKHTTP_358207 = {
-    "response": "k90/n0",
+# Obfuscated descriptors verified against the 359204 tree before writing.
+OKHTTP_359204 = {
+    "response": "l90/n0",
     "response_ctor": (
-        "(Lk90/h0;Lk90/g0;Ljava/lang/String;ILk90/v;Lk90/w;Lk90/p0;"
-        "Lk90/n0;Lk90/n0;Lk90/n0;JJLcom/discord/nativeapp/leyline/i4;)V"
+        "(Ll90/h0;Ll90/g0;Ljava/lang/String;ILl90/v;Ll90/w;Ll90/p0;"
+        "Ll90/n0;Ll90/n0;Ll90/n0;JJLcom/discord/nativeapp/leyline/j4;)V"
     ),
-    "protocol": "k90/g0",
+    "protocol": "l90/g0",
     "protocol_field": "i",          # HTTP_1_1
-    "request": "k90/h0",
+    "request": "l90/h0",
     "request_url_field": "a",
-    "request_url_field_type": "Lk90/x;",
-    "url": "k90/x",
-    "headers": "k90/w",
-    "chain": "p90/e",
-    "chain_field": "w",             # Lk90/h0; (Request)
-    "chain_proceed": "d",           # p90/e->d(Lk90/h0;)Lk90/n0;
-    "interceptor": "ke/e",
+    "request_url_field_type": "Ll90/x;",
+    "url": "l90/x",
+    "headers": "l90/w",
+    "chain": "q90/e",
+    "chain_field": "w",             # Ll90/h0; (Request)
+    "chain_proceed": "d",           # q90/e->d(Ll90/h0;)Ll90/n0;
+    "interceptor": "le/e",
     "interceptor_method": "a",
     "interceptor_modifiers": "public final",
-    "interceptor_desc": "(Lk90/y;)Lk90/n0;",
+    "interceptor_desc": "(Ll90/y;)Ll90/n0;",
     # The interceptor method takes the Chain *interface*, so the body must
     # cast the argument before reading the RealInterceptorChain request field.
     "chain_cast": True,
     # The interceptor is an instance method, so p0 is `this` and the chain is
     # p1. Using p0 here is a VerifyError, not a silent miss.
     "chain_reg": "p1",
-    "interfaces": ("k90/z",),
-    "registration_interface": "k90/z",
-    "builder": "k90/e0",
-    "registrations": ("kc/e", "q9/o", "r4/k", "cf/n"),
+    "interfaces": ("l90/z",),
+    "registration_interface": "l90/z",
+    "builder": "l90/e0",
+    "registrations": ("q9/o", "df/m", "jq/l", "ry/h"),
 }
 
 
@@ -316,9 +316,9 @@ def discover_okhttp(base):
     alternative to checking is writing a descriptor that assembles to a
     NoClassDefFoundError on every request, which is how 347.5 shipped once.
     """
-    if build_version(base) != "358207":
+    if build_version(base) != "359204":
         return None
-    profile = OKHTTP_358207
+    profile = OKHTTP_359204
     need = [
         profile["response"],
         profile["protocol"],

@@ -7,7 +7,7 @@ jar. The Phoenix unlock stage needs `node`, because
 [phoenix-unlock](https://github.com/mantikafasi/phoenix-unlock)'s patcher is
 JavaScript.
 
-Current build target: **Discord 358.7 Alpha (358207)**, arm64. The unsigned APK is staged for Sleepy Signer; phone signing and visual validation are pending. See the [rebase note](reference/android-358207-2026-12-06.md), [changelog](CHANGELOG.md), and [build options](OPTIONS.md).
+Current build target: **Discord 359.4 Alpha (359204)**, arm64. The phone-signed APK is installed as `com.discord`; visual validation is pending. See the [rebase note](reference/android-359204-2026-12-09.md), [changelog](CHANGELOG.md), and [build options](OPTIONS.md).
 
 Phoenix is a native Rust client; the React Native client is still bundled. The
 privacy, network and call patches edit the Android host app and its shared
@@ -24,7 +24,7 @@ fallback only; they do not draw Phoenix's screens. See
 discord/
   dist/                  staged unsigned and phone-signed APKs (archive/ holds older builds)
   build/
-    358207/              per-version working tree (apk, decompiled, out)
+    359204/              per-version working tree (apk, decompiled, out)
   patches/               the patch suite — the source of truth
     manifest.json        patch metadata and option defaults
     hasm/                before/after images for Hermes body edits
@@ -34,7 +34,7 @@ discord/
   scripts/               the pipeline (unlock → decode → patch → build)
   tools/                 portable toolchain (see below)
   tools/phoenix-unlock/  pinned upstream checkout (downloaded, gitignored)
-  reference/             logs and legacy material, not needed to build
+  reference/             current evidence, audits and legacy material; see reference/README.md
 ```
 
 ## Toolchain
@@ -187,20 +187,20 @@ Stage `build/<ver>/out/*-unsigned.apk` in `dist/` for handoff. With the phone
 connected, run [`tools/install-phone.sh`](tools/install-phone.sh) with the
 unsigned APK path and a matching `NAME` for the phone-signed copy. It checks
 `CN=sleepy` and installs over `com.discord`. The build itself never signs or
-invokes `adb`; see the [358207 signing command](reference/android-358207-2026-12-06.md#pending-device-checks).
+invokes `adb`; see the [359204 signing command](reference/android-359204-2026-12-09.md#delivery-status).
 
 ## Performance
 
-Build timings are from the 357.6 tree; sizes and test counts are for the current 358.7 tree:
+Build timings are from the 357.6 tree; sizes and test counts are for the current 359.4 tree:
 
 | Workload | Result |
 | --- | ---: |
 | Full APK build | 26 s |
 | Unchanged tree, cached APK | 1 s |
 | Sink-only change | 3 s |
-| Staged APK | 259 MiB |
-| Native sink `libplg.so` | 556,840 bytes |
-| Sink tests | 51 passed |
+| Staged APK | 255 MiB |
+| Native sink `libplg.so` | 563,248 bytes |
+| Sink tests | 53 passed |
 
 The cache is keyed to the decoded tree by `tools/tree-manifest.py`; `libplg.so`
 and `build/` are outside the key.
@@ -211,7 +211,7 @@ and `build/` are outside the key.
 | --- | --- |
 | `core.py` | manifest cleanup, Sentry (native + JS), AppsFlyer, Analytics, NetStats, Systrace, resource monitors, log noise, privacy cuts, Hermes bytecode stubs |
 | `blocklist.py` | rebuilds the shared OkHttp interceptor: host + API-path request blocklist |
-| `phoenix.py` | turns off the Phoenix host library's native telemetry gate and silences its logcat writer |
+| `phoenix.py` | points the Phoenix host library's external-reports host at an unreachable name |
 
 The suite also exposes optional patches — opening links in the system browser,
 removing promotion surfaces, quieting media logs, and so on. See
@@ -220,10 +220,10 @@ removing promotion surfaces, quieting media logs, and so on. See
 ## Verifying a build
 
 ```bash
-tools/check-no-js.sh dist/discord-alpha-358.7-patched-unsigned.apk
+tools/check-no-js.sh dist/discord-alpha-359.4-patched-unsigned.apk
 ```
 
-Check `com.discord`, `versionCode=358207`, and `arm64-v8a` with `aapt2 dump badging`. The staged unsigned APK has no certificate. Use `apksigner verify --print-certs` on the phone-signed copy after Sleepy Signer runs; expect `CN=sleepy`. For the upstream, unmodified base and splits, expect `CN=Jason Citron, O=Hammer and Chisel`.
+Check `com.discord`, `versionCode=359204`, and `arm64-v8a` with `aapt2 dump badging`. The staged unsigned APK has no certificate. Use `apksigner verify --print-certs` on the phone-signed copy after Sleepy Signer runs; expect `CN=sleepy`. For the upstream, unmodified base and splits, expect `CN=Jason Citron, O=Hammer and Chisel`.
 
 
 ## Known limits
@@ -251,9 +251,7 @@ Check `com.discord`, `versionCode=358207`, and `arm64-v8a` with `aapt2 dump badg
   applies.
 - The camera unmirror patch fixes left-right inversion. A 180-degree rotation
   is a separate camera-orientation issue.
-- The Phoenix native telemetry and log patches are pinned to 357206, like the
-  phoenix-unlock access and staff hooks. Re-derive the addresses on a version
-  bump; `patches/phoenix.py` fails the build if an anchor moved.
+- The Phoenix native host patch matches the external-reports string; `patches/phoenix.py` fails the build if the string moved.
 - The optional OTA kill-switch patch has not been re-derived for 357.6. Do not
   set `PHOENIX_ENABLE_OTA=1` for this build; the old anchor is from 356207.
 - The native UI filter is a heuristic. It matches accessibility ids, labels,

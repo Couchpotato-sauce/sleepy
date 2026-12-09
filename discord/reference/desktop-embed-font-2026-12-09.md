@@ -63,9 +63,9 @@ activation: Sunbird waits for its font plugin to set a family, while our flat
   728 ms and installed every hook.
 - A second start reused the packaged seed (17 results, 0 found), prepared in
   3.37 ms and logged the same `resolve_font` hook.
-- Final artifacts: loader `eb7a9cb0…` (1,206,776 bytes), seed `7efb1a6e…`
-  (22,816 bytes, key `24:101081:eaad7f1f3f4c2dea:…`, 17 entries), package
-  `0.1.0.101081-6` (`060e1f18…`, 362,457,865 bytes).
+- Final artifacts: loader `c58c349e…` (1,202,520 bytes), seed `8056309b…`
+  (22,816 bytes, key `24:101081:fd6ccac3d8819d6d:…`, 17 entries), package
+  `0.1.0.101081-7` (`9ac30de7…`, 362,456,705 bytes).
 - The live client is not restarted here; the embed and link-title visual
   checks remain for the next restart outside a voice call.
 

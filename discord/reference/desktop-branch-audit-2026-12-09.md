@@ -37,9 +37,9 @@ dependencies, OWASP ASVS concerns and Google style.
   caps it at 1 MiB.
 - **Hook lint:** `build.sh` runs strict Clippy on `phoenix-hook` as well.
 - **Package checksums:** `PKGBUILD` pins the four local launcher, desktop and
-  icon sources instead of `SKIP`. Package `0.1.0.101081-6` ships loader
-  `eb7a9cb0…` (1,206,776 bytes) and seed `7efb1a6e…` (22,816 bytes, 17
-  entries, key `24:101081:eaad7f1f3f4c2dea:…`).
+  icon sources instead of `SKIP`. Package `0.1.0.101081-7` ships loader
+  `c58c349e…` (1,202,520 bytes) and seed `8056309b…` (22,816 bytes, 17
+  entries, key `24:101081:fd6ccac3d8819d6d:…`).
 - **Comment fixes:** the misplaced `absolute` doc comment and the unfinished
   tally comment are corrected.
 - **Settings privacy:** the loader reads `quiet.json` only when it is
@@ -88,13 +88,15 @@ call.
 
 ## Final build
 
-- A clean release build (`cargo clean`, then `build.sh`) took 28 s wall; the
-  incremental rebuild after the last source fix took 1 s.
-- Loader `eb7a9cb0…` (1,206,776 bytes), seed `7efb1a6e…` (22,816 bytes, key
-  `24:101081:eaad7f1f3f4c2dea:…`, 17 entries), package `0.1.0.101081-6`
-  (`060e1f18…`, 362,457,865 bytes), installed to `/usr` and `~/.local`.
-- A cold sandbox scan prepared in 751 ms (17 found). A fresh cache with the
-  packaged seed reused all 17 in 4.33–4.44 ms over three runs.
+- The final clean release build (`cargo clean`, then `build.sh`, after the
+  Muse refactor) took 28 s wall and reproduced loader `c58c349e…`.
+- Loader `c58c349e…` (1,202,520 bytes), seed `8056309b…` (22,816 bytes, key
+  `24:101081:fd6ccac3d8819d6d:…`, 17 entries), package `0.1.0.101081-7`
+  (`9ac30de7…`, 362,456,705 bytes), installed to `/usr` and `~/.local`.
+- A cold sandbox scan prepared in 749 ms (17 found). A fresh cache with the
+  packaged seed reused all 17 in 4.16–4.79 ms over three runs.
+- Muse Ember 1.1's refactor removed the retired Win64/PE paths and duplicate
+  helpers; see the [cleanup note](desktop-win64-cleanup-2026-12-09.md).
 - The first checked-rebase hardening broke the seed when ASLR placed the
   client below the seed's base: `checked_add` refused the two's-complement
   negative delta, every entry failed validation, and the start rescanned.

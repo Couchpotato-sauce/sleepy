@@ -22,7 +22,7 @@ Builds and verifies Sleepy's native `LD_PRELOAD` loader (`libphoenix.so`) for th
 Desktop progress:
 - [ ] 1. Test, clippy and cargo audit
 - [ ] 2. Verify locators with check-fixture.sh (five known misses only)
-- [ ] 3. Build release loader (1,206,776 B) and regenerate seed if scans changed
+- [ ] 3. Build release loader (1,202,520 B) and regenerate seed if scans changed
 - [ ] 4. Install system package or rootless copy (never during a call)
 - [ ] 5. Verify logs and settings after user restarts
 - [ ] 6. Finish: TASKS.md, CHANGELOG.md, gates, AGY audit (if requested), publish
@@ -58,8 +58,8 @@ discord/desktop/source/build.sh
 ```
 
 Current 101081 baseline outputs:
-- Stripped `discord/desktop/native/libphoenix.so`: **1,206,776 bytes** (SHA-256 `eb7a9cb0…`).
-- Packaged seed `discord/desktop/native/quiet-locators.json`: **22,816 bytes** (`7efb1a6e…`), **17 results**, key `24:101081:eaad7f1f3f4c2dea:…`.
+- Stripped `discord/desktop/native/libphoenix.so`: **1,202,520 bytes** (SHA-256 `c58c349e…`).
+- Packaged seed `discord/desktop/native/quiet-locators.json`: **22,816 bytes** (`8056309b…`), **17 results**, key `24:101081:fd6ccac3d8819d6d:…`.
 - Warm prepare: **3.4–3.6 ms** with 17 reused locators; a cold scan took about 728 ms. Release profile builds deps at `opt-level = "z"` and `sleepy-quiet` at `s` (full `z` raised prepare to 17 ms).
 - Size/speed baseline: custom x86 formatter (`crates/hook/src/x86.rs`) replaced iced's Intel formatter and `intel` feature; the `resolve_font` family swap replaced the `Div`/`TextBlock` style writes; dead scrollbar patch and its scans are gone.
 
@@ -77,7 +77,7 @@ Note: the launcher copies the packaged seed only when the user cache is missing 
 # System package (installs /opt/discord-phoenix, /usr/bin/discord-phoenix, /usr/lib/discord-phoenix)
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-6-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-7-x86_64.pkg.tar.zst
 
 # Or rootless copy under ~/.local from repo root:
 discord/desktop/install-user.sh

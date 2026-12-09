@@ -82,8 +82,8 @@ stops the repartition that shifted the list when other members joined or left
 active voice channels. `SLEEPY_NO_VOICE_PIN=1` keeps the stock branches.
 
 Sandbox start logged `voice pin: hoisted voice rows disabled @ 3 branches`
-and reused all 17 locators. Loader `eb7a9cb0…` (1,206,776 bytes), package
-`0.1.0.101081-6` (`060e1f18…`, 362,457,865 bytes), installed to the system and
+and reused all 17 locators. Loader `c58c349e…` (1,202,520 bytes), package
+`0.1.0.101081-7` (`9ac30de7…`, 362,456,705 bytes), installed to the system and
 rootless paths. The live join/leave check is pending the next restart outside
 a voice call. The check must distinguish a row **order** change (the hoisted
 vector, fixed here) from a viewport **reveal** of the joined row: if the row

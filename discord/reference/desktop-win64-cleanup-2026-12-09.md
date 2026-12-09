@@ -77,14 +77,15 @@ Run in `discord/desktop/source/`:
 - `cargo build --locked --release -p sigscan` and `sigscan check` — pass
   with the same five misses as the baseline.
 - `./build.sh` — pass. The rebuilt loader is 1,202,520 bytes
-  (`c58c349e…`), 4,256 bytes smaller than the shipped 1,206,776-byte
-  `eb7a9cb0…`.
+  (`c58c349e…`), 4,256 bytes smaller than the previous 1,206,776-byte
+  `eb7a9cb0…` loader.
 
-## Seed warning
+## Seed and install
 
 Files under `crates/sigs/src` changed, so `phoenix_sigs::SOURCE` changed and
-the packaged seed key in `native/quiet-locators.json` no longer matches the
-loader. Regenerate that seed key before the next package; a normal start
-rescans and revalidates every locator in the meantime. The seed file itself
-was not regenerated or packaged here, and the rebuilt `libphoenix.so` was
-left uncommitted for the owner to install.
+the packaged seed key no longer matched. The seed was regenerated from a cold
+sandbox scan (17 results, key `24:101081:fd6ccac3d8819d6d:…`); three warm
+starts then reused every entry in 4.16–4.79 ms. Loader `c58c349e…`, seed
+`8056309b…` and package `0.1.0.101081-7` (`9ac30de7…`, 362,456,705 bytes)
+are installed under `/usr` and `~/.local`. The running client still maps the
+older loader; restart after any voice call ends.

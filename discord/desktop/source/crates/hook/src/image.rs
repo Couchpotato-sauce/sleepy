@@ -355,7 +355,10 @@ unsafe fn swap_protected(
 ) -> Result<Vec<usize>, crate::Error> {
    let mut previous = Vec::with_capacity(writes.len());
    for (done, &(addr, prot)) in restore.iter().enumerate() {
-      if let Err(source) = protect(addr, page_size, prot | libc::PROT_WRITE) {
+      // Write without execute permission. The constructor patches before the
+      // host starts its threads; the resting protection returns afterwards.
+      let write_prot = (prot | libc::PROT_WRITE) & !libc::PROT_EXEC;
+      if let Err(source) = protect(addr, page_size, write_prot) {
          restore_pages(cache, &restore[..done], page_size, "patch not applied")?;
          return Err(crate::Error::Protect { addr, source });
       }

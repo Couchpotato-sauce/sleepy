@@ -1,9 +1,68 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-12-06
+Updated: 2026-12-09
 
 ## Current requests
 
+- [x] **Review Sunbird and Gerrit for 101081 changes worth porting.**
+      Fetched Sunbird `14bc5ea` (v0.8.0) and read the open and merged changes
+      on `review.sunbird.tools` through Quad9 DoH. The ElementId twin-hook,
+      targeted-redraw and one-byte covered-gate lessons were used or recorded;
+      the emoji-check and message-context-menu locators remain candidates. See
+      the [review note](discord/reference/sunbird-gerrit-2026-12-09.md).
+- [x] **Update the desktop stack to Phoenix 2.0.101081.**
+      Build ID `1bbb78e7…`; the 101081 store-persist and five server-tag
+      recipes were re-derived, the relationship tally matches the new shape,
+      and the gateway registry prefers the full domain table. `sigscan` reports
+      the five known misses. Loader `433f4076…` (1,198,896 bytes), seed
+      `421065fa…` (22,740 bytes, key `23:101081:…`), package
+      `0.1.0.101081-2` (`c9413da6…`, 362,454,962 bytes), system-installed. See
+      the [port note](discord/reference/desktop-101081-port-2026-12-09.md).
+- [x] **Hide the server boosts and other ElementId rows again.**
+      101081 has two `Div::id(ElementId)` monomorphizations; the loader now
+      hooks both, so the Guild Powerups/Server Boosts card and the other
+      ElementId surfaces take the hide rules again.
+- [x] **Mitigate the voice-channel list jitter and stop the joined-channel pin.**
+      `declutter.voiceSummary` hides the channel row's `voice-summary` element
+      and the `voice-category-anchor` ids. The loader also NOPs the
+      channel-list producer's joined-channel forced-include at `0x1588_85ff`.
+      Both are measured hypotheses, not traced binary patches; set the key off
+      or `SLEEPY_NO_VOICE_PIN=1` to restore the stock behaviour. See the
+      [jitter review](discord/reference/desktop-vc-jitter-2026-12-09.md).
+- [x] **Keep embed fonts with the system font on.**
+      Removed the style-default family hook to match Sunbird; the `Div` and
+      `TextBlock` hooks still apply the system font. The loader is 2,448 bytes
+      smaller (`433f4076…`, 1,198,896 bytes). Live embed and link-title checks
+      remain.
+- [x] **Run the desktop security and performance audits.**
+      `cargo audit` is clean after updating `serde_json` to 1.0.157 and
+      `serde` to 1.0.230. Cached misses are reused, cutting warm prepare from
+      23–26 ms to 2.98–3.35 ms. See the
+      [security audit](discord/reference/desktop-security-audit-2026-12-09.md)
+      and [performance audit](discord/reference/desktop-perf-audit-2026-12-09.md).
+- [x] **Apply the Muse security and performance audits.**
+      Muse Wonder (max effort) applied panic boundaries to the gateway and
+      HTTP detours, a three-hit fail-closed rule for the Div hook, the Mach-O
+      segment cap and the W^X patch window; the Android sink got the
+      constructor catch, row reset and UI batch cap. The sigscan-gating idea
+      measured 128 bytes larger and was reverted. See the
+      [Muse audit](discord/reference/desktop-muse-audit-2026-12-09.md).
+- [x] **Audit string tables for size and repeated matching.**
+      The loader's exact duplicate literals are negligible and the prefix
+      tables already use packed blobs; the image is code-size bound, so no
+      string rewrite ships. The Android sink cached each accessibility id's
+      tokens per thread, cutting a repeated tokenization from about 879 ns to
+      34 ns at a 4,920-byte sink cost. See the
+      [string audit](discord/reference/desktop-string-size-audit-2026-12-09.md).
+- [x] **Keep the reference tree navigable.**
+      Added `discord/reference/README.md` with the current port, audit, jitter
+      and upstream notes; older dated notes stay in place as evidence. The
+      top-level README now has a layout table. No tracked build path moved.
+- [ ] **Verify the desktop loader on the live client.**
+      The running client still maps the older loader. Restart only after any
+      active voice call ends, then check server tags, the Sleepy tab, pending
+      counts, server boosts, the VC list jitter and store write frequency. The
+      five known-stock sites stay stock.
 - [x] **Stage Phoenix 2.0.100825 and open its gate.**
       Full tree installed at `discord/build/desktop-current ->
       desktop-100825` (build `d63169ef…`). Loader `82df11af…` opens the access

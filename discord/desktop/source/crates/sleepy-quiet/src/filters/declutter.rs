@@ -93,7 +93,7 @@ fn normalize_boost(key: &str, value: &mut Value, config: &Declutter) -> bool {
 }
 
 /// The cosmetic fields stripped from every payload, including the user's own
-/// `/users/@me` response. The `_id`/`_sku_id` variants are what Phoenix 2498
+/// `/users/@me` response. The `_id`/`_sku_id` variants are what Phoenix
 /// sends for decorations, nameplates, effects and frames; `banner` and
 /// `banner_color` cover profile banners.
 fn is_cosmetic_key(key: &str, config: &Declutter) -> bool {
@@ -127,20 +127,29 @@ fn should_delete_non_cosmetic(key: &str, config: &Declutter) -> bool {
       || (config.promotions && is_promo_key(key))
 }
 
-const SHOP_FEATURES: &[&str] = &[
+const SHOP_FEATURES: &[u8] = packed!(
    "GUILD_PRODUCTS",
    "GUILD_SHOP",
    "SERVER_SHOP",
    "CREATOR_STORE_PAGE",
    "ROLE_SUBSCRIPTIONS_ENABLED",
    "ROLE_SUBSCRIPTIONS_AVAILABLE_FOR_PURCHASE",
-];
-const BOOST_FEATURES: &[&str] = &[
+)
+.as_bytes();
+const BOOST_FEATURES: &[u8] = packed!(
    "TIERLESS_BOOSTING",
    "TIERLESS_BOOSTING_SYSTEM_MESSAGE",
    "GUILD_BOOSTING",
    "GUILD_BOOSTS",
-];
+)
+.as_bytes();
+
+fn feature_is_in(features: &[u8], feature: &str) -> bool {
+   let feature = feature.as_bytes();
+   features
+      .split(|&byte| byte == b'\n')
+      .any(|known| known.eq_ignore_ascii_case(feature))
+}
 
 /// `GUILD_TAGS` and its badge packs. The client reads these features to
 /// decide whether the tag UI exists, so remove them with the tag data.
@@ -170,8 +179,8 @@ fn strip_guild_features(
    let before = features.len();
    features.retain(|feature| {
       feature.as_str().is_none_or(|feature| {
-         !(shop && SHOP_FEATURES.iter().any(|name| feature.eq_ignore_ascii_case(name))
-            || boost && BOOST_FEATURES.iter().any(|name| feature.eq_ignore_ascii_case(name))
+         !(shop && feature_is_in(SHOP_FEATURES, feature)
+            || boost && feature_is_in(BOOST_FEATURES, feature)
             || tags && is_tag_feature(feature))
       })
    });

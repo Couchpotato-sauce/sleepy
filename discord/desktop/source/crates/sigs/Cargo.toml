@@ -6,9 +6,9 @@ license.workspace = true
 version.workspace = true
 
 [features]
-default = ["phoenix-2498"]
-# The shipped target is Phoenix 0.1.0.2498. Old build recipes are not kept.
-phoenix-2498 = []
+default = ["phoenix-101081"]
+# The shipped target is Phoenix 2.0.101081. Old build recipes are not kept.
+phoenix-101081 = []
 # Offline ELF, PE, and Mach-O parsing for sigscan.
 file = ["dep:object", "dep:flub"]
 # Diagnostic-only builder fields that the runtime never reads.

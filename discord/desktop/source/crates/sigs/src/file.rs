@@ -295,8 +295,7 @@ impl<'a> MachOFile<'a> {
                   continue;
                }
                let bytes = segment.data(endian, data).map_err(|()| truncated())?;
-               let mut owned = bytes.to_vec();
-               owned.resize(usize::try_from(segment.vmsize(endian)).map_err(address)?, 0);
+               let owned = mapped(bytes, segment.vmsize(endian)).map_err(|_| truncated())?.into_owned();
                let initprot = segment.initprot(endian).0;
                by_index.push(Some((image.segments.len(), bytes)));
                image.segments.push(Segment {

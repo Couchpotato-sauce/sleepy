@@ -6,8 +6,8 @@
 //! needs no table entry. `cargo run -p sigscan -- liblibdiscord_wasm_host.so`
 //! dumps what it finds.
 
-#[cfg(not(feature = "phoenix-2498"))]
-compile_error!("phoenix-sigs is built for Phoenix 0.1.0.2498; enable `phoenix-2498`");
+#[cfg(not(feature = "phoenix-101081"))]
+compile_error!("phoenix-sigs is built for Phoenix 2.0.101081; enable `phoenix-101081`");
 
 #[cfg(target_arch = "x86_64")]
 pub mod desktop;
@@ -22,7 +22,7 @@ pub mod mobile;
 pub mod registry;
 
 /// The shipped Phoenix desktop build target.
-pub const TARGET: &str = "2498";
+pub const TARGET: &str = "101081";
 
 /// What a locator found, or why this build does not match it.
 pub type Found<T> = Result<T, String>;

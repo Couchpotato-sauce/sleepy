@@ -1,8 +1,8 @@
 #!/bin/sh
 # Build the desktop loader from this source tree.
 #
-# The shipped loader targets Linux Phoenix 0.1.0.2498; the 2334 and 2383
-# recipes are gone. sigscan works on the same build offline. Do not use a
+# The shipped loader targets Linux Phoenix 2.0.101081; older recipes are
+# gone. sigscan works on the same build offline. Do not use a
 # workspace-wide --all-features build for the loader artifact.
 set -eu
 cd "$(dirname "$0")"
@@ -12,10 +12,10 @@ cargo clippy --locked -p sleepy-quiet --all-targets -- -D warnings
 cargo test --locked --release -p phoenix-hook -p phoenix-sigs
 cargo clippy --locked --release -p phoenix-sigs -p sigscan -- -D warnings
 
-# The 2498 target is the only supported one.
-cargo check --locked -p sleepy-quiet --no-default-features --features phoenix-2498
+# The 101081 target is the only supported one.
+cargo check --locked -p sleepy-quiet --no-default-features --features phoenix-101081
 
-# Build sigscan for offline checks, then the 2498 loader.
+# Build sigscan for offline checks, then the 101081 loader.
 cargo build --locked --release --target-dir target -p sigscan
 cargo build --locked --release --target-dir target -p sleepy-quiet
 

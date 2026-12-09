@@ -6,16 +6,26 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Changed
 
-- Your channel list does not build the Active Now section: the loader sets `ACTIVE_CHANNELS_REMOVED` on guild channels, and `hideActiveNow` turns it off. This does not stop a joined voice channel from moving to the top of its category.
+- Your channel list does not build the Active Now section: the loader sets `ACTIVE_CHANNELS_REMOVED` on guild channels, and `hideActiveNow` turns it off. The joined-channel hoist is handled separately below.
 - The gateway channel-array sort is off by default; set `sortGuildChannels` to `true` only to test snapshot reorder handling.
 - Your loader checks blocked hosts without a per-request lowercase copy; the HTTP gate compares case-insensitively and keeps the blocked lists static.
 - The HTTP channel-list filter marks bare guild channel arrays for Active Now removal and preserves their other flag bits.
 - The HTTP host check handles bracketed IPv6 host literals instead of splitting them at the first colon.
 - Your launcher computes the idle checksum stamps in one `cksum` call and falls back per file for missing or ambiguous inputs.
 - Your loader no longer carries the pre-2498 Home-count hook; the 2498 shared count already covers Home, and the offline locators stay for `sigscan`.
-- You run Phoenix 2.0.100825: the app tree is `desktop-current -> desktop-100825`, and the loader opens its access gate, disables build expiry and runs the ported gateway, HTTP, tags, persist, counts, settings, GPUI, text-block and div-row hooks. Cosmetic asset sites and the ElementId Div variant stay stock.
-- Package `0.1.0.2498-7` ships the 1,201,880-byte optimized loader (`fe7cf2fe…`); the package is `a8743b31…` (365,018,178 bytes). See the [loader optimization note](reference/desktop-perf-audit-2026-12-04.md) for hashes and gates.
-- The installed loader keeps the embed font, Orb, profile-badge and voice-hoisting fixes, the AVX-512 prefilter, the HTTP host allocation fix, the launcher checksum merge, the dead Home-count cleanup, the numeric guild-experiment hash and the `sortGuildChannels` gate, and adds the full 100825 port; it is `82df11af…` (1,197,328 bytes), and restart Discord to map it. Package `2498-7` still carries `fe7cf2fe…` until it is rebuilt.
+- You run Phoenix 2.0.101081: the app tree is `desktop-current -> desktop-101081`, and the loader opens its access gate, disables build expiry and runs the gateway, HTTP, tags, persist, counts, settings, GPUI, text-block and div-row hooks. Cosmetic asset sites stay stock; both ElementId Div variants are hooked. See the [101081 port note](reference/desktop-101081-port-2026-12-09.md).
+- The loader supports only Phoenix 2.0.101081; the 2498 and 100825 recipes and the `phoenix-2498` feature are gone.
+- Both `Div::id(ElementId)` monomorphizations are hooked again, so the Guild Powerups/Server Boosts card and the other ElementId rows take the hide rules on 101081.
+- The gateway registry prefers the full 101081 domain table over a stray one-entry `READY_SUPPLEMENTAL` table, and still fails closed when equally sized tables disagree.
+- The channel row's `voice-summary` element and the `voice-category-anchor` ids are hidden by `declutter.voiceSummary` (default on), so people joining and leaving a VC no longer resize the row or move the list. Set the key to `false` to restore both.
+- Your joined voice channel stays in its category. The loader replaces the producer's forced-include conditional jump at `0x1588_85ff` with two NOPs; set `SLEEPY_NO_VOICE_PIN=1` to keep the stock jump.
+- Your embeds keep their own font while the system font is on. The style-default constructor is stock, matching Sunbird; the `Div` and `TextBlock` hooks still apply the system font, and the loader is 2,448 bytes smaller.
+- Empty locator results are reused as recorded misses, cutting the warm prepare from 23–26 ms to 2.98–3.35 ms with the packaged seed.
+- `serde_json` is 1.0.157 and `serde` is 1.0.230, clearing three RUSTSEC advisories and the yanked 1.0.229 family; `cargo audit` is clean.
+- The unused `message json` locator and the stale exact cosmetic asset patch list are removed; profile decorations still hide through the HTTP, gateway and Div-id filters.
+- Package `0.1.0.2498-7` shipped the 1,201,880-byte optimized loader (`fe7cf2fe…`); it is superseded by `0.1.0.101081-2`. See the [loader optimization note](reference/desktop-perf-audit-2026-12-04.md) for hashes and gates.
+- The installed loader keeps the embed font, Orb, profile-badge and voice-hoisting fixes, the AVX-512 prefilter, the HTTP host allocation fix, the launcher checksum merge, the dead Home-count cleanup, the numeric guild-experiment hash and the `sortGuildChannels` gate, and adds the full 101081 port; it is `433f4076…` (1,198,896 bytes), and restart Discord to map it. Package `0.1.0.101081-2` (`c9413da6…`, 362,454,962 bytes) carries it.
+- The gateway host call and HTTP poll fail closed when the host panics, more than two `Div::id` candidates leave the hooks stock, the Mach-O parser caps segments, and code patches clear execute permission while writable.
 - Your loader logs when it rewrites channel order, forces `channel_hoisting` off or strips the voice-hoisting experiment.
 - The gateway declutter prefilter checks 64 bytes at a time with AVX-512 VBMI when the CPU supports it, and uses a second-byte filter before the marker loop; the scalar path remains for other CPUs. See the [AVX-512 note](reference/desktop-avx512-2026-12-04.md).
 - The loader no longer builds `flub` or `flub-derive`; `phoenix-hook` and the gateway registry use hand-written `Display`/`Error` impls, and `flub` is optional for the sigscan-only file parser.

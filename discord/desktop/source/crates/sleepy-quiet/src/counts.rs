@@ -24,7 +24,7 @@ type BadgeFn = unsafe extern "C" fn(*mut u8, *const u8, usize, u32, usize, usize
 type CountFn = unsafe extern "C" fn(*const u8) -> u32;
 
 /// `fn(out: &mut [u64; N], &RelationshipStore) -> out`. Both the legacy
-/// 8-word tally and 2498's 5-word tally use only words 1 and 2 in the detour.
+/// The tally uses only words 1 and 2 in the detour.
 type TallyFn = unsafe extern "C" fn(*mut u64, *const u8) -> *mut u64;
 /// The tally's incoming friend requests, which badge the Pending tab.
 const TALLY_INCOMING: usize = 1;

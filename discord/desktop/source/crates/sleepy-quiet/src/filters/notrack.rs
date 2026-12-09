@@ -4,21 +4,25 @@ use serde_json::Value;
 
 use crate::{config::Config, net::RequestAction};
 
-const BADGE_EVENTS: &[&str] = &["launch_game", "running_game_heartbeat"];
-const STREAM_EVENTS: &[&str] = &[
+const BADGE_EVENTS: &str = packed!("launch_game", "running_game_heartbeat");
+const STREAM_EVENTS: &str = packed!(
    "media_session_joined",
    "video_stream_started",
    "video_stream_ended",
-];
+);
+
+fn event_is_in(events: &str, event: &str) -> bool {
+   events.split('\n').any(|known| known == event)
+}
 
 fn keep_event(event: &Value) -> bool {
    let Some(kind) = event.get("type").and_then(Value::as_str) else {
       return false;
    };
-   if BADGE_EVENTS.contains(&kind) {
+   if event_is_in(BADGE_EVENTS, kind) {
       return true;
    }
-   if !STREAM_EVENTS.contains(&kind) {
+   if !event_is_in(STREAM_EVENTS, kind) {
       return false;
    }
    let Some(properties) = event.get("properties") else {

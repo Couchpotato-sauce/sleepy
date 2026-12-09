@@ -56,26 +56,15 @@ pub use store_persist::{
 };
 pub use tag_badges::{TagBadgeSkip, server_tag_badges};
 
-const LINUX_2498_BUILD_ID: [u8; 20] = [
-   0xd4, 0x21, 0x3d, 0x3f, 0x6d, 0x59, 0x5e, 0x3b, 0x87, 0x98, 0x25, 0x6a, 0x40, 0x25, 0xd5, 0x78,
-   0x9d, 0xfa, 0x13, 0x51,
+const LINUX_101081_BUILD_ID: [u8; 20] = [
+   0x1b, 0xbb, 0x78, 0xe7, 0x17, 0x69, 0xdd, 0xf8, 0x61, 0x59, 0x72, 0x7e, 0x80, 0x3a, 0x78, 0x63,
+   0xdd, 0x16, 0x73, 0xe2,
 ];
 
-const LINUX_100825_BUILD_ID: [u8; 20] = [
-   0xd6, 0x31, 0x69, 0xef, 0xf1, 0x2b, 0xb3, 0xb2, 0xd5, 0x58, 0xd4, 0x31, 0x23, 0x08, 0x59, 0xba,
-   0x1d, 0x53, 0x91, 0xa4,
-];
-
-/// Whether the image is the verified Linux 2498 build.
+/// Whether the image is the verified Linux 2.0.101081 build.
 #[must_use]
-pub fn is_2498(image: &Image<'_>) -> bool {
-   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_2498_BUILD_ID)
-}
-
-/// Whether the image is the installed Linux 2.0.100825 build.
-#[must_use]
-pub fn is_100825(image: &Image<'_>) -> bool {
-   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_100825_BUILD_ID)
+pub fn is_101081(image: &Image<'_>) -> bool {
+   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_101081_BUILD_ID)
 }
 
 /// Win64 `MessageRow::render` and `build_message_body` prologue: 8 pushes and
@@ -775,7 +764,7 @@ pub fn build_expiry_ok(image: &Image<'_>, found: &BuildExpiry) -> bool {
       && image.read(found.tail, found.len) == Some(&[0x31, 0xC0, 0xC3])
 }
 
-/// The two `SysV` caller shapes and the `Win64` one. 2498 reads the access flag
+/// The two `SysV` caller shapes and the `Win64` one. The access flag is read
 /// through a disp32 offset, which moves its call ten bytes into the match.
 const SYSV_GATE: Pattern =
    Pattern::new("83 7F ?? 03 75 ?? 50 E8 ?? ?? ?? ?? 3C 02 0F 95 C0 48 83 C4 08 C3");
@@ -1067,12 +1056,8 @@ pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
       badges,
       friend_requests,
    };
-   #[cfg(feature = "phoenix-2498")]
-   if is_2498(image) && !pending_counts_ok(image, &found) {
-      return Err("pending counts: 2498 argument registers do not match".to_owned());
-   }
-   if is_100825(image) && !pending_counts_ok(image, &found) {
-      return Err("pending counts: 100825 argument registers do not match".to_owned());
+   if is_101081(image) && !pending_counts_ok(image, &found) {
+      return Err("pending counts: 101081 argument registers do not match".to_owned());
    }
    Ok(found)
 }
@@ -1096,23 +1081,7 @@ pub fn pending_counts_ok(image: &Image<'_>, counts: &PendingCounts) -> bool {
    {
       return false;
    }
-   #[cfg(feature = "phoenix-2498")]
-   if is_2498(image) {
-      const COUNT: Pattern = Pattern::new(
-         "55 41 57 41 56 41 55 41 54 53 48 83 EC 18 \
-          4C 8B B7 ?? ?? ?? ?? 4D 85 F6 48 89 7C 24 10",
-      );
-      return Abi::of(image) == Abi::SysV
-         && image.pointer_width == 8
-         && matches!(badges, [first, second] if first != second)
-         && badges.iter().all(|&badge| {
-            function_code(image, badge, "DM badge").is_ok_and(|code| BADGE_SYSV.matches_at(code))
-         })
-         && function_code(image, counts.friend_requests, "friend requests count")
-            .is_ok_and(|code| COUNT.matches_at(code))
-         && counts_incoming(image, counts.friend_requests);
-   }
-   if is_100825(image) {
+   if is_101081(image) {
       return Abi::of(image) == Abi::SysV
          && image.pointer_width == 8
          && matches!(badges, [first, second] if first != second)
@@ -1165,13 +1134,8 @@ fn same_shape(image: &Image<'_>, first: usize, second: usize) -> bool {
 
 /// `u32 f(&RelationshipStore)`, the number on the Home button.
 ///
-/// Older builds inline the friend requests count except for the game friend
-/// requests call. Build 2498 calls `friend_requests` with the original store.
+/// The selectors inline the split regular and game tallies.
 pub fn home_count(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
-   #[cfg(feature = "phoenix-2498")]
-   if is_2498(image) {
-      return home_2498(image, friend_requests, false);
-   }
    if let Some((regular, game)) = split_requests(image, friend_requests) {
       return home_split(image, friend_requests, regular, game, false);
    }
@@ -1190,10 +1154,6 @@ pub fn home_count(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
 /// State 2 is a count, state 1 an unread dot. On Linux the badge returns the
 /// state in `eax` and count in `edx`.
 pub fn home_badge(image: &Image<'_>, friend_requests: usize) -> Found<usize> {
-   #[cfg(feature = "phoenix-2498")]
-   if is_2498(image) {
-      return home_2498(image, friend_requests, true);
-   }
    if let Some((regular, game)) = split_requests(image, friend_requests) {
       return home_split(image, friend_requests, regular, game, true);
    }
@@ -1238,79 +1198,22 @@ fn home_split(
    one(name, &found)
 }
 
-/// Both 2498 selectors save `rdi` in `rbx`, call the friend requests count
-/// with that store, then saturating-add another count. The badge computes its
-/// own second argument and sets state 2; memoized wrappers read extra incoming
-/// arguments and do not have these entry shapes.
-#[cfg(feature = "phoenix-2498")]
-fn home_2498(image: &Image<'_>, friend_requests: usize, badge: bool) -> Found<usize> {
-   if Abi::of(image) != Abi::SysV || image.pointer_width != 8 || !image.is_function(friend_requests) {
-      return Err("Home selectors need a Linux x86_64 friend requests entry".to_owned());
-   }
-   let (name, shape, call) = if badge {
-      (
-         "Home badge",
-         Pattern::new(
-            "55 41 57 41 56 41 55 41 54 53 48 83 EC 18 48 89 FB \
-             FF 15 ?? ?? ?? ?? 49 89 C6 48 89 DF FF 15 ?? ?? ?? ?? 89 C5 \
-             48 89 DF 4C 89 F6 FF 15 ?? ?? ?? ?? 01 E8 BA FF FF FF FF \
-             0F 43 D0 B8 02 00 00 00 85 D2",
-         ),
-         0x1d,
-      )
-   } else {
-      (
-         "Home count",
-         Pattern::new(
-            "55 53 50 48 89 FB FF 15 ?? ?? ?? ?? 89 C5 48 89 DF FF 15 ?? ?? ?? ?? \
-             01 E8 B9 FF FF FF FF 0F 42 C1 48 83 C4 08 5B 5D C3",
-         ),
-         6,
-      )
-   };
-   let found = callers(image, friend_requests)
-      .into_iter()
-      .filter(|&func| {
-         function_code(image, func, name).is_ok_and(|code| {
-            shape.matches_at(code)
-               && code
-                  .get(call..)
-                  .and_then(|code| call_target(image, code, func + call))
-                  .is_some_and(|(_, target)| target == friend_requests)
-               && (!badge || returns_badge(image, func))
-         })
-      })
-      .collect::<Vec<_>>();
-   one(name, &found)
-}
-
 /// The Friends page's Pending tab label, packed with the other labels without
 /// a NUL.
 const PENDING_TAB: &[u8] = b"FRIENDS_SECTION_PENDING";
 
-/// `fn(out: &mut [u64; N], &RelationshipStore) -> out`, where `N` is 8 on
-/// older builds and 5 on 2498.
+/// `fn(out: &mut [u64; N], &RelationshipStore) -> out`, where `N` is 8.
 ///
 /// The Friends page badges its Pending tab with the incoming requests in
 /// `out[1]`, and shows the tab while `out[1..=4]` adds up to more than 0. The
 /// tally is the callee of the page which sorts relationships by type.
 pub fn relationship_counts(image: &Image<'_>) -> Found<usize> {
-   #[cfg(feature = "phoenix-2498")]
-   let new_tally = is_2498(image) || is_100825(image);
-   #[cfg(not(feature = "phoenix-2498"))]
-   let new_tally = is_100825(image);
    let mut counts = image
       .find_bytes(PENDING_TAB)
       .into_iter()
       .flat_map(|at| lea_refs(image, at))
       .filter_map(|lea| image.function_bounds(lea))
-      .flat_map(|(start, end)| {
-         if new_tally {
-            decoded_calls(image, start, end, usize::MAX)
-         } else {
-            calls_in(image, start, end - start)
-         }
-      })
+      .flat_map(|(start, end)| decoded_calls(image, start, end, usize::MAX))
       .map(|(_, callee)| callee)
       .collect::<Vec<_>>();
    counts.sort_unstable();
@@ -1325,14 +1228,10 @@ pub fn relationship_counts_ok(image: &Image<'_>, func: usize) -> bool {
    if !image.is_function(func) {
       return false;
    }
-   #[cfg(feature = "phoenix-2498")]
-   if is_2498(image) {
-      return tally_2498(image, func);
+   if is_101081(image) {
+      return tally_101081(image, func);
    }
-   if is_100825(image) {
-      return tally_100825(image, func);
-   }
-   sorts_relationships(image, func)
+   false
 }
 
 /// Whether `code` writes every qword in `0..words` of its `sret` argument (`rdi`).
@@ -1366,9 +1265,9 @@ fn sorts_game_types(code: &[u8], func: usize, limit: usize) -> bool {
       })
 }
 
-/// The 100825 tally calls the regular-relationship tally first, then walks the
+/// The 101081 tally calls the regular-relationship tally first, then walks the
 /// game relationships inline (`1`, `3`, `4`) and fills all 8 qwords of `sret`.
-fn tally_100825(image: &Image<'_>, func: usize) -> bool {
+fn tally_101081(image: &Image<'_>, func: usize) -> bool {
    const ENTRY: Pattern = Pattern::new(
       "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 49 89 F5 49 89 FE",
    );
@@ -1386,35 +1285,6 @@ fn tally_100825(image: &Image<'_>, func: usize) -> bool {
       return false;
    };
    sorts_relationships(image, regular) && fills_sret_words(code, func, 8)
-}
-
-/// The 2498 tally branches on types 3 and 4 instead of using a jump table.
-/// Its hidden return pointer is spilled and restored before it fills five
-/// qwords. Check the stores through that pointer, not unrelated frame stores.
-#[cfg(feature = "phoenix-2498")]
-fn tally_2498(image: &Image<'_>, func: usize) -> bool {
-   // After the frame setup, save the store from `rsi` and the slot from `rdi`.
-   const ENTRY: Pattern = Pattern::new(
-      "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 48 89 F3 49 89 FE",
-   );
-   if Abi::of(image) != Abi::SysV || image.pointer_width != 8 {
-      return false;
-   }
-   let Ok(code) = function_code(image, func, "relationship tally") else {
-      return false;
-   };
-   if !ENTRY.matches_at(code) {
-      return false;
-   }
-   let sorts = phoenix_hook::x86::disasm(code, func, usize::MAX)
-      .windows(4)
-      .any(|lines| {
-         lines[0].text == "cmp eax,3"
-            && lines[1].text.starts_with("je ")
-            && lines[2].text == "cmp eax,4"
-            && lines[3].text.starts_with("jne ")
-      });
-   sorts && fills_sret_words(code, func, 5)
 }
 
 /// Whether `func` switches on a relationship type, 1 to 4, through a jump
@@ -1774,7 +1644,7 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
    let page = image
       .read(page_start, page_len)
       .ok_or("Developer Mode page is unmapped")?;
-   // Decode from the entry: in 2498 the byte window before the anchor also
+   // Decode from the entry: the byte window before the anchor also
    // contains a call-shaped operand inside an earlier instruction.
    let page = disasm(page, page_start, usize::MAX);
    let (before_dev, after_dev) = page.split_at(page.partition_point(|line| line.addr < lea_dev));
@@ -3826,82 +3696,6 @@ pub fn media_fetch(image: &Image<'_>) -> Found<usize> {
    Ok(func)
 }
 
-/// `serde_json::to_value::<Message>`, which Phoenix runs to store a message,
-/// and `drop_in_place::<serde_json::Value>`, which frees what it returns.
-#[derive(Clone, Copy, Debug)]
-pub struct MessageJson {
-   /// `fn(out: *mut Result<Value, Error>, message: *const Message)`.
-   pub to_value:   usize,
-   /// `fn(value: *mut Value)`.
-   pub drop_value: usize,
-}
-
-/// Locates [`MessageJson`].
-///
-/// `to_value` is the one function that loads `"mention_everyone"` whose first
-/// string is the struct name `Message` and whose next are the fields `id`,
-/// `channel_id` and `guild_id`, with a `type` key and no `kind` (another
-/// `Message` model's). The drop glue reads `Value`'s tag from the niche in its
-/// first word (`5` for an object), and drops an object's index table of
-/// 8-byte slots aligned to 16; every copy of it is the same function.
-pub fn message_json(image: &Image<'_>) -> Found<MessageJson> {
-   const DECODE: Pattern = Pattern::new(
-      "48 8B ?? 48 B9 00 00 00 00 00 00 00 80 48 31 C1 48 85 C0 B8 05 00 00 00 48 0F 48 C1 48 83 \
-       F8 03",
-   );
-   let leas = lea_index(image);
-   let mut funcs: Vec<(usize, usize)> = image
-      .find_bytes(b"mention_everyone")
-      .into_iter()
-      .flat_map(|name| leas.sites(name))
-      .filter_map(|site| image.function_bounds(site))
-      .collect();
-   funcs.sort_unstable();
-   funcs.dedup();
-   let starts = |s: &[u8], prefix: &[u8]| s.starts_with(prefix);
-   let found: Vec<usize> = funcs
-      .into_iter()
-      .filter(|&(start, end)| {
-         let Some(code) = image.read(start, end - start) else {
-            return false;
-         };
-         let strings: Vec<&[u8]> = rip_leas(code, start)
-            .filter_map(|(_, target)| image.read(target, 16))
-            .collect();
-         let [first, id, channel, guild, ..] = strings.as_slice() else {
-            return false;
-         };
-         starts(first, b"Message")
-            && starts(id, b"id")
-            && starts(channel, b"channel_id")
-            && starts(guild, b"guild_id")
-            && strings.iter().any(|s| starts(s, b"type"))
-            && !strings.iter().any(|s| starts(s, b"kind"))
-      })
-      .map(|(start, _)| start)
-      .collect();
-   let to_value = one("Message to_value", &found)?;
-
-   let table_drop: &[u8] = match Abi::of(image) {
-      Abi::Win64 => &[0x41, 0xB8, 8, 0, 0, 0, 0x41, 0xB9, 0x10, 0, 0, 0],
-      Abi::SysV => &[0xBA, 8, 0, 0, 0, 0xB9, 0x10, 0, 0, 0],
-   };
-   let drop_value = image
-      .scan(DECODE)
-      .into_iter()
-      .find_map(|hit| {
-         let start = image.function_containing(hit)?;
-         let tail = image.read(hit, 0xA0)?;
-         (hit - start < 0x30 && tail.windows(table_drop.len()).any(|w| w == table_drop))
-            .then_some(start)
-      })
-      .ok_or("serde_json::Value drop glue not found")?;
-   Ok(MessageJson {
-      to_value,
-      drop_value,
-   })
-}
-
 /// Each `lea r64, [rip + disp32]` in `code` mapped at `addr`, as (instruction,
 /// target).
 fn rip_leas(code: &[u8], addr: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
@@ -4008,16 +3802,16 @@ mod hook_slot_tests {
          pdata:         None,
          pointer_width: 8,
       };
-      // Build 2498 (`ecx`, `edx`).
-      let img_2498 = make_image(vec![
+      // Old SysV shape (`ecx`, `edx`).
+      let img_old = make_image(vec![
          0x40, 0x0F, 0xB6, 0xCF, 0xB0, 0x01, 0x8D, 0x51, 0xF7, 0x83, 0xFA, 0x0F, 0x77,
       ]);
-      assert_eq!(settings_visibility(&img_2498), Ok(0x100B));
-      // Build 2.0.100825 (`edx`, `edi`).
-      let img_100825 = make_image(vec![
+      assert_eq!(settings_visibility(&img_old), Ok(0x100B));
+      // Current SysV shape (`edx`, `edi`).
+      let img_new = make_image(vec![
          0x40, 0x0F, 0xB6, 0xD7, 0xB0, 0x01, 0x8D, 0x7A, 0xF7, 0x83, 0xFF, 0x0F, 0x77,
       ]);
-      assert_eq!(settings_visibility(&img_100825), Ok(0x100B));
+      assert_eq!(settings_visibility(&img_new), Ok(0x100B));
       // Mismatched `movzx ecx, dil` vs `lea edx, [edx - 9]`.
       let mismatched_lea = make_image(vec![
          0x40, 0x0F, 0xB6, 0xCF, 0xB0, 0x01, 0x8D, 0x52, 0xF7, 0x83, 0xFA, 0x0F, 0x77,

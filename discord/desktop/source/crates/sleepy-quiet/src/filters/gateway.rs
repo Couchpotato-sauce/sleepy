@@ -423,7 +423,6 @@ const DECLUTTER_MARKERS: &[u8] = packed!(
    "virtual_currency",
    "virtualCurrency",
    "promotion",
-   "outbound_promotion",
    "user_offers",
    "special_events",
    "trial",

@@ -445,15 +445,22 @@ unsafe extern "C" fn poll_detour(
    future: *mut c_void,
    cx: *mut c_void,
 ) -> *mut c_void {
-   let installed = INSTALLED
-      .get()
-      .expect("poll_detour only runs after INSTALLED is set");
+   let Some(installed) = INSTALLED.get() else {
+      return out;
+   };
    if out.is_null() {
       return out;
    }
    // SAFETY: forward to the original `SendFuture::poll` with the caller's
-   // result buffer, which is as large as this build writes.
-   unsafe { (installed.poll)(out, future, cx) };
+   // result buffer, which is as large as this build writes. A host panic must
+   // not unwind across this `extern "C"` detour.
+   let polled = panic::catch_unwind(AssertUnwindSafe(|| unsafe {
+      (installed.poll)(out, future, cx)
+   }));
+   if polled.is_err() {
+      log::error!("quiet: HTTP poll panicked; returning the result buffer");
+      return out;
+   }
 
    let Some(layout) = installed.responses else {
       return out;

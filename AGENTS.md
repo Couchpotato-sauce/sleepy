@@ -52,26 +52,27 @@ discord/desktop/install-user.sh
 # System package
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-2-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 `/usr/bin/discord-phoenix`, and the loader and seed at
 `/usr/lib/discord-phoenix`.
 
-The staged package is `0.1.0.2498-7`; the installed rootless and system copy
-is still `0.1.0.2498-5` until you install the new package. The app tree is
-`discord/build/desktop-current -> desktop-2498` (version
-`0.1.0-dev.20261202182935.gd033504`, build ID `d4213d3f…`) and the loader is
-`fe7cf2fe…` (1,201,880 bytes). The only target feature is `phoenix-2498`; the
-2334 and 2383 recipes and the desktop reaction-image fixes are gone. The 2498
-server-tag, store-persist, access-gate, GPUI-builder and counts recipes are
-included; the remaining five locator gaps are listed in CLAUDE.md.
+The package is `0.1.0.101081-2`. The app tree is
+`discord/build/desktop-current -> desktop-101081` (version
+`0.1.0-dev.20261208164519.gf132411`, build ID `1bbb78e7…`) and the rootless
+loader is `433f4076…` (1,198,896 bytes). The only target feature is
+`phoenix-101081`; the 2498 and 100825 recipes are gone. The 101081
+server-tag, store-persist, access-gate, GPUI-builder, relationship-count,
+gateway-registry, ElementId and voice-summary recipes are included; the remaining five locator gaps are
+listed in CLAUDE.md. See the
+[101081 port note](discord/reference/desktop-101081-port-2026-12-09.md).
 
 The release profile builds dependencies at `opt-level = "z"` and
 `sleepy-quiet` at `s`. That kept the 2383 warm prepare in the single-digit
-milliseconds; a full `z` build made it 17 ms. The stripped 2498 loader is
-1,201,880 bytes; a small custom instruction formatter replaced the iced Intel
+milliseconds; a full `z` build made it 17 ms. The stripped 101081 loader is
+1,198,896 bytes; a small custom instruction formatter replaced the iced Intel
 formatter and its `intel` feature. A networkless sandbox measured a 2.93 ms
 warm prepare (249 ms cold); the write reduction is described in CLAUDE.md.
 
@@ -84,7 +85,7 @@ an optional upstream checkout for research only.
 | Hook | Effect |
 | --- | --- |
 | `Div::id` | `display: none` for promo rows and boost/shop families, including the `ElementId` variant and the Guild Powerups **Boost Goal** card; writes `font_family` on every named id'd Div |
-| `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block; color-emoji labels use the system font on 2498 |
+| `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block; color-emoji labels use the system font |
 | pending-count builders | Hides friend and message request badges |
 | gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, opt-in channel-array position sort (default off) |
 | voice order | Forces `channel_hoisting` off and removes the visual experiment assignment; the joined row still hoists through the native active-now path |
@@ -97,19 +98,19 @@ an optional upstream checkout for research only.
 
 The gateway can sort each guild snapshot's `channels` array by `position`,
 with the channel id as a stable tiebreak, but `sortGuildChannels` now defaults
-off: the rewrite made the 2498 channel list jump to the bottom, and the live
-test with it off stopped the jump. The gateway also forces the per-guild
+off: the rewrite made the channel list jump to the bottom, and the live
+test with it off stopped the jump; 101081 still jumps. The gateway also forces the per-guild
 `channel_hoisting` user setting off in `READY`, `READY_SUPPLEMENTAL`,
 `USER_GUILD_SETTINGS_UPDATE` and the `GET /users/@me/guilds/settings`
 response, and removes the `2025-12_voice_channel_hoisting` assignment; that
-experiment only styles the row. The 2498 store does not carry the
+experiment only styles the row. The store does not carry the
 `channel_hoisting` key, and a joined voice channel still moves to the top
-through the native active-now path. The next step is a sanitized
+through the native active-now path. The 101081 case remains unresolved. The next step is a sanitized
 producer/renderer trace, not another guess.
 
 The server tag badge patch covers the rows whose streamed user objects the
 HTTP filter never sees. It is gated by `serverTags`, checks the exact Phoenix
-0.1.0.2498 build, the branch bytes, and the destination, and runs once at
+2.0.101081 build, the branch bytes, and the destination, and runs once at
 startup. Turning the setting off takes effect on the next start, not in the
 running client.
 

@@ -41,6 +41,7 @@ DEFAULTS = {
         "staffTag": True,
         "serverBoost": True,
         "serverShop": True,
+        "voiceSummary": True,
     },
     "notrack": {"disableAnalytics": True, "allowBadgeTracking": False},
     "clearUrls": True,

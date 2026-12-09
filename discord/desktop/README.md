@@ -1,7 +1,7 @@
 # Desktop Phoenix
 
 The desktop entry and the `discord-phoenix` command start the current Phoenix
-tree (0.1.0.2498). `arch/` holds the launcher, desktop entry, and icon.
+tree (2.0.101081). `arch/` holds the launcher, desktop entry, and icon.
 
 | Path | Purpose |
 | --- | --- |
@@ -20,9 +20,8 @@ The shipping path is the loader's GPUI `Div::id` hooks: they set
 `serverShop` switch also removes the shop guild features (`GUILD_PRODUCTS`,
 `CREATOR_STORE_PAGE`, subscription features) from guild and READY payloads,
 which removes the Server Shop row next to Browse Channels at its source. The
-2334-only Server Boosts section and goal patches are gone; the section stays
-stock on 2498 and boost rows are hidden by their Div ids where the client
-builds them. The gateway filter normalizes live guild premium fields.
+old Server Boosts section and goal patches are gone; the section stays stock
+and boost rows are hidden by their Div ids where the client builds them. The gateway filter normalizes live guild premium fields.
 
 The gateway also handles voice channel order. It can sort each guild
 snapshot's `channels` array by `position`, with the channel id as a stable
@@ -51,7 +50,7 @@ still misses, so the row may keep its stock label; the section locator and the
 switches otherwise load. **Server tags** (`serverTags`, with legacy
 `clanTags` accepted) and **Profile decorations** strip guild and clan tags,
 avatar decorations, banners, nameplates, effects and frames from the gateway
-and HTTP payloads, including the 2498 `_id`/`_sku_id` variants and your own
+and HTTP payloads, including the `_id`/`_sku_id` variants and your own
 `/users/@me` profile. Both are on by default. The HTTP half now works because
 the host allocator locator follows the ELF GOT shim; without that allocator,
 only gateway payloads are filtered. `GUILD_TAGS` features are stripped, the
@@ -67,13 +66,13 @@ components, the DM row's absent-tag path, the DM header tag and the shared
 user record's tag field. The DM row path marks the tag absent before the pill
 is composed, so the text and icon both stay out of the row; the user record
 path stops the tag clone, so profiles and member rows see no tag either. The
-patches check the exact Phoenix 0.1.0.2498 build, the branch bytes and each
-destination, and apply once at startup. The profile-decoration and effect
-render patches also read your settings at startup. Banner asset matching is
+patches check the exact Phoenix 2.0.101081 build, the branch bytes and each
+destination, and apply once at startup. The HTTP and Div-id fallbacks read
+your settings at startup. Banner asset matching is
 shared with guild banners, and the Div-id fallback can hide cosmetic controls.
 To opt out of those startup changes, turn **Profile decorations** off and
 restart when you are not in a call. See the
-[2498 release verification](../reference/codex-final-2026-12-04.md) for what the
+[101081 port note](../reference/desktop-101081-port-2026-12-09.md) for what the
 sandbox run does and does not verify.
 
 The loader also removes the Alpha build-expiry killswitch. It finds the state
@@ -83,9 +82,10 @@ leave the shipped check in place.
 
 The system-font switch rewrites `StyleRefinement.text.font_family` on every
 hooked `Div` and `TextBlock` to the desktop family from
-`fc-match -f %{family[0]} sans-serif`. Phoenix 2498 applies the system font to
-color-emoji labels too; the 2334 host-font exemption is gone. Set
-`SLEEPY_SYSTEM_FONT` to override the family.
+`fc-match -f %{family[0]} sans-serif`. The style-default constructor stays
+stock, matching Sunbird, so embed text keeps its own family and metrics. The
+client applies the system font to color-emoji labels too; the old host-font
+exemption is gone. Set `SLEEPY_SYSTEM_FONT` to override the family.
 The family is cached in `$XDG_CACHE_HOME/discord-phoenix/font-family` with a
 fontconfig stamp, so later starts skip the lookup until a font changes.
 The family is resolved at launch; the switch applies to styles written after
@@ -95,9 +95,9 @@ The loader releases its temporary locator index and returns free allocator
 pages once at startup. The install ships a locator seed next to the loader, so
 the first start after an install is shorter than a full scan instead of
 scanning the 467 MB binary. The last 2334 full-hook warm measurement was
-4.88 ms on the old loader (historical). The shipped seed is now keyed to the
-2498 build; a sandbox run installed every hook and measured a 2.93 ms warm
-prepare (88 µs access gate, 24 µs font) and a 249 ms cold prepare. A cold
+4.88 ms on the old loader (historical). The shipped seed is keyed to the
+101081 build; a sandbox run installed every hook and measured a 251 ms cold
+prepare. Later starts reuse the seed and revalidate every hit. A cold
 fontconfig cache adds about 170 ms. The loader still revalidates every hit
 before using it.
 
@@ -142,8 +142,9 @@ loader blocks the Sentry, errmon and external-reports hosts at the transport.
 The launcher clears queued crash files when no client is running.
 
 Both install paths read `discord/build/desktop-current/root`. Extract the
-Phoenix 0.1.0.2498 development build there first; the app tree is not checked
-in. The public manifest is
+Phoenix 2.0.101081 development build there first; the app tree is not checked
+in. The current package is
+`https://development.dl2.discordapp.net/distro/phoenix/development/linux/x64/2.0.101081/full.distro`. The public manifest is
 `https://updates.discord.com/distributions/phoenix/manifests/latest?channel=development&platform=linux&arch=x64`.
 
 Build the loader from the published source workspace:
@@ -152,31 +153,37 @@ Build the loader from the published source workspace:
 discord/desktop/source/build.sh
 ```
 
-The default build targets Linux Phoenix 0.1.0.2498. `phoenix-2498` is the only
-target feature; the 2334 and 2383 recipes were dropped.
+The default build targets Linux Phoenix 2.0.101081. `phoenix-101081` is the
+only target feature; the 2498 and 100825 recipes were dropped.
 
 ```sh
-# Shipped 2498 loader
+# Shipped 101081 loader
 cargo build --locked --release --target-dir target -p sleepy-quiet
 
 # Offline locator checker
 cargo build --locked --release --target-dir target -p sigscan
 ```
 
-The 2498 build includes the server-tag, store-persist, access-gate,
-GPUI-builder and pending/relationship-count recipes. The desktop reaction-image
-fixes and the diagnostic optimistic-delete locator are gone. `sigscan` reports
-only the five known misses: Wayland frame, settings label, message body,
-message context menu and native text fields. Generic Div hide/font hooks,
-HTTP/gateway filters, pending counts and shape-located expiry remain enabled.
-See the [2498 note](../reference/desktop-2498-2026-12-03.md).
+The 101081 build includes the server-tag, store-persist, access-gate,
+GPUI-builder, pending/relationship-count, gateway-registry and both ElementId
+recipes. `declutter.voiceSummary` hides the channel row summary and the
+voice-category anchors that resize when people join or leave a VC. The loader
+also NOPs the channel-list producer's joined-channel forced-include, so a
+joined VC stays in its category; set `SLEEPY_NO_VOICE_PIN=1` to keep the stock
+jump. The desktop reaction-image fixes and cosmetic
+asset sites stay stock. `sigscan` reports only the five known misses: Wayland
+frame, message body, message context menu, native text fields and emoji check.
+Generic Div hide/font hooks, HTTP/gateway filters, pending counts and
+shape-located expiry remain enabled. See the
+[101081 note](../reference/desktop-101081-port-2026-12-09.md).
 
 Regenerate `native/quiet-locators.json` when the signature sources or a
 loader-local scan change. Bump `locs::VERSION` for a loader-local scan change.
-The locator cache key includes the target (`2498`), so old seeds are not
+The locator cache key includes the target (`101081`), so old seeds are not
 reused across builds. Run the new loader once under `bwrap`
 with an empty cache and no network or display. Copy the regenerated seed into
-`native/quiet-locators.json` and reinstall. Leave your live cache in place: the
+`native/quiet-locators.json` and reinstall. Empty scan results are stored and
+reused as recorded misses; the seed key covers the image and source. Leave your live cache in place: the
 launcher replaces a seed copy that is missing or older, and the loader
 revalidates every hit before use.
 
@@ -185,7 +192,7 @@ Build and install the system package from the extracted tree:
 ```sh
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2498-7-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-2-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at

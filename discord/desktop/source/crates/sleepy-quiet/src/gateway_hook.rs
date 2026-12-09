@@ -123,9 +123,19 @@ fn call(
    event: &GatewayEvent,
    ctx: *mut c_void,
 ) -> *mut HandlerResult {
-   // SAFETY: forwarded to the registry's own handler, with the same result
-   // buffer, store, and context the host passed to the detour.
-   unsafe { (gateway.originals[id.index()])(out, store, event, ctx) }
+   // The host handler is foreign code. A panic in it must not unwind across
+   // this `extern "C"` detour, and the original must still run at most once.
+   let forwarded = panic::catch_unwind(AssertUnwindSafe(|| {
+      // SAFETY: forwarded to the registry's own handler, with the same result
+      // buffer, store, and context the host passed to the detour.
+      unsafe { (gateway.originals[id.index()])(out, store, event, ctx) }
+   }));
+   if let Ok(ret) = forwarded {
+      ret
+   } else {
+      log::error!("quiet: gateway host handler panicked; returning OK");
+      ok(out)
+   }
 }
 
 /// Returns `OK` in the host's own result buffer without reading it.
@@ -143,9 +153,9 @@ unsafe extern "C" fn detour(
    event: *const GatewayEvent,
    ctx: *mut c_void,
 ) -> *mut HandlerResult {
-   let gateway = GATEWAY
-      .get()
-      .expect("the slots point here only after GATEWAY is set");
+   let Some(gateway) = GATEWAY.get() else {
+      return ok(out);
+   };
    if event.is_null() {
       return ok(out);
    }

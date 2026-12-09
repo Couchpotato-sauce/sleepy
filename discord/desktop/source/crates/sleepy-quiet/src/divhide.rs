@@ -24,7 +24,7 @@ type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
 
 static ORIGINAL_A: OnceLock<IdFn> = OnceLock::new();
 static ORIGINAL_B: OnceLock<IdFn> = OnceLock::new();
-static ORIGINAL_ELEM: OnceLock<IdElemFn> = OnceLock::new();
+static ORIGINAL_ELEM: [OnceLock<IdElemFn>; 2] = [const { OnceLock::new() }; 2];
 static IMAGE: std::sync::atomic::AtomicPtr<Image<'static>> =
    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
@@ -311,6 +311,13 @@ pub fn install(image: &Image<'static>) {
       log::warn!("div rows: Div::id prologue not found");
       return;
    }
+   if funcs.len() > 2 {
+      log::warn!(
+         "div rows: {} Div::id prologue hits, expected one or two; leaving them stock",
+         funcs.len()
+      );
+      return;
+   }
    let gpui = match crate::locs::gpui(image) {
       Ok(gpui) => gpui,
       Err(err) => {
@@ -336,7 +343,7 @@ pub fn install(image: &Image<'static>) {
       "41 57 41 56 53 48 83 EC 30 48 89 F3 49 89 FE C6 44 24 08",
    );
    const HOOK_LEN: usize = 20;
-   for (index, &func) in funcs.iter().take(2).enumerate() {
+   for (index, &func) in funcs.iter().enumerate() {
       let detour = if index == 0 {
          detour_a as *const () as usize
       } else {
@@ -360,10 +367,11 @@ pub fn install(image: &Image<'static>) {
    install_element_id(image);
 }
 
-/// The `Div::id(ElementId)` monomorphization takes the id struct by pointer,
+/// The `Div::id(ElementId)` monomorphizations take the id struct by pointer,
 /// so the two `&str` hooks never see ids such as the `guild-powerups` card.
 /// The prologue hits include unrelated builders; the shared element offset
-/// after the context accessor identifies the id variant this build uses.
+/// after the context accessor identifies the id variants this build uses.
+/// 101081 has two: the plain div id and the stateful/child variant.
 fn install_element_id(image: &Image<'static>) {
    let hits = crate::locs::find_bytes(image, "scan:divhide-element-id", &ELEM_PROLOGUE);
    let candidates = hits
@@ -375,35 +383,43 @@ fn install_element_id(image: &Image<'static>) {
             .is_some_and(|code| code.windows(ELEM_OFFSET.len()).any(|w| w == ELEM_OFFSET))
       })
       .collect::<Vec<_>>();
-   let [func] = candidates.as_slice() else {
-      log::warn!("div rows: Div::id(ElementId) not found");
+   if candidates.is_empty() || candidates.len() > 2 {
+      log::warn!(
+         "div rows: Div::id(ElementId) found {} candidates, expected 1 or 2",
+         candidates.len()
+      );
       return;
-   };
-   let prologue = phoenix_hook::pattern::Pattern::new(
-      "41 57 41 56 41 54 53 48 83 EC 28 49 89 D7 48 89 F3 49 89 FE",
-   );
-   // SAFETY: constructor time, before Discord's threads. The trampoline is
-   // published before the entry patch, and the located function has the
-   // checked prologue and element-offset sequence.
-   let hooked = unsafe {
-      image.hook_entry_with(
-         *func,
-         prologue,
-         ELEM_PROLOGUE.len(),
-         detour_elem as *const () as usize,
-         |trampoline| {
-            // SAFETY: the trampoline replays the displaced prologue.
-            let original = std::mem::transmute::<usize, IdElemFn>(trampoline);
-            let _ = ORIGINAL_ELEM.set(original);
-         },
-      )
-   };
-   match hooked {
-      Ok(_) => log::info!("div rows: GPUI ElementId hide hooked @ {func:#x}"),
-      Err(err) => log::warn!("div rows: ElementId: {err}"),
+   }
+   let detours = [
+      detour_elem_a as *const () as usize,
+      detour_elem_b as *const () as usize,
+   ];
+   for (index, &func) in candidates.iter().enumerate() {
+      let prologue = phoenix_hook::pattern::Pattern::new(
+         "41 57 41 56 41 54 53 48 83 EC 28 49 89 D7 48 89 F3 49 89 FE",
+      );
+      // SAFETY: constructor time, before Discord's threads. The trampoline is
+      // published before the entry patch, and the located function has the
+      // checked prologue and element-offset sequence.
+      let hooked = unsafe {
+         image.hook_entry_with(
+            func,
+            prologue,
+            ELEM_PROLOGUE.len(),
+            detours[index],
+            |trampoline| {
+               // SAFETY: the trampoline replays the displaced prologue.
+               let original = std::mem::transmute::<usize, IdElemFn>(trampoline);
+               let _ = ORIGINAL_ELEM[index].set(original);
+            },
+         )
+      };
+      match hooked {
+         Ok(_) => log::info!("div rows: GPUI ElementId hide hooked @ {func:#x}"),
+         Err(err) => log::warn!("div rows: ElementId @ {func:#x}: {err}"),
+      }
    }
 }
-
 
 unsafe extern "C" fn detour_a(
    out: *mut u8,
@@ -493,6 +509,7 @@ struct IdFlags {
    tag:      bool,
    cosmetic: bool,
    orbs:     bool,
+   voice:    bool,
 }
 
 impl IdFlags {
@@ -505,6 +522,7 @@ impl IdFlags {
          || self.tag
          || self.cosmetic
          || self.orbs
+         || self.voice
    }
 }
 
@@ -518,6 +536,8 @@ fn classify(id: &[u8], settings: config::Flags) -> IdFlags {
       tag:      settings.server_tags && is_server_tag(id),
       cosmetic: settings.profile_decorations && is_decoration(id),
       orbs:     settings.orbs && is_orb(id),
+      voice:    settings.voice_summary
+         && (id.starts_with(b"voice-summary") || id.starts_with(b"voice-category-anchor")),
    };
    log_ui(id, result.hidden());
    result
@@ -621,7 +641,22 @@ unsafe fn element_name<'a>(id: *const u8, image: &'a Image<'_>) -> Option<&'a [u
    segment.bytes.get(ptr - segment.addr..end - segment.addr)
 }
 
-unsafe extern "C" fn detour_elem(out: *mut u8, div: *mut u8, id: *const u8) -> *mut u8 {
+unsafe extern "C" fn detour_elem_a(out: *mut u8, div: *mut u8, id: *const u8) -> *mut u8 {
+   // SAFETY: this detour replaced the first ElementId monomorphization.
+   unsafe { detour_elem(out, div, id, &ORIGINAL_ELEM[0]) }
+}
+
+unsafe extern "C" fn detour_elem_b(out: *mut u8, div: *mut u8, id: *const u8) -> *mut u8 {
+   // SAFETY: this detour replaced the second ElementId monomorphization.
+   unsafe { detour_elem(out, div, id, &ORIGINAL_ELEM[1]) }
+}
+
+unsafe fn detour_elem(
+   out: *mut u8,
+   div: *mut u8,
+   id: *const u8,
+   original: &OnceLock<IdElemFn>,
+) -> *mut u8 {
    let (flags, named, settings) = catch_unwind(AssertUnwindSafe(|| {
       let image = IMAGE.load(Ordering::Acquire);
       let settings = config::flags();
@@ -638,7 +673,7 @@ unsafe extern "C" fn detour_elem(out: *mut u8, div: *mut u8, id: *const u8) -> *
       }
    }))
    .unwrap_or_else(|_| (IdFlags::default(), false, config::Flags::default()));
-   let original = *ORIGINAL_ELEM.wait();
+   let original = *original.wait();
    // SAFETY: forwards Div::id(ElementId)'s own arguments.
    let ret = unsafe { original(out, div, id) };
    // A non-name variant has no readable id, so leave its style alone rather
@@ -769,6 +804,36 @@ mod tests {
          ..config::Flags::default()
       };
       assert!(classify(b"orb-void-stage", promo).hidden());
+   }
+
+   #[test]
+   fn hides_voice_summary_and_category_anchors_only_when_enabled() {
+      let on = config::Flags {
+         voice_summary: true,
+         ..config::Flags::default()
+      };
+      for id in [
+         &b"voice-summary"[..],
+         &b"voice-summary-1"[..],
+         &b"voice-category-anchor"[..],
+         &b"voice-category-anchor-123"[..],
+      ] {
+         assert!(
+            classify(id, on).hidden(),
+            "{:?} was kept",
+            String::from_utf8_lossy(id)
+         );
+      }
+      for id in [&b"voice-users"[..], &b"voice-panel"[..], &b"channel-voice"[..]] {
+         assert!(
+            !classify(id, on).hidden(),
+            "{:?} was hidden",
+            String::from_utf8_lossy(id)
+         );
+      }
+      let off = config::Flags::default();
+      assert!(!classify(b"voice-summary", off).hidden());
+      assert!(!classify(b"voice-category-anchor-123", off).hidden());
    }
 
    #[test]

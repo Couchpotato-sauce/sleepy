@@ -1460,7 +1460,7 @@ mod tests {
 
    #[test]
    fn arg_use_tracks_value_through_sub_lea_and_cmov_dispatch() {
-      // Body-tag jump-table clamp in 2.0.100825 `ReqwestTransport::send`:
+      // Body-tag jump-table clamp in the Linux `ReqwestTransport::send`:
       // `sub` + `cmovae` + `lea` must keep `Holds::Value(0x78)` intact through
       // `movsxd`.
       let code = [

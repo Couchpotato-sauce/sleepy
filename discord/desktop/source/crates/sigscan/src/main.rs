@@ -362,20 +362,6 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
                Ok(format!("{} [{}]", at(func), point(func)?))
             }),
          );
-         let json = desktop::message_json(image);
-         report(
-            "message json",
-            json
-               .as_ref()
-               .map(|found| {
-                  format!(
-                     "to_value {}, drop {}",
-                     at(found.to_value),
-                     at(found.drop_value)
-                  )
-               })
-               .map_err(Clone::clone),
-         );
       },
       Machine::Aarch64 if macho => {
          report(

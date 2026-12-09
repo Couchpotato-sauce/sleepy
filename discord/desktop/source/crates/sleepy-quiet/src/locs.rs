@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 21;
+const VERSION: u32 = 23;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -166,14 +166,21 @@ fn seed_path() -> Option<PathBuf> {
 /// Addresses of `needle`, saved under `name`. The cached hits are checked
 /// against the needle on load, so a stale entry falls back to a fresh scan.
 pub fn find_bytes(image: &Image<'_>, name: &'static str, needle: &[u8]) -> Vec<usize> {
-   if let Some(found) = cached::<Vec<usize>>(name)
-      && !found.is_empty()
-      && found
+   if let Some(found) = cached::<Vec<usize>>(name) {
+      // An empty saved result is a recorded miss. The cache key covers the
+      // image, locator version and signature source, so re-scanning it on
+      // every start only repeats the same 25 ms miss.
+      if found.is_empty() {
+         count_reused();
+         return found;
+      }
+      if found
          .iter()
          .all(|&addr| image.read(addr, needle.len()) == Some(needle))
-   {
-      count_reused();
-      return found;
+      {
+         count_reused();
+         return found;
+      }
    }
    let found = image.find_bytes(needle);
    store(name, &found);

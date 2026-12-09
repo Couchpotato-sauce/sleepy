@@ -277,16 +277,46 @@ fn walk_flat(image: &Image<'_>, seed: &'static str) -> Result<Vec<GatewayEntry>,
    let mut seeds = table_entries(image, seed, 2 * image.pointer_width);
    seeds.sort_unstable();
    seeds.dedup();
-   match seeds.as_slice() {
-      [(slot, _)] => Ok(walk_from_slot(image, *slot)),
-      [] => Err(Error::NotFound { seed }),
-      _ => {
-         Err(Error::Ambiguous {
-            seed,
-            slots: seeds.iter().map(|(slot, _)| *slot).collect(),
-         })
-      },
+   if seeds.is_empty() {
+      return Err(Error::NotFound { seed });
    }
+   // Desktop builds can emit duplicate copies of the static domain table
+   // across codegen units. Walk the largest table first and merge identical
+   // entries; a name that resolves to two handlers in equally sized tables is
+   // still ambiguous. Smaller stray tables are registrations from another
+   // component, not the domain slice the dispatcher walks.
+   let mut tables: Vec<(usize, Vec<GatewayEntry>)> = seeds
+      .iter()
+      .map(|&(slot, _)| (slot, walk_from_slot(image, slot)))
+      .collect();
+   tables.sort_unstable_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+   let mut out: Vec<GatewayEntry> = Vec::new();
+   let mut source_size: HashMap<String, usize> = HashMap::new();
+   for (_, entries) in tables {
+      let size = entries.len();
+      for entry in entries {
+         if let Some(existing) = out.iter_mut().find(|known| known.name == entry.name) {
+            if existing.handler != entry.handler {
+               if source_size.get(&entry.name).is_none_or(|&origin| origin <= size) {
+                  return Err(Error::Ambiguous {
+                     seed,
+                     slots: seeds.iter().map(|(slot, _)| *slot).collect(),
+                  });
+               }
+               continue;
+            }
+            for slot in entry.slots {
+               if !existing.slots.contains(&slot) {
+                  existing.slots.push(slot);
+               }
+            }
+         } else {
+            source_size.insert(entry.name.clone(), size);
+            out.push(entry);
+         }
+      }
+   }
+   Ok(out)
 }
 
 /// Checks whether `slice_start` is referenced by a 5-word `libdiscord` domain

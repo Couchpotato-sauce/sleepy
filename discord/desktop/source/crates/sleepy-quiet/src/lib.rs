@@ -26,8 +26,8 @@
 //! gateway handlers for the native filters in [`filters`]. It does not embed
 //! a JavaScript engine.
 
-#[cfg(not(feature = "phoenix-2498"))]
-compile_error!("sleepy-quiet is built for Phoenix 0.1.0.2498; enable `phoenix-2498`");
+#[cfg(not(feature = "phoenix-101081"))]
+compile_error!("sleepy-quiet is built for Phoenix 2.0.101081; enable `phoenix-101081`");
 
 /// Joins string literals into one newline-delimited blob. A packed list ships
 /// one separator byte per entry instead of a 16-byte slice header; the
@@ -40,7 +40,6 @@ macro_rules! packed {
 
 mod composer;
 mod config;
-mod cosmetic_assets;
 mod counts;
 mod crash;
 mod divhide;
@@ -58,6 +57,7 @@ mod store_persist;
 mod stream;
 mod tag_badges;
 mod textblock;
+mod voice_pin;
 
 use std::{
    ffi::OsStr,
@@ -392,23 +392,16 @@ fn prepare(path: String) -> Result<(), String> {
    // `prepare` returns. Leak the descriptor, not the mapping: the segments
    // point into the process executable, which lives for the whole process.
    let image = &*Box::leak(Box::new(image));
-   // The locator recipes are verified for the supported builds. A wrong-build
+   // The locator recipes are verified for the supported build. A wrong-build
    // mix would corrupt the client, so any other image stays untouched.
-   let build_2498 = phoenix_sigs::desktop::is_2498(image);
-   let build_100825 = phoenix_sigs::desktop::is_100825(image);
-   if !build_2498 && !build_100825 {
-      log::warn!(
-         "quiet: unsupported Phoenix build; the loader patches 0.1.0.2498 and 2.0.100825"
-      );
+   if !phoenix_sigs::desktop::is_101081(image) {
+      log::warn!("quiet: unsupported Phoenix build; the loader patches 2.0.101081");
       return Ok(());
    }
-   if build_100825 {
-      log::info!("quiet: 2.0.100825 recipes; emoji check stays on its inline fallback");
-   }
-   timed!("cosmetic assets", cosmetic_assets::install(image));
    timed!("locators", locs::load(image));
    timed!("build expiry", expiry::install(image));
    timed!("store persist", store_persist::install(image));
+   timed!("voice pin", voice_pin::install(image));
    timed!("server tags", tag_badges::install(image));
    timed!("access gate", open_access_gate(image));
    if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {

@@ -4,7 +4,7 @@ Sleepy is a patched Discord Phoenix client for Linux x86_64. It runs the
 native Phoenix tree with a small `LD_PRELOAD` loader and no JavaScript
 runtime: no QuickJS, no `.js` plugins, no webview, and no daemon.
 
-- App: Discord Phoenix 0.1.0.2498
+- App: Discord Phoenix 2.0.101081
 - Loader: `discord/desktop/native/libphoenix.so`
 - Install: `discord/desktop/arch/PKGBUILD` (pacman) or
   `discord/desktop/install-user.sh` (rootless)
@@ -16,18 +16,34 @@ runtime: no QuickJS, no `.js` plugins, no webview, and no daemon.
 - Documentation style:
   [`discord/reference/google-style.md`](discord/reference/google-style.md)
 
+## Repository layout
+
+| Path | What |
+| --- | --- |
+| `discord/desktop/source/` | Buildable Rust workspace for the loader and `sigscan`. |
+| `discord/desktop/native/` | Installed loader, locator seed and `quietctl.py`. |
+| `discord/desktop/arch/` | Launcher, desktop entry, icon and `PKGBUILD`. |
+| `discord/desktop/install-user.sh` | Rootless install under `~/.local`. |
+| `discord/reference/` | Dated evidence, audits and the documentation style rules. |
+| `discord/build/` | Extracted Phoenix trees used for porting and sandbox runs. |
+| `TASKS.md` | Current requests and delivered work. |
+
 ## Performance
 
-The loader size and December 4 sandbox/live rows are current; other
-performance numbers are historical samples from December 2–3, 2026. The
+The loader size and December 9 sandbox rows are current; other performance
+numbers are historical samples from December 2–4, 2026. The
 launcher skip measurement is from the December 4 stub harness. See the
-[2498 release verification](discord/reference/codex-final-2026-12-04.md) and
-the [loader optimization note](discord/reference/desktop-perf-audit-2026-12-04.md)
-for artifact hashes.
+[101081 port note](discord/reference/desktop-101081-port-2026-12-09.md) for
+current artifact hashes; the [2498 release verification](discord/reference/codex-final-2026-12-04.md)
+and the [loader optimization note](discord/reference/desktop-perf-audit-2026-12-04.md)
+are historical.
 
 | Workload | Result |
 | --- | ---: |
-| Stripped 2498 loader size (installed `b9deb55e…`; package `2498-7` builds `fe7cf2fe…`) | 1,197,472 bytes |
+| Stripped 101081 loader size (`433f4076…`) | 1,198,896 bytes |
+| Warm loader prepare, 101081 with the packaged seed (2 runs) | 2.98–3.35 ms |
+| Cold loader prepare, 101081 sandbox | 251 ms |
+| Stripped 2498 loader size (historical, `fe7cf2fe…`) | 1,197,472 bytes |
 | Warm loader prepare, 2498 with seed + font override (`38b384be…`, 6 runs) | 3.91 ms median (3.81–4.41 ms) |
 | Cosmetic patch installation, same sandbox | 165 µs median (149–183 µs; 922 µs before batching) |
 | Warm loader prepare, 2498 sandbox (networkless, font pre-resolved) | 2.93 ms |

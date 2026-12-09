@@ -11,8 +11,7 @@ use phoenix_hook::{
 
 use crate::Found;
 
-mod linux_100825;
-mod linux_2498;
+mod linux_101081;
 
 /// The verified in-place write that makes a tag row take its no-badge path.
 #[derive(Clone, Copy, Debug)]
@@ -59,13 +58,8 @@ pub fn server_tag_badges(image: &Image<'_>) -> Found<Vec<TagBadgeSkip>> {
       return Err(UNSUPPORTED.to_owned());
    }
    let base = || image.segments.iter().map(|segment| segment.addr).min().ok_or("no image base");
-   if Abi::of(image) == Abi::SysV {
-      if super::is_2498(image) {
-         return locate_recipe(image, base()?, &linux_2498::RECIPE).map(Vec::from);
-      }
-      if super::is_100825(image) {
-         return locate_recipe(image, base()?, &linux_100825::RECIPE).map(Vec::from);
-      }
+   if Abi::of(image) == Abi::SysV && super::is_101081(image) {
+      return locate_recipe(image, base()?, &linux_101081::RECIPE).map(Vec::from);
    }
    Err(UNSUPPORTED.to_owned())
 }
@@ -206,7 +200,6 @@ mod tests {
 
    #[test]
    fn recipes_keep_branch_and_clone_invariants() {
-      check_recipe(&linux_2498::RECIPE, "cmp qword ptr [rsp+4D0h],FFFFFFFFFFFFFFFFh");
-      check_recipe(&linux_100825::RECIPE, "cmp qword ptr [rsp+4E0h],FFFFFFFFFFFFFFFFh");
+      check_recipe(&linux_101081::RECIPE, "cmp qword ptr [rsp+4E0h],FFFFFFFFFFFFFFFFh");
    }
 }

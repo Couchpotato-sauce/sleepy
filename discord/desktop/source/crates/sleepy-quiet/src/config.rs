@@ -22,7 +22,7 @@ pub struct Config {
    pub notrack: NoTrack,
    pub clear_urls: bool,
    /// Sort guild snapshot channel arrays by `(position, id)`. Default off:
-   /// the rewrite caused the channel list to jump to the bottom on 2498.
+   /// the rewrite caused the channel list to jump to the bottom.
    /// Turn it on only to test snapshot reorder handling.
    pub sort_guild_channels: bool,
    /// Set `ACTIVE_CHANNELS_REMOVED` on guild channels so the channel list
@@ -71,6 +71,7 @@ pub struct Flags {
    pub server_tags: bool,
    pub profile_decorations: bool,
    pub orbs: bool,
+   pub voice_summary: bool,
    pub system_font: bool,
    pub hide_friend_requests: bool,
    pub hide_message_requests: bool,
@@ -87,6 +88,7 @@ const FLAG_HIDE_FRIEND_REQUESTS: u16 = 1 << 7;
 const FLAG_HIDE_MESSAGE_REQUESTS: u16 = 1 << 8;
 const FLAG_SERVER_TAGS: u16 = 1 << 9;
 const FLAG_ORBS: u16 = 1 << 10;
+const FLAG_VOICE_SUMMARY: u16 = 1 << 11;
 const FLAGS_READY: u16 = 1 << 15;
 
 static FLAGS: AtomicU16 = AtomicU16::new(0);
@@ -117,6 +119,9 @@ fn flag_bits(config: &Config) -> u16 {
    if config.declutter.orbs {
       bits |= FLAG_ORBS;
    }
+   if config.declutter.voice_summary {
+      bits |= FLAG_VOICE_SUMMARY;
+   }
    if config.system_font {
       bits |= FLAG_SYSTEM_FONT;
    }
@@ -139,6 +144,7 @@ fn flags_from_bits(bits: u16) -> Flags {
       server_tags: bits & FLAG_SERVER_TAGS != 0,
       profile_decorations: bits & FLAG_PROFILE_DECORATIONS != 0,
       orbs: bits & FLAG_ORBS != 0,
+      voice_summary: bits & FLAG_VOICE_SUMMARY != 0,
       system_font: bits & FLAG_SYSTEM_FONT != 0,
       hide_friend_requests: bits & FLAG_HIDE_FRIEND_REQUESTS != 0,
       hide_message_requests: bits & FLAG_HIDE_MESSAGE_REQUESTS != 0,
@@ -188,6 +194,10 @@ pub struct Declutter {
    pub server_boost: bool,
    /// Hide the Guild Shop tab and its rows.
    pub server_shop: bool,
+   /// Hide the channel row's voice participant summary and the voice-category
+   /// scroll anchors, whose geometry changes as people join and leave and
+   /// shifts the channel list.
+   pub voice_summary: bool,
 }
 
 impl Declutter {
@@ -218,6 +228,7 @@ impl Default for Declutter {
          staff_tag: true,
          server_boost: true,
          server_shop: true,
+         voice_summary: true,
       }
    }
 }

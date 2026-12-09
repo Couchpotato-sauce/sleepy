@@ -16,7 +16,7 @@ use std::sync::{
 
 use phoenix_hook::image::Image;
 
-use crate::{config, font};
+use crate::config;
 
 type TextBlockFn = unsafe extern "C" fn(*mut u8, *const u8, *const u8) -> *mut u8;
 type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
@@ -98,32 +98,26 @@ unsafe extern "C" fn detour(out: *mut u8, title: *const u8, subtitle: *const u8)
                   || text.eq_ignore_ascii_case(b"boost goal")
                   || text.eq_ignore_ascii_case(b"boost this server")
             });
-      (flags, is_tag, is_boost_label)
+      (is_tag, is_boost_label)
    }));
    let original = *ORIGINAL.wait();
    // SAFETY: forwards TextBlock::new's own arguments.
    let ret = unsafe { original(out, title, subtitle) };
-   if let Ok((flags, is_tag, is_boost_label)) = prep {
-      let changed = (is_tag || is_boost_label || flags.system_font) && !ret.is_null();
-      if changed {
-         let _ = catch_unwind(AssertUnwindSafe(|| {
-            let style_mut = STYLE_MUT.load(Ordering::Acquire);
-            if style_mut != 0 {
-               // SAFETY: the Div was just built in `ret`.
-               let style = unsafe { std::mem::transmute::<usize, StyleMutFn>(style_mut)(ret) };
-               if !style.is_null() {
-                  if is_tag || is_boost_label {
-                     // SAFETY: `display` was read from this build's StyleRefinement.
-                     unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
-                  }
-                  if flags.system_font {
-                     // SAFETY: `style` is the live StyleRefinement this call returned.
-                     unsafe { font::apply(style) };
-                  }
-               }
+   if let Ok((is_tag, is_boost_label)) = prep
+      && (is_tag || is_boost_label)
+      && !ret.is_null()
+   {
+      let _ = catch_unwind(AssertUnwindSafe(|| {
+         let style_mut = STYLE_MUT.load(Ordering::Acquire);
+         if style_mut != 0 {
+            // SAFETY: the Div was just built in `ret`.
+            let style = unsafe { std::mem::transmute::<usize, StyleMutFn>(style_mut)(ret) };
+            if !style.is_null() {
+               // SAFETY: `display` was read from this build's StyleRefinement.
+               unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
             }
-         }));
-      }
+         }
+      }));
    }
    ret
 }

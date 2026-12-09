@@ -50,3 +50,45 @@ works. If the summary hide is ineffective or the list jumps, revert the key
 and trace the 101081 retained-list viewport per the
 [100825 hoist note](desktop-100825-hoist-2026-12-06.md); do not add a
 scroll-writer patch from the older offsets.
+
+## Three-branch fix, later on December 9
+
+The earlier NOP at `0x1588_85ff` only covered the joined-id admission. The
+101081 producer at `0x1588_79bb` appends **every** channel to its ordinary
+snapshot vector first (`call 0x1584f107`, destination `[rsp+0xd0]`), and then
+appends a second copy to the hoisted vector (`Vec::push` at `0xb3331d2`,
+destination `[rsp+0xf0]`) through three branches:
+
+| RVA | Stock bytes | Meaning | Patch |
+| --- | --- | --- | --- |
+| `0x1588_85a1` | `75 15` | paired selected/active flag is set | `90 90` |
+| `0x1588_85b6` | `74 2f` | active-set test missed; go to the joined check at `0x1588_85e7`, else push | `eb 2f` (skip the push; the joined check follows) |
+| `0x1588_85ff` | `74 b7` | channel id equals the joined id | `90 90` |
+
+`sigscan ... dis 0x15888590 48` confirms the shape: `cmp byte ptr
+[rsp+4a8h],0; jne 0x158885b8` at `0x15888599`/`0x158885a1`, `test al,al; je
+0x158885e7` at `0x158885b4`/`0x158885b6`, `mov rax,[rsp+4a0h]; cmp
+rax,[r14+58h]; je 0x158885b8` at `0x158885f3`–`0x158885ff`, the shared push
+block `lea rdi,[rsp+f0h]; call 0xb3331d2` at `0x158885b8`, and the skip target
+`jmp 0x158885ce` at `0x15888601`. The enclosing function is
+`0x158879bb`–`0x15888b5b` (4512 bytes). All three sites and the bounds match
+the patch guards.
+
+`voice_pin.rs` now checks the 101081 build, the enclosing function, the exact
+stock bytes at all three sites, and writes the three patches in one
+`write_code_batch`. Every channel is already in the ordinary vector, so
+skipping the hoisted admissions leaves each row once, in category order, and
+stops the repartition that shifted the list when other members joined or left
+active voice channels. `SLEEPY_NO_VOICE_PIN=1` keeps the stock branches.
+
+Sandbox start logged `voice pin: hoisted voice rows disabled @ 3 branches`
+and reused all 17 locators. Loader `eb7a9cb0…` (1,206,776 bytes), package
+`0.1.0.101081-6` (`060e1f18…`, 362,457,865 bytes), installed to the system and
+rootless paths. The live join/leave check is pending the next restart outside
+a voice call. The check must distinguish a row **order** change (the hoisted
+vector, fixed here) from a viewport **reveal** of the joined row: if the row
+keeps its category position but the list still scrolls it into view, the next
+target is the reveal path at the retained list, not this producer. Also verify
+that the explicit **Pin to top** context action still moves its channel to the
+top; it is expected to use a separate path, and `SLEEPY_NO_VOICE_PIN=1`
+restores all three stock branches if the two behaviors turn out to share one.

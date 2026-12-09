@@ -80,16 +80,17 @@ function by its channel check, its 14- and 7-day constants and its own zero
 return, then copies that return over the entry. Set `SLEEPY_NO_EXPIRY=1` to
 leave the shipped check in place.
 
-The system-font switch rewrites `StyleRefinement.text.font_family` on every
-hooked `Div` and `TextBlock` to the desktop family from
-`fc-match -f %{family[0]} sans-serif`. The style-default constructor stays
-stock, matching Sunbird, so embed text keeps its own family and metrics. The
-client applies the system font to color-emoji labels too; the old host-font
-exemption is gone. Set `SLEEPY_SYSTEM_FONT` to override the family.
-The family is cached in `$XDG_CACHE_HOME/discord-phoenix/font-family` with a
-fontconfig stamp, so later starts skip the lookup until a font changes.
-The family is resolved at launch; the switch applies to styles written after
-it changes. Restart after changing `SLEEPY_SYSTEM_FONT` or the system font.
+The system-font switch swaps `gg sans` and `ABC Ginto` families in
+`Font.family` on entry to GPUI's `TextSystem::resolve_font`, before its caches
+and text shaping. Every run of an embed title therefore measures and paints
+with the desktop family from `fc-match -f %{family[0]} sans-serif`, and the
+`Div` and `TextBlock` styles stay stock. `gg sans mono` stays stock so code
+blocks stay monospaced. Color-emoji labels use the system family with emoji
+fallback.
+Set `SLEEPY_SYSTEM_FONT` to override the family. The family is cached in
+`$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp, so
+later starts skip the lookup until a font changes. Restart after changing
+`SLEEPY_SYSTEM_FONT` or the system font.
 
 The loader releases its temporary locator index and returns free allocator
 pages once at startup. The install ships a locator seed next to the loader, so
@@ -101,9 +102,8 @@ prepare. Later starts reuse the seed and revalidate every hit. A cold
 fontconfig cache adds about 170 ms. The loader still revalidates every hit
 before using it.
 
-The loader is Linux x86_64 only. Windows and macOS host paths are not part of
-this repository; the offline `sigscan` parsers retain PE and Mach-O behind
-their own feature gate.
+The loader and `sigscan` are Linux x86_64 only. The offline PE, Mach-O, iOS
+and Android parsers are not part of this tree.
 Linux manages page reclaim and swap after that. The
 loader no longer forces periodic pageout or drops live file mappings: the
 working set faulted back in, and the mapping checks could not prove that a
@@ -168,13 +168,14 @@ The 101081 build includes the server-tag, store-persist, access-gate,
 GPUI-builder, pending/relationship-count, gateway-registry and both ElementId
 recipes. `declutter.voiceSummary` hides the channel row summary and the
 voice-category anchors that resize when people join or leave a VC. The loader
-also NOPs the channel-list producer's joined-channel forced-include, so a
-joined VC stays in its category; set `SLEEPY_NO_VOICE_PIN=1` to keep the stock
+also skips all three admissions to the channel-list producer's hoisted
+candidate vector, so a joined or active VC stays in its category and other
+members joining or leaving do not repartition the list; set `SLEEPY_NO_VOICE_PIN=1` to keep the stock
 jump. The desktop reaction-image fixes and cosmetic
 asset sites stay stock. `sigscan` reports only the five known misses: Wayland
 frame, message body, message context menu, native text fields and emoji check.
-Generic Div hide/font hooks, HTTP/gateway filters, pending counts and
-shape-located expiry remain enabled. See the
+Generic Div hide hooks, HTTP/gateway filters, pending counts, the
+`resolve_font` family swap and shape-located expiry remain enabled. See the
 [101081 note](../reference/desktop-101081-port-2026-12-09.md).
 
 Regenerate `native/quiet-locators.json` when the signature sources or a
@@ -192,7 +193,7 @@ Build and install the system package from the extracted tree:
 ```sh
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-2-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-6-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at

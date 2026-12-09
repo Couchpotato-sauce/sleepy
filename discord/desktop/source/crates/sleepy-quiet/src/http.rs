@@ -318,8 +318,8 @@ unsafe fn read_str(raw: &RawVec) -> Option<&str> {
 /// # Safety
 ///
 /// `ptr` is a live host buffer of `len` bytes for the returned lifetime.
-const unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
-   if len == 0 || len > http::MAX_RESPONSE_BODY || ptr.is_null() {
+unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+   if len == 0 || len > http::MAX_RESPONSE_BODY || (ptr as usize) < 0x10000 {
       return &[];
    }
    // SAFETY: host guarantees the buffer is valid for `len` bytes.
@@ -332,6 +332,9 @@ const unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
 unsafe fn read_method(raw: *const u8) -> &'static str {
    // No filter needs an extension method. Do not read its payload or treat
    // an unknown tag as GET.
+   if raw.is_null() || (raw as usize) < 0x10000 {
+      return "";
+   }
    // SAFETY: the caller guarantees a live `http::Method`.
    let tag = unsafe { raw.read() };
    STANDARD_METHODS.get(usize::from(tag)).copied().unwrap_or_default()
@@ -532,6 +535,18 @@ mod tests {
          ((*raw.vtable).drop)(raw.data.load(Ordering::Relaxed), raw.ptr, raw.len);
          ((*cloned.vtable).drop)(cloned.data.load(Ordering::Relaxed), cloned.ptr, cloned.len);
       }
+   }
+
+   #[test]
+   fn raw_vec_matches_the_compiler_string_layout() {
+      let mut text = String::with_capacity(64);
+      text.push_str("gg sans");
+      // SAFETY: the mirror is read-only here, and the String is alive for
+      // the reads.
+      let raw = unsafe { &*(&raw const text).cast::<RawVec>() };
+      assert_eq!(raw.cap, text.capacity());
+      assert_eq!(raw.len, text.len());
+      assert!(std::ptr::eq(raw.ptr.cast_const(), text.as_ptr()));
    }
 
    #[test]

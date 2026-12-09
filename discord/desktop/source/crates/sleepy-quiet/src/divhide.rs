@@ -16,7 +16,7 @@ use std::sync::{
 
 use phoenix_hook::image::Image;
 
-use crate::{config, contains_ignore_ascii_case, font};
+use crate::{config, contains_ignore_ascii_case};
 
 type IdFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
 type IdElemFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8) -> *mut u8;
@@ -543,8 +543,8 @@ fn classify(id: &[u8], settings: config::Flags) -> IdFlags {
    result
 }
 
-fn apply_style(ret: *mut u8, flags: IdFlags, system_font: bool) {
-   if ret.is_null() || (!flags.hidden() && !system_font) {
+fn apply_style(ret: *mut u8, flags: IdFlags) {
+   if ret.is_null() || !flags.hidden() {
       return;
    }
    let style_mut = STYLE_MUT.load(Ordering::Acquire);
@@ -557,14 +557,8 @@ fn apply_style(ret: *mut u8, flags: IdFlags, system_font: bool) {
    if style.is_null() {
       return;
    }
-   if flags.hidden() {
-      // SAFETY: `display` was read from this build's StyleRefinement.
-      unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
-   }
-   if system_font {
-      // SAFETY: `style` is the live StyleRefinement this call returned.
-      unsafe { font::apply(style) };
-   }
+   // SAFETY: `display` was read from this build's StyleRefinement.
+   unsafe { *style.add(DISPLAY.load(Ordering::Acquire)) = 3 };
 }
 
 unsafe fn handle(
@@ -577,21 +571,21 @@ unsafe fn handle(
    // Read the id before calling the original: the argument may be owned
    // storage that the original moves into the returned Div. Keep a panic in
    // our classification or style write from crossing the host's C boundary.
-   let (flags, settings) = catch_unwind(AssertUnwindSafe(|| {
+   let flags = catch_unwind(AssertUnwindSafe(|| {
       let settings = config::flags();
-      if id_ptr.is_null() || id_len == 0 || id_len >= 64 {
-         (IdFlags::default(), settings)
+      if id_ptr.is_null() || (id_ptr as usize) < 0x10000 || id_len == 0 || id_len >= 64 {
+         IdFlags::default()
       } else {
          // SAFETY: Div::id's id argument is live for the duration of this call.
          let id = unsafe { std::slice::from_raw_parts(id_ptr, id_len) };
-         (classify(id, settings), settings)
+         classify(id, settings)
       }
    }))
    .unwrap_or_default();
    // SAFETY: forwards Div::id's own arguments.
    let ret = unsafe { original(out, div, id_ptr, id_len) };
    let _ = catch_unwind(AssertUnwindSafe(|| {
-      apply_style(ret, flags, settings.system_font);
+      apply_style(ret, flags);
    }));
    ret
 }
@@ -657,30 +651,30 @@ unsafe fn detour_elem(
    id: *const u8,
    original: &OnceLock<IdElemFn>,
 ) -> *mut u8 {
-   let (flags, named, settings) = catch_unwind(AssertUnwindSafe(|| {
+   let (flags, named) = catch_unwind(AssertUnwindSafe(|| {
       let image = IMAGE.load(Ordering::Acquire);
       let settings = config::flags();
       if id.is_null() || image.is_null() {
-         (IdFlags::default(), false, settings)
+         (IdFlags::default(), false)
       } else {
          // SAFETY: Div::id(ElementId) passes a live id struct, and `image` is
          // the descriptor stored at install.
          let name = unsafe { element_name(id, &*image) };
          name.map_or_else(
-            || (IdFlags::default(), false, settings),
-            |name| (classify(name, settings), true, settings),
+            || (IdFlags::default(), false),
+            |name| (classify(name, settings), true),
          )
       }
    }))
-   .unwrap_or_else(|_| (IdFlags::default(), false, config::Flags::default()));
+   .unwrap_or_else(|_| (IdFlags::default(), false));
    let original = *original.wait();
    // SAFETY: forwards Div::id(ElementId)'s own arguments.
    let ret = unsafe { original(out, div, id) };
    // A non-name variant has no readable id, so leave its style alone rather
-   // than writing the font onto an emoji or reaction element.
+   // than hiding an emoji or reaction element.
    if named {
       let _ = catch_unwind(AssertUnwindSafe(|| {
-         apply_style(ret, flags, settings.system_font);
+         apply_style(ret, flags);
       }));
    }
    ret
@@ -909,7 +903,6 @@ mod tests {
             writable: false,
          }],
          eh_frame_hdr: None,
-         arm_exidx: None,
          pdata: None,
          pointer_width: std::mem::size_of::<usize>(),
       };

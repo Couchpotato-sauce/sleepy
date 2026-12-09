@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 23;
+const VERSION: u32 = 24;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -392,6 +392,8 @@ fn rebase(value: &mut Value, old: std::ops::Range<u64>, moved: u64) {
             && addr >= 0x10000
             && old.contains(&addr)
          {
+            // `moved` is the signed base delta in two's complement, so this
+            // add is meant to wrap when the new base is lower.
             *number = addr.wrapping_add(moved).into();
          }
       },
@@ -590,6 +592,37 @@ pub fn gpui_style(image: &Image<'_>, gpui: &Gpui) -> Found<StyleOffsets> {
       cache.style = Some(*cached);
    }
    found.map(|cached| cached.style)
+}
+
+/// The cached `resolve_font` start and a digest of its body. Reuse re-reads
+/// the function, so a malformed cache cannot retarget the font hook.
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct CachedResolveFont {
+   func:   usize,
+   digest: u64,
+}
+
+pub fn resolve_font(image: &Image<'_>) -> Found<usize> {
+   let saved = get_validated(
+      "resolve_font",
+      || {
+         desktop::resolve_font(image).map(|func| CachedResolveFont {
+            func,
+            digest: image
+               .function_bounds(func)
+               .and_then(|(start, end)| image.read(start, end - start))
+               .map_or(0, fnv),
+         })
+      },
+      |saved| {
+         desktop::resolve_font_ok(image, saved.func)
+            && image
+               .function_bounds(saved.func)
+               .and_then(|(start, end)| image.read(start, end - start))
+               .is_some_and(|code| fnv(code) == saved.digest)
+      },
+   )?;
+   Ok(saved.func)
 }
 
 pub fn settings_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SettingsLayout> {
@@ -882,7 +915,6 @@ mod bench {
             })
             .collect(),
          eh_frame_hdr: image.eh_frame_hdr.map(|addr| addr + SHIFT),
-         arm_exidx: image.arm_exidx.map(|(addr, len)| (addr + SHIFT, len)),
          pdata: image
             .pdata
             .map(|(base, addr, len)| (base, addr + SHIFT, len)),

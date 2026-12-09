@@ -52,17 +52,17 @@ discord/desktop/install-user.sh
 # System package
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-2-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-6-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 `/usr/bin/discord-phoenix`, and the loader and seed at
 `/usr/lib/discord-phoenix`.
 
-The package is `0.1.0.101081-2`. The app tree is
+The package is `0.1.0.101081-6`. The app tree is
 `discord/build/desktop-current -> desktop-101081` (version
-`0.1.0-dev.20261208164519.gf132411`, build ID `1bbb78e7…`) and the rootless
-loader is `433f4076…` (1,198,896 bytes). The only target feature is
+`0.1.0-dev.20261208164519.gf132411`, build ID `1bbb78e7…`) and the loader is
+`eb7a9cb0…` (1,206,776 bytes). The only target feature is
 `phoenix-101081`; the 2498 and 100825 recipes are gone. The 101081
 server-tag, store-persist, access-gate, GPUI-builder, relationship-count,
 gateway-registry, ElementId and voice-summary recipes are included; the remaining five locator gaps are
@@ -72,9 +72,10 @@ listed in CLAUDE.md. See the
 The release profile builds dependencies at `opt-level = "z"` and
 `sleepy-quiet` at `s`. That kept the 2383 warm prepare in the single-digit
 milliseconds; a full `z` build made it 17 ms. The stripped 101081 loader is
-1,198,896 bytes; a small custom instruction formatter replaced the iced Intel
-formatter and its `intel` feature. A networkless sandbox measured a 2.93 ms
-warm prepare (249 ms cold); the write reduction is described in CLAUDE.md.
+1,206,776 bytes; a small custom instruction formatter replaced the iced Intel
+formatter and its `intel` feature. The final sandbox measured a 3.37 ms warm
+prepare after a 728 ms cold scan; the write reduction is described in
+CLAUDE.md.
 
 `discord/desktop/source/` is the canonical workspace: it builds the shipped
 loader and `sigscan` without the `.research` checkout. `.research/sunbird` is
@@ -84,8 +85,9 @@ an optional upstream checkout for research only.
 
 | Hook | Effect |
 | --- | --- |
-| `Div::id` | `display: none` for promo rows and boost/shop families, including the `ElementId` variant and the Guild Powerups **Boost Goal** card; writes `font_family` on every named id'd Div |
-| `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels; writes `font_family` on every text block; color-emoji labels use the system font |
+| `Div::id` | `display: none` for promo rows and boost/shop families, including the `ElementId` variant and the Guild Powerups **Boost Goal** card |
+| `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels |
+| `TextSystem::resolve_font` | Swaps `gg sans` and `ABC Ginto` families for the desktop family before GPUI caches or shapes text, so every run of an embed title shares one family; `gg sans mono` stays stock so code blocks stay monospaced |
 | pending-count builders | Hides friend and message request badges |
 | gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, opt-in channel-array position sort (default off) |
 | voice order | Forces `channel_hoisting` off and removes the visual experiment assignment; the joined row still hoists through the native active-now path |
@@ -122,8 +124,10 @@ the entry. `SLEEPY_NO_EXPIRY=1` leaves the shipped check.
 The system font comes from `fc-match -f %{family[0]} sans-serif`, overridable
 with `SLEEPY_SYSTEM_FONT`. The family is cached in
 `$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp, so a
-warm start does not spawn `fc-match`. The loader writes a static
-`SharedString` (`tag 0x18`) into `StyleRefinement.text.font_family`.
+warm start does not spawn `fc-match`. The loader replaces the static
+`SharedString` (`tag 0x18`) in `Font.family` on entry to
+`TextSystem::resolve_font`, before GPUI's caches, so a later style copy cannot
+separate an embed run's measurement from its paint.
 
 ## Install and restart
 

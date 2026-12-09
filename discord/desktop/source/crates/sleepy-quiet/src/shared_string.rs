@@ -1,4 +1,4 @@
-//! Reads the host's `SharedString` (`smol_str::SmolStr`) argument.
+//! Reads and replaces the host's `SharedString` (`smol_str::SmolStr`) value.
 //!
 //! The representation is a 24-byte value: a tag byte, then either inline
 //! characters (tags `0..=0x17`, length is the tag, bytes at `+1`), a static
@@ -45,7 +45,12 @@ pub unsafe fn bytes<'a>(value: *const u8) -> Option<&'a [u8]> {
       },
       _ => return None,
    };
-   if data.is_null() || (data as usize) < 0x10000 || len == 0 || len >= 128 {
+   if data.is_null()
+      || (data as usize) < 0x10000
+      || len == 0
+      || len >= 128
+      || (data as usize).checked_add(len).is_none()
+   {
       return None;
    }
    // SAFETY: inline bytes live in the argument; static and heap payloads are
@@ -62,9 +67,39 @@ pub unsafe fn bytes<'a>(value: *const u8) -> Option<&'a [u8]> {
    .then_some(bytes)
 }
 
+/// Replaces a live `SharedString` with the static variant.
+///
+/// A previous heap string keeps its allocation; font families are short
+/// inline values, so this runs once per font value rather than per glyph.
+///
+/// # Safety
+///
+/// `value` points at a live, writable `SharedString` the caller owns for the
+/// duration of the write, and `text` is `'static`.
+pub unsafe fn replace_with_static(value: *mut u8, text: &'static str) {
+   // SAFETY: the caller guarantees a live 24-byte value, whose first byte is
+   // initialized for every variant.
+   if !matches!(unsafe { value.read() }, 0..=0x19) {
+      return;
+   }
+   // SAFETY: the caller guarantees 24 writable bytes. The static variant
+   // needs no drop, and the family outlives the host's fonts.
+   unsafe {
+      value
+         .add(8)
+         .cast::<*const u8>()
+         .write_unaligned(text.as_ptr());
+      value.add(16).cast::<usize>().write_unaligned(text.len());
+      value.write(0x18);
+   }
+}
+
 #[cfg(test)]
 mod tests {
-   use super::bytes;
+   use super::{
+      bytes,
+      replace_with_static,
+   };
 
    #[test]
    fn reads_the_inline_variant() {
@@ -128,5 +163,24 @@ mod tests {
       assert!(unsafe { bytes(value.as_ptr()) }.is_none());
       // SAFETY: a null pointer is rejected before any read.
       assert!(unsafe { bytes(std::ptr::null()) }.is_none());
+   }
+
+   #[test]
+   fn replaces_every_variant_with_a_static_family() {
+      for tag in [4, 0x18, 0x19, 0x20] {
+         let mut value = [0u8; 24];
+         value[0] = tag;
+         value[1..5].copy_from_slice(b"rain");
+         // SAFETY: the test builds a live 24-byte value.
+         unsafe { replace_with_static(value.as_mut_ptr(), "Noto Sans") };
+         if tag <= 0x19 {
+            // SAFETY: the static replacement is live in `value`.
+            assert_eq!(unsafe { bytes(value.as_ptr()) }, Some(b"Noto Sans".as_slice()));
+         } else {
+            // An unknown tag is not a SharedString and must stay untouched.
+            assert_eq!(value[0], tag);
+            assert_eq!(&value[1..5], b"rain");
+         }
+      }
    }
 }

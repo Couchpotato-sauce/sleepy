@@ -14,7 +14,7 @@ Builds and verifies Sleepy's native `LD_PRELOAD` loader (`libphoenix.so`) for th
 - Never restart or replace the mapped loader while Sleepy is in a voice call; `install-user.sh` and pacman replace files by rename, so a running client keeps its old inode until next start.
 - Keep settings flat in `$XDG_CONFIG_HOME/discord-phoenix/quiet.json` (`0600`). Add keys in `discord/desktop/native/quietctl.py` and `config.rs` only, never a third file.
 - Never log, print or commit invoke frames, dispatch frames, HTTP headers, tokens, screenshots or private chat content. Test `phoenix.discord` writes against 404 paths only.
-- Phoenix `0.1.0.2383` exists upstream in Sunbird, but the 2383 binary is **not** available on the public mirror (`dl.redeem.saarland`, `update.sunbird.tools`, AUR still serve `0.1.0.2334`; tester feed is behind Cloudflare Access). Never claim 2383 is available or live-verified.
+- The shipped target is Phoenix `2.0.101081`; do not claim another build is available or live-verified.
 
 ## Build checklist
 
@@ -22,7 +22,7 @@ Builds and verifies Sleepy's native `LD_PRELOAD` loader (`libphoenix.so`) for th
 Desktop progress:
 - [ ] 1. Test, clippy and cargo audit
 - [ ] 2. Verify locators with check-fixture.sh (five known misses only)
-- [ ] 3. Build release loader (1,200,768 B) and regenerate seed if scans changed
+- [ ] 3. Build release loader (1,206,776 B) and regenerate seed if scans changed
 - [ ] 4. Install system package or rootless copy (never during a call)
 - [ ] 5. Verify logs and settings after user restarts
 - [ ] 6. Finish: TASKS.md, CHANGELOG.md, gates, AGY audit (if requested), publish
@@ -49,7 +49,7 @@ cargo build --locked --release -p sigscan
 ./check-fixture.sh ../../build/desktop-current/root/usr/bin/discord-phoenix
 ```
 
-Gate: `./check-fixture.sh` requires **exactly the five known misses** on 2334 (`Wayland frame`, `settings label`, `message body`, `message context menu`, `native text fields`) and `ok` for every other locator (`host allocator`, `server tags`, `pending counts`, `relationship counts`, `gpui settings layout style`, `settings layer`, `va scaler`, etc.). A miss means leave that feature off; never guess an offset.
+Gate: `./check-fixture.sh` requires **exactly the five known misses** on 101081 (`Wayland frame`, `message body`, `message context menu`, `native text fields`, `emoji check`) and `ok` for every other locator (`host allocator`, `server tags`, `resolve font`, `pending counts`, `relationship counts`, `gpui settings layout style`, `settings layer`, `va scaler`, etc.). A miss means leave that feature off; never guess an offset.
 
 ### 3. Build release loader and seed
 
@@ -57,11 +57,11 @@ Gate: `./check-fixture.sh` requires **exactly the five known misses** on 2334 (`
 discord/desktop/source/build.sh
 ```
 
-Current 2334 baseline outputs:
-- Stripped `discord/desktop/native/libphoenix.so`: **1,200,768 bytes** (SHA-256 `c646fefe…`).
-- Packaged seed `discord/desktop/native/quiet-locators.json`: **22,761 bytes** (`6052ece8…`), **26 results**, key `19:24094da8…`.
-- Warm prepare: **4.88 ms** including the 136 µs store persist scan. Release profile builds deps at `opt-level = "z"` and `sleepy-quiet` at `s` (full `z` raised prepare to 17 ms). The store persist and security changes leave the loader at 1,200,768 bytes and 4.88 ms warm; the store patch cut cache writes by 84% in the 120-second replay.
-- Size/speed baseline: custom x86 formatter (`crates/hook/src/x86.rs`) replaced iced's Intel formatter and `intel` feature; dead scrollbar patch and its scans are gone; 2383 `div_push_any`/`str_into_any` builder searches are `sigscan`-only.
+Current 101081 baseline outputs:
+- Stripped `discord/desktop/native/libphoenix.so`: **1,206,776 bytes** (SHA-256 `eb7a9cb0…`).
+- Packaged seed `discord/desktop/native/quiet-locators.json`: **22,816 bytes** (`7efb1a6e…`), **17 results**, key `24:101081:eaad7f1f3f4c2dea:…`.
+- Warm prepare: **3.4–3.6 ms** with 17 reused locators; a cold scan took about 728 ms. Release profile builds deps at `opt-level = "z"` and `sleepy-quiet` at `s` (full `z` raised prepare to 17 ms).
+- Size/speed baseline: custom x86 formatter (`crates/hook/src/x86.rs`) replaced iced's Intel formatter and `intel` feature; the `resolve_font` family swap replaced the `Div`/`TextBlock` style writes; dead scrollbar patch and its scans are gone.
 
 Regenerate `native/quiet-locators.json` whenever `phoenix-sigs` or a loader-local scan changes:
 1. Bump `locs::VERSION`.
@@ -69,7 +69,7 @@ Regenerate `native/quiet-locators.json` whenever `phoenix-sigs` or a loader-loca
 3. Run the new loader once under `bwrap` (no network or display).
 4. Copy the regenerated cache into `discord/desktop/native/quiet-locators.json` and reinstall.
 
-Note: the launcher copies the packaged seed only when the user cache is missing or older, so a newer 2383 cold-scan cache is preserved across launches.
+Note: the launcher copies the packaged seed only when the user cache is missing or older, so a newer 101081 cold-scan cache is preserved across launches.
 
 ### 4. Install
 
@@ -77,7 +77,7 @@ Note: the launcher copies the packaged seed only when the user cache is missing 
 # System package (installs /opt/discord-phoenix, /usr/bin/discord-phoenix, /usr/lib/discord-phoenix)
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.2334-4-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-6-x86_64.pkg.tar.zst
 
 # Or rootless copy under ~/.local from repo root:
 discord/desktop/install-user.sh
@@ -97,8 +97,8 @@ QUIET_STDERR=1 discord-phoenix
 ```
 
 Expect:
-- `locators: N reused, M found` (seeded 2334 start reuses cached locators), `store persist: debounce 120s (was 2s)` and `quiet: prepare took` (~5.3 ms warm).
-- `div rows: GPUI row hide hooked`, `boosting: section kind skipped`, `boosting: section header skipped`, `boosting: section rows skipped`, `server tags: badge skipped in Friends`, `server tags: badge skipped in Direct Messages`, `system font: <family>`, and pending-count hooks.
+- `locators: 17 reused, 0 found` (seeded start), `store persist: debounce 120s (was 2s)` and `quiet: prepare took` (~3.5 ms warm).
+- `div rows: GPUI row hide hooked`, `server tags: badge skipped in Friends`, `server tags: badge skipped in Direct Messages`, `system font: <family>, resolve_font @ …`, and pending-count hooks.
 - Profile tag migration marker `store/<id>/.server-tags-v3` on first clean start.
 - Sleepy tab shows **Promo rows**, **Server boosts**, **Server shop**, **System font**, and **Server tags** (notes next-launch effect).
 
@@ -106,14 +106,15 @@ Expect:
 
 | Surface | Mechanism |
 | --- | --- |
-| `Div::id` (`&str` + `ElementId`) | `display: none` for promo/boost/shop families (`GuildBoostGoal` forced `None`, `SLEEPY_NO_BOOST_GOAL=1` opt-out); writes `font_family` |
-| `TextBlock::new` | Hides "Not Staff" and exact boost labels; writes `font_family` (2334 keeps host emoji font on color-emoji labels) |
+| `Div::id` (`&str` + `ElementId`) | `display: none` for promo/boost/shop families (`GuildBoostGoal` forced `None`, `SLEEPY_NO_BOOST_GOAL=1` opt-out) |
+| `TextBlock::new` | Hides "Not Staff" and exact boost labels |
+| `TextSystem::resolve_font` | Swaps `gg sans` and `ABC Ginto` families in `Font.family` for the `fc-match` family before GPUI's caches, so every embed run measures and paints alike; `gg sans mono` stays stock |
 | Store persist | Coalesces the 2334 flush timer from 2 s to 120 s and the SQLite page cache to 16,384 KiB; `SLEEPY_NO_STORE_COALESCE=1` opts out, `SLEEPY_STORE_PERSIST_SECS` sets the interval |
 | Server Boosts sidebar | Kind-`0x0a` branch unconditional (`SLEEPY_NO_BOOST_HEADER=1` opt-out) |
 | Pending counts & tags | Takes client's no-badge/empty paths (`is_2334` checked) + gateway/HTTP/SQLite tag stripping (`declutter.serverTags`, legacy `clanTags`) |
 | Gateway & HTTP | Declutter, voice channel `position`+id sort, ClearURLs, SilenceUsers, StickerBlocker, NoTrack (early science drop), silent typing, heartbeat saver (`SLEEPY_KEEP_HEARTBEAT_PREFS=1`), `build_expiry` bypass (`SLEEPY_NO_EXPIRY=1`) |
 | `va scaler` & logs | Skips `vapostproc` freeze; redirects `discord-phoenix/logs/`, `voice-logs/`, crash queue, `perf-run.json` to `/dev/null` |
-| Cleanup & font | Releases locator index and free allocator pages once (no trim thread or `MADV_DONTNEED`); `fc-match` cached with fontconfig stamp (`LD_PRELOAD` stripped, `SLEEPY_SYSTEM_FONT` override) |
+| Cleanup & font | Releases locator index and free allocator pages once (no trim thread or `MADV_DONTNEED`); `fc-match` cached with fontconfig stamp (`LD_PRELOAD` stripped, `SLEEPY_SYSTEM_FONT` override), applied at `resolve_font` |
 
 `quiet.json` reloads live by mtime (`fakenitro.streamQualityBypass` and `serverTags` need restart; launcher reads `serverTags` and `profileDecorations` for cache migrations, and fills the five Performance switches in `desktop.performance` with `freeze_media` off).
 

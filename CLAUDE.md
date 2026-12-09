@@ -30,7 +30,7 @@ discord/desktop/install-user.sh
 # System package from the extracted tree
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-2-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-6-x86_64.pkg.tar.zst
 ```
 
 ## Layout
@@ -53,8 +53,8 @@ sudo pacman -U discord-phoenix-0.1.0.101081-2-x86_64.pkg.tar.zst
   `discord/build/desktop-current -> desktop-101081` (version
   `0.1.0-dev.20261208164519.gf132411`, build ID `1bbb78e7…`, 413,749,552
   bytes). The loader patches only this build; the 2498 and 100825 trees stay
-  as porting references. The installed rootless loader is `433f4076…`
-  (1,198,896 bytes). See the
+  as porting references. The installed loader is `eb7a9cb0…`
+  (1,206,776 bytes); package `0.1.0.101081-6` carries it. See the
   [101081 port note](discord/reference/desktop-101081-port-2026-12-09.md) for
   hashes and gate results. The loader's only target feature is
   `phoenix-101081`. The server-tag and store-persist recipes were re-derived,
@@ -62,14 +62,16 @@ sudo pacman -U discord-phoenix-0.1.0.101081-2-x86_64.pkg.tar.zst
   larger table's handler, and the relationship tally is the 101081 shape.
   Both `Div::id(ElementId)` variants are hooked, so the Guild Powerups/Server
   Boosts card hides again; `declutter.voiceSummary` hides the voice-row
-  summary and the `voice-category-anchor` ids that cause the VC-list jitter,
-  and the loader NOPs the joined-channel hoist at `0x1588_85ff` so joining a
-  VC does not add a copy above its category. `SLEEPY_NO_VOICE_PIN=1` keeps
-  the stock jump. Cosmetic asset sites stay stock.
+  summary and the `voice-category-anchor` ids that cause the VC-list jitter.
+  The loader also skips all three admissions to the channel-list hoisted
+  candidate vector (`0x1588_85a1`, `0x1588_85b6`, `0x1588_85ff`), so a joined
+  or active voice row stays in its category and other members joining or
+  leaving cannot repartition the list. `SLEEPY_NO_VOICE_PIN=1` keeps the
+  stock branches. Cosmetic asset sites stay stock.
   `sigscan check` reports only the five known misses. See the
   [security audit](discord/reference/desktop-security-audit-2026-12-09.md) and
   [performance audit](discord/reference/desktop-perf-audit-2026-12-09.md). Package `0.1.0.2498-7` is
-  superseded; the installed package is `0.1.0.101081-2`.
+  superseded; the installed package is `0.1.0.101081-6`.
 - `~/.local/bin/discord-phoenix` runs the extracted Phoenix tree with a
   disk-backed data directory. `install-user.sh` installs the launcher, loader
   and seed. The system package installs the same files under `/usr` and the
@@ -130,9 +132,11 @@ sudo pacman -U discord-phoenix-0.1.0.101081-2-x86_64.pkg.tar.zst
   `QUIET_STDERR=1`, when debugging. The loader also redirects app log files,
   `voice-logs/`, the crash queue and `perf-run.json` opens to `/dev/null`.
 - The system font comes from `fc-match -f %{family[0]} sans-serif`,
-  overridable with `SLEEPY_SYSTEM_FONT`; the loader writes `font_family` into
-  every hooked style. The style-default constructor stays stock, so embed
-  text keeps its own family. The family is cached in
+  overridable with `SLEEPY_SYSTEM_FONT`; the loader swaps `gg sans` and
+  `ABC Ginto` families in `Font.family` on entry to
+  `TextSystem::resolve_font`, before GPUI's caches, so embed title runs
+  measure and paint with one family. `gg sans mono` stays stock so code
+  blocks stay monospaced. The `Div` and `TextBlock` styles stay stock. The family is cached in
   `$XDG_CACHE_HOME/discord-phoenix/font-family` with a fontconfig stamp, so
   later starts skip the lookup.
 - Notifications are Discord's own `os_notifications` and
@@ -161,18 +165,18 @@ sudo pacman -U discord-phoenix-0.1.0.101081-2-x86_64.pkg.tar.zst
   unresolved. Server position changes control the ordinary order.
 - The launcher re-enforces five Performance settings on idle launches when the `desktop.performance` object exists (deleting it opts out) and keeps animated media unfrozen so animated emojis keep working; it also keeps
   `device_prefs.json` and its backup at `0600`; the loader creates `quiet.json`
-  at `0600`.
+  at `0600` and ignores a copy with group or other permission bits.
 - The launcher skips `quietctl.py _prepare` while a client is running and
   reuses `$data/.prepare-stamp` on idle launches. A changed helper,
   `quiet.json`, `device_prefs.json`, profile set or missing migration marker
   re-runs it; delete the stamp to force maintenance.
-- The gateway host handler and HTTP poll run inside `catch_unwind`; more than two Div hook candidates leave the hooks stock; code patches clear execute permission while writable; the Mach-O parser caps segment sizes. See the [Muse audit](discord/reference/desktop-muse-audit-2026-12-09.md).
-- The loader is Linux x86_64 only. Windows and macOS host paths are gone;
-  offline `sigscan` file parsers still handle other formats.
+- The gateway host handler and HTTP poll run inside `catch_unwind`; more than two Div hook candidates leave the hooks stock; code patches clear execute permission while writable. See the [Muse audit](discord/reference/desktop-muse-audit-2026-12-09.md).
+- The loader and `sigscan` are Linux x86_64 only. The offline PE, Mach-O, iOS
+  and Android parsers are removed.
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saved about 56 KB but raised the
   2383 warm prepare to 17 ms; `s` kept it around 4.9 ms. The stripped 101081
-  loader is 1,198,896 bytes; a small custom instruction formatter replaced
+  loader is 1,206,776 bytes; a small custom instruction formatter replaced
   the iced Intel formatter and its `intel` feature. Earlier networkless runs
   measured a 2.93 ms warm prepare (249 ms cold) and a 4.86 ms seed-reuse
   prepare. The verified release prepares in 3.91 ms median (3.81–4.41 ms,
@@ -186,8 +190,8 @@ sudo pacman -U discord-phoenix-0.1.0.101081-2-x86_64.pkg.tar.zst
   `SLEEPY_STORE_PERSIST_SECS` overrides the interval (1–3600). See the
   [101081 port note](discord/reference/desktop-101081-port-2026-12-09.md).
 - The shipped seed is keyed to the 101081 build
-  (`23:101081:0ad347156dd000f0:413749552:4486719535070207796`, 22,740 bytes,
-  `421065fa…`, 16 entries), so a normal start reuses every entry and
+  (`24:101081:eaad7f1f3f4c2dea:413749552:4486719535070207796`, 22,816 bytes,
+  `7efb1a6e…`, 17 entries), so a normal start reuses every entry and
   revalidates every hit. The `div_push_any`/
   `str_into_any` searches are `sigscan`-only; the runtime hooks never read
   them.

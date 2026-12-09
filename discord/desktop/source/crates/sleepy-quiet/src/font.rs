@@ -1,27 +1,37 @@
 //! Draws Discord's text with the desktop's default font.
 //!
 //! GPUI resolves a `SharedString` family name through the system font
-//! database. The loader rewrites the family field on the `Div` and
-//! `TextBlock` styles it already hooks, so the client follows the desktop
-//! font without a second font stack or a bundled typeface. The style-default
-//! constructor stays stock: rewriting it also changed embed text, whose own
-//! family and metrics must stay under the embed renderer.
+//! database. The loader swaps Discord's families on entry to
+//! `TextSystem::resolve_font`, before GPUI's caches and text shaping, so every
+//! run of a title, description or embed measures and paints with the same
+//! family. This is Sunbird's desktop design, and it leaves the `Div` and
+//! `TextBlock` styles stock.
 
 use std::{
    fs,
+   panic::{AssertUnwindSafe, catch_unwind},
    path::PathBuf,
    process::{Child, Command, Stdio},
-   sync::{
-      OnceLock,
-      atomic::{AtomicUsize, Ordering},
-   },
+   sync::OnceLock,
 };
 
-use phoenix_hook::image::Image;
+use phoenix_hook::{
+   image::Image,
+   pattern::Pattern,
+};
 
-/// `StyleRefinement.text.font_family`, and the byte width of the refinement.
-static FONT_OFFSET: AtomicUsize = AtomicUsize::new(0);
-static STYLE_BYTES: AtomicUsize = AtomicUsize::new(0);
+use crate::{
+   config,
+   shared_string,
+};
+
+/// `TextSystem::resolve_font`'s entry: six pushes and `sub rsp, 58h`.
+const PROLOGUE: Pattern = Pattern::new("55 41 57 41 56 41 55 41 54 53 48 83 EC 58");
+const PROLOGUE_LEN: usize = 14;
+
+type ResolveFontFn = unsafe extern "C" fn(*mut u8, *mut u8) -> usize;
+
+static ORIGINAL: OnceLock<ResolveFontFn> = OnceLock::new();
 
 /// Detected once at startup; `SLEEPY_SYSTEM_FONT` overrides it.
 static FAMILY: OnceLock<&'static str> = OnceLock::new();
@@ -29,38 +39,41 @@ static FAMILY: OnceLock<&'static str> = OnceLock::new();
 static CACHED: OnceLock<String> = OnceLock::new();
 const CACHE_FILE: &str = "font-family";
 
-/// Uses an absolute fontconfig binary when one exists, so a writable `PATH`
-/// entry cannot supply `fc-match`.
-fn fc_match() -> Command {
-   fn command(program: &str) -> Command {
-      let mut command = Command::new(program);
-      // The helper must not map this loader through the inherited preload.
-      command.env_remove("LD_PRELOAD");
-      command
-   }
+/// The absolute fontconfig binary, so a writable `PATH` entry cannot supply
+/// `fc-match`. `None` when fontconfig is absent; the generic family is then
+/// used without spawning anything.
+fn fc_match() -> Option<Command> {
    for path in ["/usr/bin/fc-match", "/bin/fc-match"] {
       if std::path::Path::new(path).is_file() {
-         return command(path);
+         let mut command = Command::new(path);
+         // The helper must not map this loader through the inherited preload.
+         command.env_remove("LD_PRELOAD");
+         return Some(command);
       }
    }
-   command("fc-match")
+   None
+}
+
+/// `SLEEPY_SYSTEM_FONT`, trimmed and ignored when empty.
+fn override_family() -> Option<String> {
+   std::env::var("SLEEPY_SYSTEM_FONT")
+      .ok()
+      .map(|value| value.trim().to_owned())
+      .filter(|value| !value.is_empty())
 }
 
 /// Starts the fontconfig lookup before the slow startup work, so its process
 /// runs alongside the locator scan. `None` when the family is overridden or a
 /// cached family is current.
 pub fn start() -> Option<Child> {
-   if std::env::var("SLEEPY_SYSTEM_FONT")
-      .ok()
-      .is_some_and(|value| !value.trim().is_empty())
-   {
+   if override_family().is_some() {
       return None;
    }
    if let Some(family) = read_cache() {
       let _ = CACHED.set(family);
       return None;
    }
-   fc_match()
+   fc_match()?
       .args(["-f", "%{family[0]}", "sans-serif"])
       .stdout(Stdio::piped())
       .spawn()
@@ -71,10 +84,7 @@ pub fn start() -> Option<Child> {
 /// still running.
 pub fn install(image: &Image<'static>, pending: Option<Child>) {
    // Reap the lookup before any early return; it ran during the locator scan.
-   let override_family = std::env::var("SLEEPY_SYSTEM_FONT")
-      .ok()
-      .map(|value| value.trim().to_owned())
-      .filter(|value| !value.is_empty());
+   let override_family = override_family();
    let family = override_family
       .clone()
       .or_else(|| CACHED.get().cloned())
@@ -85,25 +95,68 @@ pub fn install(image: &Image<'static>, pending: Option<Child>) {
    if override_family.is_none() && CACHED.get().is_none() && family != "sans-serif" {
       write_cache(&family);
    }
-   let gpui = match crate::locs::gpui(image) {
-      Ok(gpui) => gpui,
+   let func = match crate::locs::resolve_font(image) {
+      Ok(func) => func,
       Err(err) => {
          log::warn!("system font: {err}");
          return;
       },
    };
-   let style = match crate::locs::gpui_style(image, &gpui) {
-      Ok(style) => style,
-      Err(err) => {
-         log::warn!("system font: {err}");
-         return;
-      },
+   let family: &'static str = FAMILY.get_or_init(|| Box::leak(family.into_boxed_str()));
+   // SAFETY: constructor time, before Discord's render threads. The locator
+   // proved a hookable function and `hook_entry_with` rechecks the prologue.
+   let hooked = unsafe {
+      image.hook_entry_with(
+         func,
+         PROLOGUE,
+         PROLOGUE_LEN,
+         detour as *const () as usize,
+         |trampoline| {
+            // SAFETY: the trampoline replays the displaced prologue.
+            let original = std::mem::transmute::<usize, ResolveFontFn>(trampoline);
+            let _ = ORIGINAL.set(original);
+         },
+      )
    };
-   FONT_OFFSET.store(style.font_family, Ordering::Release);
-   STYLE_BYTES.store(style.bytes, Ordering::Release);
-   let family: &'static str = Box::leak(family.into_boxed_str());
-   let _ = FAMILY.set(family);
-   log::info!("system font: {family}");
+   match hooked {
+      Ok(_) => log::info!("system font: {family}, resolve_font @ {func:#x}"),
+      Err(err) => log::warn!("system font: {err} @ {func:#x}"),
+   }
+}
+
+/// Whether `family` is one of Discord's text families. The mono role keeps
+/// its own family, as it does in Sunbird's font swap, so code blocks stay
+/// monospaced; the display family follows the text switch.
+fn is_discord_family(family: &[u8]) -> bool {
+   (family.starts_with(b"gg sans") && !family.starts_with(b"gg sans mono"))
+      || family.starts_with(b"ABC Ginto")
+}
+
+/// Rewrites `Font::family`, its first field, before GPUI resolves and caches
+/// the face. The family is one `SharedString`; every text run reaches this
+/// function before shaping, so all runs of an embed share one family.
+unsafe extern "C" fn detour(this: *mut u8, font: *mut u8) -> usize {
+   let _ = catch_unwind(AssertUnwindSafe(|| {
+      if font.is_null() || !config::flags().system_font {
+         return;
+      }
+      // SAFETY: `resolve_font` received a live `&Font` whose first field is
+      // the family.
+      let Some(family) = (unsafe { shared_string::bytes(font) }) else {
+         return;
+      };
+      if !is_discord_family(family) {
+         return;
+      }
+      let Some(&to) = FAMILY.get() else {
+         return;
+      };
+      // SAFETY: the caller's `Font` outlives the call, and a static family
+      // needs no drop.
+      unsafe { shared_string::replace_with_static(font, to) };
+   }));
+   // SAFETY: forwards `resolve_font`'s own arguments to the original.
+   unsafe { ORIGINAL.wait()(this, font) }
 }
 
 /// The family from a lookup already started by [`start`].
@@ -119,7 +172,10 @@ fn finish(child: Child) -> Option<String> {
 /// The first family fontconfig answers for `sans-serif`, or a generic name
 /// when fontconfig is unavailable.
 fn detect() -> String {
-   let output = fc_match()
+   let Some(mut command) = fc_match() else {
+      return "sans-serif".to_owned();
+   };
+   let output = command
       .args(["-f", "%{family[0]}", "sans-serif"])
       .output();
    output
@@ -211,49 +267,12 @@ fn write_cache(family: &str) {
    }
 }
 
-/// Writes the system family into a live `StyleRefinement`.
-///
-/// # Safety
-///
-/// `style` must be the live, exclusively writable style from `Div::style_mut`
-/// on the supported host build.
-pub unsafe fn apply(style: *mut u8) {
-   let offset = FONT_OFFSET.load(Ordering::Acquire);
-   let bytes = STYLE_BYTES.load(Ordering::Acquire);
-   if offset == 0 || offset.checked_add(24).is_none_or(|end| end > bytes) {
-      return;
-   }
-   if let Some(&family) = FAMILY.get() {
-      // SAFETY: the checked field is a live Option<SharedString>.
-      unsafe { replace_family(style.add(offset), family) };
-   }
-}
-
-/// Reads only the discriminant of a live, exclusively writable 2233 font
-/// field. The inline and absent variants need not initialize a pointer.
-unsafe fn replace_family(field: *mut u8, family: &'static str) {
-   // SAFETY: every valid variant has an initialized tag byte.
-   if !matches!(unsafe { field.read() }, 0..=0x18 | 0xFF) {
-      // Heap strings are owned by the host. Do not overwrite them.
-      return;
-   }
-   // SAFETY: the field holds 24 writable bytes. The new static variant has
-   // no owned data and points at a family that outlives the host styles.
-   unsafe {
-      field
-         .add(8)
-         .cast::<*const u8>()
-         .write_unaligned(family.as_ptr());
-      field.add(16).cast::<usize>().write_unaligned(family.len());
-      field.write(0x18);
-   }
-}
-
 #[cfg(test)]
 mod tests {
-   use std::mem::MaybeUninit;
-
-   use super::{parse_cache, replace_family};
+   use super::{
+      is_discord_family,
+      parse_cache,
+   };
 
    #[test]
    fn cache_requires_the_current_stamp() {
@@ -267,16 +286,12 @@ mod tests {
    }
 
    #[test]
-   fn replaces_absent_family_without_reading_its_payload() {
-      let mut raw = MaybeUninit::<[u8; 24]>::uninit();
-      let field = raw.as_mut_ptr().cast::<u8>();
-      // SAFETY: only the absent tag is initialized. The replacement must
-      // not read the uninitialized payload or padding.
-      unsafe {
-         field.write(0xFF);
-         replace_family(field, "Sans");
-         assert_eq!(field.read(), 0x18);
-         assert_eq!(field.add(16).cast::<usize>().read_unaligned(), 4);
-      }
+   fn only_discord_families_are_swapped() {
+      assert!(is_discord_family(b"gg sans"));
+      assert!(is_discord_family(b"ABC Ginto Nord"));
+      assert!(!is_discord_family(b"gg sans mono"));
+      assert!(!is_discord_family(b"Noto Color Emoji"));
+      assert!(!is_discord_family(b"monospace"));
+      assert!(!is_discord_family(b""));
    }
 }

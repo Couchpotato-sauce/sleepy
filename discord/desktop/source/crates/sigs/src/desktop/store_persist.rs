@@ -201,7 +201,6 @@ mod tests {
             writable:   false,
          }],
          eh_frame_hdr:  Some(0x1000),
-         arm_exidx:     None,
          pdata:         None,
          pointer_width: 8,
       };

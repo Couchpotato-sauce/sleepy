@@ -23,8 +23,8 @@ type BadgeFn = unsafe extern "C" fn(*mut u8, *const u8, usize, u32, usize, usize
 /// `u32 f(&RelationshipStore)`.
 type CountFn = unsafe extern "C" fn(*const u8) -> u32;
 
-/// `fn(out: &mut [u64; N], &RelationshipStore) -> out`. Both the legacy
-/// The tally uses only words 1 and 2 in the detour.
+/// `fn(out: &mut [u64; N], &RelationshipStore) -> out`. The detour reads
+/// only the incoming-request word and the count after it.
 type TallyFn = unsafe extern "C" fn(*mut u64, *const u8) -> *mut u64;
 /// The tally's incoming friend requests, which badge the Pending tab.
 const TALLY_INCOMING: usize = 1;
@@ -154,7 +154,7 @@ extern "C" fn badge<const N: usize>(
    // The jump is written just before `BADGE` is set, all before Discord runs.
    let original = *BADGE[N].wait();
    let hidden = catch_unwind(AssertUnwindSafe(|| {
-      if id.is_null() || id_len == 0 || id_len >= 64 {
+      if id.is_null() || (id as usize) < 0x10000 || id_len == 0 || id_len >= 64 {
          false
       } else {
          // SAFETY: Phoenix passes the id as a live `&str`; the cap keeps a

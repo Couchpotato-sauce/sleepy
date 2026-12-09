@@ -144,8 +144,6 @@ pub(crate) fn fallback_base() -> std::path::PathBuf {
    std::path::PathBuf::from(format!("/run/user/{}", unsafe { libc::geteuid() }))
 }
 
-/// An environment path only when it is absolute. A relative value would let
-/// a planted working directory supply config, cache or logs.
 /// Returns whether `haystack` contains `needle`, ignoring ASCII case.
 pub(crate) fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
    if needle.is_empty() || haystack.len() < needle.len() {
@@ -156,6 +154,8 @@ pub(crate) fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool
       .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
+/// An environment path only when it is absolute. A relative value would let
+/// a planted working directory supply config, cache or logs.
 pub(crate) fn absolute(value: &OsStr) -> Option<std::path::PathBuf> {
    let path = std::path::PathBuf::from(value);
    path.is_absolute().then_some(path)

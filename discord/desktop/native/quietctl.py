@@ -45,6 +45,8 @@ DEFAULTS = {
     },
     "notrack": {"disableAnalytics": True, "allowBadgeTracking": False},
     "clearUrls": True,
+    "sortGuildChannels": False,
+    "hideActiveNow": True,
     "silentTyping": True,
     "fixEmbeds": {
         "enabled": True,
@@ -555,13 +557,22 @@ def _cksum_table():
 
 def file_sum(path: Path) -> str:
     """The launcher's `cksum < file` value, or "missing"."""
-    if path.is_symlink() or not path.is_file():
-        return "missing"
     try:
-        with open(path, "rb") as file:
-            data = file.read()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return "missing"
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 1 << 20:
+            return "missing"
+        with os.fdopen(fd, "rb") as file:
+            fd = -1
+            data = file.read(1 << 20)
+    except OSError:
+        return "missing"
+    finally:
+        if fd >= 0:
+            os.close(fd)
     table = _cksum_table()
     crc = 0
     for byte in data:

@@ -11,21 +11,26 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - Your loader checks blocked hosts without a per-request lowercase copy; the HTTP gate compares case-insensitively and keeps the blocked lists static.
 - The HTTP channel-list filter marks bare guild channel arrays for Active Now removal and preserves their other flag bits.
 - The HTTP host check handles bracketed IPv6 host literals instead of splitting them at the first colon.
+- Your loader checks gateway names and data, HTTP methods and bodies, Div ids and pending-count ids for null, low or overflowing pointers before reading them, and treats a failed check as an empty value instead of a fault.
 - Your launcher computes the idle checksum stamps in one `cksum` call and falls back per file for missing or ambiguous inputs.
+- The settings helper's checksum stamps open each file with `O_NOFOLLOW` and cap it at 1 MiB instead of following a swapped symlink.
+- Your `quiet.json` command-line helper knows `sortGuildChannels` and `hideActiveNow`, matching the loader defaults.
 - Your loader no longer carries the pre-2498 Home-count hook; the 2498 shared count already covers Home, and the offline locators stay for `sigscan`.
 - You run Phoenix 2.0.101081: the app tree is `desktop-current -> desktop-101081`, and the loader opens its access gate, disables build expiry and runs the gateway, HTTP, tags, persist, counts, settings, GPUI, text-block and div-row hooks. Cosmetic asset sites stay stock; both ElementId Div variants are hooked. See the [101081 port note](reference/desktop-101081-port-2026-12-09.md).
 - The loader supports only Phoenix 2.0.101081; the 2498 and 100825 recipes and the `phoenix-2498` feature are gone.
 - Both `Div::id(ElementId)` monomorphizations are hooked again, so the Guild Powerups/Server Boosts card and the other ElementId rows take the hide rules on 101081.
 - The gateway registry prefers the full 101081 domain table over a stray one-entry `READY_SUPPLEMENTAL` table, and still fails closed when equally sized tables disagree.
 - The channel row's `voice-summary` element and the `voice-category-anchor` ids are hidden by `declutter.voiceSummary` (default on), so people joining and leaving a VC no longer resize the row or move the list. Set the key to `false` to restore both.
-- Your joined voice channel stays in its category. The loader replaces the producer's forced-include conditional jump at `0x1588_85ff` with two NOPs; set `SLEEPY_NO_VOICE_PIN=1` to keep the stock jump.
-- Your embeds keep their own font while the system font is on. The style-default constructor is stock, matching Sunbird; the `Div` and `TextBlock` hooks still apply the system font, and the loader is 2,448 bytes smaller.
+- Your voice channel list no longer moves when you join a VC or when other members join or leave. The loader skips all three admissions to the channel-list producer's hoisted candidate vector (`0x1588_85a1`, `0x1588_85b6`, `0x1588_85ff`); every channel is already in the ordinary vector, so each row stays once in category order. Set `SLEEPY_NO_VOICE_PIN=1` to keep the stock branches.
+- Your embeds share one font while the system font is on: the loader swaps `gg sans` and `ABC Ginto` families in `Font.family` on entry to `TextSystem::resolve_font`, before GPUI's caches, so every title run measures and paints with the desktop family. Code blocks keep `gg sans mono` and stay monospaced. See the [embed font note](reference/desktop-embed-font-2026-12-09.md).
+- The loader no longer resolves `fc-match` through `PATH`; without an absolute fontconfig binary it uses the generic family.
+- Your `quiet.json` must be owner-only: a group- or world-readable settings file is ignored and the defaults apply. The loader and settings helper still create it `0600`.
 - Empty locator results are reused as recorded misses, cutting the warm prepare from 23–26 ms to 2.98–3.35 ms with the packaged seed.
 - `serde_json` is 1.0.157 and `serde` is 1.0.230, clearing three RUSTSEC advisories and the yanked 1.0.229 family; `cargo audit` is clean.
 - The unused `message json` locator and the stale exact cosmetic asset patch list are removed; profile decorations still hide through the HTTP, gateway and Div-id filters.
 - Package `0.1.0.2498-7` shipped the 1,201,880-byte optimized loader (`fe7cf2fe…`); it is superseded by `0.1.0.101081-2`. See the [loader optimization note](reference/desktop-perf-audit-2026-12-04.md) for hashes and gates.
-- The installed loader keeps the embed font, Orb, profile-badge and voice-hoisting fixes, the AVX-512 prefilter, the HTTP host allocation fix, the launcher checksum merge, the dead Home-count cleanup, the numeric guild-experiment hash and the `sortGuildChannels` gate, and adds the full 101081 port; it is `433f4076…` (1,198,896 bytes), and restart Discord to map it. Package `0.1.0.101081-2` (`c9413da6…`, 362,454,962 bytes) carries it.
-- The gateway host call and HTTP poll fail closed when the host panics, more than two `Div::id` candidates leave the hooks stock, the Mach-O parser caps segments, and code patches clear execute permission while writable.
+- The installed loader keeps the embed font, Orb, profile-badge and voice-hoisting fixes, the AVX-512 prefilter, the HTTP host allocation fix, the launcher checksum merge, the dead Home-count cleanup, the numeric guild-experiment hash, the `sortGuildChannels` gate and the full 101081 port; it is `eb7a9cb0…` (1,206,776 bytes), and restart Discord to map it. Package `0.1.0.101081-6` (`060e1f18…`, 362,457,865 bytes) carries it.
+- The gateway host call and HTTP poll fail closed when the host panics, more than two `Div::id` candidates leave the hooks stock, and code patches clear execute permission while writable.
 - Your loader logs when it rewrites channel order, forces `channel_hoisting` off or strips the voice-hoisting experiment.
 - The gateway declutter prefilter checks 64 bytes at a time with AVX-512 VBMI when the CPU supports it, and uses a second-byte filter before the marker loop; the scalar path remains for other CPUs. See the [AVX-512 note](reference/desktop-avx512-2026-12-04.md).
 - The loader no longer builds `flub` or `flub-derive`; `phoenix-hook` and the gateway registry use hand-written `Display`/`Error` impls, and `flub` is optional for the sigscan-only file parser.
@@ -63,7 +68,8 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - The H.265 receive fallback and its `excludeH265` setting are removed; the launcher no longer exports a codec deny list.
 - The 2334 and 2383 locator recipes are removed, including the 2334 boost/goal section patches, the 2334 prefs heartbeat hook and the diagnostic optimistic-delete locator.
 - The dormant scrollbar patch is removed; Phoenix 0.1.0.2334 no longer contains the scrollbar rules it looked for, so every start scanned for nothing.
-- The desktop tree no longer ships the Android hook backend, the retired Sentry patch helper, unused modal locators, or the uncalled offline file-offset helpers.
+- The desktop tree no longer ships the retired Sentry patch helper, unused modal locators, or the uncalled offline file-offset helpers.
+- The desktop tree no longer ships the iOS and Android locators, their PE, Mach-O and ARM parsers, the stale Android and TODO notes, or the desktop-only TODO file; `sigscan` reads the Linux ELF only.
 - The optional Vulkan layer and its `visualHide` setting are removed; native row hooks still hide promotions.
 - The unverified **Experiments page** toggle is removed; Discord keeps control of its staff state.
 - The reaction-animation experiment is removed; message reactions follow **Freeze animated images**, and the menus keep their still thumbnails.

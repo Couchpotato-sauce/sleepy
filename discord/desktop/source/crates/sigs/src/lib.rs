@@ -3,22 +3,18 @@
 //! The event set is never compiled in.
 //! [`GatewayRegistry`](registry::GatewayRegistry) walks the target's registry
 //! at load time by event name, so a new Discord build brings its own events and
-//! needs no table entry. `cargo run -p sigscan -- liblibdiscord_wasm_host.so`
-//! dumps what it finds.
+//! needs no table entry. `cargo run -p sigscan -- discord-phoenix` dumps what
+//! it finds.
+//!
+//! This crate targets Linux `x86_64` Desktop Phoenix only.
 
 #[cfg(not(feature = "phoenix-101081"))]
 compile_error!("phoenix-sigs is built for Phoenix 2.0.101081; enable `phoenix-101081`");
 
-#[cfg(target_arch = "x86_64")]
 pub mod desktop;
 #[cfg(feature = "file")]
 pub mod file;
-#[cfg(target_arch = "x86_64")]
 pub mod http;
-#[cfg(any(target_os = "ios", feature = "file"))]
-pub mod ios;
-#[cfg(any(target_os = "android", target_os = "ios", feature = "file"))]
-pub mod mobile;
 pub mod registry;
 
 /// The shipped Phoenix desktop build target.
@@ -59,11 +55,8 @@ pub struct RawStr {
 }
 
 /// Host fields after `name` and `data` that a handler reads and a synthetic
-/// event must carry. The arm32 handler reads only `name` and `data`.
-#[cfg(not(target_arch = "arm"))]
+/// event must carry.
 pub const REST_WORDS: usize = 4;
-#[cfg(target_arch = "arm")]
-pub const REST_WORDS: usize = 0;
 
 /// Phoenix's gateway event, `name` and `data` are borrowed UTF-8 with `data`
 /// holding the raw dispatch JSON. `rest` is opaque and copied through
@@ -76,26 +69,11 @@ pub struct GatewayEvent {
    pub rest: [std::mem::MaybeUninit<u64>; REST_WORDS],
 }
 
-/// The Rust `Result` a handler returns through a hidden pointer:
-/// - 96 bytes (12 words) on Desktop Phoenix for Linux, with `Ok` niche
-///   `u64::MAX - 1`
-///   (`0xffff_ffff_ffff_fffe`)
-/// - 32 bytes (4 words) on mobile 64-bit, with `Ok` niche `u64::MAX`
-/// - 16 bytes (2 words) on armeabi-v7a, with `Ok` niche `u64::MAX`
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+/// The Rust `Result` a handler returns through a hidden pointer: 96 bytes
+/// (12 words) on Linux Desktop Phoenix, with `Ok` niche `u64::MAX - 1`
+/// (`0xffff_ffff_ffff_fffe`).
 pub const RESULT_WORDS: usize = 12;
-#[cfg(not(any(
-   all(target_os = "linux", target_arch = "x86_64"),
-   target_arch = "arm"
-)))]
-pub const RESULT_WORDS: usize = 4;
-#[cfg(target_arch = "arm")]
-pub const RESULT_WORDS: usize = 2;
-
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const OK_TAG: u64 = u64::MAX - 1;
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-const OK_TAG: u64 = u64::MAX;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -125,18 +103,7 @@ mod tests {
       let mut err = HandlerResult::OK;
       err.0[0] = 0;
       assert!(!err.is_ok());
-      #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-      {
-         assert_eq!(size_of::<HandlerResult>(), 96);
-         assert_eq!(HandlerResult::OK.0[0], 0xFFFF_FFFF_FFFF_FFFE);
-      }
-      #[cfg(not(any(
-         all(target_os = "linux", target_arch = "x86_64"),
-         target_arch = "arm"
-      )))]
-      {
-         assert_eq!(size_of::<HandlerResult>(), 32);
-         assert_eq!(HandlerResult::OK.0[0], u64::MAX);
-      }
+      assert_eq!(size_of::<HandlerResult>(), 96);
+      assert_eq!(HandlerResult::OK.0[0], 0xFFFF_FFFF_FFFF_FFFE);
    }
 }

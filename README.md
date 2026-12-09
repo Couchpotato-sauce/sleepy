@@ -40,7 +40,7 @@ are historical.
 
 | Workload | Result |
 | --- | ---: |
-| Stripped 101081 loader size (`433f4076…`) | 1,198,896 bytes |
+| Stripped 101081 loader size (`eb7a9cb0…`) | 1,206,776 bytes |
 | Warm loader prepare, 101081 with the packaged seed (2 runs) | 2.98–3.35 ms |
 | Cold loader prepare, 101081 sandbox | 251 ms |
 | Stripped 2498 loader size (historical, `fe7cf2fe…`) | 1,197,472 bytes |
@@ -63,7 +63,6 @@ are historical.
 | Desktop RSS after a cold locator scan, `594321d8…` | 627,084 kB (about 400 MB binary PSS; restart clears it) |
 | Desktop RSS after a cold locator scan, `980c1047…` (stale seed) | 608,672 kB / 577,556 kB PSS (restart clears it) |
 | Live loader prepare at desktop start, `fe7cf2fe…` | 3.55 ms (latest start) |
-| Android PSS / RSS / swap, installed sample (December 2) | 381,017 kB / 559,628 kB / 0 kB; 58,056 kB GL mtrack; 183 ms cold start |
 
 The cold scan runs only after a Discord update or a seed miss. A normal start
 reads the packed seed and does not scan the 467 MB binary. The loader locates
@@ -76,10 +75,6 @@ check is removed as well. The
 measurements and trade-offs are in the
 [desktop performance notes](discord/reference/desktop-performance-2026-11-29.md)
 and the [memory and safety audit](discord/reference/desktop-safety-2026-11-29.md).
-
-Android on the `android` branch: the full APK build is 26 s, an unchanged
-build is 1 s, and a sink-only rebuild is 3 s. The final unsigned 358.3 Alpha
-APK is 263,901,105 bytes and the native sink is 555,496 bytes.
 
 The launcher keeps login, store, and cache on disk under
 `~/.local/share/discord-phoenix`. The loader log is discarded to `/dev/null`

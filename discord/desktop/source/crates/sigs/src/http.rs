@@ -690,7 +690,6 @@ mod tests {
             writable:   false,
          }],
          eh_frame_hdr:  None,
-         arm_exidx:     None,
          pdata:         None,
          pointer_width: 8,
       };

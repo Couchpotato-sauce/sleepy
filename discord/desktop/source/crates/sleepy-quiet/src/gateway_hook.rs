@@ -96,7 +96,7 @@ const MAX_EVENT_NAME: usize = 128;
 /// `raw` describes live UTF-8 bytes owned by the host for the duration of the
 /// gateway call.
 unsafe fn text(raw: &RawStr, max: usize) -> Option<&str> {
-   if raw.ptr.is_null() || raw.len > max {
+   if raw.ptr.is_null() || (raw.ptr as usize) < 0x10000 || raw.len > max {
       return None;
    }
    // SAFETY: forwarded from the caller.
@@ -108,7 +108,7 @@ unsafe fn text(raw: &RawStr, max: usize) -> Option<&str> {
 /// `raw` describes live bytes owned by the host for the duration of the
 /// gateway call.
 unsafe fn bytes<'a>(raw: &RawStr, max: usize) -> Option<&'a [u8]> {
-   if raw.ptr.is_null() || raw.len > max {
+   if raw.ptr.is_null() || (raw.ptr as usize) < 0x10000 || raw.len > max {
       return None;
    }
    // SAFETY: forwarded from the caller.

@@ -13,9 +13,10 @@ text.color        0x88
 display           0x277
 ```
 
-- **`Div::id`**: two `&str` monomorphizations share the 20-byte prologue (`41 57 41 56 53 48 83 EC 30 48 89 F3 49 89 FE C6 44 24 08 02`) plus the `ElementId` monomorphization used by the Guild Powerups **Boost Goal** card. Reads id before moving, sets `display = 3` (`Display::None`) on `Div::style_mut()` (never promotes to ancestor), or writes `font_family`.
+- **`Div::id`**: two `&str` monomorphizations share the 20-byte prologue (`41 57 41 56 53 48 83 EC 30 48 89 F3 49 89 FE C6 44 24 08 02`) plus the `ElementId` monomorphization used by the Guild Powerups **Boost Goal** card. Reads id before moving and sets `display = 3` (`Display::None`) on `Div::style_mut()`; it never promotes to the ancestor.
 - **`SharedString`**: 24 bytes (`tag: u8, pad: [u8; 7], ptr: *const u8, len: usize`). Only write `tag 0x18` (`Static`, leaked once at startup). Never construct `tag 0x19` (`Arc<str>`) from the loader.
-- **`TextBlock::new`**: 22-byte prologue checked before hooking. Hides "Not Staff" and exact boost labels; writes `font_family` when `systemFont` is on. Phoenix 2498 applies the system font to color-emoji labels; the 2334 host-font exemption is gone.
+- **`TextBlock::new`**: 22-byte prologue checked before hooking. Hides "Not Staff" and exact boost labels.
+- **`TextSystem::resolve_font`**: found from the `failed to resolve font` literal, whose one code reference is the cold panic shim; the shim's callers are `resolve_font`. On 101081 it starts at `0x13de32f0` with the prologue `55 41 57 41 56 41 55 41 54 53 48 83 EC 58`. The entry hook rewrites `Font.family` when it starts with `gg sans` (except `gg sans mono`) or `ABC Ginto`, before GPUI's caches, so every run of an embed title shares one family. The `Div` and `TextBlock` styles stay stock.
 - **GPUI builder searches**: `gpui()` finds `div_new` by scanning backward from the `set-devmodeDeveloper Mode` anchor for a preceding `lea` whose target is a GPUI `Location` static, then reads `div_new`, `div_flex` and `div_flex_col` from that call. `div_push_any` and `str_into_any` are computed only in `sigscan`, never at runtime.
   - `div_push_any`: matches the direct `call rel32` whose last write to `arg0` is `lea arg0, [parent + disp]` with positive signed `disp8` (2498 opens `div_child_div` with `memcpy`).
   - `str_into_any`: sibling search around `div_child_div` sorted by distance (seed-independent), skipping unreachable sites and clamped to the containing segment.
@@ -58,7 +59,7 @@ Add new prefixes only from observed `SLEEPY_LOG_DIV_IDS=1` output, never by gues
 | --- | --- |
 | `div rows: ... not found` | `Div::id` prologue changed; re-derive, do not guess |
 | `gpui settings layout style` miss | Settings page locators wrong or `Div::new` exceeds `0x100` bytes; leave tab out |
-| System font not applied | `font::install` logged family; `sigscan` shows `font_family: 3c`; `systemFont` true |
+| System font not applied | `font: <family>, resolve_font @ …` logged; `sigscan check` reports `ok resolve font`; `systemFont` true |
 | Pending count visible | `pending counts` locator wrong; check switches |
 | Child misses log suppression | Interposers only claim `discord-phoenix`; children pass through by design |
 | Crash on start | Remove loader and bisect last hook; never ship a guessed offset |

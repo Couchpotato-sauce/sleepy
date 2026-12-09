@@ -44,8 +44,8 @@ variant are gone or stay stock. `sigscan` misses only the five known locators:
 Wayland frame, message body, message context menu, native text fields, and
 emoji check. See the
 [101081 evidence](../../reference/desktop-101081-port-2026-12-09.md). Generic Div id
-hide/font hooks, HTTP/gateway filters, pending counts and the shape-located
-build-expiry patch remain compiled. The GPUI builder finds `div_new` by
+hide hooks, the `resolve_font` family swap, HTTP/gateway filters, pending
+counts and the shape-located build-expiry patch remain compiled. The GPUI builder finds `div_new` by
 scanning backward from the `set-devmode` anchor for a `Location` static; the
 settings-section shape uses the in-place `cmp` validator.
 

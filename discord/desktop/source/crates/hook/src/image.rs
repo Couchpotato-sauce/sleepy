@@ -125,9 +125,6 @@ const PF_X: u32 = 1;
 const PF_W: u32 = 2;
 #[cfg(unix)]
 const PF_R: u32 = 4;
-#[cfg(unix)]
-const PT_ARM_EXIDX: u32 = 0x7000_0001;
-
 /// The `NT_GNU_BUILD_ID` note of an ELF module, 1 to 32 bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BuildId {
@@ -293,10 +290,6 @@ pub struct Image<'a> {
    pub segments: Vec<Segment<'a>>,
    /// Address of `.eh_frame_hdr`, from `PT_GNU_EH_FRAME`.
    pub eh_frame_hdr: Option<usize>,
-   /// `.ARM.exidx` address and byte length, from `PT_ARM_EXIDX`. ARM32 unwinds
-   /// through this table, so it carries the function starts `.eh_frame_hdr`
-   /// holds on other targets.
-   pub arm_exidx: Option<(usize, usize)>,
    /// PE64 exception directory `(image_base, pdata_addr, pdata_len)` holding
    /// sorted 12-byte `RUNTIME_FUNCTION` `{begin_rva, end_rva, unwind_rva}`
    /// entries.
@@ -425,7 +418,6 @@ impl Image<'static> {
                   });
                },
                libc::PT_GNU_EH_FRAME => image.eh_frame_hdr = Some(addr),
-               PT_ARM_EXIDX => image.arm_exidx = Some((addr, len)),
                _ => {},
             }
          }
@@ -446,7 +438,6 @@ impl Image<'static> {
          build_id: None,
          segments: Vec::new(),
          eh_frame_hdr: None,
-         arm_exidx: None,
          pdata: None,
          pointer_width: size_of::<usize>(),
       };
@@ -788,22 +779,15 @@ impl Image<'_> {
    /// pointers to strings. Images without a search table fall back to it.
    #[must_use]
    pub fn is_function(&self, addr: usize) -> bool {
-      if self.arm_exidx.is_none() && self.eh_frame_hdr.is_none() && self.pdata.is_none() {
+      if self.eh_frame_hdr.is_none() && self.pdata.is_none() {
          return self.is_code(addr);
       }
-      // Thumb code pointers carry bit 0, and `.ARM.exidx` holds the even start.
-      let start = if self.arm_exidx.is_some() {
-         addr & !1
-      } else {
-         addr
-      };
-      self.function_containing(start) == Some(start)
+      self.function_containing(addr) == Some(addr)
    }
 
    /// Start of the last function at or below `addr` in the unwind table. The
    /// table holds starts only, so an address past a function's end still maps
-   /// to it. ARM32 reads `.ARM.exidx`, PE64 reads `.pdata`, every other target
-   /// `.eh_frame_hdr`.
+   /// to it. PE64 reads `.pdata`, every other target `.eh_frame_hdr`.
    #[must_use]
    pub fn function_containing(&self, addr: usize) -> Option<usize> {
       if let Some((image_base, base, len)) = self.pdata {
@@ -811,18 +795,6 @@ impl Image<'_> {
             .pdata_bounds(image_base, base, len / 12, addr)
             .map(|(start, _)| start);
       }
-
-      if let Some((base, len)) = self.arm_exidx {
-         // Each 8-byte entry opens with a prel31 offset from it to its
-         // function.
-         let start = |index: usize| {
-            let at = base + index * 8;
-            let prel31 = (self.read_u32(at)? << 1).cast_signed() >> 1;
-            at.checked_add_signed(prel31 as isize)
-         };
-         return start(last_at_or_below(len / 8, start, addr)?);
-      }
-
       self.eh_frame_entry(addr).map(|(start, _)| start)
    }
 
@@ -997,7 +969,6 @@ mod tests {
             writable: true,
          }],
          eh_frame_hdr: None,
-         arm_exidx: None,
          pdata: None,
          pointer_width: WORD,
       };
@@ -1046,7 +1017,6 @@ mod tests {
             writable: false,
          }],
          eh_frame_hdr: Some(0x1000),
-         arm_exidx: None,
          pdata: None,
          pointer_width: 8,
       };
@@ -1072,7 +1042,6 @@ mod tests {
             writable: true,
          }],
          eh_frame_hdr: None,
-         arm_exidx: None,
          pdata: None,
          pointer_width: WORD,
       };
@@ -1105,7 +1074,6 @@ mod tests {
             writable: true,
          }],
          eh_frame_hdr: None,
-         arm_exidx: None,
          pdata: None,
          pointer_width: WORD,
       };
@@ -1134,6 +1102,8 @@ mod tests {
 
    #[cfg(unix)]
    #[test]
+   // The cache guard is the object under test; holding it for the whole test is intentional.
+   #[allow(clippy::significant_drop_tightening)]
    fn failed_restore_invalidates_the_cached_protection() {
       let mut cache = lock_protect();
       cache.pages.clear();

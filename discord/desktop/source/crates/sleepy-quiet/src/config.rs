@@ -36,7 +36,7 @@ pub struct Config {
    /// Hide the pending friend and message request counts while the requests
    /// stay listed.
    pub hide_counts: HideCounts,
-   /// Draw text with the desktop's default font instead of gg sans.
+   /// Draw Discord's text with the desktop's default font.
    pub system_font: bool,
 }
 
@@ -579,7 +579,7 @@ pub fn set_bool(key: &str, value: bool) -> bool {
    };
    // The constructor creates defaults when the file does not exist. Do not
    // replace an unreadable or invalid file with defaults from a UI toggle.
-   let Some(mut root) = crate::read_private_file(&path, 1 << 20, false)
+   let Some(mut root) = crate::read_private_file(&path, 1 << 20, true)
       .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
       .filter(serde_json::Value::is_object)
    else {
@@ -660,7 +660,7 @@ pub fn get() -> Arc<Config> {
       *guard = Some((current, now, Arc::clone(&config)));
       return config;
    }
-   let config = match crate::read_private_file(&path, 1 << 20, false) {
+   let config = match crate::read_private_file(&path, 1 << 20, true) {
       Some(bytes) => serde_json::from_slice::<Config>(&bytes).map_err(|err| {
          format!(
             "{:?} error at line {}, column {}",

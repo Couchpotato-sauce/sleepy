@@ -9,6 +9,7 @@ cd "$(dirname "$0")"
 
 cargo test --locked -p sleepy-quiet
 cargo clippy --locked -p sleepy-quiet --all-targets -- -D warnings
+cargo clippy --locked -p phoenix-hook --all-targets -- -D warnings
 cargo test --locked --release -p phoenix-hook -p phoenix-sigs
 cargo clippy --locked --release -p phoenix-sigs -p sigscan -- -D warnings
 

@@ -1,8 +1,8 @@
-//! `sigscan <library.so | Discord.exe> [command]`
+//! `sigscan <discord-phoenix ELF> [command]`
 //!
-//! Loads an ELF or PE64 binary the way the OS loader maps it and dumps the
-//! gateway registry the runtime would hook. On x86-64 files it also finds
-//! code for you:
+//! Loads the Linux `x86_64` Discord Phoenix ELF the way the OS loader maps it
+//! and dumps the gateway registry the runtime would hook. It also finds code
+//! for you:
 //!
 //! - `strings <text>`: where `text` sits, the code that loads it, and the
 //!   function around each load.
@@ -35,33 +35,19 @@ use phoenix_hook::{
 use phoenix_sigs::{
    Found,
    desktop,
-   file::{
-      BinaryFile,
-      Machine,
-   },
+   file::BinaryFile,
    http::DesktopHttpTransport,
-   ios,
-   mobile,
    registry::GatewayRegistry,
 };
 
-const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
-                     main.jsbundle> [check | strings <text> | refs <addr> | dis <addr> [count] | \
-                     scan <pattern>]";
+const USAGE: &str = "usage: sigscan <discord-phoenix ELF> [check | strings <text> | refs <addr> | \
+                     dis <addr> [count] | scan <pattern>]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
    let args = env::args().skip(1).collect::<Vec<String>>();
    let path = args.first().context(USAGE)?;
    let data = fs::read(path).with_context(|| format!("reading {path}"))?;
-   if data.starts_with(&ios::HERMES_MAGIC) {
-      let switch = ios::switch_entrypoint(&data).map_err(misstep::Report::msg)?;
-      println!(
-         "ok    {:<20} {:#x}",
-         "switch entrypoint", switch.default_config
-      );
-      return Ok(());
-   }
    let parsed = BinaryFile::parse(path, &data)?;
    let image = parsed.image();
    let base = image.pdata.map_or(0, |(base, ..)| base);
@@ -74,13 +60,7 @@ fn main() -> misstep::Result<()> {
    let tools = Tools { image, base };
    match args.get(1).map(String::as_str) {
       None => dump(image),
-      Some("check") => {
-         check(
-            image,
-            parsed.machine(),
-            matches!(parsed, BinaryFile::MachO(_)),
-         )
-      },
+      Some("check") => check(image),
       Some("strings") => tools.strings(args.get(2).context(USAGE)?),
       Some("scan") => tools.scan(&args[2..].join(" ")),
       Some("refs") => {
@@ -99,9 +79,9 @@ fn main() -> misstep::Result<()> {
    }
 }
 
-/// Runs every locator for `machine` and prints what each found.
+/// Runs every locator for the Linux `x86_64` image and prints what each found.
 #[expect(clippy::too_many_lines, reason = "one report per locator")]
-fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()> {
+fn check(image: &Image<'_>) -> misstep::Result<()> {
    let mut missed = 0;
    let mut report = |name: &str, found: Found<String>| {
       match found {
@@ -121,9 +101,7 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
          .map(|registry| format!("{} events", registry.iter().count()))
          .map_err(Clone::clone),
    );
-   match machine {
-      Machine::X86_64 => {
-         let abi = x86::Abi::of(image);
+   let abi = x86::Abi::of(image);
          let prologues = desktop::Prologues::of(abi);
          let http = DesktopHttpTransport::locate(image);
          report(
@@ -314,6 +292,7 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
             }),
          );
          report("media fetch", desktop::media_fetch(image).map(at));
+         report("resolve font", desktop::resolve_font(image).map(at));
          report(
             "emoji check",
             desktop::emoji_check(image).and_then(|check| {
@@ -362,43 +341,6 @@ fn check(image: &Image<'_>, machine: Machine, macho: bool) -> misstep::Result<()
                Ok(format!("{} [{}]", at(func), point(func)?))
             }),
          );
-      },
-      Machine::Aarch64 if macho => {
-         report(
-            "guest bridge",
-            ios::bridge(image).map(|bridge| {
-               format!(
-                  "{:#x}, vtable {:#x}, dispatch at +{:#x}, host vtable {:#x}",
-                  bridge.call, bridge.vtable, bridge.dispatch, bridge.host_vtable
-               )
-            }),
-         );
-         let names = ["Networking.request", "@http", "headers"];
-         report("host names", match ios::host_names(image, &names)[..] {
-            [Some(request), Some(http), Some(headers)] => {
-               Ok(format!(
-                  "request {request}, @http {http}, headers {headers}"
-               ))
-            },
-            ref numbers => Err(format!("{names:?} read as {numbers:?}")),
-         });
-         report(
-            "access gate",
-            ios::access_gate(image).map(|[a, b]| format!("{a:#x}, {b:#x}")),
-         );
-      },
-      Machine::Aarch64 => {
-         report(
-            "staff flag",
-            mobile::staff_aarch64(image).map(|field| format!("{field:x?}")),
-         );
-         report("emoji check", mobile::emoji_aarch64(image).map(at));
-      },
-      Machine::Arm => {
-         report("staff check", mobile::staff_arm(image).map(at));
-         report("emoji check", mobile::emoji_arm(image).map(at));
-      },
-   }
    if missed > 0 {
       return Err(misstep::Report::msg(format!(
          "{missed} locators missed this build"

@@ -4,6 +4,26 @@ Updated: 2026-12-09
 
 ## Current requests
 
+- [x] **Stop the voice-row hoist and the VC-list jitter.**
+      The channel-list producer appends every channel to the ordinary vector,
+      then appends active/joined channels again to a hoisted vector. The
+      loader now skips all three hoisted admissions (`0x1588_85a1`,
+      `0x1588_85b6`, `0x1588_85ff`), so joining a VC no longer moves its row
+      and other members joining or leaving no longer repartition the list.
+      Loader `eb7a9cb0…` (1,206,776 bytes) and package `0.1.0.101081-6`
+      (`060e1f18…`) carry it; live check after the next restart. See the
+      [jitter review](discord/reference/desktop-vc-jitter-2026-12-09.md).
+- [x] **Clean both branch trees and fix the system-font embed layout.**
+      Removed the iOS/Android locators, the PE/Mach-O/ARM/APS2 parsers, the
+      Android-only notes and the stale TODO. The system font now swaps
+      `gg sans` and `ABC Ginto` families at `TextSystem::resolve_font`, before
+      GPUI's caches, so embed runs share one family; `gg sans mono` stays
+      stock. Loader `eb7a9cb0…` (1,206,776 bytes), seed `7efb1a6e…` (17
+      entries) and package `0.1.0.101081-6` (`060e1f18…`) are built and
+      installed. The two `--help` aborts are a Mesa VAAPI exit race, not a
+      loader crash. See the [branch audit](discord/reference/desktop-branch-audit-2026-12-09.md),
+      [embed font note](discord/reference/desktop-embed-font-2026-12-09.md)
+      and [crash note](discord/reference/desktop-crash-2026-12-09.md).
 - [x] **Review Sunbird and Gerrit for 101081 changes worth porting.**
       Fetched Sunbird `14bc5ea` (v0.8.0) and read the open and merged changes
       on `review.sunbird.tools` through Quad9 DoH. The ElementId twin-hook,
@@ -42,27 +62,25 @@ Updated: 2026-12-09
       and [performance audit](discord/reference/desktop-perf-audit-2026-12-09.md).
 - [x] **Apply the Muse security and performance audits.**
       Muse Wonder (max effort) applied panic boundaries to the gateway and
-      HTTP detours, a three-hit fail-closed rule for the Div hook, the Mach-O
-      segment cap and the W^X patch window; the Android sink got the
-      constructor catch, row reset and UI batch cap. The sigscan-gating idea
-      measured 128 bytes larger and was reverted. See the
+      HTTP detours, a three-hit fail-closed rule for the Div hook and the W^X
+      patch window. The sigscan-gating idea measured 128 bytes larger and was
+      reverted. See the
       [Muse audit](discord/reference/desktop-muse-audit-2026-12-09.md).
 - [x] **Audit string tables for size and repeated matching.**
       The loader's exact duplicate literals are negligible and the prefix
       tables already use packed blobs; the image is code-size bound, so no
-      string rewrite ships. The Android sink cached each accessibility id's
-      tokens per thread, cutting a repeated tokenization from about 879 ns to
-      34 ns at a 4,920-byte sink cost. See the
+      string rewrite ships. See the
       [string audit](discord/reference/desktop-string-size-audit-2026-12-09.md).
 - [x] **Keep the reference tree navigable.**
       Added `discord/reference/README.md` with the current port, audit, jitter
       and upstream notes; older dated notes stay in place as evidence. The
       top-level README now has a layout table. No tracked build path moved.
 - [ ] **Verify the desktop loader on the live client.**
-      The running client still maps the older loader. Restart only after any
-      active voice call ends, then check server tags, the Sleepy tab, pending
-      counts, server boosts, the VC list jitter and store write frequency. The
-      five known-stock sites stay stock.
+      The running client still maps the older loader; the installed copy is
+      `eb7a9cb0…` with seed `7efb1a6e…`. Restart only after any active voice
+      call ends, then check server tags, the Sleepy tab, pending counts,
+      server boosts, the VC-list jitter, the joined-row position, embed fonts
+      and store write frequency. The five known-stock sites stay stock.
 - [x] **Stage Phoenix 2.0.100825 and open its gate.**
       Full tree installed at `discord/build/desktop-current ->
       desktop-100825` (build `d63169ef…`). Loader `82df11af…` opens the access
@@ -89,9 +107,6 @@ Updated: 2026-12-09
       patch ships. The evidence is in the
       [sidebar note](discord/reference/desktop-sidebar-hoist-2026-12-06.md) and
       [scrolling note](discord/reference/desktop-scrolling-2026-12-06.md).
-- [ ] **Investigate Android black screens and call freezes after desktop.**
-      Wait for the desktop port and UI work. Use the installed 358207 build and
-      the fixed sink; collect only sanitized status, never payloads.
 - [x] **Check the remaining model routes.**
       `claude-command` lists Claude Opus 5.5 and Fable 5.2 on `/messages`,
       but every request (Sonnet, Opus, Fable) fails with a 400
@@ -99,22 +114,19 @@ Updated: 2026-12-09
       unsupported `deepseek-v4-flash`; the credits do not help until that
       request shape is fixed. Codex returns in about two hours. Free Tinsel and
       Flint agents remain usable.
-- [ ] **Run the final audits last, on both platforms.**
+- [ ] **Run the final desktop audit.**
       After every fix: unused code, imports and declarations, duplicate code,
       efficiency and caching, OWASP/CWE and Google style. Aim for zero
       findings and zero avoidable locator misses.
-- [x] **Run Tinsel and Flint audits on desktop and Android.**
+- [x] **Run Tinsel and Flint audits on desktop.**
       Desktop Tinsel returned five findings; the duplicate helper and missing
       doc comment are fixed, the hot-path matcher stays measure-first, and the
-      argv/length warnings were verified safe. Android Tinsel returned the
-      duplicate target map, unused counter, SHA-1 FIPS call, stale comment and
-      needle-scan findings; all are fixed and the APK is rebuilt. See the
-      [desktop](discord/reference/desktop-audits-2026-12-06.md) note and
-      `sleepy-android/discord/reference/android-audits-2026-12-06.md`.
-- [x] **Push the desktop and Android branches.**
-      `desktop` (`ab0d62b`) and `android` (`7e6bdfe`) are on the fork remote;
-      the available PATs authenticate as the fork owner and are denied on the
-      second mirror (403), which needs a token for that account.
+      argv/length warnings were verified safe. See the
+      [desktop audit](discord/reference/desktop-audits-2026-12-06.md) note.
+- [x] **Push the desktop branch.**
+      `desktop` (`ab0d62b`) is on the fork remote; the available PATs
+      authenticate as the fork owner and are denied on the second mirror
+      (403), which needs a token for that account.
 - [x] **Run free Tinsel Alpha audits for memory, performance and start speed.**
       Tinsel Alpha stopped after a progress trace; the Flint 1.1 free retry
       returned a report and claude-codex verified the low-risk items. The HTTP
@@ -260,11 +272,6 @@ Updated: 2026-12-09
       locator misses. Command Code's only Stealth model is
       `stealth/glyph-cluster:free`. See the
       [Sunbird check](discord/reference/sunbird-2026-12-04.md).
-- [x] **Update the Android tree to Discord 358.4 (358204).** The separate
-      `../sleepy-android` tree staged an unsigned APK and passed the patch
-      suite. The phone-key signed APK is installed (267,128,673 bytes,
-      versionCode 358204); visual checks are pending. See its
-      `discord/reference/android-358204-2026-12-04.md`.
 
 - [x] **Verify the Phoenix 2498 release.** Remove the banner jump into the
       tab-slot panic path, move the effect jump to its own absent path, honor
@@ -302,16 +309,13 @@ Updated: 2026-12-09
       ported to 2498.
 - [x] **Apply the final audit's remaining findings in the 2498 bump.**
       The READMEs, CLAUDE.md, AGENTS.md, PKGBUILD, CHANGELOG and references
-      are updated for 2498, the stale reports are marked historical, the
-      page-cache restore-failure test is added and passing, and the Android
-      installer prints the APK hash before signing. The accepted
+      are updated for 2498, the stale reports are marked historical, and the
+      page-cache restore-failure test is added and passing. The accepted
       `alloc_action`/`owned_bytes` fail-closed aborts stay documented.
-- [x] **Final desktop + Android audit.** Ran through claude-codex after the
-      reserved claude-command route failed with a provider 400. The desktop
-      release blockers (build pin, gate ambiguity, cache revalidation,
-      locale) and the Android Medium findings (signer pin, digest, JNI gate)
-      are fixed; the APK is unchanged at `90c16cdc…`. See
-      `discord/reference/final-2498-audit-2026-12-03.md`.
+- [x] **Final desktop audit.** Ran through claude-codex after the reserved
+      claude-command route failed with a provider 400. The desktop release
+      blockers (build pin, gate ambiguity, cache revalidation, locale) are
+      fixed. See `discord/reference/final-2498-audit-2026-12-03.md`.
 
 - [x] **Bump the desktop loader to Phoenix 2383 and drop 2334.** The 2383
       AppImage `gef01fa9` is staged (`desktop-current -> desktop-2383`, build
@@ -320,7 +324,8 @@ Updated: 2026-12-09
       rootless install is updated; the system install waits for sudo. The
       gating framework defaults to 2383 and keeps `multi-version` for
       `sigscan`. The 2383 GPUI builders resolve; server tags, store persist,
-      reaction images and optimistic delete still miss. See `TODO.md`.
+      reaction images and optimistic delete still miss. See the
+      [2383 gaps note](discord/reference/desktop-2383-gaps-2026-12-03.md).
 - [x] **Find a desktop update to 2498 or make the updater work.** Resolved:
       the public development manifest
       `https://updates.discord.com/distributions/phoenix/manifests/latest?channel=development&platform=linux&arch=x64`
@@ -344,8 +349,7 @@ Updated: 2026-12-09
   client keeps the old mapping until a restart, so restart only when not in a
   call. See the [2383 note](discord/reference/desktop-2383-2026-12-02.md#store-persist-coalescing).
 - [x] **Address the final audit findings.** The desktop security items are
-  fixed in `c646fefe…`; the Android security, JNI, documentation and gate
-  items are fixed in the current APK. The performance audits' applied items
+  fixed in `c646fefe…`. The performance audits' applied items
   are linker GC/ICF and `memchr`; the unwind-strip proposal is rejected
   because the panic guard now needs unwinding, and the custom hasher,
   opt-level and nightly proposals are documented as not applied. The only
@@ -399,15 +403,6 @@ Updated: 2026-12-09
   the site still serves the `gbd95647` 2334 AppImage, so no newer build
   exists. The new locator commits and PRs are in the
   [Sunbird review](discord/reference/sunbird-2026-12-01.md).
-- [x] **Remove server tags on Android.** The 357.6 GuildTag components and
-  display gates were stale targets; they are re-derived and stubbed. See the
-  Android [tag note](../sleepy-android/discord/reference/android-tags-2026-12-01.md).
-- [x] **Rebase Android on 358.2 (358200).** The APK is stock Discord plus the
-  Sleepy plugins, the server-tag stubs and the Sentry, telemetry and analytics
-  removal; the custom device fixes are dropped. The suite reports 66 applied
-  and 0 failed. Sleepy Signer signed it on the phone (`CN=sleepy`) and it is
-  installed over `com.discord` at `versionCode=358200`. See the Android
-  [358.2 note](../sleepy-android/discord/reference/android-3582-2026-12-01.md).
 - [x] **Drop the reaction-emoji animation hunt.** The menu thumbnails stay
   still PNGs so animated custom emoji render; message reactions follow
   **Freeze animated images**. The loader no longer pairs the menu fix with an
@@ -481,8 +476,7 @@ Updated: 2026-12-09
 - **Skill refresh, December 2.** AGY Hydrogen rewrote the
   `desktop-equicord-update` skill with the final loader, seed and warm
   baselines, the 2383 locator notes, the five-miss gate, `cargo audit`, and a
-  finish checklist. The Android `sleepy-android` skill was refreshed in its
-  repository. A second AGY audit returned PASS after fixing one malformed
+  finish checklist. A second AGY audit returned PASS after fixing one malformed
   command placeholder.
 - **Couchpotato publish, December 2.** The `desktop` branch and the mirror
   `desktop` branch are current. The shipped loader is `89f9e1fc…` (1,195,848
@@ -549,10 +543,6 @@ Updated: 2026-12-09
   serves the `gbd95647` 2334 AppImage, so no newer build exists. New locator
   commits and PRs are in the
   [Sunbird review](discord/reference/sunbird-2026-12-01.md).
-- **Android server tags, December 1.** The 357.6 GuildTag components and
-  display gates are re-derived and stubbed; the Sentry breadcrumb patch follows
-  the `w0` hint type. See the
-  [Android tag note](../sleepy-android/discord/reference/android-tags-2026-12-01.md).
 - **Newer-build check, December 1.** Sunbird `main` `1bd40df` (release 0.6.0)
   still lists Linux `0.1.0.2334`, and the mirror's `gbd95647` AppImage is
   unchanged at 395,839,992 bytes. No build newer than 2334 exists. See the
@@ -732,8 +722,7 @@ Updated: 2026-12-09
 - **Linux-only audit.** Trampolines publish before the entry patch, failed
   patches leak a page instead of dangling, poll and gateway callbacks
   null-check, and zero-length mapped segments and `swap_words` slots are
-  guarded. Apple, mobile and Win32 loader paths are gated out; offline
-  `sigscan` and `patcher` parsers keep PE and Mach-O behind `file`.
+  guarded. The loader is Linux `x86_64` only; `sigscan` parses the Linux ELF.
 - **Phoenix 0.1.0.2334.** The extracted tree is the only app tree. The 2233
   package and fallback are removed; the 2334 package installs the tree at
   `/opt/discord-phoenix`. The blank first right-click reaction issue is fixed
@@ -746,9 +735,9 @@ Updated: 2026-12-09
 
 ## Delivery
 
-> Historical 2334/358.2 block. The current 2498 loader and package are in the
-> current-requests section and `TODO.md`; the current Android 358.3 APK is in
-> `../sleepy-android`.
+> Historical 2334 block. The current 101081 loader and package are in the
+> current-requests section; Android work lives on the separate `android`
+> branch.
 
 - System package `discord-phoenix 0.1.0.2334-4` at `/opt/discord-phoenix`,
   with launcher `/usr/bin/discord-phoenix`, loader and seed under

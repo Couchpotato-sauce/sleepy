@@ -2147,7 +2147,6 @@ fn div_new_needs_a_location_in_its_call_gap() {
          phoenix_hook::image::Segment { addr: TABLE, bytes: data.into(), executable: false, writable: false },
       ],
       eh_frame_hdr: None,
-      arm_exidx: None,
       pdata: None,
       pointer_width: 8,
    };
@@ -3713,6 +3712,66 @@ fn rip_leas(code: &[u8], addr: usize) -> impl Iterator<Item = (usize, usize)> + 
    })
 }
 
+/// GPUI's `TextSystem::resolve_font(&self, font: &Font)`, the one function
+/// that panics with `failed to resolve font`. Every family passes through it
+/// before GPUI's caches, so a family swap there reaches text that never uses
+/// the `Div` or `TextBlock` builders, including embed title runs.
+const RESOLVE_FONT_PROLOGUE: Pattern =
+   Pattern::new("55 41 57 41 56 41 55 41 54 53 48 83 EC 58");
+const RESOLVE_FONT_PROLOGUE_LEN: usize = 14;
+
+/// `TextSystem::resolve_font`, found from its panic message.
+///
+/// The literal's one code reference sits in the cold panic shim; the shim's
+/// callers are `resolve_font`. Both cold call sites in it share the shim.
+pub fn resolve_font(image: &Image<'_>) -> Found<usize> {
+   const MESSAGE: &[u8] = b"failed to resolve font";
+   let message = one("resolve font message", &literal(image, MESSAGE))?;
+   // ELF references point at the literal's one-byte length prefix; COFF ones
+   // point at the text. Try both, and keep only a function whose own `lea`
+   // lands on one of them, so a noise displacement is not a match.
+   let prefix = message.saturating_sub(1);
+   let targets = prefix..message + 1;
+   let mut panics = image
+      .rip_refs(targets.clone())
+      .into_iter()
+      .filter_map(|(site, _)| image.function_bounds(site).map(|(start, _)| start))
+      .filter(|&start| {
+         image
+            .function_bounds(start)
+            .and_then(|(start, end)| image.read(start, end - start))
+            .is_some_and(|code| {
+               rip_leas(code, start).any(|(_, target)| targets.contains(&target))
+            })
+      })
+      .collect::<Vec<_>>();
+   panics.sort_unstable();
+   panics.dedup();
+   let panic = one("resolve font panic", &panics)?;
+   let mut funcs = image
+      .rip_refs(panic..panic + 1)
+      .into_iter()
+      // `call rel32`'s displacement field follows the 0xE8 opcode.
+      .filter(|&(site, _)| image.read(site.saturating_sub(1), 1) == Some(&[0xE8]))
+      .filter_map(|(site, _)| image.function_containing(site))
+      .collect::<Vec<_>>();
+   funcs.sort_unstable();
+   funcs.dedup();
+   let func = one("resolve_font", &funcs)?;
+   resolve_font_ok(image, func)
+      .then_some(func)
+      .ok_or_else(|| "resolve_font prologue changed".to_owned())
+}
+
+/// Rechecks a cached `resolve_font` without scanning the text again.
+#[must_use]
+pub fn resolve_font_ok(image: &Image<'_>, func: usize) -> bool {
+   image.is_function(func)
+      && image
+         .read(func, RESOLVE_FONT_PROLOGUE_LEN)
+         .is_some_and(|head| RESOLVE_FONT_PROLOGUE.matches_at(head))
+}
+
 #[cfg(test)]
 mod hook_slot_tests {
    use super::*;
@@ -3733,7 +3792,6 @@ mod hook_slot_tests {
             Segment { addr: SLOT, bytes: pointer.as_slice().into(), executable: false, writable: true },
          ],
          eh_frame_hdr:  None,
-         arm_exidx:     None,
          pdata:         None,
          pointer_width: 8,
       };
@@ -3760,7 +3818,6 @@ mod hook_slot_tests {
             writable:    false,
          }],
          eh_frame_hdr:  None,
-         arm_exidx:     None,
          pdata:         None,
          pointer_width: 8,
       };
@@ -3798,7 +3855,6 @@ mod hook_slot_tests {
             writable:    false,
          }],
          eh_frame_hdr:  None,
-         arm_exidx:     None,
          pdata:         None,
          pointer_width: 8,
       };

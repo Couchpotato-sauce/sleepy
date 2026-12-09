@@ -534,7 +534,7 @@ mod gpui {
       Row {
          key: "systemFont",
          label: "System font",
-         description: "Draw text with the desktop font instead of gg sans.",
+         description: "Draw Discord's text with the desktop font.",
          value: |config| config.system_font,
       },
       Row {

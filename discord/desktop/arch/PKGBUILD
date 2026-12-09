@@ -6,7 +6,7 @@
 # _appdir or _native for another extracted tree.
 pkgname=discord-phoenix
 pkgver=0.1.0.101081
-pkgrel=2
+pkgrel=6
 pkgdesc="Discord Phoenix desktop with native quiet hooks"
 arch=('x86_64')
 url="https://discord.com/"
@@ -32,7 +32,10 @@ _appdir="${_appdir:-$startdir/../../build/desktop-current/root}"
 _native="${_native:-$startdir/../native}"
 source=("discord-phoenix.sh" "discord-phoenix.desktop"
         "com.discord.libdiscord.desktop" "discord-phoenix.png")
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('08159965e814f33a9b7e175fbc87f62436278f23a55fceb5e328890a6dcb7af3'
+            'c8be10a0706490da4ece52566183df9e8252338549c8f6aaf43c823625fd01b0'
+            'e80a9c7a73e41e44dd6eb475bf8bc77bfcdf697d3d980132e26c7df2af8020eb'
+            '8e60ce452c16ae0f26282ca1fbaaeded1ecbbaefb0f6a3b35c2990cd33bbdd49')
 
 package() {
   # Refuse a tree or loader that is not the expected x86-64 ELF payload.

@@ -43,7 +43,7 @@ Write entries for the reader, not for the author:
 - **The UI filter stops decoding one op past its cap.** A 16 MiB frame of tiny ops cannot allocate millions of `Op` values, and the caller still fails closed.
 - **The patch suite keeps only the live 359.4 patches.** The dead Hermes stub tables, remap tooling, `.hasm` images and ten no-op options are gone; `EXTERNAL_BROWSER` is the only toggle left.
 - **A call, video or PiP batch is forwarded untouched.** The UI filter no longer rewrites batches carrying call-view, video-call, screen-share, PiP or screen-share markers, so a bad hide cannot blank the call surface. The UI-tree lock is released before encoding and logging.
-- **The rebuilt unsigned 359.4 APK is `d2330011…` (267,154,872 bytes).** The sink is `21d7a96b…` (565,240 bytes). Sign it with Sleepy Signer over `com.discord`.
+- **The rebuilt unsigned 359.4 APK is `31d38227…` (267,155,400 bytes).** The sink is `11d54935…` (565,768 bytes). Sign it with Sleepy Signer over `com.discord`.
 - **You can build for Discord 358.7 Alpha (`358207`) on arm64.** The tracker base and splits verify, the patch suite applies 64 targets with no failures, and the unsigned APK is staged for Sleepy Signer.
 - **Your Phoenix unlock follows the 358.7 host change.** Access moved to the bundle's rollout config, so the patcher skips the removed host anchors and keeps the `PhoenixLaunch` patch.
 - **Your network blocklist and keychain patches follow the 358.7 renames.** The OkHttp chain proceed, stats registration and `SecretKeySpec` accessor are matched by shape.
@@ -65,7 +65,7 @@ Write entries for the reader, not for the author:
 
 ### Fixed
 
-- **Your call, video and PiP batches now forward however Discord capitalises their ids.** The surface check ignores ASCII case, so a mixed-case call id cannot be rewritten by a hide.
+- **Your call, video and PiP batches now forward however Discord capitalises or spells their ids.** The surface check ignores ASCII case and matches both hyphenated and unseparated forms, so `CallView` and `call-view` both pass through a hide.
 - **A batch with too many props no longer leaves your UI mirror half-updated.** The check runs before the mirror is touched, and the forwarded frame matches what the mirror recorded.
 - **A streaming parent keeps all of its children, and a hidden media node keeps its source.** Detaching or media-stripping now skips stream surfaces, while profile and row tag gaps still collapse.
 - **A reused settings-row id no longer rewrites an unrelated node.** A fresh node that reuses the Sleepy row's id clears the stale row instead of taking its label.

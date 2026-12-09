@@ -4186,18 +4186,27 @@ fn process_node_props(
 /// Id and label markers of a call, video or PiP surface. A batch that carries
 /// one is forwarded untouched: a bad hide can blank the call view while the
 /// audio session keeps running, and PiP can lose its surface.
-const CALL_SURFACE_MARKERS: [&[u8]; 11] = [
+const CALL_SURFACE_MARKERS: [&[u8]; 20] = [
     b"picture-in-picture",
+    b"pictureinpicture",
     b"call-tile",
+    b"calltile",
     b"call-view",
+    b"callview",
     b"call-participant",
+    b"callparticipant",
     b"video-call",
+    b"videocall",
     b"video-participant",
+    b"videoparticipant",
     b"voice-call",
+    b"voicecall",
     b"screen-share",
     b"screenshare",
     b"pip-window",
+    b"pipwindow",
     b"pip-participant",
+    b"pipparticipant",
 ];
 
 fn touches_call_surface(batch: &[u8]) -> bool {
@@ -5138,6 +5147,13 @@ mod tests {
             "Picture-In-Picture",
             "PIP-Window",
             "Screen-Share",
+            "CallView",
+            "CallTile",
+            "VideoCall",
+            "VoiceParticipant",
+            "PictureInPicture",
+            "PIPWindow",
+            "ScreenShare",
         ] {
             let data = batch(&[create(1, aid)]);
             assert!(matches!(filter_ops(&data), Action::Pass), "{aid}");

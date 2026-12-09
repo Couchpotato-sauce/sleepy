@@ -169,8 +169,8 @@ These figures are from the current 359.4 tree:
 
 | Artifact | Result |
 | --- | ---: |
-| Staged APK | 267,154,872 bytes (255 MiB) |
-| Native sink `libplg.so` | 565,240 bytes |
+| Staged APK | 267,155,400 bytes (255 MiB) |
+| Native sink `libplg.so` | 565,768 bytes |
 | Sink host tests | 58 passed |
 
 The cache is keyed to the decoded tree by `tools/tree_manifest.py`; `libplg.so`

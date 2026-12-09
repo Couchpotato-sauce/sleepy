@@ -122,8 +122,8 @@ these costs, deferred until a device trace can show which ones matter:
 keys remain in `core.py`. `verify-splits.sh` matches the 359204 splits, the
 strengthened `check-no-js.sh` passes the built APK, and the host build of the
 updated sink passes all 58 tests. The official NDK r28c was fetched and the
-arm64 sink rebuilt (`21d7a96b…`, 565,240 bytes); the unsigned APK is
-`d2330011…` (267,154,872 bytes) and the no-JS gate passes. The phone still has
+arm64 sink rebuilt (`11d54935…`, 565,768 bytes); the unsigned APK is
+`31d38227…` (267,155,400 bytes) and the no-JS gate passes. The phone still has
 the previous signed build; sign the new unsigned APK with Sleepy Signer, then
 run the call, PiP and channel-switch checks.
 
@@ -134,12 +134,15 @@ A second read-only audit supplied eight leads. Each was verified against
 shipped; the rest are recorded here with the code evidence, so a later
 device trace can reopen them.
 
-- **`touches_call_surface` missed mixed-case ids — fixed.** The prefilter
-  roots and the eleven markers matched lowercase bytes only, so `CallView`
-  or `PIPWindow` would not forward. Matching is now ASCII case-insensitive
-  (`has_ignore_ascii_case`) for roots and markers. Forwarding more batches
-  is the fail-safe direction. No new markers were invented; guessing
-  accessibility ids is out of scope.
+- **`touches_call_surface` missed mixed-case and unseparated ids — fixed.**
+  The prefilter roots and the eleven markers matched lowercase bytes only,
+  and every marker was hyphenated, so `CallView`, `CallTile` or `PIPWindow`
+  would not forward even after a case-insensitive compare. Matching is now
+  ASCII case-insensitive for roots and markers, and the unseparated forms
+  (`callview`, `calltile`, `videocall`, `pictureinpicture`, `pipwindow` and
+  the rest) are explicit markers. A follow-up SubQ pass found the remaining
+  gap; the added tests cover both spellings. Forwarding more batches is the
+  fail-safe direction; no ids were guessed.
 - **Prop-count overflow mutated the mirror — fixed.** The `u16::MAX` prop
   check ran after `filter_segment`, so a forwarded original frame could
   leave hidden and detached state recorded for nodes the host showed. The

@@ -850,6 +850,11 @@ fn decode_ops(batch: &[u8]) -> Result<Vec<Op>, &'static str> {
     }
     let mut ops = Vec::new();
     while r.at < batch.len() {
+        // One op over the cap is enough for the caller to fail closed. Stop
+        // here so a frame of tiny ops cannot allocate millions of `Op`s.
+        if ops.len() > MAX_FILTER_OPS {
+            break;
+        }
         let code = r.u8()?;
         ops.push(match code {
             1 => {
@@ -4151,12 +4156,47 @@ fn process_node_props(
     }
 }
 
+/// Id and label markers of a call, video or PiP surface. A batch that carries
+/// one is forwarded untouched: a bad hide can blank the call view while the
+/// audio session keeps running, and PiP can lose its surface.
+const CALL_SURFACE_MARKERS: [&[u8]; 11] = [
+    b"picture-in-picture",
+    b"call-tile",
+    b"call-view",
+    b"call-participant",
+    b"video-call",
+    b"video-participant",
+    b"voice-call",
+    b"screen-share",
+    b"screenshare",
+    b"pip-window",
+    b"pip-participant",
+];
+
+fn touches_call_surface(batch: &[u8]) -> bool {
+    // Every marker contains one of these cheaper roots; skip the full set on
+    // ordinary chat and channel-list batches.
+    if !has(batch, b"call")
+        && !has(batch, b"pip")
+        && !has(batch, b"picture")
+        && !has(batch, b"screen")
+    {
+        return false;
+    }
+    CALL_SURFACE_MARKERS
+        .iter()
+        .any(|marker| has(batch, marker))
+}
+
 fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
     if UI_FILTER_OFF.load(Ordering::Acquire) {
         return Action::Pass;
     }
     if batch.len() > MAX_UI_BATCH {
         warn!("quiet: UI batch over cap; forwarding unchanged");
+        return Action::Pass;
+    }
+    if touches_call_surface(batch) {
         return Action::Pass;
     }
     let sleepy_row = SLEEPY_ROW.load(Ordering::Acquire);
@@ -4223,6 +4263,8 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
     }
 
     tree.prune_if_needed();
+    // The mirror is up to date; encoding and logging do not need the lock.
+    drop(tree);
 
     if !changed {
         Action::Pass
@@ -4791,6 +4833,15 @@ mod tests {
         assert_eq!(encode_ops(&decode_ops(&data).unwrap()), data);
         assert!(decode_ops(&[1, 11, 0]).is_err());
         assert!(decode_ops(&[1, 12, 0, 0, 0, 0]).is_err());
+        // A frame of one-byte ops stops at the cap instead of decoding the
+        // whole 16 MiB into a multi-hundred-MB `Vec<Op>`.
+        let mut flood = vec![1u8];
+        flood.extend(std::iter::repeat_n(8u8, MAX_FILTER_OPS + 1_000));
+        assert_eq!(
+            decode_ops(&flood).unwrap().len(),
+            MAX_FILTER_OPS + 1,
+            "the decoder stops one op past the cap"
+        );
 
         let Action::Replace(out) = filter_ops(&data) else {
             panic!("the clan badge in a Leyline batch should be hidden");
@@ -5023,6 +5074,21 @@ mod tests {
     fn leaves_a_non_promo_batch_alone() {
         let data = batch(&[create(1, "Friends")]);
         assert!(matches!(filter_ops(&data), Action::Pass));
+    }
+
+    #[test]
+    fn call_surface_batches_are_forwarded_untouched() {
+        for aid in [
+            "video-call-tile",
+            "call-view",
+            "picture-in-picture",
+            "screen-share",
+            "screenshare",
+            "pip-window",
+        ] {
+            let data = batch(&[create(1, aid)]);
+            assert!(matches!(filter_ops(&data), Action::Pass), "{aid}");
+        }
     }
 
     #[test]

@@ -2,7 +2,6 @@
 """Patch the Discord 359.4 (359204) native privacy sites.
 
 359.4 keeps only the external-reports host as the native egress; the Java,
-dex and network rules cover the rest. The external-reports host is the remaining native egress; the Java,
 dex and network rules cover the rest.
 
 Usage: phoenix.py <decompiled-base-dir>

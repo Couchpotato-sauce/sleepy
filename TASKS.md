@@ -4,6 +4,21 @@ Updated: 2026-12-09
 
 ## Current requests
 
+- [x] **Audit the mobile tree for desktop leftovers and ASVS hygiene.**
+      Removed the desktop `plugin_set.py` helper and seven duplicate Hermes
+      target keys. The APK download helper prints the SHA-256 and accepts an
+      `APKMIRROR_SHA256` pin; unlock and decode verify `SHA256SUMS`; the
+      unlock stage refuses plugins and resets its checkout; the no-JS gate
+      scans shipped libraries and runs in the build; the build rejects unsafe
+      output names; and UI decoding stops one op past its cap. The dead
+      Hermes stub tables, `.hasm` images, remap tools and ten no-op options
+      are removed; the manifest is 11 patches with one toggle. Call, video and
+      PiP batches are forwarded untouched, and the UI-tree lock is released
+      before encoding. The arm64 sink `e5065948…` (564,784 bytes) and unsigned
+      APK `443bb2b4…` (267,154,416 bytes) are rebuilt; sign the APK with Sleepy
+      Signer over `com.discord`. The 54 host tests and the no-JS gate pass;
+      device call/PiP checks remain. See the
+      [branch audit](discord/reference/android-branch-audit-2026-12-09.md).
 - [x] **Keep the reference and dist trees navigable.**
       Added `discord/reference/README.md` with the current rebase and audit
       notes, and moved the pre-359204 APKs into `discord/dist/archive/` so

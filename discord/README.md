@@ -27,9 +27,8 @@ discord/
     359204/              per-version working tree (apk, decompiled, out)
   patches/               the patch suite — the source of truth
     manifest.json        patch metadata and option defaults
-    hasm/                before/after images for Hermes body edits
     native/              prebuilt native UI/host-call sink (libplg.so)
-  tools/phoenix-unlock/plugin/quiet/  native sink source
+    native/quiet-src/    native sink source
   options.json           your saved option selection (optional)
   scripts/               the pipeline (unlock → decode → patch → build)
   tools/                 portable toolchain (see below)
@@ -54,11 +53,8 @@ binary's path if `03-build.sh` cannot find it.
 | Android SDK `zipalign` | align the unsigned APK before phone signing |
 | `apksigner/` | certificate inspection (`apksigner verify --print-certs`) |
 | `ecj` | Eclipse Java compiler — validates regex rules on the real JVM |
-| `hermes-decomp` | Hermes bytecode (HBC) disassembler/decompiler/patcher |
-| `hermes-test/` | executes candidate bytecode stubs in a real Hermes VM |
 | `asc` | portable [droidasc](https://github.com/MG1937/ASC) — whole-APK reference search, runs from a venv in `tools/` |
 | `telemetry_audit.py` | every app-level call site into a telemetry sink, across all dex |
-| `remap_hermes.py` | re-map the Hermes target IDs in `patches/core.py` for a new bundle |
 | `patches.py` | list, set, and document build options; `edit` is an interactive selector |
 | `phoenix-unlock.sh` | fetch the pinned phoenix-unlock checkout and run its Phoenix APK patcher (needs `node`) |
 | `node` | host-side JavaScript runtime for unlock and registry scanning |
@@ -70,12 +66,6 @@ binary's path if `03-build.sh` cannot find it.
 
 ```bash
 tools/phoenix-unlock.sh build/<ver>     # splits -> apk/unlocked.apk
-tools/remap_hermes.py <old>.bundle <new>.bundle --emit-json /tmp/remap_name.json
-tools/remap_by_module.py extract <old>.bundle --out /tmp/map.json
-tools/remap_by_module.py apply <new>.bundle --map /tmp/map.json \
-    --out /tmp/remap_struct.json
-tools/merge_remap.py --names /tmp/remap_name.json \
-    --struct /tmp/remap_struct.json --conflict name --write
 tools/telemetry_audit.py <apk>          # what still reaches a telemetry sink
 ```
 
@@ -83,26 +73,8 @@ tools/telemetry_audit.py <apk>          # what still reaches a telemetry sink
 only after a device pass: the host-library anchors are the part that fails when
 Discord changes.
 
-`remap_hermes.py` wants the **pristine** old bundle, not the patched tree —
-by the time a version bump happens the old bodies are already stubs in the
-copy, so there is nothing left to compare against.
-
-Hermes function IDs are per-bundle, so every release shifts all of them and
-the whole `TARGETS` set stops matching at once. The remapper resolves them by
-name where the name is unique, then by id position against the bundles'
-shared unique-name anchors, then by bytecode similarity inside the implied id
-window.
-
-`hermes-decomp` deserves a note: it supports HBC v40–v99 (this build's JS
-bundle is v98) and is the only tool found that can both read **and**
-rewrite that bytecode. Its `patch-function` path is verified working on
-v98; `inject-stub` reports success but does not actually change the body,
-and its `decompile` writes a multi-hundred-MB `*.hdcache` sidecar next to
-the bundle, which the patch suite deletes before packaging. It rewrites a
-function *body* only — it does not grow the register file or inline-cache
-region in the function header — so the stubs are kept within the original
-footprint, and the promise-shaped one is executed in a real Hermes VM first
-(`tools/hermes-test/`).
+The patch suite has no Hermes function stubs on 359.4; the native sink and the
+length-preserving Sentry DSN edit are the only JS-adjacent changes.
 
 ## Choosing options
 
@@ -129,9 +101,10 @@ library built from `patches/native/quiet-src` with
 format and collapses promotion and upsell nodes — Nitro, Shop, Quests, Orbs,
 wishlist, gift promos, boost, billing, trials, storefronts and collectibles —
 to zero layout size, hides the pending request badges, and removes haptic props
-when the switch is on. It also drops analytics, shop, quest and promotion host
-calls, and filters message events on the gateway for ClearURLs, silenced users
-and blocked stickers. Message notifications stay with Discord's own
+when the switch is on. Batches that carry a call, video or PiP surface are
+forwarded untouched, so a hide cannot blank a call view. It also drops
+analytics, shop, quest and promotion host calls, and filters message events on
+the gateway for ClearURLs, silenced users and blocked stickers. Message notifications stay with Discord's own
 notification system and sounds. The Settings overview's `Shop`, `Quests`,
 `Nitro`, `Premium`, `Orbs`, `Wishlist`,
 `Boost` and `Boosts` rows are hidden; `My Subscriptions` and `Gift Inventory`
@@ -171,14 +144,15 @@ inspecting a build before the unlock stage.
 
 `00-unlock.sh` runs with `PHOENIX_PLUGINS=` in this build, so no QuickJS plugin
 host or plugin bundle is added. The native `libplg.so` from
-`tools/phoenix-unlock/plugin/quiet` is built for `aarch64-linux-android` and
-packaged instead; see [`reference/phoenix-3574.md`](reference/phoenix-3574.md).
+`patches/native/quiet-src` is built for `aarch64-linux-android` with
+[`tools/build-quiet.sh`](tools/build-quiet.sh) and packaged instead. See the
+[branch audit](reference/android-branch-audit-2026-12-09.md).
 
-Phoenix's update check is off behind a local kill switch. Build with
-`PHOENIX_ENABLE_OTA=1` in the patch stage to bypass it. The manifest host is
-behind Cloudflare Access, so the check still needs a Vibeyard staff token; the
-local patch cannot grant server-side access. See
-[`reference/phoenix-3573.md`](reference/phoenix-3573.md).
+`core.py` neutralizes Phoenix's over-the-air bundle: it renames the bundle
+preference key and points the OTA host at a non-resolving domain. There is no
+enable option. The OTA manifest host is behind Cloudflare Access, so a stock
+client still needs a Vibeyard staff token before the server serves a manifest
+or a build override.
 
 Every script is idempotent and prints `[OK]` / `[SKIP]` / `[FAIL]` per
 target, so a Discord version bump tells you exactly which hook moved.
@@ -189,32 +163,33 @@ unsigned APK path and a matching `NAME` for the phone-signed copy. It checks
 `CN=sleepy` and installs over `com.discord`. The build itself never signs or
 invokes `adb`; see the [359204 signing command](reference/android-359204-2026-12-09.md#delivery-status).
 
-## Performance
+## Sizes and tests
 
-Build timings are from the 357.6 tree; sizes and test counts are for the current 359.4 tree:
+These figures are from the current 359.4 tree:
 
-| Workload | Result |
+| Artifact | Result |
 | --- | ---: |
-| Full APK build | 26 s |
-| Unchanged tree, cached APK | 1 s |
-| Sink-only change | 3 s |
-| Staged APK | 255 MiB |
-| Native sink `libplg.so` | 563,248 bytes |
-| Sink tests | 53 passed |
+| Staged APK | 267,154,416 bytes (255 MiB) |
+| Native sink `libplg.so` | 564,784 bytes |
+| Sink host tests | 54 passed |
 
-The cache is keyed to the decoded tree by `tools/tree-manifest.py`; `libplg.so`
+The cache is keyed to the decoded tree by `tools/tree_manifest.py`; `libplg.so`
 and `build/` are outside the key.
 
 ## The patch suite
 
 | Script | What it does |
 | --- | --- |
-| `core.py` | manifest cleanup, Sentry (native + JS), AppsFlyer, Analytics, NetStats, Systrace, resource monitors, log noise, privacy cuts, Hermes bytecode stubs |
-| `blocklist.py` | rebuilds the shared OkHttp interceptor: host + API-path request blocklist |
+| `core.py` | manifest cleanup, Sentry, Analytics, NetStats, log noise, privacy cuts, OTA bundle pin, dead startup work |
+| `blocklist.py` | rebuilds the shared OkHttp interceptor: host and API-path request blocklist |
 | `phoenix.py` | points the Phoenix host library's external-reports host at an unreachable name |
+| `keychain.py` | keeps the secure-storage data key stable across AndroidKeyStore resets |
+| `libapp-gate.py` | opens the 359204 Phoenix access gate in `libapp.so`; the staff check stays stock |
+| `native-sink.py` | renames the host's `DT_NEEDED` entry and installs `libplg.so`; no `libplg.js.so` |
+| `settings.py` | compiles the Sleepy settings activity into `classes4.dex` and the manifest |
+| `system-font.py` | routes Phoenix's native `Typeface` lookup through the Sleepy system-font helper |
 
-The suite also exposes optional patches — opening links in the system browser,
-removing promotion surfaces, quieting media logs, and so on. See
+The only option is opening links in the system browser. See
 [`OPTIONS.md`](OPTIONS.md) or run `tools/patches.py list`.
 
 ## Verifying a build
@@ -228,82 +203,48 @@ Check `com.discord`, `versionCode=359204`, and `arm64-v8a` with `aapt2 dump badg
 
 ## Known limits
 
-- Phoenix draws its own screens. The React Native UI stubs (promotions,
-  dividers, stickers, typing, link warnings) are still applied to the bundled
-  fallback, but they do not change Phoenix. Ten surgical RN body edits are
-  retired because the bundle drifted. See
-  [`reference/phoenix-3573.md`](reference/phoenix-3573.md).
-- The media scope is the stock one. The legacy media-scope, EGL-stats and
-  camera-stats edits, and their options, are removed after the 357.6 camera
-  regression.
-- The camera frame-rate log patch is removed with the legacy call fixes.
-- One optional JavaScript patch is skipped for 357.6: outgoing typing
-  suppression. Its string-only target resolves to thousands of candidate
-  functions, so the suite skips it instead of guessing. Phoenix silent typing
-  is handled by the native route patch and the plugin switch; the plugin's
-  typing switch hides incoming indicators. The DM call-idle patch applies again.
-- Sleepy's message-card, swipe-action, reply-mention, profile-tab and
-  cache-bound body edits are not ported to the React Native bundle. The Phoenix
-  plugin covers profile tabs and message cards at the UI layer; the RN fallback
-  still shows them.
-- Eight Sleepy stubs are reported as skips because their bodies are shared with
-  unrelated functions or the mapped id is ambiguous; the rest of the catalog
-  applies.
-- The camera unmirror patch fixes left-right inversion. A 180-degree rotation
-  is a separate camera-orientation issue.
-- The Phoenix native host patch matches the external-reports string; `patches/phoenix.py` fails the build if the string moved.
-- The optional OTA kill-switch patch has not been re-derived for 357.6. Do not
-  set `PHOENIX_ENABLE_OTA=1` for this build; the old anchor is from 356207.
+- JavaScript bundle edits are skipped on 359.4; the native sink covers the
+  visible promo, shop, quest, Orb, wishlist and pending-badge surfaces. If
+  Phoenix falls back to its bundled React Native UI, those edits are absent.
 - The native UI filter is a heuristic. It matches accessibility ids, labels,
   short visible text and icon names, not entitlements or network paths, so a
-  promotion node with a new id is left alone.
+  promotion node with a new id is left alone. Batches that carry a call, video
+  or PiP surface are forwarded untouched, so a hide cannot blank a call view;
+  the call, PiP and channel-switch checks still need a device pass.
+- The media scope is stock. The legacy media-scope, EGL-stats and camera-stat
+  edits are removed.
+- The Phoenix native host patch matches the external-reports string;
+  `patches/phoenix.py` fails the build if the string moved.
+- `core.py` pins the OTA bundle preference key and host; there is no enable
+  option.
+- Discord ships an R8-obfuscated dex for internal classes. A patch that named
+  a class directly is located by a method descriptor or a string; a target
+  that was removed is reported as retired or skipped instead of failing the
+  build.
+- Discord's debug log screen renders an in-memory JavaScript buffer. Native
+  telemetry, breadcrumbs and NetStats are killed at the source; a generic
+  app-level debug line can only be removed by patching the JavaScript that
+  emits it.
+- The network blocklist covers the shared Java OkHttp interceptor. Phoenix's
+  native Rust HTTP path is not covered; the known reporting, Adjust and
+  Spotify hosts are rewritten at the string level, but other native requests
+  are not filtered.
+- The OTA manifest host (`project-phoenix.vibeyard.tools`) is behind
+  Cloudflare Access. The local bundle pin does not grant Vibeyard access;
+  without a staff token the server serves no manifest or build override.
 - The Equicord port is partial. Link cleaning covers message links only; the
   silence and sticker filters run on `MESSAGE_CREATE` only; voice-join
   messages are one-to-one DM features. Notifications and their sounds stay
-  with Discord. Voice rejoin, scheduled
-  messages, voice transcription and embed fixes have no Phoenix equivalent.
-- The new Equicord UI matchers (pending badge, clan tag, username style,
-  Library/Family Center rows, adopt-tag prompt) are not device-tested. They use
-  accessibility ids that were not captured from 357.6; a matcher that does not
-  fire is inert, not a crash.
+  with Discord. Voice rejoin, scheduled messages, voice transcription and
+  embed fixes have no Phoenix equivalent.
+- The pending-badge, clan-tag, username-style, Library/Family Center and
+  adopt-tag matchers use accessibility ids captured from 359.4; a matcher that
+  does not fire is inert, not a crash. The profile-tag check passed on device;
+  the remaining visual and tap checks are pending.
 - Phoenix Toolkit was removed with the QuickJS host. Valenced and Revenge
-  plugins target their own APIs and have no equivalent in this build. Themes, chat bubbles, native voice effects, file uploaders,
-  multi-account switching, image editors and the other native plugins have no
-  equivalent.
-- Toolkit limits: spoiler mode covers text but not attachments, the embed
-  fixer rewrites X, Instagram and TikTok links you send, and dashless names
-  apply to text channels only.
-
-
-- Experiment pinning is retired for 356.7; the central experiment class was
-  removed. The JavaScript metric-aggregator stubs are retired too: the class is
-  no longer in the bundle.
-- Hermes function IDs change with every Discord release. Re-map the whole target
-  set with `tools/remap_hermes.py`, `tools/remap_by_module.py`, and
-  `tools/merge_remap.py` before patching a new bundle. A conflict between the
-  two remaps is reported; resolve it by decompiling both candidates, not by
-  trusting either tool. Unresolved targets are removed from the tables: an old
-  ID points at unrelated code in a new bundle, so leaving it would stub the
-  wrong function.
-- Discord ships an R8-obfuscated dex for internal classes. A patch that named a
-  class directly is now located by a method descriptor or a string; one whose
-  target was removed is reported as retired instead of failing the build.
-- Discord's debug log screen renders an in-memory JavaScript buffer. Native
-  telemetry, breadcrumbs and NetStats are killed at the source, but a generic
-  app-level debug line can only be removed by patching the JavaScript function
-  that emits it.
-- A Hermes body edit that changes the body's length invalidates every jump
-  target after the change. Read
-  [`reference/hbc-body-edit-hazard.md`](reference/hbc-body-edit-hazard.md)
-  before writing one.
-- The network blocklist covers the shared Java OkHttp interceptor. Phoenix's
-  native Rust HTTP path is not covered by it; the known reporting, Adjust and
-  Spotify hosts are rewritten at the string level, but other native requests
-  are not filtered.
-- Phoenix's OTA manifest host (`project-phoenix.vibeyard.tools`) is behind
-  Cloudflare Access. Enabling the local check does not grant Vibeyard access;
-  without a staff token the server does not serve a manifest or a build
-  override.
+  plugins target their own APIs and have no equivalent in this build. Themes,
+  chat bubbles, native voice effects, file uploaders, multi-account switching,
+  image editors and other native plugins have no equivalent.
 - You can update only a `com.discord` install signed by the same phone key.
   If the certificates differ, stop. Do not uninstall Discord or clear its
   data; that would remove the login and AndroidKeyStore key.

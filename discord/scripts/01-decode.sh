@@ -24,6 +24,7 @@ if [ -f "$UNLOCKED" ]; then
   echo "[decode] unlocked.apk (phoenix-unlock output; resources + smali)"
   timeout 3600 apktool d -f -o "$DC/base" "$UNLOCKED" 2>&1 | tail -3
 else
+  "$TOOLS/verify-splits.sh" "$VDIR"
   echo "[decode] base.apk (resources + smali)"
   timeout 3600 apktool d -f -o "$DC/base" "$APK/base.apk" 2>&1 | tail -3
 

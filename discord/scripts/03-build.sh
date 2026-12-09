@@ -23,18 +23,18 @@ else
   esac
   [ -n "$VNUM" ] || { echo "[build] cannot read versionName" >&2; exit 1; }
 fi
+case "$NAME" in
+  ""|.|..|*[!A-Za-z0-9._-]*)
+    echo "[build] unsafe output name: $NAME" >&2
+    exit 1
+    ;;
+esac
 BASE="$VDIR/decompiled/base"
 OUT="$VDIR/out"
 export JAVA_HOME="$TOOLS/jre17"
 export PATH="$TOOLS/bin:$JAVA_HOME/bin:$PATH"
 
 mkdir -p "$OUT"
-
-# hermes-decomp leaves a multi-hundred-MB analysis cache next to the bundle.
-# apktool will happily pack it into the APK, silently turning a 128 MB build
-# into a 178 MB one. The patch suite cleans it up, but any ad-hoc
-# `hermes-decomp` run after that recreates it, so guard here too.
-find "$BASE/assets" -maxdepth 1 -name '*.hdcache' -delete 2>/dev/null || true
 
 # Build cache, desktop-style. Hash every input that reaches the APK:
 # - the decoded tree (tools/tree_manifest.py; excludes `build/` and
@@ -70,6 +70,7 @@ fi
 if [ "$PREVIOUS_OK" = 1 ] && [ -f "$OUT/.sleepy-key" ] &&
    [ "$(<"$OUT/.sleepy-key")" = "$KEY" ]; then
   echo "[build] inputs unchanged; reusing the unsigned APK"
+  "$TOOLS/check-no-js.sh" "$UNSIGNED"
   ls -l "$UNSIGNED"
   sha256sum "$UNSIGNED"
   exit 0
@@ -174,6 +175,8 @@ if ! "$ZIPALIGN" -P 16 4 "$REBUILT" "$WORK/aligned.apk" >"$ALIGN_LOG" 2>&1 ||
   exit 1
 fi
 mv -f "$WORK/aligned.apk" "$UNSIGNED"
+
+"$TOOLS/check-no-js.sh" "$UNSIGNED"
 
 printf '%s\n' "$KEY" > "$OUT/.sleepy-key"
 printf '%s\n' "$TREE_MANIFEST" > "$OUT/.sleepy-tree"

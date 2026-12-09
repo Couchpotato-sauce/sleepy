@@ -39,10 +39,10 @@ Hardcoded prop keys from Phoenix's table:
 | `on` | 320 | press events |
 | `role` | 414 | button/link detection |
 | `text` | 499 | visible label |
-| `uri` | 542 | `ic_mana_*` icon matching |
+| `uri` | 542 | asset URI |
 | `visible` | 550 | hide |
 
-`hide_props()` zeroes size, opacity, margin/padding, sets `hidden`, `visible=false`, `accessibilityHidden`, and clears `on` without removing the node (children stay tracked).
+`hide_props()` zeroes size, flex, gaps, border and margin/padding, sets `hidden`, `visible=false`, `gone`, `accessibilityHidden` and `activeHidden`, and clears `on` without removing the node (children stay tracked).
 
 ## Press dispatch and Sleepy row
 
@@ -55,7 +55,7 @@ Single view event: `00 00 00 00 01 01 | i32 node | u16 event | u8 tag | value`. 
 `matches_promo` skips message nodes (`in_message`), then matches:
 - Exact accessibility ids (`dm-nitro-row`, `dm-shop-row`, `dm-quests`, `dm-orbs`, `dm-family-center`, `tab-boost`, `tab-shop`, `guild-shop`, `server-shop`, `profile-upsell`, `guild-profile-cta`, Settings rows `shop`, `quests`, `nitro`, `premium`, `orbs`, `wishlist`, `boost`, `boosts`, etc.).
 - Family prefixes (`guild-shop`, `server-shop`, `game-server-shop`, `game-shop-`, `guild-powerups`, `guild-boosting`, `premium-`, `promo-`, `upsell-`, `trial-`, `bundle-`, `gift-promo`, `server-tag-upsell`, `collectibles-shop`, `storefront-`, `plan-select`, `orbs-`, `quest-home`, etc.).
-- `ic_mana_*` icons and explicit multi-word labels (`orbs balance`, `server boost(s)`, `server shop`, `server store`, `try nitro`, `get nitro`, `get boosts`, `gift nitro`, `nitro gift`). Never add single-word labels.
+- Explicit multi-word labels (`orbs balance`, `server boost(s)`, `server shop`, `server store`, `try nitro`, `get nitro`, `get boosts`, `gift nitro`, `nitro gift`). Never add single-word labels.
 
 `matches_server_tag_id` covers dedicated IDs such as `profile-server-tag`, `reply-guild-tag`, and `tag-after-text`. Generic `TagText`, `TagIcon`, `TagGraphic`, and `TagContainer` need local server-tag evidence, such as a `/clan-badges/` asset or a server-specific label. Matched decoration media drops its source and stops playback; preserve avatars, banners, spinners, and unrelated widgets.
 
@@ -63,4 +63,4 @@ Single view event: `00 00 00 00 01 01 | i32 node | u16 event | u8 tag | value`. 
 
 - `filter_invoke` scans only the 16-byte header + args length. Drops `/typing` when `silentTyping` is on (if `discord.com` or `/api/`). With `blockAnalytics` on, drops analytics/promo/storefront paths and tracking hosts.
 - `blocklist.py` (`BlockedResponse`): uses `if-ltz` in `withoutQuery`, `pathOf`, and `hostOf`; matches 49 host rules on the authority, 1 exact path, and 81 API path rules.
-- `gateway.rs`: checks the host build ID and `MESSAGE_CREATE` anchor (`PHXPLUG-CONFIG2`), caps payloads at 16 MiB, and filters `MESSAGE_CREATE`, `MESSAGE_UPDATE`, and supported cosmetic events. Nullable cosmetic fields in matched user, member, or message updates are cleared rather than omitted. In-app message toasts are removed.
+- `gateway.rs`: checks the host build ID and the optional `MESSAGE_CREATE` anchor (`PHXPLUG-CONFIG2`); when 359204 omits the anchor it disables the gateway message filter, caps payloads at 16 MiB, and still filters supported cosmetic events. Nullable cosmetic fields in matched user, member, or message updates are cleared rather than omitted. In-app message toasts are removed.

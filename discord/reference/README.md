@@ -9,6 +9,8 @@ The changelog and the top-level README are the user guides.
   results, artifacts and pending device checks.
 - [Security and performance audit](android-audits-2026-12-09.md) — ASVS,
   CWE, OWASP, Google style, dependencies and the token-cache measurement.
+- [Branch audit](android-branch-audit-2026-12-09.md) — desktop leftovers,
+  duplicate target keys, split verification and the no-JS gate.
 
 ## Historical
 

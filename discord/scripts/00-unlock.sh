@@ -18,6 +18,7 @@ VDIR="$(cd "${1:?usage: 00-unlock.sh <version-dir>}" && pwd)"
   exit 1
 }
 
+"$TOOLS/verify-splits.sh" "$VDIR"
 echo "[unlock] phoenix-unlock"
 "$TOOLS/phoenix-unlock.sh" "$VDIR"
 echo "[unlock] DONE -> $VDIR/apk/unlocked.apk"

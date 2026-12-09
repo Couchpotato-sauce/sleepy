@@ -12,10 +12,9 @@
 #   Writes <version-dir>/apk/unlocked.apk.
 #
 # Environment:
-#   PHOENIX_PLUGINS   plugin ids for node-build --plugins (default: jsPlugins;
-#                     set to an empty string to build without the plugin host)
-#   PHOENIX_JS        comma-separated JS plugins for node-build --js
-#   PHOENIX_ABI       arm64_v8a (default) or x86_64
+#   PHOENIX_ABI   arm64_v8a (the only supported ABI)
+#
+# Plugins are refused: this build has no JavaScript host and no .js bundles.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -31,6 +30,13 @@ shift || true
 APK="$VDIR/apk/extracted"
 OUT="$VDIR/apk/unlocked.apk"
 ABI="${PHOENIX_ABI:-arm64_v8a}"
+case "$ABI" in
+  arm64_v8a) ;;
+  *)
+    echo "[phoenix-unlock] unsupported ABI $ABI; the sink is arm64 only" >&2
+    exit 1
+    ;;
+esac
 
 [ -f "$APK/base.apk" ] || {
   echo "[phoenix-unlock] no base.apk in $APK" >&2
@@ -58,6 +64,10 @@ if [ "$(git -C "$DEST" rev-parse HEAD 2>/dev/null || true)" != "$COMMIT" ]; then
   fi
   git -C "$DEST" -c advice.detachedHead=false checkout --quiet --force "$COMMIT"
 fi
+# Toolchain state, not editable source: drop tracked edits from a prior run so
+# every tracked patch applies to the pinned base. Ignored files stay.
+git -C "$DEST" reset --hard --quiet "$COMMIT"
+git -C "$DEST" clean -fdq
 
 # 359204 moved the Phoenix access gate into the JS bundle's rollout config and
 # dropped the old host experiment and dev-tools staff row. It also has no
@@ -70,7 +80,10 @@ for patch in \
   phoenix-unlock-short-rename.patch \
   phoenix-unlock-optional-registry.patch; do
   PATCH_FILE="$TOOLS/../patches/native/$patch"
-  [ -f "$PATCH_FILE" ] || continue
+  [ -f "$PATCH_FILE" ] || {
+    echo "[phoenix-unlock] missing tracked patch $patch" >&2
+    exit 1
+  }
   if git -C "$DEST" apply --check "$PATCH_FILE" 2>/dev/null; then
     git -C "$DEST" apply "$PATCH_FILE"
   elif ! git -C "$DEST" apply --reverse --check "$PATCH_FILE" 2>/dev/null; then
@@ -85,22 +98,13 @@ for f in "$APK"/config.*.apk; do
   CONFIGS+=("$f")
 done
 
-ARGS=(--plugins "${PHOENIX_PLUGINS-jsPlugins}")
-# An empty PHOENIX_PLUGINS means "no plugin host", not "--plugins ''".
-[ -n "${PHOENIX_PLUGINS-jsPlugins}" ] || ARGS=()
-# Default to this repository's Phoenix plugins. Set PHOENIX_JS to a
-# comma-separated list to replace them, or to an empty string to bundle none.
-if [ -z "${PHOENIX_JS+x}" ]; then
-  PLUGIN_DIR="$TOOLS/../plugins/phoenix"
-  if [ -d "$PLUGIN_DIR" ]; then
-    PHOENIX_JS="$(find "$PLUGIN_DIR" -maxdepth 1 -name '*.js' -print | sort | paste -sd, -)"
-  else
-    PHOENIX_JS=""
-  fi
+# No plugin host and no .js bundles. The final sink replaces the upstream
+# `libplg.so`; an intermediate JS host would still break the no-JS rule.
+if [ -n "${PHOENIX_PLUGINS:-}" ]; then
+  echo "[phoenix-unlock] plugins are disabled; unset PHOENIX_PLUGINS" >&2
+  exit 1
 fi
-if [ -n "${PHOENIX_JS:-}" ] && [ "${#ARGS[@]}" -gt 0 ]; then
-  ARGS+=(--js "$PHOENIX_JS")
-fi
+ARGS=()
 
 mkdir -p "$(dirname "$OUT")"
 echo "[phoenix-unlock] upstream $COMMIT, ABI $ABI"

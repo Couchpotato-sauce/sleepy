@@ -10,10 +10,13 @@ Usage:
     apkmirror_dl.py <apkmirror-download-page-url> <outdir>
 
 Environment:
-    HELIUM_BIN   path to a Chromium binary (default:
-    /opt/helium-browser-bin/chrome)
+    HELIUM_BIN       path to a Chromium binary (default:
+                     /opt/helium-browser-bin/chrome)
+    APKMIRROR_SHA256 expected SHA-256 of the downloaded file; when set, a
+                     mismatch fails the download
 """
 
+import hashlib
 import os
 import re
 import sys
@@ -89,6 +92,12 @@ def main() -> int:
             flush=True,
         )
         body = resp.body()
+        digest = hashlib.sha256(body).hexdigest()
+        print(f"[fetch] SHA-256 {digest}", flush=True)
+        expected = os.environ.get("APKMIRROR_SHA256", "").strip().lower()
+        if expected and digest != expected:
+            print("[fetch] SHA-256 mismatch", file=sys.stderr)
+            return 1
         cd = resp.headers.get("content-disposition", "")
         m = re.search(r'filename="?([^";]+)"?', cd)
         name = (

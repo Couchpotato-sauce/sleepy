@@ -1,11 +1,11 @@
 ---
 name: sleepy-android
-description: Builds and verifies Sleepy's patched Discord 358.4 Alpha (358204) arm64 APK. Use when changing Android patches, native filters, settings, APK resources, phone signing, or device verification.
+description: Builds and verifies Sleepy's patched Discord 359.4 Alpha (359204) arm64 APK. Use when changing Android patches, native filters, settings, APK resources, phone signing, or device verification.
 ---
 
 # Sleepy Android build
 
-Build and verify Discord **358.4 Alpha (`358204`)** with Sleepy's native Rust sink. Run commands from the Android repo root.
+Build and verify Discord **359.4 Alpha (`359204`)** with Sleepy's native Rust sink. Run commands from the Android repo root.
 
 ## Hard rules
 
@@ -18,7 +18,7 @@ Build and verify Discord **358.4 Alpha (`358204`)** with Sleepy's native Rust si
 
 ## Build and validate
 
-1. Start with the arm64 `358204` APK and splits. The [rebase note](../../../discord/reference/android-358204-2026-12-04.md) records the verified input and output hashes and the outstanding device checks. If you already have `build/358204/apk/unlocked.apk`, decode it if needed with `discord/scripts/01-decode.sh discord/build/358204`.
+1. Start with the arm64 `359204` APK and splits. The [rebase note](../../../discord/reference/android-359204-2026-12-09.md) records the verified input and output hashes and the outstanding device checks. If you already have `build/359204/apk/unlocked.apk`, decode it if needed with `discord/scripts/01-decode.sh discord/build/359204`.
 2. Build the sink and helper dex. Set `ANDROID_NDK` to the Android NDK r28c directory if the bundled path is absent.
 
    ```sh
@@ -27,10 +27,10 @@ Build and verify Discord **358.4 Alpha (`358204`)** with Sleepy's native Rust si
    ```
 
    Expect the native unit tests, strict Clippy, and the AArch64 release build to pass. The build applies the tracked workspace and hook patches, uses the locked dependencies, and writes `discord/patches/native/libplg-arm64.so`.
-3. Run the full patch suite. Require zero failures. Skip the older Hermes stub tables on `358204`; do not set `SLEEPY_JS_ONLY` or reuse numeric IDs from `358200`.
+3. Run the full patch suite. Require zero failures. Skip the older Hermes stub tables on `359204`; do not set `SLEEPY_JS_ONLY` or reuse numeric IDs from `358200`.
 
    ```sh
-   discord/scripts/02-patch.sh discord/build/358204
+   discord/scripts/02-patch.sh discord/build/359204
    discord/tools/smali-check.sh path/to/changed.smali
    ```
 
@@ -38,12 +38,12 @@ Build and verify Discord **358.4 Alpha (`358204`)** with Sleepy's native Rust si
 4. Build and verify the **unsigned** APK. Set `ZIPALIGN` to a recent Android SDK `zipalign` if it is not discovered.
 
    ```sh
-   discord/scripts/03-build.sh discord/build/358204 discord-alpha-358.4-patched
+   discord/scripts/03-build.sh discord/build/359204 discord-alpha-359.4-patched
    discord/tools/check-no-js.sh \
-     discord/build/358204/out/discord-alpha-358.4-patched-unsigned.apk
+     discord/build/359204/out/discord-alpha-359.4-patched-unsigned.apk
    ```
 
-   Check `com.discord`, `versionCode=358204`, arm64, `classes.dex` through `classes5.dex`, and `zipalign -c -P 16 4`. Stage the verified unsigned APK in `discord/dist/`. Do not sign locally.
+   Check `com.discord`, `versionCode=359204`, arm64, `classes.dex` through `classes5.dex`, and `zipalign -c -P 16 4`. Stage the verified unsigned APK in `discord/dist/`. Do not sign locally.
 5. Follow the [device checklist](references/on-device.md) when ADB lists the phone. If the phone is unavailable, stop at the unsigned APK and give the exact signing command.
 6. Update `TASKS.md`, the changelog, and the release evidence in `discord/reference/`. Separate host-side checks from phone validation and report hashes, byte sizes, version code, and remaining checks. Do not publish without a user request.
 

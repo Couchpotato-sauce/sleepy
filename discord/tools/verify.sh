@@ -25,14 +25,13 @@ check cfr         ./bin/cfr --version
 check dex2jar     ./bin/dex2jar --help
 check signer      ./bin/uber-apk-signer --version
 check ecj         ./bin/ecj -version
-check hermes-dec  ./bin/hermes-decomp versions
 # The unlock stage runs phoenix-unlock's JavaScript patcher.
 check node        node --version
 
 echo
 echo "components:"
 for f in jadx apktool.jar procyon.jar vineflower.jar cfr.jar dex2jar \
-         uber-apk-signer.jar ecj.jar hermes-decomp jre17; do
+         uber-apk-signer.jar ecj.jar jre17; do
   [ -e "$f" ] && printf '  %-22s %s\n' "$f" "$(du -sh "$f" 2>/dev/null | cut -f1)" \
               || printf '  %-22s MISSING\n' "$f"
 done

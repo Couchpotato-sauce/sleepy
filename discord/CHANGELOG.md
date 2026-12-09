@@ -35,6 +35,15 @@ Write entries for the reader, not for the author:
 - **Your rebuilt 358207 APK is phone-signed and installed.** Sleepy Signer used `CN=sleepy`, and `adb install` kept `com.discord` at `versionCode=358207`; the tap and call checks remain.
 - **Your sink matches host and path needles with the SIMD searcher.** The per-needle window scans are gone, and the matcher tests cover case and bounds.
 - **Your Android tooling no longer carries duplicate target keys, an unused counter or a FIPS-failing SHA-1 call.** The Hermes footer checksum now declares that it is not a security use.
+- **The APK download helper prints the file's SHA-256 and accepts an `APKMIRROR_SHA256` pin.** A mismatch fails the download before the file is written.
+- **The unlock and decode stages verify the downloaded splits against `SHA256SUMS`.** A missing or mismatched file fails before patching.
+- **The unlock stage refuses plugins and resets a dirty toolchain checkout.** No intermediate APK carries the upstream JavaScript host, and the tracked patches apply to the pinned base on every run.
+- **The APK gate scans every shipped library for QuickJS symbols, and the build runs it on reused and new APKs.** A statically linked host can no longer pass a filename-only check.
+- **The build script rejects an output name with a path separator or other unsafe character.**
+- **The UI filter stops decoding one op past its cap.** A 16 MiB frame of tiny ops cannot allocate millions of `Op` values, and the caller still fails closed.
+- **The patch suite keeps only the live 359.4 patches.** The dead Hermes stub tables, remap tooling, `.hasm` images and ten no-op options are gone; `EXTERNAL_BROWSER` is the only toggle left.
+- **A call, video or PiP batch is forwarded untouched.** The UI filter no longer rewrites batches carrying call-view, video-call, screen-share, PiP or screen-share markers, so a bad hide cannot blank the call surface. The UI-tree lock is released before encoding and logging.
+- **The rebuilt unsigned 359.4 APK is `443bb2b4…` (267,154,416 bytes).** The sink is `e5065948…` (564,784 bytes). Sign it with Sleepy Signer over `com.discord`.
 - **You can build for Discord 358.7 Alpha (`358207`) on arm64.** The tracker base and splits verify, the patch suite applies 64 targets with no failures, and the unsigned APK is staged for Sleepy Signer.
 - **Your Phoenix unlock follows the 358.7 host change.** Access moved to the bundle's rollout config, so the patcher skips the removed host anchors and keeps the `PhoenixLaunch` patch.
 - **Your network blocklist and keychain patches follow the 358.7 renames.** The OkHttp chain proceed, stats registration and `SecretKeySpec` accessor are matched by shape.
@@ -46,6 +55,12 @@ Write entries for the reader, not for the author:
 - **Your native telemetry and log patches follow the 358.4 host layout.** The new instruction addresses are verified byte for byte before writing.
 - **Your UI filters keep working on 358.4.** The Leyline bridge, the version 1 wire format, and opcode 11 (`revive`) match the new tree; the sink decoder is unchanged.
 - **Your rebuilt 358.4 APK is installed for the profile cosmetic follow-up.** The phone-signed build is `732caf87…` (267,128,673 bytes); the unsigned build is `4e1838e9…`, and the sink template is `b6efe335…`.
+
+### Removed
+
+- **The desktop `plugin_set.py` helper is removed.** The branch carries no desktop tooling.
+- **The Hermes body-edit harness, remap tools and `.hasm` images are removed.** 359.4 has no JavaScript function stubs.
+- **The unreferenced `changes-artifact.html` is removed.** It advertised the retired plugin host.
 
 ### Fixed
 

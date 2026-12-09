@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Core patch set for Discord 359.4 Alpha (versionCode 359204).
 
-358.2 ships the Phoenix native client behind an access gate. The unlock stage
+359.4 ships the Phoenix native client behind an access gate. The unlock stage
 (``scripts/00-unlock.sh``) forces Phoenix on before this suite runs, so the
 Java and native patches here apply to the app that hosts both clients. The
 React Native JavaScript patches still apply to the bundled RN fallback, but

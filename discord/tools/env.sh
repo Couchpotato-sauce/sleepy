@@ -21,5 +21,5 @@ export JAVA_HOME="$TOOLS_ROOT/jre17"
 export PATH="$TOOLS_ROOT/bin:$JAVA_HOME/bin:$PATH"
 unset _env_self
 
-# Repo root = the `discord/` directory that contains work/
+# Repo root = the `discord/` directory that contains tools/
 export DISCORD_ROOT="$(cd "$TOOLS_ROOT/.." && pwd)"

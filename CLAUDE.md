@@ -41,8 +41,9 @@ PATH="$HOME/.local/opt/platform-tools:$PATH" \
 ```
 
 `02-patch.sh` runs `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`,
-`libapp-gate.py`, `native-sink.py`, `settings.py` and `system-font.py`. The last two compile
-`classes5.dex` and patch Phoenix's Typeface resolver.
+`libapp-gate.py`, `native-sink.py`, `settings.py` and `system-font.py`. `settings.py` compiles
+the settings activity into the next free `classesN.dex`; `system-font.py` patches Phoenix's
+Typeface resolver.
 
 ## Layout
 

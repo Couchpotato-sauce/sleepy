@@ -96,6 +96,7 @@ copy lands in `discord/dist/`.
 ## References
 
 - [Android guide](discord/README.md)
+- [359204 rebase](discord/reference/android-359204-2026-12-09.md)
 - [357.6 rebase](discord/reference/android-3576-rebase-2026-11-29.md)
 - [Android build cache](discord/reference/android-build-cache-2026-11-28.md)
 - [Android UI stability](discord/reference/android-ui-stability-2026-11-28.md)

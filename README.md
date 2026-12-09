@@ -20,11 +20,12 @@ the phone and do not survive an uninstall.
 
 The desktop client is a separate branch and is not part of this tree.
 
-## Device measurements
+## Historical device measurements
 
-Historical 358.2 sample: measured on the Pixel 10 Pro on 2026-12-02 at 23:35
-CET, logged in, on the home surface, after a force-stop and cold start with
-the installed phone-signed build `f23ed727…` (279,088,560 bytes,
+Historical 358.2 sample (not the current 359204 build): measured on the
+Pixel 10 Pro on 2026-12-02 at 23:35 CET, logged in, on the home surface,
+after a force-stop and cold start with the installed phone-signed build
+`f23ed727…` (279,088,560 bytes,
 `versionCode=358200`).
 
 | Measure | Value |
@@ -42,4 +43,4 @@ the installed phone-signed build `f23ed727…` (279,088,560 bytes,
 
 The Graphics total overlaps the GL and EGL trackers, so do not add them.
 The earlier second-pass sample was 404,514 kB PSS and 595,400 kB RSS; the
-current build is lower after the security and gate changes.
+labelled 358.2 build is lower after the security and gate changes.

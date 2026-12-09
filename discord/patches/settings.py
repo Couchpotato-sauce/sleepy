@@ -85,8 +85,8 @@ def main() -> int:
         raise SystemExit(f"[settings] missing {source}")
 
     version_dir = os.path.dirname(os.path.dirname(base))
-    # Pick the dex slot after the decoded tree's highest smali_classesN:
-    # 359.4 ships four dex files, so the activity goes into classes5.dex.
+    # Pick the next free dex slot after the decoded tree's highest
+    # smali_classesN.
     highest = 1
     for name in os.listdir(base):
         match = re.fullmatch(r"smali_classes(\d+)", name)

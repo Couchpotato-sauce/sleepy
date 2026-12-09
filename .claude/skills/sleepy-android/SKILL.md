@@ -34,7 +34,7 @@ Build and verify Discord **359.4 Alpha (`359204`)** with Sleepy's native Rust si
    discord/tools/smali-check.sh path/to/changed.smali
    ```
 
-   Run the smali check on every changed or added file. `native-sink.py` fills `PHXPLUG-CONFIG2` with the host build ID and `MESSAGE_CREATE` anchor. `settings.py` generates `classes5.dex`.
+   Run the smali check on every changed or added file. `native-sink.py` fills `PHXPLUG-CONFIG2` with the host build ID and the gateway registry anchor (`READY_SUPPLEMENTAL` on 359204, which has no `MESSAGE_CREATE` slot). `settings.py` generates `classes5.dex`.
 4. Build and verify the **unsigned** APK. Set `ZIPALIGN` to a recent Android SDK `zipalign` if it is not discovered.
 
    ```sh

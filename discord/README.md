@@ -45,7 +45,7 @@ binary's path if `03-build.sh` cannot find it.
 
 | Tool | Purpose |
 | --- | --- |
-| `jre17/` | bundled Temurin JRE 17 (no system Java needed) |
+| `jre17/` | bundled Temurin JRE 17 (system JDK `javac` still required for `build-quiet.sh`) |
 | `jadx` | dex → readable Java |
 | `apktool` | resources + smali decode/rebuild (the patching target) |
 | `procyon`, `vineflower`, `cfr` | extra Java decompilers (need a jar from `dex2jar`) |

@@ -76,16 +76,16 @@ Run in `discord/desktop/source/`:
   writable `CARGO_HOME` it reports no vulnerabilities.
 - `cargo build --locked --release -p sigscan` and `sigscan check` — pass
   with the same five misses as the baseline.
-- `./build.sh` — pass. The rebuilt loader is 1,202,704 bytes
-  (`ffc3e6ce…`), 4,256 bytes smaller than the previous 1,206,776-byte
+- `./build.sh` — pass. The rebuilt loader is 1,203,056 bytes
+  (`eea0693b…`), 4,256 bytes smaller than the previous 1,206,776-byte
   `eb7a9cb0…` loader.
 
 ## Seed and install
 
 Files under `crates/sigs/src` changed, so `phoenix_sigs::SOURCE` changed and
 the packaged seed key no longer matched. The seed was regenerated from a cold
-sandbox scan (17 results, key `24:101081:c747c90653c26e72:…`); three warm
-starts then reused every entry in 4.16–4.79 ms. Loader `ffc3e6ce…`, seed
-`9b2d353b…` and package `0.1.0.101081-8` (`5875dcf4…`, 362,456,923 bytes)
+sandbox scan (17 results, key `24:101081:368b756c53f07e8e:…`); three warm
+starts then reused every entry in 4.16–4.79 ms. Loader `eea0693b…`, seed
+`35590fc9…` and package `0.1.0.101081-9` (`49425c56…`, 362,456,995 bytes)
 are installed under `/usr` and `~/.local`. The running client still maps the
 older loader; restart after any voice call ends.

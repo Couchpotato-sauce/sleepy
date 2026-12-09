@@ -37,7 +37,7 @@ display           0x277
 ## Hardening, startup and memory
 
 - **No dead scrollbar patch**: the old Electron-era selectors are absent; removing the patch eliminated cold-start full-image scans.
-- **Seed & prepare (2498 era)**: the 2498 seed used a `21:2498:…` key (`locs::VERSION` 21). The current 101081 seed is `24:101081:c747c90653c26e72:…` (`locs::VERSION` 24) and reuses all 17 entries in 4.16–4.79 ms. `seed_path` uses `dladdr` (checks return, non-null `dli_fname`, `CStr::to_str`). `Pattern::matches_at` checks prologues without allocating.
+- **Seed & prepare (2498 era)**: the 2498 seed used a `21:2498:…` key (`locs::VERSION` 21). The current 101081 seed is `24:101081:368b756c53f07e8e:…` (`locs::VERSION` 24) and reuses all 17 entries in 4.16–4.79 ms. `seed_path` uses `dladdr` (checks return, non-null `dli_fname`, `CStr::to_str`). `Pattern::matches_at` checks prologues without allocating.
 - **Memory & cleanup**: `release_call_index` and one-shot allocator page return only; no trim thread, no `MADV_PAGEOUT`, no `MADV_DONTNEED` over live file mappings. `SegmentBytes` stores live addresses only; trampolines map RW, seal RX, and free on failure.
 - **HTTP & filter safety**:
   - `clean_path` lowercases percent-decoded paths (`/Track`, `/%54rack` -> `/track`), folds empty segments and trailing host dots; `track`/`science` are anchored (routes like `/invites/soundtrack` pass); `/powerups` blocked even under `/channels/`.

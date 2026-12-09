@@ -82,8 +82,8 @@ stops the repartition that shifted the list when other members joined or left
 active voice channels. `SLEEPY_NO_VOICE_PIN=1` keeps the stock branches.
 
 Sandbox start logged `voice pin: hoisted voice rows disabled @ 3 branches`
-and reused all 17 locators. Loader `ffc3e6ce…` (1,202,704 bytes), package
-`0.1.0.101081-8` (`5875dcf4…`, 362,456,923 bytes), installed to the system and
+and reused all 17 locators. Loader `eea0693b…` (1,203,056 bytes), package
+`0.1.0.101081-9` (`49425c56…`, 362,456,995 bytes), installed to the system and
 rootless paths. The live join/leave check is pending the next restart outside
 a voice call. The check must distinguish a row **order** change (the hoisted
 vector, fixed here) from a viewport **reveal** of the joined row: if the row
@@ -107,8 +107,8 @@ the normal path. The scheduled reveal in `0xd5abfbf` builds the
 `0xd5ad22c` takes its null-result path (`74 46` to `eb 46` at `0xd5ad293`).
 All sites are guarded by the exact build ID, the enclosing function, the
 stock bytes and one `write_code_batch`; `SLEEPY_NO_VOICE_PIN=1` keeps the
-stock code. Loader `ffc3e6ce…` (1,202,704 bytes), seed `9b2d353b…` and
-package `0.1.0.101081-8` (`5875dcf4…`, 362,456,923 bytes) are installed; the
+stock code. Loader `eea0693b…` (1,203,056 bytes), seed `35590fc9…` and
+package `0.1.0.101081-9` (`49425c56…`, 362,456,995 bytes) are installed; the
 joined-row and scroll checks remain for the next restart. The Div filter also
 covers the new `guild-badge` family ids for the server tags that reappeared in
 messages and the DM/Friends list.

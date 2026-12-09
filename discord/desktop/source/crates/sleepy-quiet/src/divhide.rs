@@ -208,6 +208,9 @@ pub(crate) fn is_staff(id: &[u8]) -> bool {
 /// adopt flow use the same families. Hiding the element removes its layout
 /// slot, not only its paint.
 const TAG_PREFIXES: &[u8] = packed!(
+   "tag-pill",
+   "pinned-first-message-tag",
+   "fw-voice-user-tag",
    "guild-badge",
    "gp-guild-badge",
    "guild-header-badge",

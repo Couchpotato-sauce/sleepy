@@ -37,9 +37,9 @@ dependencies, OWASP ASVS concerns and Google style.
   caps it at 1 MiB.
 - **Hook lint:** `build.sh` runs strict Clippy on `phoenix-hook` as well.
 - **Package checksums:** `PKGBUILD` pins the four local launcher, desktop and
-  icon sources instead of `SKIP`. Package `0.1.0.101081-8` ships loader
-  `ffc3e6ce…` (1,202,704 bytes) and seed `9b2d353b…` (22,816 bytes, 17
-  entries, key `24:101081:c747c90653c26e72:…`).
+  icon sources instead of `SKIP`. Package `0.1.0.101081-9` ships loader
+  `eea0693b…` (1,203,056 bytes) and seed `35590fc9…` (22,816 bytes, 17
+  entries, key `24:101081:368b756c53f07e8e:…`).
 - **Comment fixes:** the misplaced `absolute` doc comment and the unfinished
   tally comment are corrected.
 - **Settings privacy:** the loader reads `quiet.json` only when it is
@@ -89,10 +89,10 @@ call.
 ## Final build
 
 - The final clean release build (`cargo clean`, then `build.sh`, after the
-  Muse refactor) took 28 s wall and reproduced loader `ffc3e6ce…`.
-- Loader `ffc3e6ce…` (1,202,704 bytes), seed `9b2d353b…` (22,816 bytes, key
-  `24:101081:c747c90653c26e72:…`, 17 entries), package `0.1.0.101081-8`
-  (`5875dcf4…`, 362,456,923 bytes), installed to `/usr` and `~/.local`.
+  Muse refactor) took 28 s wall and reproduced loader `eea0693b…`.
+- Loader `eea0693b…` (1,203,056 bytes), seed `35590fc9…` (22,816 bytes, key
+  `24:101081:368b756c53f07e8e:…`, 17 entries), package `0.1.0.101081-9`
+  (`49425c56…`, 362,456,995 bytes), installed to `/usr` and `~/.local`.
 - A cold sandbox scan prepared in 749 ms (17 found). A fresh cache with the
   packaged seed reused all 17 in 4.16–4.79 ms over three runs.
 - Muse Ember 1.1's refactor removed the retired Win64/PE paths and duplicate

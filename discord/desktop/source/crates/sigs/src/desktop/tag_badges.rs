@@ -45,6 +45,7 @@ pub(super) struct Recipe {
    pub dm_clone:        DmRowClone,
    pub dm_header:       Branch,
    pub user_tag_record: Branch,
+   pub clan_tag_render: Branch,
 }
 
 /// Finds all the verified writes for this build or returns no recipe.
@@ -135,7 +136,7 @@ fn check_dm_row(
    })
 }
 
-fn locate_recipe(image: &Image<'_>, base: usize, recipe: &'static Recipe) -> Found<[TagBadgeSkip; 5]> {
+fn locate_recipe(image: &Image<'_>, base: usize, recipe: &'static Recipe) -> Found<[TagBadgeSkip; 6]> {
    let find = |site: &Branch| {
       site
          .check(image, base)
@@ -153,6 +154,7 @@ fn locate_recipe(image: &Image<'_>, base: usize, recipe: &'static Recipe) -> Fou
          .ok_or("DM row clone or no-badge branch changed")?,
       find(&recipe.dm_header)?,
       find(&recipe.user_tag_record)?,
+      find(&recipe.clan_tag_render)?,
    ])
 }
 

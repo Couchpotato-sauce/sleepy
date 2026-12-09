@@ -52,17 +52,17 @@ discord/desktop/install-user.sh
 # System package
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-12-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-13-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 `/usr/bin/discord-phoenix`, and the loader and seed at
 `/usr/lib/discord-phoenix`.
 
-The package is `0.1.0.101081-12`. The app tree is
+The package is `0.1.0.101081-13`. The app tree is
 `discord/build/desktop-current -> desktop-101081` (version
 `0.1.0-dev.20261208164519.gf132411`, build ID `1bbb78e7…`) and the loader is
-`b8416585…` (1,209,792 bytes). The only target feature is
+`3ea23457…` (1,209,728 bytes). The only target feature is
 `phoenix-101081`; the 2498 and 100825 recipes are gone. The 101081
 server-tag, store-persist, access-gate, GPUI-builder, relationship-count,
 gateway-registry, ElementId and voice-summary recipes are included; the remaining five locator gaps are
@@ -72,7 +72,7 @@ listed in CLAUDE.md. See the
 The release profile builds dependencies at `opt-level = "z"` and
 `sleepy-quiet` at `s`. That kept the 2383 warm prepare in the single-digit
 milliseconds; a full `z` build made it 17 ms. The stripped 101081 loader is
-1,209,792 bytes; a small custom instruction formatter replaced the iced Intel
+1,209,728 bytes; a small custom instruction formatter replaced the iced Intel
 formatter and its `intel` feature. The final sandbox measured a 3.37 ms warm
 prepare after a 728 ms cold scan; the write reduction is described in
 CLAUDE.md.

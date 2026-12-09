@@ -40,9 +40,9 @@ are historical.
 
 | Workload | Result |
 | --- | ---: |
-| Stripped 101081 loader size (`b8416585…`) | 1,209,792 bytes |
-| Warm loader prepare, 101081 with the packaged seed (2 runs) | 2.98–3.35 ms |
-| Cold loader prepare, 101081 sandbox | 251 ms |
+| Stripped 101081 loader size (`3ea23457…`) | 1,209,728 bytes |
+| Warm loader prepare, 101081 with the packaged seed (3 runs) | 3.06–4.44 ms |
+| Cold loader prepare, 101081 sandbox | 251–764 ms |
 | Stripped 2498 loader size (historical, `fe7cf2fe…`) | 1,197,472 bytes |
 | Warm loader prepare, 2498 with seed + font override (`38b384be…`, 6 runs) | 3.91 ms median (3.81–4.41 ms) |
 | Cosmetic patch installation, same sandbox | 165 µs median (149–183 µs; 922 µs before batching) |

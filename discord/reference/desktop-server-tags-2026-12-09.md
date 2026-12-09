@@ -36,14 +36,19 @@ builder `0x10b0279c`. The ClanTag render at `0xc345ede` builds the
   15-byte prologue. The detour reads the exact `gp-guild-badge` name, calls the
   original, and hides the Div core at `out+0x188`; the tail guard checks the
   `49 8d be 88 01 00 00` copy sequence and the function bounds.
+- The empty branch still reached the preview gate at `0xc48b577`, which built
+  `gp-preview-tag` from the user record's tag field. The recipe forces that
+  optional-field test to its absent path (`0f 84 5f 02 00 00` to
+  `90 e9 5f 02 00 00`), and `gp-preview-tag` joins the Div id prefixes.
 
-Loader `b8416585…` (1,209,792 bytes), seed `c3b7343e…` (22,892 bytes, 18
-entries, key `25:101081:776d1174aca222b4:…`) and package `0.1.0.101081-12`
-(`fde7448f…`, 362,459,515 bytes) are installed to the system and rootless
+Loader `3ea23457…` (1,209,728 bytes), seed `31b13f4f…` (22,892 bytes, 18
+entries, key `26:101081:c92dcb7525520c01:…`) and package `0.1.0.101081-13`
+(`20eb9eb2…`, 362,459,414 bytes) are installed to the system and rootless
 paths; live verification is pending the next restart outside a voice call.
 
 ## Remaining checks
 
 With **Server tags** off and a restart the pills should return; the hooks are
-install-time gated. The generic builder covers the `gp-guild-badge` box only,
-so watch a hovered pill's tip and a `gp-preview-tag` run while testing.
+install-time gated. The preview gate now takes the host's absent path for the
+message chip; watch a tagged-author message and hover tip, then check the
+Friends and DM lists for stray pills.

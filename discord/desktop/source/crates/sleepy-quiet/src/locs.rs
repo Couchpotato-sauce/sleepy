@@ -29,7 +29,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 25;
+const VERSION: u32 = 26;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]

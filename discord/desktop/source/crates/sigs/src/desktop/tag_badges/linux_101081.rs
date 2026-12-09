@@ -117,4 +117,20 @@ pub(super) const RECIPE: Recipe = Recipe {
          0x00,
       ],
    },
+   // The empty path still reaches the preview-tag gate. Take the host's own
+   // absent preview when the user record carries a tag, so the chip is not
+   // built. The stock compare is against the optional value's -1 sentinel.
+   message_preview: Branch {
+      surface: "Message preview tag",
+      function: (0x0c48_a634, 0x0c48_d44e),
+      at: 0x0c48_b577,
+      compare: &[
+         0x48, 0x8b, 0x84, 0x24, 0x00, 0x0a, 0x00, 0x00, 0x48, 0x83, 0xf8, 0xff,
+      ],
+      stock: &[0x0f, 0x84, 0x5f, 0x02, 0x00, 0x00],
+      destination: 0x0c48_b7dc,
+      empty: &[
+         0x48, 0xc7, 0x84, 0x24, 0x60, 0x0f, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff,
+      ],
+   },
 };

@@ -119,5 +119,5 @@ The owner confirmed the channel-list jitter is gone after the emitter and
 reveal patches. The top-of-category pin was the client's category-follow
 setting, not a loader patch, so it needs no code. The three producer sites and
 the two reveal sites stay on; `SLEEPY_NO_VOICE_PIN=1` still restores stock.
-Loader `b8416585…` (1,209,792 bytes), seed `c3b7343e…` and package
-`0.1.0.101081-12` (`fde7448f…`) carry the same voice patches.
+Loader `3ea23457…` (1,209,728 bytes), seed `31b13f4f…` and package
+`0.1.0.101081-13` (`20eb9eb2…`) carry the same voice patches.

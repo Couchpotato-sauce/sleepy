@@ -8,11 +8,11 @@ Updated: 2026-12-09
       The owner confirmed the channel-list jitter is gone after the emitter
       marker and reveal patches; the top-of-category move was the category
       follow setting, so no pin code is needed. The message tag path now
-      forces the untagged branch, hides the shared `ElementId::Name`
-      `gp-guild-badge` and hooks the `NamedInteger` tuple ids; loader
-      `b8416585…`, seed `c3b7343e…` (18 entries) and package
-      `0.1.0.101081-12` are installed, with the message-pill check pending the
-      next restart outside a voice call. Hiding participants remains off the
+      forces the untagged branch and the later `gp-preview-tag` gate, hides
+      the shared `ElementId::Name` `gp-guild-badge` and hooks the
+      `NamedInteger` tuple ids; loader `3ea23457…`, seed `31b13f4f…`
+      (18 entries) and package `0.1.0.101081-13` are installed, with the
+      message-pill check pending the next restart outside a voice call. Hiding participants remains off the
       table. `resolve_font` receives only `gg sans` on the live client; the
       remaining font-looking text is still under review.
 - [x] **Remove the retired Windows paths from the loader.**
@@ -97,7 +97,7 @@ Updated: 2026-12-09
       top-level README now has a layout table. No tracked build path moved.
 - [ ] **Verify the desktop loader on the live client.**
       The running client still maps the older loader; the installed copy is
-      `b8416585…` with seed `c3b7343e…`. Restart only after any active voice
+      `3ea23457…` with seed `31b13f4f…`. Restart only after any active voice
       call ends, then check server tags, the Sleepy tab, pending counts,
       server boosts, the VC-list jitter, the joined-row position, embed fonts
       and store write frequency. The five known-stock sites stay stock.

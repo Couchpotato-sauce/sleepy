@@ -222,6 +222,7 @@ const TAG_PREFIXES: &[u8] = packed!(
    "tag-pill",
    "pinned-first-message-tag",
    "fw-voice-user-tag",
+   "gp-preview-tag",
    "guild-badge",
    "gp-guild-badge",
    "guild-header-badge",

@@ -6,7 +6,7 @@
 # _appdir or _native for another extracted tree.
 pkgname=discord-phoenix
 pkgver=0.1.0.101081
-pkgrel=9
+pkgrel=12
 pkgdesc="Discord Phoenix desktop with native quiet hooks"
 arch=('x86_64')
 url="https://discord.com/"

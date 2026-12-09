@@ -112,3 +112,12 @@ package `0.1.0.101081-9` (`49425c56…`, 362,456,995 bytes) are installed; the
 joined-row and scroll checks remain for the next restart. The Div filter also
 covers the new `guild-badge` family ids for the server tags that reappeared in
 messages and the DM/Friends list.
+
+## Result
+
+The owner confirmed the channel-list jitter is gone after the emitter and
+reveal patches. The top-of-category pin was the client's category-follow
+setting, not a loader patch, so it needs no code. The three producer sites and
+the two reveal sites stay on; `SLEEPY_NO_VOICE_PIN=1` still restores stock.
+Loader `b8416585…` (1,209,792 bytes), seed `c3b7343e…` and package
+`0.1.0.101081-12` (`fde7448f…`) carry the same voice patches.

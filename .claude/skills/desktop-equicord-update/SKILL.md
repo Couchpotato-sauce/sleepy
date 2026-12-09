@@ -22,7 +22,7 @@ Builds and verifies Sleepy's native `LD_PRELOAD` loader (`libphoenix.so`) for th
 Desktop progress:
 - [ ] 1. Test, clippy and cargo audit
 - [ ] 2. Verify locators with check-fixture.sh (five known misses only)
-- [ ] 3. Build release loader (1,203,056 B) and regenerate seed if scans changed
+- [ ] 3. Build release loader (1,209,792 B) and regenerate seed if scans changed
 - [ ] 4. Install system package or rootless copy (never during a call)
 - [ ] 5. Verify logs and settings after user restarts
 - [ ] 6. Finish: TASKS.md, CHANGELOG.md, gates, AGY audit (if requested), publish
@@ -59,9 +59,9 @@ discord/desktop/source/build.sh
 ```
 
 Current 101081 baseline outputs:
-- Stripped `discord/desktop/native/libphoenix.so`: **1,203,056 bytes** (SHA-256 `eea0693b…`).
-- Packaged seed `discord/desktop/native/quiet-locators.json`: **22,816 bytes** (`35590fc9…`), **17 results**, key `24:101081:368b756c53f07e8e:…`.
-- Warm prepare: **4.16–4.79 ms** with 17 reused locators; a cold scan took about 749 ms. Release profile builds deps at `opt-level = "z"` and `sleepy-quiet` at `s` (full `z` raised prepare to 17 ms).
+- Stripped `discord/desktop/native/libphoenix.so`: **1,209,792 bytes** (SHA-256 `b8416585…`).
+- Packaged seed `discord/desktop/native/quiet-locators.json`: **22,892 bytes** (`c3b7343e…`), **18 results**, key `25:101081:776d1174aca222b4:…`.
+- Warm prepare: **3.06–3.33 ms** with 18 reused locators; a cold scan took about 717 ms. Release profile builds deps at `opt-level = "z"` and `sleepy-quiet` at `s` (full `z` raised prepare to 17 ms).
 - Size/speed baseline: custom x86 formatter (`crates/hook/src/x86.rs`) replaced iced's Intel formatter and `intel` feature; the `resolve_font` family swap replaced the `Div`/`TextBlock` style writes; dead scrollbar patch and its scans are gone.
 
 Regenerate `native/quiet-locators.json` whenever `phoenix-sigs` or a loader-local scan changes:
@@ -78,7 +78,7 @@ Note: the launcher copies the packaged seed only when the user cache is missing 
 # System package (installs /opt/discord-phoenix, /usr/bin/discord-phoenix, /usr/lib/discord-phoenix)
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-9-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-12-x86_64.pkg.tar.zst
 
 # Or rootless copy under ~/.local from repo root:
 discord/desktop/install-user.sh
@@ -98,7 +98,7 @@ QUIET_STDERR=1 discord-phoenix
 ```
 
 Expect:
-- `locators: 17 reused, 0 found` (seeded start), `store persist: debounce 120s (was 2s)` and `quiet: prepare took` (~3.5 ms warm).
+- `locators: 18 reused, 0 found` (seeded start), `store persist: debounce 120s (was 2s)` and `quiet: prepare took` (~3.5 ms warm).
 - `div rows: GPUI row hide hooked`, `server tags: badge skipped in Friends`, `server tags: badge skipped in Direct Messages`, `system font: <family>, resolve_font @ …`, and pending-count hooks.
 - Profile tag migration marker `store/<id>/.server-tags-v3` on first clean start.
 - Sleepy tab shows **Promo rows**, **Server boosts**, **Server shop**, **System font**, and **Server tags** (notes next-launch effect).

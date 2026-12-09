@@ -30,7 +30,7 @@ discord/desktop/install-user.sh
 # System package from the extracted tree
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-9-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101081-12-x86_64.pkg.tar.zst
 ```
 
 ## Layout
@@ -53,8 +53,8 @@ sudo pacman -U discord-phoenix-0.1.0.101081-9-x86_64.pkg.tar.zst
   `discord/build/desktop-current -> desktop-101081` (version
   `0.1.0-dev.20261208164519.gf132411`, build ID `1bbb78e7…`, 413,749,552
   bytes). The loader patches only this build; the 2498 and 100825 trees stay
-  as porting references. The installed loader is `eea0693b…`
-  (1,203,056 bytes); package `0.1.0.101081-9` carries it. See the
+  as porting references. The installed loader is `b8416585…`
+  (1,209,792 bytes); package `0.1.0.101081-12` carries it. See the
   [101081 port note](discord/reference/desktop-101081-port-2026-12-09.md) for
   hashes and gate results. The loader's only target feature is
   `phoenix-101081`. The server-tag and store-persist recipes were re-derived,
@@ -72,7 +72,7 @@ sudo pacman -U discord-phoenix-0.1.0.101081-9-x86_64.pkg.tar.zst
   `sigscan check` reports only the five known misses. See the
   [security audit](discord/reference/desktop-security-audit-2026-12-09.md) and
   [performance audit](discord/reference/desktop-perf-audit-2026-12-09.md). Package `0.1.0.2498-7` is
-  superseded; the installed package is `0.1.0.101081-9`.
+  superseded; the installed package is `0.1.0.101081-12`.
 - `~/.local/bin/discord-phoenix` runs the extracted Phoenix tree with a
   disk-backed data directory. `install-user.sh` installs the launcher, loader
   and seed. The system package installs the same files under `/usr` and the
@@ -99,7 +99,10 @@ sudo pacman -U discord-phoenix-0.1.0.101081-9-x86_64.pkg.tar.zst
   tag lists, clan tag variants, the DM row's absent-tag path and the shared
   user record's absent tag field, which removes the whole pill and leaves the
   source allocation owned by the store; the patches check the exact 101081
-  build and apply at startup. Text blocks that contain a color emoji use the
+  build and apply at startup. Message badges take the untagged branch at
+  `0xc48b37b`, the shared `ElementId::Name` builder at `0x10b0279c` hides its
+  exact `gp-guild-badge` Div, and the `Div::id((&str, u64))` entry at
+  `0x13a94250` handles the stack-built `NamedInteger` ids. Text blocks that contain a color emoji use the
   system font; the old host-font exemption is gone. The GPUI builders find
   `div_new` by scanning backward from the `set-devmode` anchor for a
   `Location` static, and accept the `memcpy`-first child push and sibling
@@ -177,7 +180,7 @@ sudo pacman -U discord-phoenix-0.1.0.101081-9-x86_64.pkg.tar.zst
 - The release profile builds dependencies at `opt-level = "z"` and
   `sleepy-quiet` at `s`. A full `z` build saved about 56 KB but raised the
   2383 warm prepare to 17 ms; `s` kept it around 4.9 ms. The stripped 101081
-  loader is 1,203,056 bytes; a small custom instruction formatter replaced
+  loader is 1,209,792 bytes; a small custom instruction formatter replaced
   the iced Intel formatter and its `intel` feature. Earlier networkless runs
   measured a 2.93 ms warm prepare (249 ms cold) and a 4.86 ms seed-reuse
   prepare. The verified release prepares in 3.91 ms median (3.81–4.41 ms,
@@ -191,8 +194,8 @@ sudo pacman -U discord-phoenix-0.1.0.101081-9-x86_64.pkg.tar.zst
   `SLEEPY_STORE_PERSIST_SECS` overrides the interval (1–3600). See the
   [101081 port note](discord/reference/desktop-101081-port-2026-12-09.md).
 - The shipped seed is keyed to the 101081 build
-  (`24:101081:368b756c53f07e8e:413749552:4486719535070207796`, 22,816 bytes,
-  `35590fc9…`, 17 entries), so a normal start reuses every entry and
+  (`25:101081:776d1174aca222b4:413749552:4486719535070207796`, 22,892 bytes,
+  `c3b7343e…`, 18 entries), so a normal start reuses every entry and
   revalidates every hit. The `div_push_any`/
   `str_into_any` searches are `sigscan`-only; the runtime hooks never read
   them.

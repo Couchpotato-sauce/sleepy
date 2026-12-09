@@ -20,11 +20,15 @@ use crate::{config, contains_ignore_ascii_case};
 
 type IdFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
 type IdElemFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8) -> *mut u8;
+type IdNamedFn = unsafe extern "C" fn(*mut u8, *mut u8, *const u8) -> *mut u8;
+type IdMessageFn = unsafe extern "C" fn(*mut u8, *const u8, usize, *mut u8) -> *mut u8;
 type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
 
 static ORIGINAL_A: OnceLock<IdFn> = OnceLock::new();
 static ORIGINAL_B: OnceLock<IdFn> = OnceLock::new();
 static ORIGINAL_ELEM: [OnceLock<IdElemFn>; 2] = [const { OnceLock::new() }; 2];
+static ORIGINAL_NAMED: OnceLock<IdNamedFn> = OnceLock::new();
+static ORIGINAL_MESSAGE_BADGE: OnceLock<IdMessageFn> = OnceLock::new();
 static IMAGE: std::sync::atomic::AtomicPtr<Image<'static>> =
    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
@@ -41,6 +45,13 @@ const PROLOGUE: [u8; 20] = [
 /// `Div::id(ElementId)` takes the id struct by pointer. Its prologue keeps the
 /// same stores but also preserves R12; the shared element offset follows the
 /// context accessor, which is unique to this monomorphization.
+/// `Div::id((&str, u64))`: the NamedInteger variant some tag pills use. It
+/// stores the id into the element directly, so neither `&str` nor the
+/// pointer `ElementId` entries see it.
+const NAMED_PREFIX: [u8; 27] = [
+   0x41, 0x57, 0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xF3, 0x49, 0x89, 0xFE,
+   0x0F, 0x10, 0x02, 0x48, 0x8B, 0x42, 0x10, 0xC6, 0x44, 0x24, 0x08, 0x05,
+];
 const ELEM_PROLOGUE: [u8; 20] = [
    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x49, 0x89, 0xD7, 0x48, 0x89,
    0xF3, 0x49, 0x89, 0xFE,
@@ -373,6 +384,8 @@ pub fn install(image: &Image<'static>) {
       }
    }
    install_element_id(image);
+   install_named_integer(image);
+   install_message_badge(image);
 }
 
 /// The `Div::id(ElementId)` monomorphizations take the id struct by pointer,
@@ -427,6 +440,179 @@ fn install_element_id(image: &Image<'static>) {
          Err(err) => log::warn!("div rows: ElementId @ {func:#x}: {err}"),
       }
    }
+}
+
+/// The `Div::id((&str, u64))` variant has three prologue hits; only the one
+/// with the `+0x390` sentinel check is this build's tag pill entry.
+fn install_named_integer(image: &Image<'static>) {
+   let hits = crate::locs::find_bytes(image, "scan:divhide-named-integer", &NAMED_PREFIX);
+   let candidates = hits
+      .into_iter()
+      .filter(|&func| image.is_function(func))
+      .filter(|&func| {
+         image.read(func, 0x80).is_some_and(|code| {
+            code.windows(8).any(|w| w == [0x80, 0xb8, 0x90, 0x03, 0x00, 0x00, 0xff, 0x74])
+               && code.windows(7).any(|w| w == [0x49, 0x81, 0xc7, 0x90, 0x03, 0x00, 0x00])
+         })
+      })
+      .collect::<Vec<_>>();
+   if candidates.len() != 1 {
+      log::warn!(
+         "div rows: Div::id((&str, u64)) found {} candidates, expected 1; leaving tag pills stock",
+         candidates.len()
+      );
+      return;
+   }
+   let func = candidates[0];
+   let prologue = phoenix_hook::pattern::Pattern::new(
+      "41 57 41 56 53 48 83 EC 30 48 89 F3 49 89 FE 0F 10 02 48 8B 42 10 C6 44 24 08 05",
+   );
+   // SAFETY: constructor time, before Discord's threads. The trampoline is
+   // published before the entry patch, and the candidate has the checked
+   // prologue and sentinel sequence.
+   let hooked = unsafe {
+      image.hook_entry_with(
+         func,
+         prologue,
+         NAMED_PREFIX.len(),
+         detour_named as *const () as usize,
+         |trampoline| {
+            // SAFETY: the trampoline replays the displaced prologue.
+            let original = std::mem::transmute::<usize, IdNamedFn>(trampoline);
+            let _ = ORIGINAL_NAMED.set(original);
+         },
+      )
+   };
+   match hooked {
+      Ok(_) => log::info!("div rows: NamedInteger tag hide hooked @ {func:#x}"),
+      Err(err) => log::warn!("div rows: NamedInteger @ {func:#x}: {err}"),
+   }
+}
+
+/// The generic `ElementId::Name` builder builds the message author badge
+/// inline. Its Div core lands at `out+0x188`; hide it for the exact
+/// `gp-guild-badge` name.
+fn install_message_badge(image: &Image<'static>) {
+   let Some(base) = image.segments.iter().map(|segment| segment.addr).min() else {
+      log::warn!("div rows: no image base for the message badge builder");
+      return;
+   };
+   let Some(func) = base.checked_add(0x10b_0279c) else {
+      log::warn!("div rows: message badge address overflowed");
+      return;
+   };
+   if !image.is_function(func) {
+      log::warn!("div rows: message badge builder missing");
+      return;
+   }
+   let tail = image.read(func, 0x240).unwrap_or_default();
+   if !tail
+      .windows(7)
+      .any(|w| w == [0x49, 0x8d, 0xbe, 0x88, 0x01, 0x00, 0x00])
+   {
+      log::warn!("div rows: message badge Div offset changed; leaving it stock");
+      return;
+   }
+   // 15 bytes of the entry make the displaced span long enough for an
+   // absolute jump and end on an instruction boundary.
+   let prologue = phoenix_hook::pattern::Pattern::new(
+      "41 57 41 56 53 48 81 EC 70 01 00 00 48 89 CB",
+   );
+   // SAFETY: constructor time, before Discord's threads. The builder bounds
+   // and the Div-core copy sequence are checked above.
+   let hooked = unsafe {
+      image.hook_entry_with(
+         func,
+         prologue,
+         15,
+         detour_message_badge as *const () as usize,
+         |trampoline| {
+            // SAFETY: the trampoline replays the displaced prologue.
+            let original = std::mem::transmute::<usize, IdMessageFn>(trampoline);
+            let _ = ORIGINAL_MESSAGE_BADGE.set(original);
+         },
+      )
+   };
+   match hooked {
+      Ok(_) => log::info!("div rows: message badge hide hooked @ {func:#x}"),
+      Err(err) => log::warn!("div rows: message badge @ {func:#x}: {err}"),
+   }
+}
+
+unsafe extern "C" fn detour_message_badge(
+   out: *mut u8,
+   name_ptr: *const u8,
+   name_len: usize,
+   props: *mut u8,
+) -> *mut u8 {
+   let tag = catch_unwind(AssertUnwindSafe(|| {
+      if name_ptr.is_null()
+         || (name_ptr as usize) < 0x10000
+         || name_len == 0
+         || name_len >= 64
+         || !config::flags().server_tags
+      {
+         return false;
+      }
+      // SAFETY: the caller's name is live for the call.
+      let name = unsafe { std::slice::from_raw_parts(name_ptr, name_len) };
+      name == b"gp-guild-badge"
+   }))
+   .unwrap_or(false);
+   // SAFETY: forwards the builder's own arguments to the original.
+   let ret = unsafe { ORIGINAL_MESSAGE_BADGE.wait()(out, name_ptr, name_len, props) };
+   if tag && !ret.is_null() {
+      let _ = catch_unwind(AssertUnwindSafe(|| {
+         // SAFETY: the builder copies its Div core to `out+0x188`; the
+         // offset is checked at install time.
+         apply_style(
+            unsafe { ret.add(0x188) },
+            IdFlags {
+               tag: true,
+               ..IdFlags::default()
+            },
+         );
+      }));
+   }
+   ret
+}
+
+unsafe extern "C" fn detour_named(
+   out: *mut u8,
+   cx: *mut u8,
+   tuple: *const u8,
+) -> *mut u8 {
+   let tag = catch_unwind(AssertUnwindSafe(|| {
+      if tuple.is_null() || !config::flags().server_tags {
+         return false;
+      }
+      // SAFETY: the caller's tuple is live for the call and holds
+      // `{name ptr, name len, u64}`.
+      let ptr = unsafe { std::ptr::read_unaligned(tuple.cast::<usize>()) };
+      // SAFETY: the length word is inside the same live tuple.
+      let len = unsafe { std::ptr::read_unaligned(tuple.add(8).cast::<usize>()) };
+      if ptr < 0x10000 || len == 0 || len >= 64 {
+         return false;
+      }
+      // SAFETY: the tuple's name is live for the call.
+      let name = unsafe { std::slice::from_raw_parts(ptr as *const u8, len) };
+      name.starts_with(b"guild-badge") || name.starts_with(b"gp-guild-badge")
+   }))
+   .unwrap_or(false);
+   // SAFETY: forwards the caller's own arguments to the original.
+   let ret = unsafe { ORIGINAL_NAMED.wait()(out, cx, tuple) };
+   if tag {
+      let _ = catch_unwind(AssertUnwindSafe(|| {
+         apply_style(
+            ret,
+            IdFlags {
+               tag: true,
+               ..IdFlags::default()
+            },
+         );
+      }));
+   }
+   ret
 }
 
 unsafe extern "C" fn detour_a(

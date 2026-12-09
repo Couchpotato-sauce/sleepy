@@ -5,14 +5,15 @@ Updated: 2026-12-09
 ## Current requests
 
 - [ ] **Fix the live VC pin, jitter, tag and font gaps.**
-      The three hoisted admissions alone cannot explain the top-of-category
-      move; the emitter's `+0xcb` active-row marker and the scheduled
-      `channel-list-scroll` reveal are now covered too, and the new
-      `guild-badge`/`gp-guild-badge`/`guild-header-badge`/`guild-tag-badge`/
-      `clan-badge` Div ids are hidden. Loader `eea0693b…`, seed `35590fc9…`
-      and package `0.1.0.101081-9` are installed; live verification is
-      pending the next restart. Hiding participants remains off the table.
-      `resolve_font` receives only `gg sans` on the live client; the
+      The owner confirmed the channel-list jitter is gone after the emitter
+      marker and reveal patches; the top-of-category move was the category
+      follow setting, so no pin code is needed. The message tag path now
+      forces the untagged branch, hides the shared `ElementId::Name`
+      `gp-guild-badge` and hooks the `NamedInteger` tuple ids; loader
+      `b8416585…`, seed `c3b7343e…` (18 entries) and package
+      `0.1.0.101081-12` are installed, with the message-pill check pending the
+      next restart outside a voice call. Hiding participants remains off the
+      table. `resolve_font` receives only `gg sans` on the live client; the
       remaining font-looking text is still under review.
 - [x] **Remove the retired Windows paths from the loader.**
       The Win64 argument, prologue and pattern variants, the PE `.pdata`
@@ -96,7 +97,7 @@ Updated: 2026-12-09
       top-level README now has a layout table. No tracked build path moved.
 - [ ] **Verify the desktop loader on the live client.**
       The running client still maps the older loader; the installed copy is
-      `eea0693b…` with seed `35590fc9…`. Restart only after any active voice
+      `b8416585…` with seed `c3b7343e…`. Restart only after any active voice
       call ends, then check server tags, the Sleepy tab, pending counts,
       server boosts, the VC-list jitter, the joined-row position, embed fonts
       and store write frequency. The five known-stock sites stay stock.

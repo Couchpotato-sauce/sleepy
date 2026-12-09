@@ -46,6 +46,7 @@ pub(super) struct Recipe {
    pub dm_header:       Branch,
    pub user_tag_record: Branch,
    pub clan_tag_render: Branch,
+   pub message_badge:   Branch,
 }
 
 /// Finds all the verified writes for this build or returns no recipe.
@@ -136,7 +137,7 @@ fn check_dm_row(
    })
 }
 
-fn locate_recipe(image: &Image<'_>, base: usize, recipe: &'static Recipe) -> Found<[TagBadgeSkip; 6]> {
+fn locate_recipe(image: &Image<'_>, base: usize, recipe: &'static Recipe) -> Found<[TagBadgeSkip; 7]> {
    let find = |site: &Branch| {
       site
          .check(image, base)
@@ -155,6 +156,7 @@ fn locate_recipe(image: &Image<'_>, base: usize, recipe: &'static Recipe) -> Fou
       find(&recipe.dm_header)?,
       find(&recipe.user_tag_record)?,
       find(&recipe.clan_tag_render)?,
+      find(&recipe.message_badge)?,
    ])
 }
 

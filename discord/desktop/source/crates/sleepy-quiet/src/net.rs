@@ -39,7 +39,7 @@ const API_HOSTS: [&str; 6] = [
 /// `https://host/api/v9` out of a Discord API URL. The authority must be an
 /// exact Discord host, so a third-party URL that contains `/api/v` is left
 /// alone.
-pub fn api_base(url: &str) -> Option<&str> {
+fn api_base(url: &str) -> Option<&str> {
    const SCHEME: &str = "https://";
    let scheme = url.get(..SCHEME.len())?;
    if !scheme.eq_ignore_ascii_case(SCHEME) {

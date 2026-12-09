@@ -1,8 +1,9 @@
 //! Reuses the locators' results across starts.
 //!
 //! The locators read the whole Discord image and build a call/lea index; on
-//! 2233 that is most of the time the loader adds to Discord's start. The
-//! results, including misses, are saved in `$XDG_CACHE_HOME/discord-phoenix`
+//! the current build that is most of the time the loader adds to Discord's
+//! start. The results, including misses, are saved in
+//! `$XDG_CACHE_HOME/discord-phoenix`
 //! keyed to the Discord file and to [`VERSION`], and moved to the new image
 //! base on load, since ASLR picks a fresh one each start.
 //!
@@ -368,18 +369,15 @@ fn span(image: &Image<'_>) -> Option<(u64, u64)> {
 /// out so a packaged seed works after pacman installs the same build.
 fn key(image: &Image<'_>) -> String {
    let size = fs::metadata(&image.path).map_or(0, |file| file.len());
-   let build = image.build_id.as_ref().map_or(0, |id| fnv(id.as_bytes()));
+   let build = image
+      .build_id
+      .as_ref()
+      .map_or(0, |id| phoenix_sigs::fnv1a(id.as_bytes()));
    format!(
       "{VERSION}:{}:{}:{size}:{build}",
       phoenix_sigs::TARGET,
       phoenix_sigs::SOURCE
    )
-}
-
-fn fnv(bytes: &[u8]) -> u64 {
-   bytes.iter().fold(0xCBF2_9CE4_8422_2325, |hash, &byte| {
-      (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3)
-   })
 }
 
 /// Moves every number in `value` that lies inside `old` by `moved`: the saved
@@ -520,12 +518,7 @@ fn http_ok(image: &Image<'_>, http: &DesktopHttpTransport) -> bool {
       && disjoint(http.request.body, BODY_SIZE, http.request.method, STRING_SIZE)
       && disjoint(http.request.url, STRING_SIZE, http.request.method, STRING_SIZE)
       && responses
-      && phoenix_sigs::http::host_allocator_ok(
-         image,
-         phoenix_hook::x86::Abi::of(image),
-         http.host_alloc,
-         http.host_dealloc,
-      )
+      && phoenix_sigs::http::host_allocator_ok(image, http.host_alloc, http.host_dealloc)
       && http
          .poll_slots
          .iter()
@@ -574,7 +567,7 @@ pub fn gpui_style(image: &Image<'_>, gpui: &Gpui) -> Found<StyleOffsets> {
             digest: image
                .function_bounds(fmt)
                .and_then(|(start, end)| image.read(start, end - start))
-               .map_or(0, fnv),
+               .map_or(0, phoenix_sigs::fnv1a),
          })
       },
       |cached| {
@@ -583,7 +576,7 @@ pub fn gpui_style(image: &Image<'_>, gpui: &Gpui) -> Found<StyleOffsets> {
             && image
                .function_bounds(cached.fmt)
                .and_then(|(start, end)| image.read(start, end - start))
-               .is_some_and(|code| fnv(code) == cached.digest)
+               .is_some_and(|code| phoenix_sigs::fnv1a(code) == cached.digest)
       },
    );
    if let Ok(cached) = &found
@@ -611,7 +604,7 @@ pub fn resolve_font(image: &Image<'_>) -> Found<usize> {
             digest: image
                .function_bounds(func)
                .and_then(|(start, end)| image.read(start, end - start))
-               .map_or(0, fnv),
+               .map_or(0, phoenix_sigs::fnv1a),
          })
       },
       |saved| {
@@ -619,7 +612,7 @@ pub fn resolve_font(image: &Image<'_>) -> Found<usize> {
             && image
                .function_bounds(saved.func)
                .and_then(|(start, end)| image.read(start, end - start))
-               .is_some_and(|code| fnv(code) == saved.digest)
+               .is_some_and(|code| phoenix_sigs::fnv1a(code) == saved.digest)
       },
    )?;
    Ok(saved.func)
@@ -747,8 +740,8 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
       "settings_section",
       || desktop::settings_section(image),
       |section| {
-         // The cold locator found either the 2334 `mov bl, [r15 + disp32]` or
-         // the 2383 `cmp byte ptr [r15 + disp32], imm8` in this function and
+         // The cold locator found either the `mov bl, [r15 + disp32]` or
+         // the `cmp byte ptr [r15 + disp32], imm8` in this function and
          // required 0x100..=0x2000. Re-read the instruction, so a corrupt
          // cache cannot point the detour at another host field.
          (0x100..=0x2000).contains(&section.page_offset)
@@ -915,9 +908,6 @@ mod bench {
             })
             .collect(),
          eh_frame_hdr: image.eh_frame_hdr.map(|addr| addr + SHIFT),
-         pdata: image
-            .pdata
-            .map(|(base, addr, len)| (base, addr + SHIFT, len)),
          pointer_width: image.pointer_width,
       };
       super::load(&shifted);

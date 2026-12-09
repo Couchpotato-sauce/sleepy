@@ -26,6 +26,14 @@ pub type Found<T> = Result<T, String>;
 /// Hash of the locator sources, for caches keyed to them.
 pub const SOURCE: &str = env!("PHOENIX_SIGS_SOURCE");
 
+/// FNV-1a hash of `bytes`, for cache keys and function digests.
+#[must_use]
+pub fn fnv1a(bytes: &[u8]) -> u64 {
+   bytes.iter().fold(0xCBF2_9CE4_8422_2325, |hash, &byte| {
+      (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3)
+   })
+}
+
 /// The only match, or how many there were.
 fn one<T: Copy>(what: &str, found: &[T]) -> Found<T> {
    match found {
@@ -56,7 +64,7 @@ pub struct RawStr {
 
 /// Host fields after `name` and `data` that a handler reads and a synthetic
 /// event must carry.
-pub const REST_WORDS: usize = 4;
+const REST_WORDS: usize = 4;
 
 /// Phoenix's gateway event, `name` and `data` are borrowed UTF-8 with `data`
 /// holding the raw dispatch JSON. `rest` is opaque and copied through
@@ -72,7 +80,7 @@ pub struct GatewayEvent {
 /// The Rust `Result` a handler returns through a hidden pointer: 96 bytes
 /// (12 words) on Linux Desktop Phoenix, with `Ok` niche `u64::MAX - 1`
 /// (`0xffff_ffff_ffff_fffe`).
-pub const RESULT_WORDS: usize = 12;
+const RESULT_WORDS: usize = 12;
 const OK_TAG: u64 = u64::MAX - 1;
 
 #[repr(C)]

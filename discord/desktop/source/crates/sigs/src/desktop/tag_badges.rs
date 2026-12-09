@@ -4,10 +4,7 @@
 //! bypass drops in another build. Select a recipe by build ID before checking
 //! its individual sites.
 
-use phoenix_hook::{
-   image::Image,
-   x86::{Abi, call_target},
-};
+use phoenix_hook::{image::Image, x86::call_target};
 
 use crate::Found;
 
@@ -58,7 +55,7 @@ pub fn server_tag_badges(image: &Image<'_>) -> Found<Vec<TagBadgeSkip>> {
       return Err(UNSUPPORTED.to_owned());
    }
    let base = || image.segments.iter().map(|segment| segment.addr).min().ok_or("no image base");
-   if Abi::of(image) == Abi::SysV && super::is_101081(image) {
+   if super::is_101081(image) {
       return locate_recipe(image, base()?, &linux_101081::RECIPE).map(Vec::from);
    }
    Err(UNSUPPORTED.to_owned())

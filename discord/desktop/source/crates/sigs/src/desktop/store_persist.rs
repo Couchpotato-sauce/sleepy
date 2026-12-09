@@ -201,7 +201,6 @@ mod tests {
             writable:   false,
          }],
          eh_frame_hdr:  Some(0x1000),
-         pdata:         None,
          pointer_width: 8,
       };
       let unsupported = "no verified store persist sites for this build";

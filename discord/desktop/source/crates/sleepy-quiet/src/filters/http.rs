@@ -289,7 +289,7 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
 }
 
 /// The native request filters for `(method, path, body)`.
-pub fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
+fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
    let config = config::get();
    let clean = clean_path(path);
    if clean.contains("/powerups")

@@ -1,14 +1,14 @@
-//! Where Desktop Phoenix (`Discord.exe` on Windows, `discord-phoenix` on
-//! Linux) keeps what the runtime patches.
+//! Where Desktop Phoenix (`discord-phoenix` on Linux) keeps what the
+//! runtime patches.
 //!
 //! Found from strings, call graphs and instruction shapes. Exact-build recipes
 //! additionally check the build ID, instruction bytes, and branch destination.
 //! `sigscan check` runs the locators against the offline image.
 //!
-//! Most locators run on both builds. What
-//! differs is isolated here: argument registers and prologues come from the
-//! image's [`Abi`], [`call_target`] follows the GOT calls ELF builds make, and
-//! [`literal`] finds strings ELF packs without a trailing NUL.
+//! Argument registers are the System V ones from
+//! `phoenix_hook::x86::arg_register`, `call_target` follows the GOT calls
+//! ELF builds make, and `literal` finds strings the linker packs without a
+//! trailing NUL.
 
 use std::{
    collections::{
@@ -29,9 +29,9 @@ use phoenix_hook::{
    },
    pattern::Pattern,
    x86::{
-      Abi,
       Line,
       Register,
+      arg_register,
       call_target,
       disasm,
       jump_target,
@@ -67,18 +67,23 @@ pub fn is_101081(image: &Image<'_>) -> bool {
    image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_101081_BUILD_ID)
 }
 
-/// Win64 `MessageRow::render` and `build_message_body` prologue: 8 pushes and
-/// `mov eax, imm32`, before `call __chkstk`.
-const ROW_PROLOGUE: Pattern = Pattern::new("55 41 57 41 56 41 55 41 54 56 57 53 B8 ?? ?? ?? ??");
-const ROW_PROLOGUE_LEN: usize = 17;
-/// Win64 `host::section`, `WindowRoot::render`, and `Store::delete_message`
-/// prologue: 8 pushes and `sub rsp, imm32`.
-const FRAME_PROLOGUE: Pattern =
-   Pattern::new("55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? ?? ??");
-const FRAME_PROLOGUE_LEN: usize = 19;
-/// Win64 `libdiscord_media::fetch` prologue: 6 pushes and `sub rsp, imm32`.
-const MEDIA_FETCH_PROLOGUE: Pattern = Pattern::new("55 41 57 41 56 56 57 53 48 81 EC ?? ?? ?? ??");
-const MEDIA_FETCH_PROLOGUE_LEN: usize = 15;
+/// The shared System V prologue of the hooked render functions.
+///
+/// `MessageRow::render`, `build_message_body`, `MessageContextMenu`,
+/// `host::section`, `WindowRoot::render`, `Store::delete_message`,
+/// `ReqwestTransport::send` and `libdiscord_media::fetch`: 7 pushes and
+/// `sub rsp, imm32`.
+pub const FRAME_PROLOGUE: Prologue = Prologue {
+   pattern: Pattern::new("55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ??"),
+   len:     17,
+};
+
+/// `getEmojiUnavailableReason`, a leaf: its first five instructions on
+/// System V, up to the `jne`.
+pub const EMOJI_CHECK_PROLOGUE: Prologue = Prologue {
+   pattern: Pattern::new("0F B6 ?? ?? B0 03 89 ?? 83 ?? 02 83 ?? 0E"),
+   len:     14,
+};
 
 /// A function entry [`Image::hook_entry`] can displace: whole instructions
 /// with no RIP-relative operand, at least 14 bytes.
@@ -95,69 +100,6 @@ impl Prologue {
          .read(func, self.len)
          .is_some_and(|head| self.pattern.matches_at(head))
    }
-}
-
-/// The prologues of the functions the runtime hooks.
-#[derive(Clone, Copy)]
-pub struct Prologues {
-   /// `MessageRow::render`, `build_message_body` and `MessageContextMenu`.
-   pub row:         Prologue,
-   /// `host::section`, `Workspace::render_overlays`, `Store::delete_message`
-   /// and `ReqwestTransport::send`.
-   pub frame:       Prologue,
-   pub media_fetch: Prologue,
-   /// `getEmojiUnavailableReason`, a leaf: its first four instructions on
-   /// Win64, five on System V, up to the `jne`.
-   pub emoji_check: Prologue,
-}
-
-impl Prologues {
-   /// Win64 saves `rsi` and `rdi` too, and probes frames over a page with
-   /// `__chkstk`. System V probes them inline after the same `sub rsp`.
-   #[must_use]
-   pub const fn of(abi: Abi) -> Self {
-      const SYSV_FRAME: Prologue = Prologue {
-         pattern: Pattern::new("55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ??"),
-         len:     17,
-      };
-      match abi {
-         Abi::Win64 => {
-            Self {
-               row:         Prologue {
-                  pattern: ROW_PROLOGUE,
-                  len:     ROW_PROLOGUE_LEN,
-               },
-               frame:       Prologue {
-                  pattern: FRAME_PROLOGUE,
-                  len:     FRAME_PROLOGUE_LEN,
-               },
-               media_fetch: Prologue {
-                  pattern: MEDIA_FETCH_PROLOGUE,
-                  len:     MEDIA_FETCH_PROLOGUE_LEN,
-               },
-               emoji_check: Prologue {
-                  pattern: Pattern::new("44 0F B6 ?? ?? B0 03 45 89 ?? 41 83 ?? 02"),
-                  len:     14,
-               },
-            }
-         },
-         Abi::SysV => {
-            Self {
-               row:         SYSV_FRAME,
-               frame:       SYSV_FRAME,
-               media_fetch: SYSV_FRAME,
-               emoji_check: Prologue {
-                  pattern: Pattern::new("0F B6 ?? ?? B0 03 89 ?? 83 ?? 02 83 ?? 0E"),
-                  len:     14,
-               },
-            }
-         },
-      }
-   }
-}
-
-const fn prologues(image: &Image<'_>) -> Prologues {
-   Prologues::of(Abi::of(image))
 }
 
 /// The 3-bit register number and its REX extension bit.
@@ -197,7 +139,7 @@ fn cmp_byte(register: Register, value: u8) -> Vec<u8> {
 }
 
 /// The displacement of `lea register, [base + disp8|disp32]` at the start
-/// of `code`, whatever the base. Build 2383 can use a disp32 here.
+/// of `code`, whatever the base. A disp32 form is accepted too.
 #[cfg(feature = "sigscan")]
 fn lea_disp(code: &[u8], register: Register) -> Option<i32> {
    let (number, ext) = reg(register);
@@ -225,9 +167,9 @@ fn lea_disp(code: &[u8], register: Register) -> Option<i32> {
 
 /// The size of the first `alloc(size, 8)` in `code`: `mov arg0, size` and
 /// then the alignment into `arg1`.
-fn alloc_size(abi: Abi, code: &[u8]) -> Option<usize> {
-   let size = mov_imm32(abi.arg(0));
-   let aligns = imm_loads(abi.arg(1), 8);
+fn alloc_size(code: &[u8]) -> Option<usize> {
+   let size = mov_imm32(arg_register(0));
+   let aligns = imm_loads(arg_register(1), 8);
    (0..code.len()).find_map(|at| {
       let rest = code.get(at..)?;
       let imm = rest.strip_prefix(size.as_slice())?.get(..4)?;
@@ -251,14 +193,10 @@ fn rm_disp8(op: u8, register: Register, base: Register) -> [u8; 3] {
    [0x48 | ext << 2 | base_ext, op, 0x40 | number << 3 | base]
 }
 
-/// Copies of the string literal `text`. COFF builds end each literal with a
-/// NUL, which tells `text` from a longer literal starting with it. LLD packs
-/// ELF literals back to back, so there every copy counts.
+/// Copies of the string literal `text`. The linker packs literals back to
+/// back without a trailing NUL, so every copy counts.
 fn literal(image: &Image<'_>, text: &[u8]) -> Vec<usize> {
-   match Abi::of(image) {
-      Abi::Win64 => image.find_bytes(&[text, b"\0"].concat()),
-      Abi::SysV => image.find_bytes(text),
-   }
+   image.find_bytes(text)
 }
 
 /// What the runtime fixes at compile time. Every Mana and GPUI struct it builds
@@ -273,12 +211,12 @@ pub mod layout {
    /// `gpui::AnyElement`, a boxed element and its vtable.
    pub const ANY_ELEMENT: usize = 0x20;
    /// `gpui::Entity<T>`: id, `Weak` and `TypeId`.
-   pub const ENTITY: usize = 0x20;
+   pub(crate) const ENTITY: usize = 0x20;
 }
 
 /// Code references as `target << 32 | site` RVAs sorted by target: every
 /// [`call_target`] into code, or every RIP-relative `lea`. One pass replaces a
-/// `.text` scan per lookup, about a second each on `Discord.exe`.
+/// `.text` scan per lookup, about a second each on the Phoenix binary.
 struct RefIndex {
    key:  (usize, usize, u64),
    base: usize,
@@ -307,11 +245,10 @@ fn ref_index(
       .filter(|segment| segment.executable)
       .map(|segment| segment.bytes.len())
       .sum();
-   let build = image.build_id.as_ref().map_or(0, |id| {
-      id.as_bytes().iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-         (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
-      })
-   });
+   let build = image
+      .build_id
+      .as_ref()
+      .map_or(0, |id| crate::fnv1a(id.as_bytes()));
    let key = (base, code_len, build);
    let mut cached = cache.lock().unwrap_or_else(PoisonError::into_inner);
    if let Some(index) = cached.as_ref().filter(|index| index.key == key) {
@@ -581,7 +518,7 @@ fn calls_in(image: &Image<'_>, start: usize, len: usize) -> Vec<(usize, usize)> 
    };
    // A `call rel32` decoded at the wrong offset lands anywhere in `.text`, so
    // its target must also open like a function, and not sit inside one the
-   // unwind table bounds. Linux build 2233's TesterUpdates page holds such a
+   // unwind table bounds. A page like `TesterUpdates` holds such a
    // false call into the middle of a function right before `ActionRow`.
    let entry = |target: usize| {
       if image
@@ -628,8 +565,7 @@ fn calls_in(image: &Image<'_>, start: usize, len: usize) -> Vec<(usize, usize)> 
 }
 
 /// The calls `func` makes before its first `ret`, a tail jump to another
-/// function counting as the last. ELF builds place their unwind landing pads
-/// after the `ret`, where Win64 keeps them out of line.
+/// function counting as the last. Unwind landing pads sit after the `ret`.
 fn straight_calls(image: &Image<'_>, func: usize) -> Vec<(usize, usize)> {
    let Ok(code) = function_code(image, func, "") else {
       return Vec::new();
@@ -764,34 +700,26 @@ pub fn build_expiry_ok(image: &Image<'_>, found: &BuildExpiry) -> bool {
       && image.read(found.tail, found.len) == Some(&[0x31, 0xC0, 0xC3])
 }
 
-/// The two `SysV` caller shapes and the `Win64` one. The access flag is read
+/// The two System V caller shapes. The access flag is read
 /// through a disp32 offset, which moves its call ten bytes into the match.
 const SYSV_GATE: Pattern =
    Pattern::new("83 7F ?? 03 75 ?? 50 E8 ?? ?? ?? ?? 3C 02 0F 95 C0 48 83 C4 08 C3");
 const SYSV_GATE_OUTLINED: Pattern =
    Pattern::new("83 BF ?? ?? ?? ?? 03 75 ?? 50 E8 ?? ?? ?? ?? 3C 02 0F 95 C0 48 83 C4 08 C3");
-const WIN_GATE: Pattern =
-   Pattern::new("83 79 ?? 03 75 0C E8 ?? ?? ?? ?? 3C 02 0F 95 C0 EB 02 31 C0");
 const GATE_HEAD: usize = 25;
 
 /// The function `ClientAccessGate` reads through, which the runtime makes
 /// answer "no gate", and the caller that reads it.
 pub fn access_gate_site(image: &Image<'_>) -> Found<(usize, usize)> {
-   let (caller, call) = match Abi::of(image) {
-      Abi::Win64 => (one("access gate caller", &image.scan(WIN_GATE))?, 6),
-      Abi::SysV => {
-         // Both shapes describe the same caller. Accept exactly one match
-         // across them; two matches are ambiguous and fail closed.
-         let mut callers = image.scan(SYSV_GATE);
-         callers.extend(image.scan(SYSV_GATE_OUTLINED));
-         callers.sort_unstable();
-         callers.dedup();
-         let caller = one("access gate caller", &callers)?;
-         let head = image.read(caller, GATE_HEAD).unwrap_or_default();
-         let call = if SYSV_GATE_OUTLINED.matches_at(head) { 10 } else { 7 };
-         (caller, call)
-      },
-   };
+   // Both shapes describe the same caller. Accept exactly one match
+   // across them; two matches are ambiguous and fail closed.
+   let mut callers = image.scan(SYSV_GATE);
+   callers.extend(image.scan(SYSV_GATE_OUTLINED));
+   callers.sort_unstable();
+   callers.dedup();
+   let caller = one("access gate caller", &callers)?;
+   let head = image.read(caller, GATE_HEAD).unwrap_or_default();
+   let call = if SYSV_GATE_OUTLINED.matches_at(head) { 10 } else { 7 };
    let target = rel32_target(image, caller + call + 1).ok_or("access gate call does not decode")?;
    if image.is_code(target) {
       Ok((caller, target))
@@ -822,8 +750,6 @@ pub fn access_gate_site_ok(image: &Image<'_>, caller: usize, target: usize) -> b
       7
    } else if SYSV_GATE_OUTLINED.matches_at(head) {
       10
-   } else if WIN_GATE.matches_at(head) {
-      6
    } else {
       return false;
    };
@@ -839,30 +765,17 @@ pub struct EmojiCheck {
    pub intention: usize,
 }
 
-/// The same leaf Android has, answering 3 for profiles first.
+/// Answering 3 for profiles first.
 ///
 /// `movzx r, byte [ctx + intention]; mov al, 3; mov r2, r; or r2, 2;
 /// cmp r2, 14; jne; ret`. The intention's offset is read back from the
 /// `movzx`, which must address the context argument.
 pub fn emoji_check(image: &Image<'_>) -> Found<EmojiCheck> {
-   let abi = Abi::of(image);
+   let check = Pattern::new("0F B6 ?? ?? B0 03 89 ?? 83 ?? 02 83 ?? 0E 75 01 C3");
    // And where the `movzx`'s ModRM sits.
-   let (check, modrm) = match abi {
-      Abi::Win64 => {
-         (
-            Pattern::new("44 0F B6 ?? ?? B0 03 45 89 ?? 41 83 ?? 02 41 83 ?? 0E 75 01 C3"),
-            3,
-         )
-      },
-      Abi::SysV => {
-         (
-            Pattern::new("0F B6 ?? ?? B0 03 89 ?? 83 ?? 02 83 ?? 0E 75 01 C3"),
-            2,
-         )
-      },
-   };
+   let modrm = 2;
    let func = one("emoji check", &image.scan(check))?;
-   let (context, _) = reg(abi.arg(1));
+   let (context, _) = reg(arg_register(1));
    match image.read(func + modrm, 2) {
       Some(&[modrm, disp]) if modrm & 0xC7 == 0x40 | context => {
          Ok(EmojiCheck {
@@ -884,8 +797,7 @@ pub struct SettingsLabel {
 }
 
 /// Page 24's label, from its one loader: `lea rax, [name]` with length 7,
-/// then a load of the id. COFF builds keep the two as one literal,
-/// `PhoenixDESKTOP_PHOENIX`; ELF builds place them apart.
+/// then a load of the id. The linker places the two literals apart.
 pub fn settings_label_parts(image: &Image<'_>) -> Found<SettingsLabel> {
    const NAME: &[u8] = b"Phoenix";
    let ids = image.find_bytes(b"DESKTOP_PHOENIX");
@@ -912,33 +824,25 @@ pub fn settings_label_parts(image: &Image<'_>) -> Found<SettingsLabel> {
 /// lowers so page 24 is always shown.
 pub fn settings_visibility(image: &Image<'_>) -> Found<usize> {
    // `movzx r1, <page>; mov al, 1; lea r2, [r1-9]; cmp r2, 0xf; ja ...`
-   match Abi::of(image) {
-      Abi::Win64 => {
-         let guard = Pattern::new("0F B6 C9 B0 01 44 8D 41 F7 41 83 F8 0F 77");
-         Ok(one("settings visibility guard", &image.scan(guard))? + 12)
-      },
-      Abi::SysV => {
-         let guard = Pattern::new("40 0F B6 ?? B0 01 8D ?? F7 83 ?? 0F 77");
-         let hits: Vec<usize> = image
-            .scan(guard)
-            .into_iter()
-            .filter(|&at| {
-               let Some(bytes) = image.read(at, 13) else {
-                  return false;
-               };
-               // `movzx r1, dil` -> `lea r2, [r1 - 9]` -> `cmp r2, 0xf`.
-               let (zx, lea, cmp) = (bytes[3], bytes[7], bytes[10]);
-               let r1 = (zx >> 3) & 7;
-               let r2 = (lea >> 3) & 7;
-               zx & 0xC7 == 0xC7
-                  && lea & 0xC7 == 0x40 | r1
-                  && r1 != 4
-                  && cmp == 0xF8 | r2
-            })
-            .collect();
-         Ok(one("settings visibility guard", &hits)? + 11)
-      },
-   }
+   let guard = Pattern::new("40 0F B6 ?? B0 01 8D ?? F7 83 ?? 0F 77");
+   let hits: Vec<usize> = image
+      .scan(guard)
+      .into_iter()
+      .filter(|&at| {
+         let Some(bytes) = image.read(at, 13) else {
+            return false;
+         };
+         // `movzx r1, dil` -> `lea r2, [r1 - 9]` -> `cmp r2, 0xf`.
+         let (zx, lea, cmp) = (bytes[3], bytes[7], bytes[10]);
+         let r1 = (zx >> 3) & 7;
+         let r2 = (lea >> 3) & 7;
+         zx & 0xC7 == 0xC7
+            && lea & 0xC7 == 0x40 | r1
+            && r1 != 4
+            && cmp == 0xF8 | r2
+      })
+      .collect();
+   Ok(one("settings visibility guard", &hits)? + 11)
 }
 
 /// `host::section`, which renders a settings page, and where its state keeps
@@ -965,7 +869,7 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
    let (func, _) = image
       .function_bounds(lea)
       .ok_or("settings section has no unwind entry")?;
-   if !prologues(image).frame.at(image, func) {
+   if !FRAME_PROLOGUE.at(image, func) {
       return Err("settings section prologue changed".to_owned());
    }
    let head = image
@@ -981,14 +885,14 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
    Ok(Section { func, page_offset })
 }
 
-/// Builds from 2383 compare the active page byte in place instead of loading
+/// The in-place form compares the active page byte instead of loading
 /// it into `bl` first: `cmp byte ptr [self + page], imm8`. The match is
 /// restricted to the page offset range and the `cmp /7` opcode, so a stray
 /// byte cannot win.
 fn cmp_page_offset(head: &[u8]) -> Option<usize> {
    for at in 0..head.len().saturating_sub(7) {
       // `41 80 BF <disp32> <imm8>`: cmp byte ptr [r15 + page], imm8. The
-      // same r15 self register the 2334 `mov bl, [r15 + page]` uses.
+      // same r15 self register the `mov bl, [r15 + page]` load uses.
       let (Some(&rex), Some(&opcode), Some(&modrm)) =
          (head.get(at), head.get(at + 1), head.get(at + 2))
       else {
@@ -1082,8 +986,7 @@ pub fn pending_counts_ok(image: &Image<'_>, counts: &PendingCounts) -> bool {
       return false;
    }
    if is_101081(image) {
-      return Abi::of(image) == Abi::SysV
-         && image.pointer_width == 8
+      return image.pointer_width == 8
          && matches!(badges, [first, second] if first != second)
          && badges.iter().all(|&badge| {
             function_code(image, badge, "DM badge").is_ok_and(|code| BADGE_SYSV.matches_at(code))
@@ -1237,7 +1140,7 @@ pub fn relationship_counts_ok(image: &Image<'_>, func: usize) -> bool {
 /// Whether `code` writes every qword in `0..words` of its `sret` argument (`rdi`).
 fn fills_sret_words(code: &[u8], func: usize, words: usize) -> bool {
    const WORD: usize = size_of::<u64>();
-   let slot = phoenix_hook::x86::arg_use(Abi::SysV, 0, code, func);
+   let slot = phoenix_hook::x86::arg_use(0, code, func);
    slot.extent == words * WORD
       && (0..words).all(|word| {
          let offset = word * WORD;
@@ -1271,7 +1174,7 @@ fn tally_101081(image: &Image<'_>, func: usize) -> bool {
    const ENTRY: Pattern = Pattern::new(
       "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 49 89 F5 49 89 FE",
    );
-   if Abi::of(image) != Abi::SysV || image.pointer_width != 8 {
+   if image.pointer_width != 8 {
       return false;
    }
    let Ok(code) = function_code(image, func, "relationship tally") else {
@@ -1410,7 +1313,7 @@ fn count_source(image: &Image<'_>, site: usize) -> Found<usize> {
       .read(func, site - func)
       .ok_or_else(|| format!("DM list at {func:#x} is unmapped"))?;
    let lines = phoenix_hook::x86::disasm(code, func, usize::MAX);
-   let mut reg = reg32_name(Abi::of(image).arg(3));
+   let mut reg = reg32_name(arg_register(3));
    for (at, line) in lines.iter().enumerate().rev() {
       let Some(source) = line.text.strip_prefix(&format!("mov {reg},")) else {
          continue;
@@ -1425,7 +1328,7 @@ fn count_source(image: &Image<'_>, site: usize) -> Found<usize> {
          source.clone_into(&mut reg);
          continue;
       }
-      // Win64 pads calls that can unwind with a `nop`.
+      // Calls that can unwind may carry a padding `nop`.
       let before = lines[..at].iter().rev().find(|prev| prev.text != "nop");
       return match before {
          Some(call) if call.text.starts_with("call ") => {
@@ -1441,8 +1344,7 @@ fn count_source(image: &Image<'_>, site: usize) -> Found<usize> {
 
 /// A register as `disasm` prints it, like `r8`.
 fn reg_name(register: Register) -> String {
-   phoenix_hook::x86::register_name(register)
-      .map_or_else(|| format!("r{}", register as u16), str::to_owned)
+   phoenix_hook::x86::register_text(register)
 }
 
 /// The 32-bit name of a 64-bit general register, as the disassembly prints it.
@@ -1554,11 +1456,8 @@ pub struct VaScalerSkip {
 /// goes.
 ///
 /// With Mesa's radeonsi, `vapostproc` fails every frame after the first with
-/// `vaBeginPicture: invalid VASurfaceID` (build 2233), freezing the clip.
+/// `vaBeginPicture: invalid VASurfaceID`, freezing the clip.
 pub fn va_scaler_lookup(image: &Image<'_>) -> Found<VaScalerSkip> {
-   if Abi::of(image) != Abi::SysV {
-      return Err("the VA scaler lookup is decoded on Linux builds only".to_owned());
-   }
    let skips = image
       .find_bytes(b"\0vapostproc\0")
       .into_iter()
@@ -1745,8 +1644,8 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
    let div_style_mut = clear_winner("div_style_mut", &ranked, 2)?;
 
    // `SmallVec::<[AnyElement; 2]>::push` takes the parent's children field as
-   // its first argument, whichever call position it holds. Build 2334 puts it
-   // second; build 2383 copies the child first, so the position moved.
+   // its first argument, whichever call position it holds. One build copies
+   // the child first, so the position moved.
    #[cfg(feature = "sigscan")]
    let (child_start, child_end) =
       image.function_bounds(div_child_div).ok_or("div_child_div has no bounds")?;
@@ -1757,10 +1656,10 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
    #[cfg(feature = "sigscan")]
    let child_calls = calls_in(image, child_start, child_end - child_start);
    #[cfg(feature = "sigscan")]
-   let div_push_any = parent_children_push(child_code, child_start, &child_calls, Abi::of(image));
+   let div_push_any = parent_children_push(child_code, child_start, &child_calls);
    // `SharedString::into_any_element` drops the `SharedString` it moved:
    // `cmp r8, 0xff; je ..; cmp r8, 0x19`, on whichever register the compiler
-   // loaded the tag into. Build 2383 reaches it through a sibling that pushes
+   // loaded the tag into. The search reaches it through a sibling that pushes
    // onto the same children list, so the search falls back to the functions
    // around `div_child_div` that call the push primitive.
    #[cfg(feature = "sigscan")]
@@ -1835,8 +1734,8 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
 /// The child push, as the call whose last first-argument write is a
 /// `lea arg0, [parent + offset]`.
 ///
-/// Build 2334 puts the push second in `div_child_div`. Build 2383 opens the
-/// same function with a `memcpy`, so a fixed call position points at
+/// The push does not sit at a fixed call position in `div_child_div`: the
+/// function can open with a `memcpy`, so a fixed position would point at
 /// `Div::into_any_element` instead. The parent's children field is the only
 /// first argument set by an address into another object rather than by a
 /// stack slot, a moved register or a constant.
@@ -1845,9 +1744,8 @@ fn parent_children_push(
    code: &[u8],
    start: usize,
    calls: &[(usize, usize)],
-   abi: Abi,
 ) -> Option<usize> {
-   let register = abi.arg(0);
+   let register = arg_register(0);
    let name = format!("{register:?}").to_ascii_lowercase();
    let lines = disasm(code, start, usize::MAX);
    let mut next_call = 0;
@@ -1953,7 +1851,7 @@ fn matches_any(value: &str, names: &[&str]) -> bool {
 /// `SharedString::into_any_element` as a sibling of `div_child_div` that
 /// pushes onto the same children list.
 ///
-/// Build 2383 puts an unwind funclet between the two, so the callee is not
+/// An unwind funclet can sit between the two, so the callee is not
 /// reachable from `div_child_div`'s own call list. The sibling's string-dropping
 /// callee is the same `cmp 0xff` / `cmp 0x19` shape.
 #[cfg(feature = "sigscan")]
@@ -1977,8 +1875,8 @@ fn sibling_str_into_any(
             segment.addr.saturating_add(segment.bytes.len()),
          )
       });
-   // Builds from 2383 put the string conversion in a sibling farther away,
-   // so the scan covers the whole segment.
+   // The string conversion can sit in a sibling farther away, so the scan
+   // covers the whole segment.
    let window = 0x0040_0000;
    let from = segment_start.max(start.saturating_sub(window));
    let to = segment_end.min(end.saturating_add(window));
@@ -2147,7 +2045,6 @@ fn div_new_needs_a_location_in_its_call_gap() {
          phoenix_hook::image::Segment { addr: TABLE, bytes: data.into(), executable: false, writable: false },
       ],
       eh_frame_hdr: None,
-      pdata: None,
       pointer_width: 8,
    };
    assert_eq!(div_new_before(&image, &lines), Ok((2, 0x1041, LOCATION, 0x1005)));
@@ -2204,7 +2101,7 @@ fn debug_offsets(image: &Image<'_>, func: usize, depth: usize) -> HashMap<String
    else {
       return out;
    };
-   for field in phoenix_hook::x86::debug_fields(Abi::of(image), code, func) {
+   for field in phoenix_hook::x86::debug_fields(code, func) {
       let Some(name) = image
          .read(field.name, field.name_len)
          .and_then(|name| std::str::from_utf8(name).ok())
@@ -2376,7 +2273,6 @@ pub fn gpui_settings_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SettingsLay
 /// cached style result can be reused without decoding the big Debug function
 /// again.
 pub fn gpui_switch_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SwitchLayout> {
-   let abi = Abi::of(image);
    let code = function_code(image, gpui.switch_on_change, "Switch::on_change")?;
    let (on_change, switch_size) =
       rc_store(code).ok_or("Switch::on_change Rc store not found")?;
@@ -2405,7 +2301,7 @@ pub fn gpui_switch_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SwitchLayout>
    let new = image
       .read(gpui.switch_new, end - gpui.switch_new)
       .ok_or("Switch::new is unmapped")?;
-   if !phoenix_hook::x86::sret_stores(abi, new, gpui.switch_new)
+   if !phoenix_hook::x86::sret_stores(new, gpui.switch_new)
       .iter()
       .any(|&(at, _)| at == on_change)
    {
@@ -2427,7 +2323,6 @@ pub fn gpui_style(image: &Image<'_>, gpui: &Gpui) -> Found<StyleOffsets> {
 /// The style offsets plus the `StyleRefinement as Debug` function they were
 /// read from, so a cached result can be tied back to the current code.
 pub fn gpui_style_anchored(image: &Image<'_>, gpui: &Gpui) -> Found<(StyleOffsets, usize)> {
-   let abi = Abi::of(image);
    // The runtime builds every `Div` in a 0x100-byte buffer. If a new build
    // grows the struct, its constructor's return stores would run past that
    // buffer; refuse the locator instead of overflowing it.
@@ -2437,14 +2332,14 @@ pub fn gpui_style_anchored(image: &Image<'_>, gpui: &Gpui) -> Found<(StyleOffset
    let div_code = image
       .read(div_start, div_end - div_start)
       .ok_or("Div::new is unmapped")?;
-   if let Some(extent) = phoenix_hook::x86::sret_stores(abi, div_code, div_start)
+   if let Some(extent) = phoenix_hook::x86::sret_stores(div_code, div_start)
       .into_iter()
       .map(|(at, size)| at.saturating_add(size))
       .max()
    {
       fits("Div", extent, layout::DIV_CAP)?;
    }
-   let box_alloc = |func: usize, limit: usize| alloc_size(abi, image.read(func, limit)?);
+   let box_alloc = |func: usize, limit: usize| alloc_size(image.read(func, limit)?);
    let (_, div_end) = image
       .function_bounds(gpui.div_new)
       .ok_or("Div::new has no unwind entry")?;
@@ -2501,7 +2396,7 @@ pub fn message_row(image: &Image<'_>) -> Found<MessageRow> {
       "MessageRow::render",
       &common.into_iter().collect::<Vec<_>>(),
    )?;
-   if !prologues(image).row.at(image, func) {
+   if !FRAME_PROLOGUE.at(image, func) {
       return Err("MessageRow::render prologue changed".to_owned());
    }
    Ok(MessageRow {
@@ -2521,7 +2416,7 @@ pub struct MessageBody {
 /// template.
 pub fn message_body(image: &Image<'_>, render_row: usize) -> Found<MessageBody> {
    // `mov rcx, [arg0 + disp32]`, loading the message id.
-   let mut msg_id_mov = rm_disp8(0x8B, Register::RCX, Abi::of(image).arg(0));
+   let mut msg_id_mov = rm_disp8(0x8B, Register::RCX, arg_register(0));
    msg_id_mov[2] += 0x40;
    let anchor = one(
       "message-edited template",
@@ -2530,7 +2425,7 @@ pub fn message_body(image: &Image<'_>, render_row: usize) -> Found<MessageBody> 
    let mut found = lea_refs(image, anchor)
       .into_iter()
       .filter_map(|lea| Some(image.function_bounds(lea)?.0))
-      .filter(|&func| prologues(image).row.at(image, func))
+      .filter(|&func| FRAME_PROLOGUE.at(image, func))
       .filter(|&func| callers(image, func).contains(&render_row))
       .collect::<Vec<_>>();
    found.sort_unstable();
@@ -2808,16 +2703,15 @@ pub fn message_context_menu(image: &Image<'_>) -> Found<MessageContextMenu> {
    let (build_fn, build_end) = image
       .function_bounds(anchor_lea)
       .ok_or("MessageContextMenu xref has no unwind entry")?;
-   if !prologues(image).row.at(image, build_fn) {
+   if !FRAME_PROLOGUE.at(image, build_fn) {
       return Err("MessageContextMenu prologue changed".to_owned());
    }
 
    // Decode `msg_ptr_offset` (`lea arg0, [arg1 + disp]`) and `msg_id_offset`
    // (`mov reg, [rax + disp]`) from the head.
-   let abi = Abi::of(image);
    let (arg0, arg1, rax) = (
-      number(abi.arg(0)),
-      number(abi.arg(1)),
+      number(arg_register(0)),
+      number(arg_register(1)),
       number(Register::RAX),
    );
    let head = image
@@ -2992,7 +2886,7 @@ fn find_into_any(
    leas: &HashMap<usize, Vec<usize>>,
    type_name: &[u8],
 ) -> Found<(usize, usize)> {
-   let len = mov_imm32(Abi::of(image).arg(2));
+   let len = mov_imm32(arg_register(2));
    let mut found = Vec::new();
    for addr in image.find_bytes(type_name) {
       for &lea in leas.get(&addr).into_iter().flatten() {
@@ -3141,40 +3035,23 @@ pub struct FieldLayout {
 /// `FieldState::new(out, a, b)` and `new_multiline`, thunks that pass their
 /// arguments on to `inner(out, multiline, a, b)`, and that inner function:
 /// the pair whose inner function ends by clearing three
-/// `Option<SharedString>`s. Win64 calls it; System V calls or tail-jumps to
-/// it.
-fn field_state_new(image: &Image<'_>, abi: Abi) -> Found<(usize, usize, usize)> {
+/// `Option<SharedString>`s. System V calls or tail-jumps to it.
+fn field_state_new(image: &Image<'_>) -> Found<(usize, usize, usize)> {
    /// Thunk patterns and where the call or jump to the inner function sits.
    type Thunks<'a> = &'a [(Pattern, usize)];
-   let (singles, multis): (Thunks<'_>, Thunks<'_>) = match abi {
-      Abi::Win64 => {
+   let (singles, multis): (Thunks<'_>, Thunks<'_>) = (
+      &[
+         (Pattern::new("48 89 D1 48 89 F2 31 F6"), 8),
+         (Pattern::new("53 48 89 D1 48 89 F2 48 89 FB 31 F6"), 12),
+      ],
+      &[
+         (Pattern::new("48 89 D1 48 89 F2 6A 01 5E"), 9),
          (
-            &[(
-               Pattern::new("56 48 83 EC 20 4D 89 C1 49 89 D0 48 89 CE 31 D2 E8"),
-               16,
-            )],
-            &[(
-               Pattern::new("56 48 83 EC 20 4D 89 C1 49 89 D0 48 89 CE B2 01 E8"),
-               16,
-            )],
-         )
-      },
-      Abi::SysV => {
-         (
-            &[
-               (Pattern::new("48 89 D1 48 89 F2 31 F6"), 8),
-               (Pattern::new("53 48 89 D1 48 89 F2 48 89 FB 31 F6"), 12),
-            ],
-            &[
-               (Pattern::new("48 89 D1 48 89 F2 6A 01 5E"), 9),
-               (
-                  Pattern::new("53 48 89 D1 48 89 F2 48 89 FB BE 01 00 00 00"),
-                  15,
-               ),
-            ],
-         )
-      },
-   };
+            Pattern::new("53 48 89 D1 48 89 F2 48 89 FB BE 01 00 00 00"),
+            15,
+         ),
+      ],
+   );
    let inner = |at: usize| {
       let code = image.read(at, 6)?;
       call_target(image, code, at)
@@ -3261,12 +3138,12 @@ fn inc_disp32(base: Register) -> [u8; 3] {
    reason = "resolves and cross-checks FieldState, TextInput, and TextArea together"
 )]
 pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
-   const READ_PANIC: &[u8] = b"readmana_gpui::components::rich_text::state::RichTextState";
+   const RICH_TEXT_STATE: &[u8] =
+      b"mana_gpui::components::rich_text::state::RichTextState";
    const TEXT_INPUT_TYPE: &[u8] = b"mana_html::hosted::text_input::TextInput";
    const TEXT_AREA_TYPE: &[u8] = b"mana_html::hosted::text_area::TextArea";
 
-   let abi = Abi::of(image);
-   let (ctor_single, ctor_multi, inner_a) = field_state_new(image, abi)?;
+   let (ctor_single, ctor_multi, inner_a) = field_state_new(image)?;
 
    // Single pass over direct calls to find callers of both `FieldState` thunks.
    let mut single_callers = HashSet::new();
@@ -3293,13 +3170,13 @@ pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
             let head = image.read(start, 0x30)?;
             // `cx.new(app, window)` bumps `app`'s pending updates and keeps
             // `window` for the constructor.
-            let (window, window_ext) = reg(abi.arg(2));
+            let (window, window_ext) = reg(arg_register(2));
             let keeps_window = head.windows(3).any(|w| {
                w[0] & 0xFC == 0x48 | window_ext << 2
                   && w[1] == 0x89
                   && w[2] & 0xF8 == 0xC0 | window << 3
             });
-            if !head.windows(3).any(|w| w == inc_disp32(abi.arg(1))) || !keeps_window {
+            if !head.windows(3).any(|w| w == inc_disp32(arg_register(1))) || !keeps_window {
                return None;
             }
             let calls: Vec<usize> = decoded_calls(image, start, end, 300)
@@ -3330,14 +3207,9 @@ pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
       return Err("cx.new single/multiline helpers disagree".to_owned());
    }
 
-   // Set C: every function referencing any copy of the `RichTextState` "read"
+   // Set C: every function referencing any copy of the bare `RichTextState`
    // panic string (may appear in multiple CGUs).
-   // COFF merges the panic's verb into the type name's literal, ELF loads the
-   // bare name.
-   let read_panic = match abi {
-      Abi::Win64 => READ_PANIC,
-      Abi::SysV => &READ_PANIC[b"read".len()..],
-   };
+   let read_panic = RICH_TEXT_STATE;
    let leas = string_leas(image, &[read_panic, TEXT_INPUT_TYPE, TEXT_AREA_TYPE]);
    let read_panics = image.find_bytes(read_panic);
    if read_panics.is_empty() {
@@ -3360,7 +3232,7 @@ pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
    // `text_get(out, field, app)` opens with `lea arg0, [app + entities]` for
    // `EntityMap::get`, which tells it from `Entity::read(entity, app)` that
    // ELF builds keep out of line.
-   let entities_lea = rm_disp8(0x8D, abi.arg(0), abi.arg(2));
+   let entities_lea = rm_disp8(0x8D, arg_register(0), arg_register(2));
    let app_entities_of = |func: usize| {
       image.read(func, 0x40).and_then(|head| {
          head
@@ -3405,8 +3277,8 @@ pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
    // text_get, ...]`, clears `pending_value` (`mov byte [reg + d8], 0xff`) and
    // updates the `RichTextState` entity by type name (its length in arg 3).
    let rts_len =
-      u8::try_from(READ_PANIC.len() - b"read".len()).map_err(|_| "RichTextState name too long")?;
-   let len_loads = imm_loads(abi.arg(3), rts_len);
+      u8::try_from(RICH_TEXT_STATE.len()).map_err(|_| "RichTextState name too long")?;
+   let len_loads = imm_loads(arg_register(3), rts_len);
    let loads_len = |code: &[u8]| {
       len_loads
          .iter()
@@ -3471,7 +3343,7 @@ pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
          let head = image.read(callee, 0x40)?;
          head
             .windows(3)
-            .any(|w| w == inc_disp32(abi.arg(0)))
+            .any(|w| w == inc_disp32(arg_register(0)))
             .then_some(callee)
       })
       .ok_or("App::update_entity_dyn not found in FieldState::set_value")?;
@@ -3482,7 +3354,7 @@ pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
    // struct first: `add arg0, entity; call entity_clone`, or into a temporary
    // that the lower of two `movups [out + entity], xmm` then moves in.
    let add_arg0 = {
-      let (number, ext) = reg(abi.arg(0));
+      let (number, ext) = reg(arg_register(0));
       [0x48 | ext, 0x81, 0xC0 | number]
    };
    let hosted: Vec<(usize, usize, usize)> = call_sites(image, |callee| callee == entity_clone)
@@ -3504,7 +3376,7 @@ pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
                .map(|w| u32::from_le_bytes([w[3], w[4], w[5], w[6]]) as usize)
                .min()
          })?;
-         let extent = phoenix_hook::x86::sret_stores(abi, image.read(at, end - at)?, at)
+         let extent = phoenix_hook::x86::sret_stores(image.read(at, end - at)?, at)
             .into_iter()
             .map(|(field, len)| field + len)
             .max()?;
@@ -3548,7 +3420,7 @@ pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
       app_entities_of(text_get).ok_or("App entity map offset not found in text_get")?;
    // `entity_downgrade` bumps the weak count: `mov rax, [arg1 + weak]; cmp
    // rax, -1`.
-   let weak_load = rm_disp8(0x8B, Register::RAX, abi.arg(1));
+   let weak_load = rm_disp8(0x8B, Register::RAX, arg_register(1));
    let weak_ptr = image
       .read(entity_downgrade, 0x20)
       .and_then(|head| {
@@ -3637,7 +3509,7 @@ pub fn settings_layer(image: &Image<'_>) -> Found<usize> {
    funcs.sort_unstable();
    funcs.dedup();
    let func = one("settings layer render", &funcs)?;
-   if !prologues(image).frame.at(image, func) {
+   if !FRAME_PROLOGUE.at(image, func) {
       return Err("settings layer render prologue changed".to_owned());
    }
    Ok(func)
@@ -3689,7 +3561,7 @@ pub fn media_fetch(image: &Image<'_>) -> Found<usize> {
    funcs.sort_unstable();
    funcs.dedup();
    let func = one("libdiscord_media::fetch", &funcs)?;
-   if !prologues(image).media_fetch.at(image, func) {
+   if !FRAME_PROLOGUE.at(image, func) {
       return Err("libdiscord_media::fetch prologue changed".to_owned());
    }
    Ok(func)
@@ -3727,8 +3599,8 @@ const RESOLVE_FONT_PROLOGUE_LEN: usize = 14;
 pub fn resolve_font(image: &Image<'_>) -> Found<usize> {
    const MESSAGE: &[u8] = b"failed to resolve font";
    let message = one("resolve font message", &literal(image, MESSAGE))?;
-   // ELF references point at the literal's one-byte length prefix; COFF ones
-   // point at the text. Try both, and keep only a function whose own `lea`
+   // References point at the literal's one-byte length prefix or at the
+   // text. Try both, and keep only a function whose own `lea`
    // lands on one of them, so a noise displacement is not a match.
    let prefix = message.saturating_sub(1);
    let targets = prefix..message + 1;
@@ -3792,7 +3664,6 @@ mod hook_slot_tests {
             Segment { addr: SLOT, bytes: pointer.as_slice().into(), executable: false, writable: true },
          ],
          eh_frame_hdr:  None,
-         pdata:         None,
          pointer_width: 8,
       };
       let slots = hook_slots(&image, FUNC).expect("indirect hook slot");
@@ -3818,7 +3689,6 @@ mod hook_slot_tests {
             writable:    false,
          }],
          eh_frame_hdr:  None,
-         pdata:         None,
          pointer_width: 8,
       };
       let good = BuildExpiry {
@@ -3855,15 +3725,14 @@ mod hook_slot_tests {
             writable:    false,
          }],
          eh_frame_hdr:  None,
-         pdata:         None,
          pointer_width: 8,
       };
-      // Old SysV shape (`ecx`, `edx`).
+      // First register shape (`ecx`, `edx`).
       let img_old = make_image(vec![
          0x40, 0x0F, 0xB6, 0xCF, 0xB0, 0x01, 0x8D, 0x51, 0xF7, 0x83, 0xFA, 0x0F, 0x77,
       ]);
       assert_eq!(settings_visibility(&img_old), Ok(0x100B));
-      // Current SysV shape (`edx`, `edi`).
+      // Second register shape (`edx`, `edi`).
       let img_new = make_image(vec![
          0x40, 0x0F, 0xB6, 0xD7, 0xB0, 0x01, 0x8D, 0x7A, 0xF7, 0x83, 0xFF, 0x0F, 0x77,
       ]);

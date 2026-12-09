@@ -4,6 +4,16 @@ Updated: 2026-12-09
 
 ## Current requests
 
+- [x] **Remove the retired Windows paths from the loader.**
+      The Win64 argument, prologue and pattern variants, the PE `.pdata`
+      lookup and the duplicated FNV-1a hash are removed; every System V
+      locator result is unchanged and `sigscan check` still reports only the
+      five known misses. The rebuilt loader is 4,256 bytes smaller
+      (1,202,520 bytes, `c58c349e…`); the packaged seed key must be
+      regenerated before the next package because `crates/sigs/src`
+      changed. The rebuilt `libphoenix.so` is left uncommitted for the
+      owner to install. See the
+      [cleanup note](discord/reference/desktop-win64-cleanup-2026-12-09.md).
 - [x] **Stop the voice-row hoist and the VC-list jitter.**
       The channel-list producer appends every channel to the ordinary vector,
       then appends active/joined channels again to a hoisted vector. The

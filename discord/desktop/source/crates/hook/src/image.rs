@@ -282,7 +282,7 @@ impl Segment<'_> {
    }
 }
 
-/// A loaded ELF module or an offline ELF, PE or Mach-O binary, mapped with its relative
+/// A loaded ELF module or an offline ELF binary, mapped with its relative
 /// relocations applied so pointer slots hold the addresses code would see.
 pub struct Image<'a> {
    pub path: String,
@@ -290,10 +290,6 @@ pub struct Image<'a> {
    pub segments: Vec<Segment<'a>>,
    /// Address of `.eh_frame_hdr`, from `PT_GNU_EH_FRAME`.
    pub eh_frame_hdr: Option<usize>,
-   /// PE64 exception directory `(image_base, pdata_addr, pdata_len)` holding
-   /// sorted 12-byte `RUNTIME_FUNCTION` `{begin_rva, end_rva, unwind_rva}`
-   /// entries.
-   pub pdata: Option<(usize, usize, usize)>,
    /// Width of a pointer in this image, 4 for 32-bit and 8 for 64-bit. A file
    /// parsed offline keeps the target's width, not the host's.
    pub pointer_width: usize,
@@ -438,7 +434,6 @@ impl Image<'static> {
          build_id: None,
          segments: Vec::new(),
          eh_frame_hdr: None,
-         pdata: None,
          pointer_width: size_of::<usize>(),
       };
       // SAFETY: `visit` only touches `image` during the call.
@@ -779,32 +774,24 @@ impl Image<'_> {
    /// pointers to strings. Images without a search table fall back to it.
    #[must_use]
    pub fn is_function(&self, addr: usize) -> bool {
-      if self.eh_frame_hdr.is_none() && self.pdata.is_none() {
+      if self.eh_frame_hdr.is_none() {
          return self.is_code(addr);
       }
       self.function_containing(addr) == Some(addr)
    }
 
-   /// Start of the last function at or below `addr` in the unwind table. The
-   /// table holds starts only, so an address past a function's end still maps
-   /// to it. PE64 reads `.pdata`, every other target `.eh_frame_hdr`.
+   /// Start of the last function at or below `addr` in the `.eh_frame_hdr`
+   /// unwind table. The table holds starts only, so an address past a
+   /// function's end still maps to it.
    #[must_use]
    pub fn function_containing(&self, addr: usize) -> Option<usize> {
-      if let Some((image_base, base, len)) = self.pdata {
-         return self
-            .pdata_bounds(image_base, base, len / 12, addr)
-            .map(|(start, _)| start);
-      }
       self.eh_frame_entry(addr).map(|(start, _)| start)
    }
 
-   /// Exact `[start, end)` bounds of the function containing `addr`, from PE64
-   /// `.pdata` or the FDE `.eh_frame_hdr` points at.
+   /// Exact `[start, end)` bounds of the function containing `addr`, from the
+   /// FDE `.eh_frame_hdr` points at.
    #[must_use]
    pub fn function_bounds(&self, addr: usize) -> Option<(usize, usize)> {
-      if let Some((image_base, base, len)) = self.pdata {
-         return self.pdata_bounds(image_base, base, len / 12, addr);
-      }
       let (start, fde) = self.eh_frame_entry(addr)?;
       let end = start.checked_add(self.fde_range(fde, start)?)?;
       (addr < end).then_some((start, end))
@@ -901,22 +888,6 @@ impl Image<'_> {
       }
    }
 
-   /// Binary search over PE64 `.pdata`, whose `count` `RUNTIME_FUNCTION`
-   /// entries are 12 bytes (`begin_rva`, `end_rva`, `unwind_rva`), sorted by
-   /// `begin_rva`.
-   fn pdata_bounds(
-      &self,
-      image_base: usize,
-      base: usize,
-      count: usize,
-      addr: usize,
-   ) -> Option<(usize, usize)> {
-      let rva = addr.checked_sub(image_base)?;
-      let field = |at: usize| self.read_u32(at).map(|value| value as usize);
-      let index = last_at_or_below(count, |index| field(base + index * 12), rva)?;
-      let (start, end) = (field(base + index * 12)?, field(base + index * 12 + 4)?);
-      (rva < end).then_some((image_base + start, image_base + end))
-   }
 }
 
 /// Bytes a `DW_EH_PE_*` pointer encoding takes.
@@ -969,7 +940,6 @@ mod tests {
             writable: true,
          }],
          eh_frame_hdr: None,
-         pdata: None,
          pointer_width: WORD,
       };
       // SAFETY: no other thread or borrow can access the test words.
@@ -1017,7 +987,6 @@ mod tests {
             writable: false,
          }],
          eh_frame_hdr: Some(0x1000),
-         pdata: None,
          pointer_width: 8,
       };
       assert_eq!(image.function_bounds(0x2010), Some((0x2000, 0x2080)));
@@ -1042,7 +1011,6 @@ mod tests {
             writable: true,
          }],
          eh_frame_hdr: None,
-         pdata: None,
          pointer_width: WORD,
       };
       let mut cache = lock_protect();
@@ -1074,7 +1042,6 @@ mod tests {
             writable: true,
          }],
          eh_frame_hdr: None,
-         pdata: None,
          pointer_width: WORD,
       };
       let mut cache = lock_protect();

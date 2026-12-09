@@ -32,7 +32,7 @@ static STYLE_MUT: AtomicUsize = AtomicUsize::new(0);
 static DISPLAY: AtomicUsize = AtomicUsize::new(0);
 static SIZE_HEIGHT: AtomicUsize = AtomicUsize::new(0);
 
-/// The two `Div::id(&str)` monomorphizations in 2233 share this 20-byte entry.
+/// The two `Div::id(&str)` monomorphizations share this 20-byte entry.
 const PROLOGUE: [u8; 20] = [
    0x41, 0x57, 0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xF3, 0x49, 0x89, 0xFE, 0xC6,
    0x44, 0x24, 0x08, 0x02,
@@ -903,7 +903,6 @@ mod tests {
             writable: false,
          }],
          eh_frame_hdr: None,
-         pdata: None,
          pointer_width: std::mem::size_of::<usize>(),
       };
       let ptr = name.as_ptr() as usize;

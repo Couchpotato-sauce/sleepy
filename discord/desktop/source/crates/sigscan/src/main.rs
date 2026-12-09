@@ -50,7 +50,12 @@ fn main() -> misstep::Result<()> {
    let data = fs::read(path).with_context(|| format!("reading {path}"))?;
    let parsed = BinaryFile::parse(path, &data)?;
    let image = parsed.image();
-   let base = image.pdata.map_or(0, |(base, ..)| base);
+   let base = image
+      .segments
+      .iter()
+      .map(|segment| segment.addr)
+      .min()
+      .unwrap_or(0);
    let addr = |at: usize| -> misstep::Result<usize> {
       let text = args.get(at).context(USAGE)?;
       let value = usize::from_str_radix(text.trim_start_matches("0x"), 16)
@@ -101,14 +106,11 @@ fn check(image: &Image<'_>) -> misstep::Result<()> {
          .map(|registry| format!("{} events", registry.iter().count()))
          .map_err(Clone::clone),
    );
-   let abi = x86::Abi::of(image);
-         let prologues = desktop::Prologues::of(abi);
-         let http = DesktopHttpTransport::locate(image);
+   let http = DesktopHttpTransport::locate(image);
          report(
             "http transport",
             http.as_ref().map_err(Clone::clone).and_then(|http| {
-               prologues
-                  .frame
+               desktop::FRAME_PROLOGUE
                   .at(image, http.send_fn)
                   .then(|| format!("{} request {:x?}", at(http.send_fn), http.request))
                   .ok_or_else(|| "send prologue changed".to_owned())
@@ -156,9 +158,8 @@ fn check(image: &Image<'_>) -> misstep::Result<()> {
                )
             }),
          );
-         if abi == x86::Abi::SysV {
-            report(
-               "server tags",
+         report(
+            "server tags",
                desktop::server_tag_badges(image).map(|sites| {
                   sites
                      .iter()
@@ -193,7 +194,6 @@ fn check(image: &Image<'_>) -> misstep::Result<()> {
                   )
                }),
             );
-         }
          report(
             "staff flag",
             desktop::staff(image).map(|field| format!("{field:x?}")),
@@ -296,8 +296,7 @@ fn check(image: &Image<'_>) -> misstep::Result<()> {
          report(
             "emoji check",
             desktop::emoji_check(image).and_then(|check| {
-               prologues
-                  .emoji_check
+               desktop::EMOJI_CHECK_PROLOGUE
                   .at(image, check.func)
                   .then(|| format!("{} (intention +{:#x})", at(check.func), check.intention))
                   .ok_or_else(|| "prologue changed".to_owned())

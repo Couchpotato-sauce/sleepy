@@ -113,7 +113,7 @@ fn hook_section(image: &Image<'static>) {
       },
    };
    PAGE_OFFSET.store(section.page_offset, Ordering::Release);
-   let pro = desktop::Prologues::of(phoenix_hook::x86::Abi::of(image)).frame;
+   let pro = desktop::FRAME_PROLOGUE;
    // SAFETY: runs from the constructor before Discord's threads; the detour
    // matches `host::section`'s six-argument sret ABI. The trampoline is
    // published before the entry is patched.

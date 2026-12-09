@@ -11,8 +11,8 @@ use memchr::memchr_iter;
 use phoenix_hook::{
    image::Image,
    x86::{
-      Abi,
       Store,
+      arg_register,
       call_target,
       jump_target,
    },
@@ -35,7 +35,7 @@ pub const STRING_SIZE: usize = 0x18;
 pub const RESPONSE_BODY_SIZE: usize = 0x28;
 /// The body enum's tag for a `Box<dyn Stream>`, the one `poll` stores as a
 /// constant.
-pub const RESPONSE_BODY_STREAM: u64 = 1;
+const RESPONSE_BODY_STREAM: u64 = 1;
 
 /// Where a located `poll` result keeps the fields the runtime touches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,14 +71,14 @@ pub struct RequestLayout {
 #[derive(Debug, Clone)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct DesktopHttpTransport {
-   /// All `.rdata` vtable slots holding `ReqwestTransport::send` (may be
+   /// All read-only vtable slots holding `ReqwestTransport::send` (may be
    /// duplicated across LLVM CGUs).
    pub send_slots:   Vec<usize>,
    /// Original `ReqwestTransport::send` function address.
    pub send_fn:      usize,
    /// Where `send`'s request keeps its fields.
    pub request:      RequestLayout,
-   /// All `.rdata` vtable slots holding `SendFuture::poll`.
+   /// All read-only vtable slots holding `SendFuture::poll`.
    pub poll_slots:   Vec<usize>,
    /// Original `SendFuture::poll` function address.
    pub poll_fn:      usize,
@@ -91,14 +91,13 @@ pub struct DesktopHttpTransport {
 }
 
 impl DesktopHttpTransport {
-   /// Scans a 64-bit PE or ELF `Image` for `ReqwestTransport::send`, its
+   /// Scans a 64-bit ELF `Image` for `ReqwestTransport::send`, its
    /// returned `SendFuture::poll` vtable, and the host's Rust allocator
    /// functions.
    pub fn locate(image: &Image<'_>) -> Found<Self> {
       if image.pointer_width != 8 {
          return Err("not a 64-bit image".to_owned());
       }
-      let abi = Abi::of(image);
 
       // 1. The unique anchor string inside `ReqwestTransport::send`.
       let anchor = crate::one("transport anchor", &image.find_bytes(HOST_FILE_ANCHOR))?;
@@ -118,14 +117,14 @@ impl DesktopHttpTransport {
          let Some(code) = image.read(send_fn, send_end - send_fn) else {
             continue;
          };
-         let request = match request_layout(abi, code, send_fn) {
+         let request = match request_layout(code, send_fn) {
             Ok(request) => request,
             Err(err) => {
                last_error = err;
                continue;
             },
          };
-         match Self::from_send(image, abi, send_fn, send_end, request) {
+         match Self::from_send(image, send_fn, send_end, request) {
             Ok(found) => return Ok(found),
             Err(err) => last_error = err,
          }
@@ -136,13 +135,12 @@ impl DesktopHttpTransport {
    /// Finishes discovery from one `ReqwestTransport::send` candidate.
    fn from_send(
       image: &Image<'_>,
-      abi: Abi,
       send_fn: usize,
       send_end: usize,
       request: RequestLayout,
    ) -> Found<Self> {
 
-      // 2. Every `dyn Transport` vtable slot in `.rdata` pointing to `send_fn`.
+      // 2. Every `dyn Transport` vtable slot in read-only data pointing to `send_fn`.
       // Those slots are diagnostics for `sigscan`; the loader only patches the
       // returned future's poll slots, so it skips the extra scan.
       #[cfg(feature = "sigscan")]
@@ -162,13 +160,13 @@ impl DesktopHttpTransport {
       let mut poll_slots = find_vtable_method_slots(image, poll_fn, 0x100..=0x4000);
       // Shortcut: a result pointer `poll` keeps on the stack is not
       // followed, so a build that writes past word 0 is only read when it
-      // writes through a register, as the 2233 build does.
+      // writes through a register.
       let responses = image
          .function_bounds(poll_fn)
          .and_then(|(start, end)| image.read(start, end - start).map(|code| (start, code)))
          .map_or_else(
             || Err("poll has no unwind entry; its result layout is unknown".to_owned()),
-            |(start, code)| response_layout(&phoenix_hook::x86::arg_use(abi, 0, code, start)),
+            |(start, code)| response_layout(&phoenix_hook::x86::arg_use(0, code, start)),
          );
       let direct_slot = poll_vtable + 24;
       if !poll_slots.contains(&direct_slot) {
@@ -178,13 +176,13 @@ impl DesktopHttpTransport {
       // 4. The host's own `__rust_alloc` and `__rust_dealloc`, so response body
       //    growth stays allocator-compatible. Both hand the same global allocator
       //    static to its implementation.
-      let host_alloc = box_future.and_then(|box_future| find_host_alloc(image, abi, box_future));
-      let host_dealloc = find_host_dealloc(image, abi, send_fn, send_end)
-         .or_else(|| host_alloc.and_then(|alloc| dealloc_beside(image, abi, alloc)));
+      let host_alloc = box_future.and_then(|box_future| find_host_alloc(image, box_future));
+      let host_dealloc = find_host_dealloc(image, send_fn, send_end)
+         .or_else(|| host_alloc.and_then(|alloc| dealloc_beside(image, alloc)));
       let (host_alloc, host_dealloc) = match (host_alloc, host_dealloc) {
          (Some(alloc), Some(dealloc))
-            if allocator_static(image, abi, alloc).is_none()
-               || allocator_static(image, abi, alloc) != allocator_static(image, abi, dealloc) =>
+            if allocator_static(image, alloc).is_none()
+               || allocator_static(image, alloc) != allocator_static(image, dealloc) =>
          {
             (None, None)
          },
@@ -208,8 +206,8 @@ impl DesktopHttpTransport {
 /// headers out whole right after the call that starts the `reqwest` request
 /// from the method and URL, and dispatches on the body's tag through a jump
 /// table.
-fn request_layout(abi: Abi, code: &[u8], ip: usize) -> Found<RequestLayout> {
-   let used = phoenix_hook::x86::arg_use(abi, 1, code, ip);
+fn request_layout(code: &[u8], ip: usize) -> Found<RequestLayout> {
+   let used = phoenix_hook::x86::arg_use(1, code, ip);
    let copy = used
       .copies
       .iter()
@@ -344,7 +342,7 @@ fn response_layout(used: &phoenix_hook::x86::ArgUse) -> Found<ResultLayout> {
    })
 }
 
-/// Finds all `.rdata` vtable method-0 slots (`vtable + 24`) holding `method_fn`
+/// Finds all read-only vtable method-0 slots (`vtable + 24`) holding `method_fn`
 /// where `[drop_fn, size, align, method_fn]` passes Rust trait vtable checks.
 fn find_vtable_method_slots(
    image: &Image<'_>,
@@ -455,17 +453,17 @@ fn future_vtables(image: &Image<'_>, cs: usize, ce: usize) -> impl Iterator<Item
 /// `__rust_alloc(size, align)`, reached from `box_future`.
 ///
 /// Some call in `box_future` or a small callee passes the future's alignment,
-/// a constant 8, in an argument register. Win64 builds make that the call to
-/// `__rust_alloc`, System V ones a call to `Layout` wrappers that forward to
-/// it through a resolved GOT slot. Callees are followed breadth-first without
+/// a constant 8, in an argument register. On System V that call reaches
+/// `Layout` wrappers that forward to `__rust_alloc` through a resolved GOT
+/// slot. Callees are followed breadth-first without
 /// requiring unwind bounds because the allocator leaf has none, and candidates
 /// are kept only when their first call, the allocator set-up check, is followed
 /// by `test al, al`. Bool helpers share that shape, so the first level with any
 /// must have exactly one.
-fn find_host_alloc(image: &Image<'_>, abi: Abi, box_future: usize) -> Option<usize> {
+fn find_host_alloc(image: &Image<'_>, box_future: usize) -> Option<usize> {
    let (bs, be) = image.function_bounds(box_future)?;
    let align_8: Vec<Vec<u8>> = (0..2)
-      .flat_map(|index| crate::desktop::imm_loads(abi.arg(index), 8))
+      .flat_map(|index| crate::desktop::imm_loads(arg_register(index), 8))
       .collect();
    let mut frontier = Vec::new();
    for (ws, we) in std::iter::once((bs, be)).chain(
@@ -528,16 +526,15 @@ fn checks_allocator(image: &Image<'_>, func: usize) -> bool {
 
 /// Follows `send_fn` → request builder helper → leaf `Method::drop`, a tail
 /// call `__rust_dealloc(ptr, size, 1)` that sets only the alignment
-/// argument. Leaf functions have no `.pdata` entry on Windows x64, so inner
-/// call targets are checked via `is_code`. Other leaves end the same way, so
-/// the target must also count the freed bytes down with `lock sub`.
+/// argument. Leaf functions have no unwind entry, so inner call targets are
+/// checked via `is_code`. Other leaves end the same way, so the target must
+/// also count the freed bytes down with `lock sub`.
 fn find_host_dealloc(
    image: &Image<'_>,
-   abi: Abi,
    send_fn: usize,
    send_end: usize,
 ) -> Option<usize> {
-   let tails = crate::desktop::imm_loads(abi.arg(2), 1);
+   let tails = crate::desktop::imm_loads(arg_register(2), 1);
    let dealloc_in = |code: &[u8], ip: usize| {
       tails.iter().find_map(|tail| {
          memchr::memmem::find_iter(code, tail).find_map(|hit| {
@@ -587,13 +584,13 @@ fn counts_down(image: &Image<'_>, func: usize) -> bool {
 /// static to its implementation with `lea rdi, [rip + disp32]`, and so does
 /// `__rust_dealloc`, without `alloc`'s set-up check and counting the freed
 /// bytes down after.
-fn dealloc_beside(image: &Image<'_>, abi: Abi, alloc: usize) -> Option<usize> {
+fn dealloc_beside(image: &Image<'_>, alloc: usize) -> Option<usize> {
    /// The shims are a few dozen bytes each, but optimized builds can place
    /// `dealloc` several kilobytes away from `alloc`.
    const NEAR: usize = 0x4000;
-   let global = allocator_static(image, abi, alloc)?;
+   let global = allocator_static(image, alloc)?;
    let start = alloc.saturating_sub(NEAR);
-   let mut found: Vec<usize> = lea_arg0(abi, image.read(start, 2 * NEAR)?, start)
+   let mut found: Vec<usize> = lea_arg0(image.read(start, 2 * NEAR)?, start)
       .filter(|&(_, target)| target == global)
       .filter_map(|(lea, _)| Some(image.function_bounds(lea)?.0))
       .filter(|&func| func != alloc && !checks_allocator(image, func) && counts_down(image, func))
@@ -607,8 +604,8 @@ fn dealloc_beside(image: &Image<'_>, abi: Abi, alloc: usize) -> Option<usize> {
 
 /// The global allocator static an allocator shim hands its implementation:
 /// the first `lea` of it into the first argument register.
-fn allocator_static(image: &Image<'_>, abi: Abi, shim: usize) -> Option<usize> {
-   lea_arg0(abi, image.read(shim, 0x40)?, shim)
+fn allocator_static(image: &Image<'_>, shim: usize) -> Option<usize> {
+   lea_arg0(image.read(shim, 0x40)?, shim)
       .next()
       .map(|(_, target)| target)
 }
@@ -619,11 +616,10 @@ fn allocator_static(image: &Image<'_>, abi: Abi, shim: usize) -> Option<usize> {
 #[must_use]
 pub fn host_allocator_ok(
    image: &Image<'_>,
-   abi: Abi,
    alloc: Option<usize>,
    dealloc: Option<usize>,
 ) -> bool {
-   let valid = |addr: usize| image.is_function(addr) && allocator_static(image, abi, addr).is_some();
+   let valid = |addr: usize| image.is_function(addr) && allocator_static(image, addr).is_some();
    match (alloc, dealloc) {
       (None, None) => true,
       (Some(alloc), None) => valid(alloc),
@@ -631,18 +627,15 @@ pub fn host_allocator_ok(
       (Some(alloc), Some(dealloc)) => {
          valid(alloc)
             && valid(dealloc)
-            && allocator_static(image, abi, alloc) == allocator_static(image, abi, dealloc)
+            && allocator_static(image, alloc) == allocator_static(image, dealloc)
       },
    }
 }
 
 /// Each `lea <first argument>, [rip + disp32]` in `code` at `ip`, as
 /// (instruction, target).
-fn lea_arg0(abi: Abi, code: &[u8], ip: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
-   let lea: &'static [u8] = match abi {
-      Abi::Win64 => &[0x48, 0x8D, 0x0D],
-      Abi::SysV => &[0x48, 0x8D, 0x3D],
-   };
+fn lea_arg0(code: &[u8], ip: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+   let lea: &'static [u8] = &[0x48, 0x8D, 0x3D];
    memchr::memmem::find_iter(code, lea).filter_map(move |pos| {
       let disp = i32::from_le_bytes(code.get(pos + 3..pos + 7)?.try_into().ok()?);
       Some((ip + pos, (ip + pos + 7).checked_add_signed(disp as isize)?))
@@ -690,7 +683,6 @@ mod tests {
             writable:   false,
          }],
          eh_frame_hdr:  None,
-         pdata:         None,
          pointer_width: 8,
       };
       assert!(!super::checks_allocator(&image, 0x1000));
@@ -700,7 +692,7 @@ mod tests {
    #[test]
    fn reads_the_request_layout_from_send() {
       assert_eq!(
-         request_layout(Abi::SysV, SEND, 0x1000),
+         request_layout(SEND, 0x1000),
          Ok(RequestLayout {
             body:   0x78,
             url:    0xB0,
@@ -709,7 +701,7 @@ mod tests {
       );
    }
 
-   /// Pieces of `SendFuture::poll` from the Linux build 2233: its entry, its
+   /// Pieces of `SendFuture::poll`: its entry, its
    /// Pending return, and the tail its Err and Ok returns share.
    const POLL: &[u8] = &[
       0x49, 0x89, 0xD4, // mov r12, rdx
@@ -756,7 +748,7 @@ mod tests {
    ];
 
    fn layout(code: &[u8]) -> Found<ResultLayout> {
-      response_layout(&phoenix_hook::x86::arg_use(Abi::SysV, 0, code, 0x1840_2ADF))
+      response_layout(&phoenix_hook::x86::arg_use(0, code, 0x1840_2ADF))
    }
 
    #[test]
@@ -793,6 +785,6 @@ mod tests {
          .position(|code| code == [0x48, 0x8B, 0x43, 0x78])
          .expect("SEND reads the tag");
       send[tag + 3] = 0x58;
-      assert!(request_layout(Abi::SysV, &send, 0x1000).is_err());
+      assert!(request_layout(&send, 0x1000).is_err());
    }
 }

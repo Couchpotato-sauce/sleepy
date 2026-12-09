@@ -163,7 +163,7 @@ fn format_memory(instruction: &Instruction) -> String {
 /// The textual name of a general-purpose register, or `None` for a register
 /// the locators never match.
 #[must_use]
-pub const fn register_name(register: Register) -> Option<&'static str> {
+const fn register_name(register: Register) -> Option<&'static str> {
    let name = match register {
       Register::RAX => "rax",
       Register::RCX => "rcx",
@@ -236,7 +236,10 @@ pub const fn register_name(register: Register) -> Option<&'static str> {
    Some(name)
 }
 
-fn register_text(register: Register) -> String {
+/// The textual name of a register, or a numbered fallback for one the
+/// locators never match.
+#[must_use]
+pub fn register_text(register: Register) -> String {
    register_name(register).map_or_else(|| format!("r{}", register as u16), str::to_owned)
 }
 
@@ -347,104 +350,38 @@ fn signed_hex(value: u64) -> String {
    }
 }
 
-/// The calling convention code in an image follows: Win64 in PE images,
-/// System V in ELF ones.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Abi {
-   Win64,
-   SysV,
-}
+/// The System V integer argument registers, in order. The hidden return
+/// pointer is the first.
+const ARG_REGS: [Register; 6] = [
+   Register::RDI,
+   Register::RSI,
+   Register::RDX,
+   Register::RCX,
+   Register::R8,
+   Register::R9,
+];
 
-/// Where an integer argument sits at the `call`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Slot {
-   Reg(Register),
-   /// `[rsp + offset]`.
-   Stack(u64),
-}
+/// The registers a System V call may clobber.
+const VOLATILE_REGS: [Register; 9] = [
+   Register::RAX,
+   Register::RCX,
+   Register::RDX,
+   Register::RSI,
+   Register::RDI,
+   Register::R8,
+   Register::R9,
+   Register::R10,
+   Register::R11,
+];
 
-impl Abi {
-   #[must_use]
-   pub const fn of(image: &Image<'_>) -> Self {
-      if image.pdata.is_some() {
-         Self::Win64
-      } else {
-         Self::SysV
-      }
-   }
-
-   /// The integer argument registers, in order. The hidden return pointer is
-   /// the first.
-   #[must_use]
-   pub const fn arg_regs(self) -> &'static [Register] {
-      match self {
-         Self::Win64 => &[Register::RCX, Register::RDX, Register::R8, Register::R9],
-         Self::SysV => &[
-            Register::RDI,
-            Register::RSI,
-            Register::RDX,
-            Register::RCX,
-            Register::R8,
-            Register::R9,
-         ],
-      }
-   }
-
-   /// The `index`th integer argument register.
-   ///
-   /// # Panics
-   ///
-   /// When `index` is 4 or more, past what Win64 passes in registers.
-   #[must_use]
-   pub const fn arg(self, index: usize) -> Register {
-      assert!(
-         index < 4,
-         "Win64 passes four integer arguments in registers"
-      );
-      self.arg_regs()[index]
-   }
-
-   /// Where the `index`th integer argument sits at the `call`. Win64 keeps a
-   /// 32-byte shadow space below the stacked ones.
-   #[must_use]
-   pub const fn arg_slot(self, index: usize) -> Slot {
-      let regs = self.arg_regs();
-      if index < regs.len() {
-         return Slot::Reg(regs[index]);
-      }
-      let shadow = match self {
-         Self::Win64 => 0x20,
-         Self::SysV => 0,
-      };
-      Slot::Stack(shadow + 8 * (index - regs.len()) as u64)
-   }
-
-   /// The registers a call may clobber.
-   #[must_use]
-   pub const fn volatile(self) -> &'static [Register] {
-      match self {
-         Self::Win64 => &[
-            Register::RAX,
-            Register::RCX,
-            Register::RDX,
-            Register::R8,
-            Register::R9,
-            Register::R10,
-            Register::R11,
-         ],
-         Self::SysV => &[
-            Register::RAX,
-            Register::RCX,
-            Register::RDX,
-            Register::RSI,
-            Register::RDI,
-            Register::R8,
-            Register::R9,
-            Register::R10,
-            Register::R11,
-         ],
-      }
-   }
+/// The `index`th System V integer argument register.
+///
+/// # Panics
+///
+/// When `index` is 6 or more, past the registers System V passes integers in.
+#[must_use]
+pub const fn arg_register(index: usize) -> Register {
+   ARG_REGS[index]
 }
 
 /// Tracks the constant an instruction loads: `mov reg, imm`, or `push imm;
@@ -675,23 +612,23 @@ impl ArgTracker {
       self.found.stores.push(store);
    }
 
-   fn call(&mut self, abi: Abi) {
+   fn call(&mut self) {
       let stands_for = |register| match self.holds(register)? {
          Holds::Pointer(offset) | Holds::Slot(offset) => Some(offset),
          Holds::Value(_) => None,
       };
-      let args = [0, 1, 2, 3].map(|arg| stands_for(abi.arg(arg)));
+      let args = [0, 1, 2, 3].map(|arg| stands_for(arg_register(arg)));
       self.found.calls.push(args);
       self
          .held
-         .retain(|(register, _)| !abi.volatile().contains(register));
+         .retain(|(register, _)| !VOLATILE_REGS.contains(register));
       self
          .constant
-         .retain(|(register, _)| !abi.volatile().contains(register));
+         .retain(|(register, _)| !VOLATILE_REGS.contains(register));
    }
 
-   /// Follows a held register through a frame slot: Windows builds keep the
-   /// pointer on the stack across calls and reload it before each use.
+   /// Follows a held register through a frame slot: the pointer is saved on
+   /// the stack across calls and reloaded before each use.
    fn spill(&mut self, instruction: &Instruction) -> Option<(Register, Holds)> {
       use iced_x86::{Code, OpKind};
       let base = instruction.memory_base();
@@ -842,7 +779,7 @@ const fn is_cmov(mnemonic: Mnemonic) -> bool {
 /// Reads [`ArgUse`] for the struct the `index`th argument points at in `code`
 /// at `ip`.
 #[must_use]
-pub fn arg_use(abi: Abi, index: usize, code: &[u8], ip: usize) -> ArgUse {
+pub fn arg_use(index: usize, code: &[u8], ip: usize) -> ArgUse {
    use iced_x86::{InstructionInfoFactory, Mnemonic, OpAccess, OpKind};
 
    let mut decoder = Decoder::with_ip(64, code, ip as u64, DecoderOptions::NONE);
@@ -850,7 +787,7 @@ pub fn arg_use(abi: Abi, index: usize, code: &[u8], ip: usize) -> ArgUse {
    let mut constants = Constants::default();
    let mut pending_constants: Vec<(usize, Vec<(Register, u64)>)> = Vec::new();
    let mut tracker = ArgTracker {
-      held: vec![(abi.arg(index), Holds::Pointer(0))],
+      held: vec![(arg_register(index), Holds::Pointer(0))],
       constant: Vec::new(),
       spilled: Vec::new(),
       found: ArgUse::default(),
@@ -882,7 +819,7 @@ pub fn arg_use(abi: Abi, index: usize, code: &[u8], ip: usize) -> ArgUse {
          continue;
       }
       if instruction.mnemonic() == Mnemonic::Call {
-         tracker.call(abi);
+         tracker.call();
          continue;
       }
       let info = factory.info(&instruction);
@@ -949,7 +886,7 @@ pub fn arg_use(abi: Abi, index: usize, code: &[u8], ip: usize) -> ArgUse {
 /// caller can be checked against a new build. Control flow is followed
 /// linearly, which suits the straight-line constructors it is for.
 #[must_use]
-pub fn sret_stores(abi: Abi, code: &[u8], ip: usize) -> Vec<(usize, usize)> {
+pub fn sret_stores(code: &[u8], ip: usize) -> Vec<(usize, usize)> {
    use iced_x86::{Code, InstructionInfoFactory, Mnemonic, OpAccess, OpKind};
 
    let writes = |access: OpAccess| {
@@ -958,7 +895,7 @@ pub fn sret_stores(abi: Abi, code: &[u8], ip: usize) -> Vec<(usize, usize)> {
          OpAccess::Write | OpAccess::CondWrite | OpAccess::ReadWrite | OpAccess::ReadCondWrite
       )
    };
-   let (dest, len) = (abi.arg(0), abi.arg(2));
+   let (dest, len) = (arg_register(0), arg_register(2));
 
    let mut decoder = Decoder::with_ip(64, code, ip as u64, DecoderOptions::NONE);
    let mut factory = InstructionInfoFactory::new();
@@ -977,7 +914,7 @@ pub fn sret_stores(abi: Abi, code: &[u8], ip: usize) -> Vec<(usize, usize)> {
          {
             stores.push((0, len));
          }
-         holders.retain(|register| !abi.volatile().contains(register));
+         holders.retain(|register| !VOLATILE_REGS.contains(register));
          len_imm = None;
          continue;
       }
@@ -1029,13 +966,13 @@ pub struct DebugField {
 /// The fields a derived `Debug::fmt` prints, in code order.
 ///
 /// Each field is a call `field(builder, name, len, &self.field, vtable)` with
-/// its arguments in `abi`'s slots: a `lea` of the name, a constant length,
+/// its arguments in the System V slots: a `lea` of the name, a constant length,
 /// `lea [self + off]` (or `self` after `add self, off`) and a `lea` of the
 /// vtable. `self` is the register the first argument is first copied into.
 /// Cold blocks are decoded linearly too, so fields printed out of line count.
 #[must_use]
 #[expect(clippy::too_many_lines, reason = "one match arm per instruction shape")]
-pub fn debug_fields(abi: Abi, code: &[u8], ip: usize) -> Vec<DebugField> {
+pub fn debug_fields(code: &[u8], ip: usize) -> Vec<DebugField> {
    use std::collections::HashMap;
 
    use iced_x86::{Code, Mnemonic, OpKind};
@@ -1084,7 +1021,7 @@ pub fn debug_fields(abi: Abi, code: &[u8], ip: usize) -> Vec<DebugField> {
             if this.is_none()
                && matches!(ins.code(), Code::Mov_r64_rm64 | Code::Mov_rm64_r64)
                && ins.op1_kind() == OpKind::Register
-               && ins.op1_register() == abi.arg(0) =>
+               && ins.op1_register() == arg_register(0) =>
          {
             this = dst;
          },
@@ -1150,9 +1087,12 @@ pub fn debug_fields(abi: Abi, code: &[u8], ip: usize) -> Vec<DebugField> {
             };
          },
          (Mnemonic::Call, _) => {
-            let arg = |index: usize| match abi.arg_slot(index) {
-               Slot::Reg(register) => regs.get(&register),
-               Slot::Stack(offset) => stack.get(&offset),
+            let arg = |index: usize| {
+               if index < ARG_REGS.len() {
+                  regs.get(&ARG_REGS[index])
+               } else {
+                  stack.get(&(8 * (index - ARG_REGS.len()) as u64))
+               }
             };
             if let (Some(Value::Rip(name)), Some(Value::Imm(len)), Some(Value::Field(offset))) =
                (arg(1), arg(2), arg(3))
@@ -1280,26 +1220,6 @@ mod tests {
    }
 
    #[test]
-   fn sret_stores_follow_the_return_pointer() {
-      let code = [
-         0x48, 0x89, 0xC8, // mov rax, rcx
-         0x88, 0x90, 0x23, 0x03, 0x00, 0x00, // mov [rax+0x323], dl
-         0x48, 0x83, 0xA0, 0x80, 0x00, 0x00, 0x00, 0x00, // and qword ptr [rax+0x80], 0
-         0x48, 0x89, 0x51, 0x08, // mov [rcx+8], rdx
-         0x48, 0x89, 0xC1, // mov rcx, rax
-         0x41, 0xB8, 0x40, 0x00, 0x00, 0x00, // mov r8d, 0x40
-         0xE8, 0x00, 0x00, 0x00, 0x00, // call memcpy
-         0x48, 0x89, 0x48, 0x10, // mov [rax+0x10], rcx: rax no longer holds it
-         0xC3, // ret
-         0x48, 0x89, 0x01, // mov [rcx], rax: past the ret
-      ];
-      assert_eq!(
-         sret_stores(Abi::Win64, &code, 0x1000),
-         [(0x323, 1), (0x80, 8), (8, 8), (0, 0x40)]
-      );
-   }
-
-   #[test]
    fn arg_use_reads_send_in_the_linux_build_from_2026_11_23() {
       // Pieces of `ReqwestTransport::send` from the build whose request grew
       // past 0xF0 bytes.
@@ -1323,7 +1243,7 @@ mod tests {
          0xC3, // ret
          0x40, 0x8A, 0xAB, 0x62, 0x01, 0x00, 0x00, // mov bpl, [rbx+0x162]: past the ret
       ];
-      let used = arg_use(Abi::SysV, 1, &code, 0x1000);
+      let used = arg_use(1, &code, 0x1000);
       assert_eq!(used.extent, 0x163);
       assert_eq!(
          used.calls,
@@ -1345,7 +1265,7 @@ mod tests {
 
    #[test]
    fn arg_use_reads_constant_stores_through_the_return_pointer() {
-      // Pieces of `SendFuture::poll` from the Linux build 2233: its Pending
+      // Pieces of `SendFuture::poll`: its Pending
       // return, and the tail its Err and Ok returns share.
       let code = [
          0x49, 0x89, 0xFE, // mov r14, rdi
@@ -1370,7 +1290,7 @@ mod tests {
          constant,
       };
       assert_eq!(
-         arg_use(Abi::SysV, 0, &code, 0x1000).stores,
+         arg_use(0, &code, 0x1000).stores,
          [
             store(0, 8, Some(u64::MAX)),
             store(0, 8, Some(2)),
@@ -1384,57 +1304,7 @@ mod tests {
    }
 
    #[test]
-   fn arg_use_follows_the_request_through_a_frame_slot() {
-      // Pieces of `ReqwestTransport::send` from the Windows build, which keeps
-      // the request on the stack and reloads it before each use.
-      let code = [
-         0x48, 0x89, 0x95, 0xB0, 0x0B, 0x00, 0x00, // mov [rbp+0xBB0], rdx
-         0xE8, 0x00, 0x00, 0x00, 0x00, // call
-         0x48, 0x8B, 0x95, 0xB0, 0x0B, 0x00, 0x00, // mov rdx, [rbp+0xBB0]
-         0x48, 0x8D, 0x5A, 0x60, // lea rbx, [rdx+0x60]
-         0x48, 0x8B, 0x03, // mov rax, [rbx]
-         0x48, 0x63, 0x04, 0x81, // movsxd rax, [rcx+rax*4]: the body's tag
-         0x48, 0x8B, 0x8D, 0xB0, 0x0B, 0x00, 0x00, // mov rcx, [rbp+0xBB0]
-         0x48, 0x8B, 0x81, 0xD0, 0x00, 0x00, 0x00, // mov rax, [rcx+0xD0]
-         0x4C, 0x8D, 0x85, 0xB0, 0x07, 0x00, 0x00, // lea r8, [rbp+0x7B0]
-         0x49, 0x89, 0x40, 0x10, // mov [r8+0x10], rax
-         0x0F, 0x10, 0x81, 0xC0, 0x00, 0x00, 0x00, // movups xmm0, [rcx+0xC0]
-         0x41, 0x0F, 0x29, 0x00, // movaps [r8], xmm0
-         0x48, 0x8B, 0x81, 0xA8, 0x00, 0x00, 0x00, // mov rax, [rcx+0xA8]
-         0x4C, 0x8D, 0x8D, 0xD0, 0x09, 0x00, 0x00, // lea r9, [rbp+0x9D0]
-         0x49, 0x89, 0x41, 0x10, // mov [r9+0x10], rax
-         0x0F, 0x10, 0x81, 0x98, 0x00, 0x00, 0x00, // movups xmm0, [rcx+0x98]
-         0x41, 0x0F, 0x29, 0x01, // movaps [r9], xmm0
-         0x48, 0x8D, 0x4D, 0xA0, // lea rcx, [rbp-0x60]
-         0xE8, 0x00, 0x00, 0x00, 0x00, // call: the request from method and URL
-         0x6A, 0x60, // push 0x60
-         0x59, // pop rcx
-         0x4C, 0x8D, 0x85, 0xD0, 0x09, 0x00, 0x00, // lea r8, [rbp+0x9D0]
-         0x4C, 0x89, 0xC7, // mov rdi, r8
-         0x48, 0x8B, 0xB5, 0xB0, 0x0B, 0x00, 0x00, // mov rsi, [rbp+0xBB0]
-         0xF3, 0xA4, // rep movsb: the headers
-      ];
-      let used = arg_use(Abi::Win64, 1, &code, 0x1000);
-      assert_eq!(
-         used.calls,
-         [
-            [None, Some(0), None, None],
-            [None, Some(0), Some(0xC0), Some(0x98)]
-         ]
-      );
-      assert_eq!(
-         used.copies,
-         [StructCopy {
-            offset: 0,
-            len: 0x60,
-            after_calls: 2,
-         }]
-      );
-      assert_eq!(used.dispatches, [0x60]);
-   }
-
-   #[test]
-   fn debug_fields_follow_sysv_argument_registers() {
+   fn debug_fields_follow_argument_registers() {
       // The head of `<StyleRefinement as Debug>::fmt` in the Linux build: the
       // name in `rsi`, its length in `edx`, the field in `rcx` and the vtable
       // in `r8`.
@@ -1447,7 +1317,7 @@ mod tests {
          0x00, 0xFF, 0x15, 0x6E, 0xAD, 0x9E, 0x04,
       ];
       assert_eq!(
-         debug_fields(Abi::SysV, &code, 0x1546_E250),
+         debug_fields(&code, 0x1546_E250),
          [DebugField {
             name: 0x485_EF18,
             name_len: 7,
@@ -1455,7 +1325,6 @@ mod tests {
             vtable: Some(0x19A3_3398),
          }]
       );
-      assert_eq!(debug_fields(Abi::Win64, &code, 0x1546_E250), []);
    }
 
    #[test]
@@ -1473,7 +1342,7 @@ mod tests {
          0x49, 0x0F, 0x47, 0xD0,             // cmova rdx, r8
          0x48, 0x63, 0x0C, 0x96,             // movsxd rcx, [rsi+rdx*4]
       ];
-      let used = arg_use(Abi::SysV, 0, &code, 0x1000);
+      let used = arg_use(0, &code, 0x1000);
       assert_eq!(used.dispatches, [0x78]);
    }
 
@@ -1490,7 +1359,7 @@ mod tests {
          0x4D, 0x89, 0x2E,       // 0x100C: mov [r14], r13
       ];
       assert_eq!(
-         arg_use(Abi::SysV, 0, &code, 0x1000).stores,
+         arg_use(0, &code, 0x1000).stores,
          [Store {
             offset:   0,
             size:     8,

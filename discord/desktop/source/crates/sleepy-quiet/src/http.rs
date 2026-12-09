@@ -45,7 +45,7 @@ const RESPONSE_FULL: u64 = 0;
 
 // ---------------------------------------------------------------------------
 // ABI mirror of Desktop Phoenix's `libdiscord/crates/http` transport types
-// (verified against the 2233 build). These are Rust layouts, so the same rustc
+// (verified against the shipped build). These are Rust layouts, so the same rustc
 // and crates lay them out alike on Linux x86_64.
 // ---------------------------------------------------------------------------
 
@@ -219,7 +219,7 @@ pub fn install(image: &Image<'static>) {
    // It opens with the same register saves and `sub rsp` as a render frame.
    // SAFETY: runs from `prepare` before Discord's own code, and `send_detour`
    // matches `send`'s Rust ABI.
-   let pro = desktop::Prologues::of(phoenix_hook::x86::Abi::of(image)).frame;
+   let pro = desktop::FRAME_PROLOGUE;
    // An unprovable poll layout is not read: the request fields are
    // different code, but the result buffer has no verified shape.
    let responses = found.responses.as_ref().ok().copied();

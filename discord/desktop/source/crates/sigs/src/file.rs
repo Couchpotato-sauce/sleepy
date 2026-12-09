@@ -111,7 +111,6 @@ impl<'a> ElfFile<'a> {
          build_id: None,
          segments: Vec::new(),
          eh_frame_hdr: None,
-         pdata: None,
          pointer_width,
       };
       for segment in header.program_headers(endian, data).map_err(parse)? {

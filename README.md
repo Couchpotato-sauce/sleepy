@@ -1,7 +1,7 @@
 # Sleepy Android
 
-Sleepy is a patched Discord Android client based on Discord 359.4 Alpha
-(359204). The app uses a native Rust sink, `libplg.so`, with no QuickJS host
+Sleepy is a patched Discord Android client targeting Discord 359.7 Alpha
+(359207). The app uses a native Rust sink, `libplg.so`, with no QuickJS host
 and no JavaScript plugin bundle. Updates install over the existing
 `com.discord` package and keep the login.
 
@@ -20,27 +20,8 @@ the phone and do not survive an uninstall.
 
 The desktop client is a separate branch and is not part of this tree.
 
-## Historical device measurements
+## Device measurements
 
-Historical 358.2 sample (not the current 359204 build): measured on the
-Pixel 10 Pro on 2026-12-02 at 23:35 CET, logged in, on the home surface,
-after a force-stop and cold start with the installed phone-signed build
-`f23ed727…` (279,088,560 bytes,
-`versionCode=358200`).
-
-| Measure | Value |
-| --- | ---: |
-| Cold start | 183 ms |
-| PSS | 381,017 kB |
-| RSS | 559,628 kB |
-| Swap | 0 kB |
-| GL mtrack | 58,056 kB |
-| EGL mtrack | 53,284 kB |
-| Graphics total | 111,340 kB |
-| CPU after settling | 0% of one core |
-| Startup | 89 gateway events, 2 message slots, 29 cosmetic slots |
-| Crash buffer / ANR | empty / none since boot |
-
-The Graphics total overlaps the GL and EGL trackers, so do not add them.
-The earlier second-pass sample was 404,514 kB PSS and 595,400 kB RSS; the
-labelled 358.2 build is lower after the security and gate changes.
+Current 359207 measurements and pending device checks live in the
+[rebase note](discord/reference/android-359207-2026-12-10.md). Older numbered
+builds are not supported.

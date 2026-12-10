@@ -18,7 +18,7 @@
 -    let Some(f) = Module::find("liblibdiscord_wasm_host.so").and_then(|m| m.dlsym("Java_com_discord_nativeapp_bridge_WasmRuntime_nativeDispatch")) else {
 +    let Some(host) = Module::find("liblibdiscord_wasm_host.so") else { return; };
 +    // Pair each export with the class that declares it. The bridge moved to
-+    // leyline.* in 358203; do not bind one host's method on the other's class.
++    // The bridge lives under leyline.*; do not bind one host's method on the other's class.
 +    let targets = [
 +        ("Java_com_discord_nativeapp_leyline_bridge_WasmRuntime_nativeDispatch",
 +            c"com.discord.nativeapp.leyline.bridge.WasmRuntime"),

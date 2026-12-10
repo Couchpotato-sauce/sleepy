@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Core patch set for Discord 359.4 Alpha (versionCode 359204).
+"""Core patch set for Discord 359.7 Alpha (versionCode 359207).
 
-359.4 ships the Phoenix native client behind an access gate. The unlock stage
+359.7 ships the Phoenix native client behind an access gate. The unlock stage
 (``scripts/00-unlock.sh``) forces Phoenix on before this suite runs, so the
 Java and native patches here apply to the app that hosts both clients. The
 React Native JavaScript patches still apply to the bundled RN fallback, but
@@ -17,7 +17,7 @@ keep theirs). Two consequences:
     rather than failing the build.
 
 The only Hermes edit left is the length-preserving Sentry DSN replacement;
-there are no function-body stubs on 359.4.
+there are no function-body stubs on 359.7.
 
 Usage: core.py <decompiled-base-dir>
 """
@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_BASE = os.path.join(HERE, "..", "decompiled", "base")
@@ -276,8 +277,24 @@ def rd(p):
 
 
 def wr(p, s):
-    with open(p, "w", encoding="utf-8") as f:
-        f.write(s)
+    """Replace a decoded tree file atomically.
+
+    A crash leaves the old file intact; the exclusive temp name means another
+    process cannot pre-create the path; ``os.replace`` replaces a symlink
+    instead of writing through it.
+    """
+    directory = os.path.dirname(p) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".sleepy-", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(s)
+        os.replace(tmp, p)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def method_replace(path, marker, new_body, label):
@@ -1018,10 +1035,10 @@ def main():
         re.M,
     )
     version_code = version.group(1) if version else None
-    if version_code != "359204":
+    if version_code != "359207":
         print(
             f"  [FAIL] unsupported Discord build {version_code or 'unknown'}; "
-            "only 359204 is supported"
+            "only 359207 is supported"
         )
         return 1
 
@@ -1079,18 +1096,23 @@ def main():
     #   GET_COMMON_DATA (Huawei)            - 0 references in the dex.
     #   READ_APP_INFO (Samsung)             - 0 references in the dex.
     # The last three are dead declarations with no code behind them at all.
-    for perm in [
+    dead_permissions = [
         "android.permission.READ_CONTACTS",
         "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
         "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
         "com.huawei.appmarket.service.commondata.permission.GET_COMMON_DATA",
         "com.samsung.android.mapsagent.permission.READ_APP_INFO",
-    ]:
+    ]
+    for perm in dead_permissions:
         s = re.sub(
             rf'\s*<uses-permission[^>]*android:name="{re.escape(perm)}"[^>]*/>',
             "",
             s,
         )
+    for perm in dead_permissions:
+        if f'android:name="{perm}"' in s:
+            print(f"  [FAIL] {perm} survived the manifest cleanup")
+            fail += 1
     for m in [
         "com.android.vending.splits.required",
         "com.android.vending.splits",
@@ -1405,8 +1427,8 @@ def main():
             print("  [SKIP] JSWatchdogManager guard (pattern changed)")
     else:
         print("  [SKIP] JSWatchdogManager (not present)")
-    # The 359.4 release keeps the ring in t and its init config in z.
-    ring_class, ring_config = "t", "z"
+    # The 359.7 release keeps the ring in u and its init config in a0.
+    ring_class, ring_config = "u", "a0"
     ring = sfile(base, f"com/discord/crash_reporting/{ring_class}.smali")
     noop_sig(
         ring,
@@ -1451,7 +1473,7 @@ def main():
         # MonitoringAgent is gone from the dex: the metric-monitor package now
         # ships only its React module, whose listener methods are stubbed below.
         # The JS-side `MonitoringAgent.increment` path has no native target left
-        # on 359.4, so the collection path stays dead.
+        # on 359.7, so the collection path stays dead.
         (
             "smali/com/discord/jank_stats/JankSessionModule.smali",
             ".method public hydrateLaunchId(Ljava/lang/String;)V",
@@ -1658,7 +1680,7 @@ def main():
     patch_js_sentry_dsn(base)
 
     print("=== JS TELEMETRY / LOGGING (Hermes bytecode) ===")
-    print("  [SKIP] 359.4 uses the native sink; the legacy Hermes stub tables are gone")
+    print("  [SKIP] 359.7 uses the native sink; the legacy Hermes stub tables are gone")
 
     print("=== NATIVE CHAT COSMETICS ===")
     patch_chat_cosmetic_accessors(base)

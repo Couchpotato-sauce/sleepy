@@ -7,7 +7,7 @@ lives), the media download client, the bundle updater and Fresco. Requests whose
 URL matches a tracking / monetisation entry are answered with a synthetic HTTP
 204 instead of being sent.
 
-The recorder's obfuscated interceptor is `le/e` on 359204.
+The recorder's obfuscated interceptor is `le/e` on 359207.
 Its argument is the Chain interface; the replacement casts it to the concrete
 RealInterceptorChain before reading its request field. All four clients must
 register it as an application interceptor before it can return a synthetic 204.
@@ -249,37 +249,37 @@ DEFAULT_BASE = os.path.join(
 )
 
 
-# Obfuscated descriptors verified against the 359204 tree before writing.
-OKHTTP_359204 = {
-    "response": "l90/n0",
+# Obfuscated descriptors verified against the 359207 tree before writing.
+OKHTTP_359207 = {
+    "response": "m90/n0",
     "response_ctor": (
-        "(Ll90/h0;Ll90/g0;Ljava/lang/String;ILl90/v;Ll90/w;Ll90/p0;"
-        "Ll90/n0;Ll90/n0;Ll90/n0;JJLcom/discord/nativeapp/leyline/j4;)V"
+        "(Lm90/h0;Lm90/g0;Ljava/lang/String;ILm90/v;Lm90/w;Lm90/p0;"
+        "Lm90/n0;Lm90/n0;Lm90/n0;JJLcom/discord/nativeapp/leyline/j4;)V"
     ),
-    "protocol": "l90/g0",
+    "protocol": "m90/g0",
     "protocol_field": "i",          # HTTP_1_1
-    "request": "l90/h0",
+    "request": "m90/h0",
     "request_url_field": "a",
-    "request_url_field_type": "Ll90/x;",
-    "url": "l90/x",
-    "headers": "l90/w",
-    "chain": "q90/e",
-    "chain_field": "w",             # Ll90/h0; (Request)
-    "chain_proceed": "d",           # q90/e->d(Ll90/h0;)Ll90/n0;
+    "request_url_field_type": "Lm90/x;",
+    "url": "m90/x",
+    "headers": "m90/w",
+    "chain": "r90/e",
+    "chain_field": "w",             # Lm90/h0; (Request)
+    "chain_proceed": "w0",          # r90/e->w0(Lm90/h0;)Lm90/n0;
     "interceptor": "le/e",
     "interceptor_method": "a",
     "interceptor_modifiers": "public final",
-    "interceptor_desc": "(Ll90/y;)Ll90/n0;",
+    "interceptor_desc": "(Lm90/y;)Lm90/n0;",
     # The interceptor method takes the Chain *interface*, so the body must
     # cast the argument before reading the RealInterceptorChain request field.
     "chain_cast": True,
     # The interceptor is an instance method, so p0 is `this` and the chain is
     # p1. Using p0 here is a VerifyError, not a silent miss.
     "chain_reg": "p1",
-    "interfaces": ("l90/z",),
-    "registration_interface": "l90/z",
-    "builder": "l90/e0",
-    "registrations": ("q9/o", "df/m", "jq/l", "ry/h"),
+    "interfaces": ("m90/z",),
+    "registration_interface": "m90/z",
+    "builder": "m90/e0",
+    "registrations": ("q9/o", "df/m", "rb/c", "jh/c"),
 }
 
 
@@ -316,9 +316,9 @@ def discover_okhttp(base):
     alternative to checking is writing a descriptor that assembles to a
     NoClassDefFoundError on every request, which is how 347.5 shipped once.
     """
-    if build_version(base) != "359204":
+    if build_version(base) != "359207":
         return None
-    profile = OKHTTP_359204
+    profile = OKHTTP_359207
     need = [
         profile["response"],
         profile["protocol"],
@@ -420,7 +420,7 @@ def application_registrations(base, profile):
 
 
 def build_interceptor(profile):
-    """The 359.4 blocklist body.
+    """The 359.7 blocklist body.
 
     Structure: read the request URL (never Request.toString(), which renders
     every header including X-Super-Properties), apply the host/API rules, then
@@ -655,13 +655,7 @@ def _write_atomic(path, text):
 
 
 def _missing(what):
-    """The blocklist is a core privacy patch: absence is a build failure.
-
-    Set BLOCKLIST_ALLOW_SKIP=1 only for a deliberate partial run.
-    """
-    if os.environ.get("BLOCKLIST_ALLOW_SKIP") == "1":
-        print(f"  [SKIP] {what} (BLOCKLIST_ALLOW_SKIP=1)")
-        return 0
+    """The blocklist is a core privacy patch: absence is a build failure."""
     print(f"  [FAIL] {what} - the network blocklist would not be applied")
     return 1
 

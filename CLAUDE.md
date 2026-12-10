@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Sleepy patches the Discord Android client with a native Rust sink. The target
-is Discord 359.4 Alpha (359204) on arm64. Read `AGENTS.md` for the hard rules;
+is Discord 359.7 Alpha (359207) on arm64. Read `AGENTS.md` for the hard rules;
 this file is the fast path for daily work.
 
 ## Non-negotiables
@@ -28,16 +28,16 @@ this file is the fast path for daily work.
 # Native sink, helper dex, tests and lint
 discord/tools/build-quiet.sh
 
-# Unsigned APK from the decoded 359.4 tree
-discord/scripts/02-patch.sh discord/build/359204
-discord/scripts/03-build.sh discord/build/359204 \
-  discord-alpha-359.4-patched
+# Unsigned APK from the decoded 359.7 tree
+discord/scripts/02-patch.sh discord/build/359207
+discord/scripts/03-build.sh discord/build/359207 \
+  discord-alpha-359.7-patched
 
 # Only with the phone connected: sign and install over the existing app
 PATH="$HOME/.local/opt/platform-tools:$PATH" \
-  NAME=discord-alpha-359.4-patched-phone-signed.apk \
+  NAME=discord-alpha-359.7-patched-phone-signed.apk \
   discord/tools/install-phone.sh \
-  discord/build/359204/out/discord-alpha-359.4-patched-unsigned.apk
+  discord/build/359207/out/discord-alpha-359.7-patched-unsigned.apk
 ```
 
 `02-patch.sh` runs `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`,
@@ -62,7 +62,7 @@ Typeface resolver.
 ## Android specifics
 
 - The sink verifies the host build ID and the gateway registry anchor in
-  `PHXPLUG-CONFIG2`; on 359204 the anchor comes from `READY_SUPPLEMENTAL`
+  `PHXPLUG-CONFIG2`; on 359207 the anchor comes from `READY_SUPPLEMENTAL`
   because `MESSAGE_CREATE` and `MESSAGE_UPDATE` are absent. A mismatch runs
   without gateway filters.
 - UI promos are matched by exact accessibility id, family prefix or a
@@ -94,7 +94,7 @@ discord/tools/smali-check.sh <file.smali>
 discord/tools/check-no-js.sh <apk>
 ```
 
-On device: check `versionCode=359204`, allowlisted `PhoenixJS` diagnostics,
+On device: check `versionCode=359207`, allowlisted `PhoenixJS` diagnostics,
 `quiet: system font active`, `quiet: collapsed N promotion node(s)`, and that
 **Settings > Sleepy settings** opens the AMOLED activity.
 

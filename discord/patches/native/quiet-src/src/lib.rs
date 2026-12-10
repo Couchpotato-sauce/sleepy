@@ -564,7 +564,7 @@ enum Op {
         id: i32,
         edits: Vec<(i32, i32, Vec<i32>)>,
     },
-    // Leyline gc.b (358203) reads one little-endian i32 for opcode 11.
+    // Leyline gc.b reads one little-endian i32 for opcode 11.
     // The filter does not interpret it, but must keep it in modified batches.
     NodeOp11 { id: i32 },
 }
@@ -1246,8 +1246,7 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
     // Exact view ids and explicit marketing ids come first. They are
     // unambiguous even when the id mentions a profile, as the profile upsell
     // CTAs do.
-    // A broad word match hid channels, settings rows and people's names on
-    // 357.4.
+    // A broad word match hid channels, settings rows and people's names.
     const IDS: &[&str] = &[
         "dm-nitro-row",
         "dm-shop-row",
@@ -1481,7 +1480,7 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
         return false;
     }
     // Phrases only. A single word like "shop" can be a channel name, and a
-    // broad label match once hid real channels on 357.4.
+    // broad label match once hid real channels.
     const EXACT: &[&str] = &[
         "shop",
         "quests",
@@ -4939,7 +4938,7 @@ mod tests {
     }
 
     #[test]
-    fn hides_358203_renderer_layers_and_preserves_member_identity() {
+    fn hides_renderer_layers_and_preserves_member_identity() {
         let node = |id, kind: &str, aid: &str, media: &str| Op::Create {
             id,
             kind: kind.to_owned(),
@@ -6013,7 +6012,7 @@ mod tests {
                     ),
                 )],
             },
-            // Discord 358.2 profile card effect chain inside profile-widgets + real media guards.
+            // The profile card effect chain inside profile-widgets plus real media guards.
             Op::Create {
                 id: 17,
                 kind: "view".to_owned(),

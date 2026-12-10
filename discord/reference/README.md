@@ -5,7 +5,7 @@ The changelog and the top-level README are the user guides.
 
 ## Current build
 
-- [Discord 359204 rebase](android-359204-2026-12-09.md) — inputs, patch
+- [Discord 359207 rebase](android-359207-2026-12-10.md) — inputs, patch
   results, artifacts and pending device checks.
 - [Security and performance audit](android-audits-2026-12-09.md) — ASVS,
   CWE, OWASP, Google style, dependencies and the token-cache measurement.
@@ -14,6 +14,6 @@ The changelog and the top-level README are the user guides.
 
 ## Historical
 
-Older dated notes stay in place for their measurements. Notes for 358.x and
-earlier describe superseded profiles; the patch suite accepts only 359204.
-See [legacy/](legacy/) for retired material.
+Older dated notes stay in place for their measurements. Notes for 359204 and
+earlier describe superseded profiles; the patch suite accepts only 359207.
+Retired build material has been removed; only the current 359207 evidence stays.

@@ -41,6 +41,12 @@ apply_upstream_patch() {
 if ! grep -Eq '^members = .*"quiet"' "$PLUGIN/Cargo.toml"; then
   apply_upstream_patch quiet-workspace.patch
 fi
+# The upstream lock pins serde_json 1.0.154 and serde 1.0.229, which carry
+# RUSTSEC-2026-0649/0650/0659 and a yanked serde family. Reapply the tracked
+# delta before the locked build.
+if ! grep -A1 'name = "serde_json"' "$PLUGIN/Cargo.lock" | grep -q 'version = "1.0.157"'; then
+  apply_upstream_patch plugin-lock-serde.patch
+fi
 grep -Fxq 'panic = "unwind"' "$PLUGIN/Cargo.toml" &&
   grep -Fxq 'name = "quiet"' "$PLUGIN/Cargo.lock" || {
   echo "[quiet] incompatible workspace manifest or lockfile" >&2
@@ -113,7 +119,7 @@ cd "$PLUGIN"
 export CC_aarch64_linux_android="$BIN/aarch64-linux-android28-clang"
 export AR_aarch64_linux_android="$BIN/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/clang"
-# 359204 no longer links liblog. The sink is injected by renaming the host's
+# 359207 no longer links liblog. The sink is injected by renaming the host's
 # libjnigraphics DT_NEEDED entry, so keep that dependency for the host's
 # AndroidBitmap imports.
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-Clink-arg=--target=aarch64-linux-android28 -Clink-arg=-Wl,-z,max-page-size=16384 -Clink-arg=-Wl,--gc-sections -Clink-arg=-Wl,--icf=safe -Clink-arg=-Wl,-O2 -Clink-arg=-Wl,--no-as-needed -Clink-arg=-ljnigraphics"

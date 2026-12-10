@@ -18,13 +18,18 @@ Write entries for the reader, not for the author:
 
 ### Changed
 
-- **You can build for Discord 359.4 Alpha (`359204`) on arm64.** The tracker base and splits verify, the blocklist profile follows the `l90` OkHttp package, and the suite applies 65 targets with no failures.
+- **Older Android build material is gone.** The 358207 and 359204 working trees, archived APKs, older tracker downloads and `reference/legacy` tree are removed; the patch suite accepts 359207 only and the current tracker source stays in `downloads/tracker-359207/`.
+- **You can build for Discord 359.7 Alpha (`359207`) on arm64.** The tracker base and splits verify, the blocklist profile follows the `m90` OkHttp package, the suite applies 63 targets with no failures, and the unsigned APK is `e57ddaea…` (241,763,465 bytes). See the [359207 note](reference/android-359207-2026-12-10.md).
+- **The 359.7 Phoenix access gate opens at `libapp.so:0x219a8d8`.** The patch writes `Some(true)` after checking the evaluator prologue and its `2026-11-phoenix-app-access` reference. The phone still runs the signed 359.4 build until Sleepy Signer installs 359207.
+- **Only Discord 359.7 (`359207`) is supported now.** The 359.4 and older patch profiles and version gates are gone; the older dated notes stay as history.
+- **Your patch suite writes each decoded file atomically and the network blocklist cannot be skipped.** A crash keeps the old smali file, a pre-created symlink is replaced instead of followed, and a missing blocklist fails the build instead of reporting success. The gate patch uses an exclusive random temp file.
+- **Your sink builds against patched serde crates.** serde_json 1.0.157 and serde 1.0.230 replace the vulnerable 1.0.154 and yanked 1.0.229 pair, and `cargo audit` is clean.
 - **Your 359204 profile tags now hide their text and padding too.** The sink recognises the unlabelled tag chip around a server-tag badge and a short tag text, so the chip's text and padding go together, while usernames, role tags, bot tags, pickers and settings stay visible.
 - **Your UI filter reuses each accessibility id's tokens instead of rebuilding them for every matcher.** A cached lookup measured about 25 times faster than an uncached one, so tag and decoration checks allocate less while you scroll.
 - **The 359204 sink now fails closed around its constructor and resets its Sleepy row with the tree.** A panic in `init` cannot abort the host, a cleared or pruned tree clears the row and dispatch listener together, and an oversized UI batch is rejected before decoding. The hardened unsigned APK is `cb291f12…` (267,153,504 bytes); the signed install is pending adb.
 - **The rebuilt 359204 APK is phone-signed and installed.** Sleepy Signer used `CN=sleepy`; the signed copy is `a2496fff…` (268,330,626 bytes), installed as `com.discord` at `versionCode=359204`.
 - **Your 359204 gateway anchor falls back to `READY_SUPPLEMENTAL`.** `MESSAGE_CREATE` and `MESSAGE_UPDATE` are absent, so the gateway message filter stays off and the UI filters run.
-- **Only Discord 359.4 (`359204`) is supported now.** The 358.2 through 358.7 patch profiles and fallbacks are gone.
+- **The earlier 359.4 patch profiles were removed in the 359207 rebase.** The 358.2 through 359.4 profiles and fallbacks are gone.
 - **Your UI filter no longer keeps a revived node hidden.** A revive clears the whole subtree's hidden and detached state.
 - **Your UI filter revive terminates on a cyclic child list.** The traversal keeps a visited set, and the test covers a grandchild and a cycle.
 - **The libapp gate patch writes the library atomically and checks both patch words.** A missing base path or a failed node run reports `[FAIL]`.

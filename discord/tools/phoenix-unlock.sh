@@ -69,12 +69,13 @@ fi
 git -C "$DEST" reset --hard --quiet "$COMMIT"
 git -C "$DEST" clean -fdq
 
-# 359204 moved the Phoenix access gate into the JS bundle's rollout config and
-# dropped the old host experiment and dev-tools staff row. It also has no
-# MESSAGE_CREATE registry slot. Apply the tracked patches so the host patcher
-# skips absent anchors and leaves the plugin gateway anchor at zero; the dex
-# PhoenixLaunch patch still runs and the native sink disables its gateway
-# filters when the anchor is zero.
+# The pinned upstream patcher no longer finds the host access anchors. 359207
+# keeps the gate in libapp.so's `2026-11-phoenix-app-access` evaluator, which
+# libapp-gate.py opens after this stage; it also has no MESSAGE_CREATE registry
+# slot. Apply the tracked patches so the host patcher skips absent anchors and
+# leaves the plugin gateway anchor at zero; the dex PhoenixLaunch patch still
+# runs and the native sink disables its gateway filters when the anchor is
+# zero.
 for patch in \
   phoenix-unlock-optional-host.patch \
   phoenix-unlock-short-rename.patch \

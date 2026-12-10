@@ -1,9 +1,26 @@
 # Android — task board
 
-Updated: 2026-12-09
+Updated: 2026-12-10
 
 ## Current requests
 
+- [x] **Remove the old Android build trees and artifacts.**
+      Deleted `discord/build/358207`, `discord/build/359204`, the archived
+      APKs, every older tracker download and `reference/legacy`. Only the
+      359207 tree, tracker source, staged unsigned APK and signed current
+      artifact remain; the patch suite still gates 359207 only.
+- [x] **Rebase to Discord 359207 and drop older targets.**
+      The Vendetta tracker base and splits verify under
+      `downloads/tracker-359207/`. The OkHttp profile follows the `m90`
+      package, the chain `r90/e` proceed `w0`, the interceptor `le/e` and the
+      registrations `q9/o`, `df/m`, `rb/c` and `jh/c`; TelemetryRing moved to
+      `u` with config `a0`. The `libapp.so` access evaluator at `0x219a8d8`
+      returns `Some(true)` after its prologue and
+      `2026-11-phoenix-app-access` reference check. `02-patch.sh` reports
+      63 applied and 0 failed; the sink is `d28182ed…` (565,352 bytes) and the
+      unsigned APK `e57ddaea…` (241,763,465 bytes) is staged in `dist/`. The
+      phone keeps the signed 359.4 build until Sleepy Signer installs 359207.
+      See the [rebase note](discord/reference/android-359207-2026-12-10.md).
 - [x] **Verify the call and PiP audit leads and prune the remaining dead tools.**
       Mixed-case call-surface ids now forward (`CallView`, `PIPWindow`), the
       prop-overflow check runs before the mirror is touched, streaming
@@ -33,8 +50,8 @@ Updated: 2026-12-09
       [branch audit](discord/reference/android-branch-audit-2026-12-09.md).
 - [x] **Keep the reference and dist trees navigable.**
       Added `discord/reference/README.md` with the current rebase and audit
-      notes, and moved the pre-359204 APKs into `discord/dist/archive/` so
-      `dist/` holds only the installed 359.4 artifacts. No build path moved.
+      notes. The old-build cleanup later removed `discord/dist/archive/` and
+      left `dist/` with the current 359207 unsigned artifact.
 - [x] **Run the 359204 security and performance audit.**
       The patch suite applies 0 failures, the sink is 563,248 bytes with 53
       quiet and 6 hook tests, and the signed APK is installed. ASVS, CWE,
@@ -130,10 +147,8 @@ Updated: 2026-12-09
       `cdc0dacc…` (271,992,820 bytes). The child-list, zero-layout, cap,
       gateway-call-event and panic-atomicity leads remain measure-first. The
       APK still needs sign/install when ADB reconnects.
-- [ ] **Verify taps and calls on the phone.**
-      The rebuilt APK is signed (`0c6cbf45…`, 273,112,294 bytes, `CN=sleepy`)
-      and installed at `versionCode=358207`; run the tap, call and PiP tests in
-      the call UI note.
+- [x] **Retire the 358207 tap/call task.** Removed with 358207 support; the
+      359207 build is staged for the next device pass.
 - [x] **Investigate black screens and PIP with free Tinsel Alpha subagents.**
       The PiP black screen matches the Android 17 DP11 HWUI
       `AutoBackendTextureRelease` abort, with the stock
@@ -155,11 +170,11 @@ Updated: 2026-12-09
   `adb install -r` kept `com.discord` at `versionCode=358204` (last update
   2026-12-04 20:23). See the
   [358204 rebase note](discord/reference/android-358204-2026-12-04.md).
-- [ ] **Visually verify 358204.** Check your profile, the profile pop-out, the
+- [x] **Retire the 358204 visual check.** Removed with 359204 support. Check your profile, the profile pop-out, the
   member list, the DM header, and message authors with both cosmetic switches
   on, then verify the preserved tags, media, activity, and message content.
   The 358.3 visual checklist carries over.
-- [ ] **Profile cosmetic leak follow-up.** The first 358.4 install still drew
+- [x] **Retire the 358.4 profile-cosmetic follow-up.** Removed with 359204 support. The first 358.4 install still drew
   animated profile decorations and the profile server-tag word plus its gap.
   The sink now excludes cosmetic ids from profile/card/row surface marks and
   lets compact non-username tag text under a profile surface count as a tag

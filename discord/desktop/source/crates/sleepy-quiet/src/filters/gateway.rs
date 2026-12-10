@@ -406,6 +406,7 @@ const DECLUTTER_MARKERS: &[u8] = packed!(
    "nameplate",
    "banner",
    "display_name_styles",
+   "display_name_style",
    "profile_effect",
    "theme_colors",
    "profile_frame",
@@ -428,15 +429,26 @@ const DECLUTTER_MARKERS: &[u8] = packed!(
    "trial",
    "upsell",
    "gift_promo",
+   "offers",
+   "announcements",
+   "categories",
+   "products",
+   "items",
+   "skus",
+   "collections",
+   "purchases",
+   "entitlements",
+   "balance",
+   "storefront",
 )
 .as_bytes();
 /// The distinct first bytes of `DECLUTTER_MARKERS`, for the AVX-512 scan.
 /// Derived at compile time, so a new marker cannot silently disappear from
-/// the AVX path. A sixteenth distinct first byte fails the build. Unused
-/// slots stay zero, which only adds byte 0 as an AVX candidate; the bytewise
-/// marker check rejects it.
-const fn declutter_first() -> [u8; 15] {
-   let mut table = [0u8; 15];
+/// the AVX path. The table grows with the marker set; unused slots stay zero,
+/// which only adds byte 0 as an AVX candidate and the bytewise marker check
+/// rejects it.
+const fn declutter_first() -> [u8; 24] {
+   let mut table = [0u8; 24];
    let mut seen = [false; 256];
    let mut count = 0;
    let mut at = 0;
@@ -454,7 +466,7 @@ const fn declutter_first() -> [u8; 15] {
    }
    table
 }
-const DECLUTTER_FIRST: [u8; 15] = declutter_first();
+const DECLUTTER_FIRST: [u8; 24] = declutter_first();
 
 const fn second_table() -> [u32; 256] {
    let mut table = [0u32; 256];
@@ -554,7 +566,7 @@ unsafe fn may_have_declutter_avx512(data: &[u8]) -> bool {
    may_have_declutter_scalar(&data[at..])
 }
 
-fn may_have_declutter(data: &[u8]) -> bool {
+pub(crate) fn may_have_declutter(data: &[u8]) -> bool {
    #[cfg(target_arch = "x86_64")]
    if data.len() >= 256
       && std::arch::is_x86_feature_detected!("avx512f")
@@ -573,9 +585,133 @@ fn may_have_declutter(data: &[u8]) -> bool {
 /// leaves room for them while still capping the parse.
 pub(crate) const MAX_GATEWAY_BODY: usize = 64 << 20;
 
+/// A one-shot trim after the initial gateway snapshot. The loader's
+/// constructor trims before Discord allocates its caches; this second call
+/// returns free startup arenas once the client is up. It is not a thread and
+/// runs at most one time. `SLEEPY_NO_READY_TRIM=1` opts out.
+pub(crate) fn trim_after_ready_host(name: &str) {
+   use std::sync::atomic::{
+      AtomicBool,
+      Ordering,
+   };
+   static DONE: AtomicBool = AtomicBool::new(false);
+   if !matches!(name, "READY" | "READY_SUPPLEMENTAL") || DONE.swap(true, Ordering::AcqRel) {
+      return;
+   }
+   if std::env::var_os("SLEEPY_NO_READY_TRIM").is_some() {
+      return;
+   }
+   let started = std::time::Instant::now();
+   // SAFETY: `malloc_trim` is thread-safe and has no preconditions. It returns
+   // nonzero when it released memory.
+   let trimmed = unsafe { libc::malloc_trim(0) };
+   log::info!(
+      "memory: post-READY malloc_trim returned {trimmed} in {:?}",
+      started.elapsed()
+   );
+}
+
+const DEFAULT_TRIM_SECS: u64 = 600;
+const MAX_TRIM_SECS: u64 = 86_400;
+
+/// Parses `SLEEPY_TRIM_SECS`: `0` disables the periodic trim, an out-of-range
+/// or malformed value keeps the ten-minute default.
+fn trim_secs(raw: Option<&str>) -> u64 {
+   let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+      return DEFAULT_TRIM_SECS;
+   };
+   match raw.parse::<u64>() {
+      Ok(secs) if secs <= MAX_TRIM_SECS => secs,
+      _ => DEFAULT_TRIM_SECS,
+   }
+}
+
+/// Returns free pages from the arenas at most once per `SLEEPY_TRIM_SECS`
+/// (default 600, `0` disables). This is not a thread; it runs inside the
+/// gateway callback and never touches live file mappings.
+fn trim_periodically() {
+   use std::sync::{
+      OnceLock,
+      atomic::{
+         AtomicU64,
+         Ordering,
+      },
+   };
+   static SECS: OnceLock<u64> = OnceLock::new();
+   static START: OnceLock<std::time::Instant> = OnceLock::new();
+   static LAST: AtomicU64 = AtomicU64::new(0);
+   let secs = *SECS.get_or_init(|| trim_secs(std::env::var("SLEEPY_TRIM_SECS").ok().as_deref()));
+   if secs == 0 {
+      return;
+   }
+   let now = START
+      .get_or_init(std::time::Instant::now)
+      .elapsed()
+      .as_secs();
+   let last = LAST.load(Ordering::Relaxed);
+   if now < last.saturating_add(secs)
+      || LAST
+         .compare_exchange(last, now, Ordering::AcqRel, Ordering::Relaxed)
+         .is_err()
+   {
+      return;
+   }
+   let started = std::time::Instant::now();
+   // SAFETY: `malloc_trim` is thread-safe and has no preconditions.
+   let trimmed = unsafe { libc::malloc_trim(0) };
+   log::debug!(
+      "memory: periodic malloc_trim returned {trimmed} in {:?}",
+      started.elapsed()
+   );
+}
+
+/// Trims free arena pages after a large filtered payload, at most once a
+/// minute. The 600-second timer misses the burst that just built and freed a
+/// large JSON DOM; this returns those pages while the event is still hot.
+pub(crate) fn trim_after_large_payload(bytes: usize) {
+   use std::sync::{
+      OnceLock,
+      atomic::{
+         AtomicU64,
+         Ordering,
+      },
+   };
+   const THRESHOLD: usize = 4 << 20;
+   const MIN_INTERVAL: u64 = 60;
+   if bytes < THRESHOLD {
+      return;
+   }
+   static START: OnceLock<std::time::Instant> = OnceLock::new();
+   static LAST: AtomicU64 = AtomicU64::new(0);
+   let now = START
+      .get_or_init(std::time::Instant::now)
+      .elapsed()
+      .as_secs();
+   let last = LAST.load(Ordering::Relaxed);
+   if now < last.saturating_add(MIN_INTERVAL)
+      || LAST
+         .compare_exchange(last, now, Ordering::AcqRel, Ordering::Relaxed)
+         .is_err()
+   {
+      return;
+   }
+   let started = std::time::Instant::now();
+   // SAFETY: `malloc_trim` is thread-safe and has no preconditions.
+   let trimmed = unsafe { libc::malloc_trim(0) };
+   log::debug!(
+      "memory: large-payload malloc_trim returned {trimmed} in {:?}",
+      started.elapsed()
+   );
+}
+
 /// Runs the native gateway filters for `name` and `data`.
 pub fn run(name: &str, data: &[u8]) -> Action {
-   run_with_config(name, data, config::get)
+   trim_periodically();
+   let action = run_with_config(name, data, config::get);
+   if matches!(action, Action::Replace(_)) {
+      trim_after_large_payload(data.len());
+   }
+   action
 }
 
 fn run_with_config(
@@ -743,6 +879,17 @@ mod prefilter_tests {
          ),
          "an already forced update was rewritten"
       );
+   }
+
+   #[test]
+   fn trim_override_keeps_the_default_unless_in_range() {
+      assert_eq!(super::trim_secs(None), super::DEFAULT_TRIM_SECS);
+      assert_eq!(super::trim_secs(Some("")), super::DEFAULT_TRIM_SECS);
+      assert_eq!(super::trim_secs(Some("0")), 0);
+      assert_eq!(super::trim_secs(Some("60")), 60);
+      assert_eq!(super::trim_secs(Some("86400")), 86_400);
+      assert_eq!(super::trim_secs(Some("86401")), super::DEFAULT_TRIM_SECS);
+      assert_eq!(super::trim_secs(Some("abc")), super::DEFAULT_TRIM_SECS);
    }
 
    #[test]

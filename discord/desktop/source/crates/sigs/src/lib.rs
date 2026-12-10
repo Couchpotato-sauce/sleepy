@@ -8,8 +8,10 @@
 //!
 //! This crate targets Linux `x86_64` Desktop Phoenix only.
 
-#[cfg(not(feature = "phoenix-101081"))]
-compile_error!("phoenix-sigs is built for Phoenix 2.0.101081; enable `phoenix-101081`");
+#[cfg(not(feature = "phoenix-101368"))]
+compile_error!(
+   "phoenix-sigs is built for Phoenix 2.0.101368; enable `phoenix-101368`"
+);
 
 pub mod desktop;
 #[cfg(feature = "file")]
@@ -17,8 +19,8 @@ pub mod file;
 pub mod http;
 pub mod registry;
 
-/// The shipped Phoenix desktop build target.
-pub const TARGET: &str = "101081";
+/// The shipped Phoenix desktop build targets.
+pub const TARGET: &str = "multi";
 
 /// What a locator found, or why this build does not match it.
 pub type Found<T> = Result<T, String>;

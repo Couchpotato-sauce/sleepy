@@ -72,6 +72,7 @@ pub struct Flags {
    pub profile_decorations: bool,
    pub orbs: bool,
    pub voice_summary: bool,
+   pub profile_dividers: bool,
    pub system_font: bool,
    pub hide_friend_requests: bool,
    pub hide_message_requests: bool,
@@ -89,6 +90,7 @@ const FLAG_HIDE_MESSAGE_REQUESTS: u16 = 1 << 8;
 const FLAG_SERVER_TAGS: u16 = 1 << 9;
 const FLAG_ORBS: u16 = 1 << 10;
 const FLAG_VOICE_SUMMARY: u16 = 1 << 11;
+const FLAG_PROFILE_DIVIDERS: u16 = 1 << 12;
 const FLAGS_READY: u16 = 1 << 15;
 
 static FLAGS: AtomicU16 = AtomicU16::new(0);
@@ -122,6 +124,9 @@ fn flag_bits(config: &Config) -> u16 {
    if config.declutter.voice_summary {
       bits |= FLAG_VOICE_SUMMARY;
    }
+   if config.declutter.profile_dividers {
+      bits |= FLAG_PROFILE_DIVIDERS;
+   }
    if config.system_font {
       bits |= FLAG_SYSTEM_FONT;
    }
@@ -145,6 +150,7 @@ fn flags_from_bits(bits: u16) -> Flags {
       profile_decorations: bits & FLAG_PROFILE_DECORATIONS != 0,
       orbs: bits & FLAG_ORBS != 0,
       voice_summary: bits & FLAG_VOICE_SUMMARY != 0,
+      profile_dividers: bits & FLAG_PROFILE_DIVIDERS != 0,
       system_font: bits & FLAG_SYSTEM_FONT != 0,
       hide_friend_requests: bits & FLAG_HIDE_FRIEND_REQUESTS != 0,
       hide_message_requests: bits & FLAG_HIDE_MESSAGE_REQUESTS != 0,
@@ -198,6 +204,8 @@ pub struct Declutter {
    /// scroll anchors, whose geometry changes as people join and leave and
    /// shifts the channel list.
    pub voice_summary: bool,
+   /// Hide the profile popout's section dividers and spacers.
+   pub profile_dividers: bool,
 }
 
 impl Declutter {
@@ -229,6 +237,7 @@ impl Default for Declutter {
          server_boost: true,
          server_shop: true,
          voice_summary: true,
+         profile_dividers: true,
       }
    }
 }
@@ -471,7 +480,7 @@ fn private(path: &std::path::Path) {
    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
    if let Ok(file) = std::fs::OpenOptions::new()
       .read(true)
-      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
       .open(path)
       // SAFETY: geteuid has no preconditions.
       && file.metadata().is_ok_and(|meta| meta.is_file() && meta.uid() == unsafe { libc::geteuid() })
@@ -495,7 +504,7 @@ pub fn init() {
                .write(true)
                .create_new(true)
                .mode(0o600)
-               .custom_flags(libc::O_NOFOLLOW)
+               .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
                .open(&path)?;
             file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
             file.write_all(text.as_bytes())?;
@@ -618,7 +627,7 @@ pub fn set_bool(key: &str, value: bool) -> bool {
          .write(true)
          .create_new(true)
          .mode(0o600)
-         .custom_flags(libc::O_NOFOLLOW)
+         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
          .open(&tmp)?;
       file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
       file.write_all(text.as_bytes())?;

@@ -4,7 +4,7 @@ Sleepy is a patched Discord Phoenix client for Linux x86_64. It runs the
 native Phoenix tree with a small `LD_PRELOAD` loader and no JavaScript
 runtime: no QuickJS, no `.js` plugins, no webview, and no daemon.
 
-- App: Discord Phoenix 2.0.101081
+- App: Discord Phoenix 2.0.101368 (Canary); older desktop builds are not supported
 - Loader: `discord/desktop/native/libphoenix.so`
 - Install: `discord/desktop/arch/PKGBUILD` (pacman) or
   `discord/desktop/install-user.sh` (rootless)
@@ -30,43 +30,27 @@ runtime: no QuickJS, no `.js` plugins, no webview, and no daemon.
 
 ## Performance
 
-The loader size and December 9 sandbox rows are current; other performance
-numbers are historical samples from December 2–4, 2026. The
-launcher skip measurement is from the December 4 stub harness. See the
-[101081 port note](discord/reference/desktop-101081-port-2026-12-09.md) for
-current artifact hashes; the [2498 release verification](discord/reference/codex-final-2026-12-04.md)
-and the [loader optimization note](discord/reference/desktop-perf-audit-2026-12-04.md)
-are historical.
+The loader and launcher rows are current. See the
+[101368 note](discord/reference/desktop-101368-2026-12-10.md) and the
+[memory note](discord/reference/desktop-memory-2026-12-10.md) for artifact
+hashes and measurements.
 
 | Workload | Result |
 | --- | ---: |
-| Stripped 101081 loader size (`d9d1d005…`) | 1,209,760 bytes |
-| Warm loader prepare, 101081 with the packaged seed (3 runs) | 3.06–4.44 ms |
-| Cold loader prepare, 101081 sandbox | 251–764 ms |
-| Stripped 2498 loader size (historical, `fe7cf2fe…`) | 1,197,472 bytes |
-| Warm loader prepare, 2498 with seed + font override (`38b384be…`, 6 runs) | 3.91 ms median (3.81–4.41 ms) |
-| Cosmetic patch installation, same sandbox | 165 µs median (149–183 µs; 922 µs before batching) |
-| Warm loader prepare, 2498 sandbox (networkless, font pre-resolved) | 2.93 ms |
-| Cold loader prepare, 2498 sandbox | 249 ms |
-| Warm loader prepare, last 2334 full-hook measurement (historical) | 4.88 ms |
-| Warm loader prepare, previous loader in the same session | median 4.17 ms (4.11–4.19 ms) |
+| Stripped 101368 loader size (`48ad3157…`) | 1,211,376 bytes |
+| Warm loader prepare, 101368 with the packaged seed | 3.28–3.52 ms (19 reused) |
+| Cold loader prepare, 101368 sandbox | 808 ms |
 | Store persist write bench, 120 s synthetic replay | 24.4 MB → 3.86 MB (-84.2%) |
 | Dock launch overhead, optimized launcher warm path | 40.9 ms median (49.5 ms before) |
 | Launcher prepare skip vs forced prepare, stub harness | 15.42 ms vs 63.88 ms median (48.46 ms saved) |
 | Dock launch overhead, migration pending | 5.0 s |
 | First seeded start, cold font cache | 182 ms |
 | Cold locator scan, no seed or cache | 1.14 s |
-| Desktop RSS / PSS / VRAM, live `c646fefe…` (idle) | 376,872 kB / 351,189 kB / 69,936 KiB (1.36 GiB board) |
-| Desktop RSS / PSS / VRAM, live `c646fefe…` (active) | 407,644 kB / 383,334 kB / 113,892 KiB |
-| Desktop RSS / PSS / VRAM, live `fe7cf2fe…` (idle) | 355,232 kB / 338,639 kB / 70,056 KiB (589,960 KiB / 0.56 GiB board) |
-| Desktop RSS / PSS / VRAM, live `594321d8…` (warm locator cache) | 395,336 kB / 362,453 kB / 70,112 KiB (1,131,840 KiB / 1.08 GiB board) |
-| Desktop RSS after a cold locator scan, `594321d8…` | 627,084 kB (about 400 MB binary PSS; restart clears it) |
-| Desktop RSS after a cold locator scan, `980c1047…` (stale seed) | 608,672 kB / 577,556 kB PSS (restart clears it) |
-| Live loader prepare at desktop start, `fe7cf2fe…` | 3.55 ms (latest start) |
+
 
 The cold scan runs only after a Discord update or a seed miss. A normal start
-reads the packed seed and does not scan the 467 MB binary. The loader locates
-the host allocator, so HTTP response filters can replace fetched bodies;
+reads the packed seed and does not scan the 436 MB binary. The loader locates
+the host allocator, so HTTP response filters can replace fetched bodies, including streamed responses;
 server and clan tags are removed from gateway data, messages, profiles and
 each profile cache, and the Friends, DM, and tag builders take their own
 no-badge or empty paths for compressed streamed user responses; the shared
@@ -82,74 +66,29 @@ unless `SLEEPY_LOG_PATH` names a file.
 
 ## Memory and VRAM
 
-The historical live `c646fefe…` client (`0.1.0.2334-4`, zero swap) separates
-cleanly across the loader, Phoenix, and the GPU driver:
+The running Phoenix 2.0.101368 client measured 708,612 kB RSS / 586,441 kB
+PSS with 223,040 kB anonymous and 362,208 kB file-backed PSS. By mapping:
+154.5 MB app binary, 124.0 MB heap, 86.2 MB shared libraries, 59.9 MB one
+unnamed anonymous region, 35.6 MB app data and 10.5 MB fonts/caches. The
+client's DRM context held 133,540 KiB VRAM and 2,064 KiB GTT; the 16,304 MiB
+card showed 1,293 MiB used system-wide.
 
-| Component | Idle sample | Active sample | Owner |
-| --- | ---: | ---: | --- |
-| Total RSS / PSS | 376,872 / 351,189 kB | 407,644 / 383,334 kB | All mappings |
-| `Pss_Anon` / `Pss_File` | 103,648 / 247,540 kB | 113,780 / 269,551 kB | Heap+RELRO / mapped files |
-| `discord-phoenix` binary (`r-xp`/`r--p`/`rw-p`) | 197,676 kB PSS | — | Phoenix (incl. 14,036 kB RELRO) |
-| Private heap and arenas (`[heap]`, anon `rw-p`, `[stack]`) | 74,440 kB RSS | — | Phoenix + SQLite pager + glibc |
-| SQLite `cache.sqlite` + `-shm` `mmap` | 31,160 kB PSS | — | Phoenix (`mmap_size = 1 GiB`) |
-| Mesa / `libLLVM` / Vulkan ICDs | 13,495 kB PSS (31,604 kB RSS) | — | GPU driver |
-| Fonts and `fontconfig` caches | 12,521 kB PSS (13,220 kB RSS) | — | Phoenix / FreeType |
-| Shared `.so` libs + `detectable` game DB | 8,323 kB PSS | — | System libs / Phoenix |
-| `libphoenix.so` + trampolines + patched COW | 1,180 + 44 + 148 kB PSS | — | Loader (`0` VRAM) |
-| Process VRAM / GTT (`amdgpu` `fdinfo`) | 69,936–69,952 / 2,052 KiB | 113,892 / 2,052 KiB | Phoenix (`wgpu` / Rive) |
-| Board VRAM (`mem_info_vram_used`, 15.92 GiB total) | 1,425,680 KiB (1.36 GiB) | 1,436,636 KiB | Compositor, browser, desktop apps |
-
-On the 2498-7 loader (`fe7cf2fe…`), the settled post-READY idle sample
-measured RSS 355,232 kB, PSS 338,639 kB, anonymous 106,496 kB, swap 0;
-process VRAM/GTT 70,056/2,052 KiB; board VRAM used 589,960 KiB of 15.92 GiB.
-The loader prepared in 3.55 ms at that start. The active row above is the
-previous-loader session; no active re-measurement was taken.
-
-On the installed loader, the first start after the locator key
-changed cold-scanned the 467 MB binary and settled at 608,672 kB RSS /
-577,556 kB PSS, because the shipped seed still carried the old
-`phoenix_sigs::SOURCE` key. The seed is regenerated (`7045b45b…`, 22,147
-bytes) and now reuses all 17 entries. The warm-cache sample above (395,336 kB
-RSS / 362,453 kB PSS, 121,992 kB anonymous, 70,112 KiB process VRAM) is from
-the `594321d8…` build over the same seed-reuse path. The `38b384be…` build
-packs the loader's string lists; a 1 px divider hook was removed after it
-left the client with a black screen, so the account-menu separators remain. See the
-[memory note](discord/reference/desktop-memory-2026-12-04.md).
-
-Detailed `smaps` totals in the idle breakdown came from a 364,804 kB RSS /
-338,983 kB PSS (`92,528 kB` anon, `246,454 kB` file) snapshot right after the
-baseline check; the loader owns only `libphoenix.so` (`1,180 kB`), 11 anonymous
-4 KiB RX trampoline pages (`44 kB`), `37` copy-on-write patched text pages
-(`148 kB`), the `sleepy-config` watcher thread, and small startup/in-flight tables
-(with its call index freed and one `malloc_trim(0)` at the end of `prepare`).
-
-- **SQLite, atlases, swapchain, and pools.** Phoenix maps `cache.sqlite`
-  (`45.01 MB`) with `PRAGMA mmap_size = 1 GiB` and opens two connections; the
-  loader's `cache_size = -16384` patch adds up to 16 MiB of anonymous pager
-  cache per connection (`32 MiB` ceiling vs `4,000 KiB` stock). GPUI defaults
-  `GPUI_IMAGE_PAGE_BUDGET_MIB` to 64 MiB (`6` idle sweeps) alongside glyph,
-  path, effect, and Rive Vulkan atlases; `drm-shared-vram` accounts for 20–30 MiB
-  of shared Wayland swapchain buffers and `drm-purgeable-vram` holds 10,752 KiB
-  of driver pool. Idle `drm-engine-enc` reflects only the 1.3 ms startup probe,
-  with zero video decoder pools allocated outside active streams.
-- **Board total.** Phoenix uses 4.9–8.0% of board VRAM; the rest belongs to
-  `cosmic-comp`, browsers, editors, Xwayland, and Steam (`fdinfo` sums exceed
-  `mem_info_vram_used` because shared Wayland `dmabuf` buffers count on both the
-  client and compositor).
-- **Decisions.** No memory or VRAM patch was added. `MADV_DONTNEED` over live
-  mappings, `MADV_PAGEOUT`/forced swap, a loader trim thread (Phoenix already
-  runs `malloc-trim` under `MALLOC_ARENA_MAX=2`), shrinking
-  `GPUI_IMAGE_PAGE_BUDGET_MIB`, and adding a second host are rejected because
-  they hurt stability or frame/voice latency for minimal steady-state gain.
+The loader trims free arena pages once after `READY` and then at most every
+`SLEEPY_TRIM_SECS` seconds (default 600, `0` disables); it also trims after a
+filtered payload above 4 MiB. The store defaults to an 8,192 KiB SQLite page
+cache (`SLEEPY_SQLITE_CACHE_KIB` raises or lowers it), and the launcher keeps
+`MALLOC_ARENA_MAX=2` plus fixed mmap/trim thresholds. The complete breakdown,
+the omitted ideas and the VRAM owner are in the
+[memory note](discord/reference/desktop-memory-2026-12-10.md).
 
 ## Disk activity
 
-Four file families write under `~/.local/share/discord-phoenix/` in the active
-`c646fefe…` client:
+Four file families write under `~/.local/share/discord-phoenix/` in the
+active client:
 
 - **`store/<profile>/cache.sqlite`, `-wal`, `-shm`.** Primary writer; the loader
   widens Phoenix's persist debounce from 2 s to 120 s and SQLite `cache_size`
-  from 2,000 KiB to 16,384 KiB while keeping `wal_autocheckpoint = 1000` (~8 MB)
+  from 2,000 KiB to 8,192 KiB while keeping `wal_autocheckpoint = 1000` (~8 MB)
   and Phoenix's 300 s `PRAGMA wal_checkpoint(TRUNCATE)` maintenance cycle.
 - **`media/accounts/<id>/{small,large}/`.** Content-addressed avatars and image
   thumbnails (`8,699` files, `145.8 MiB` on disk), written on channel/media
@@ -164,7 +103,7 @@ Four file families write under `~/.local/share/discord-phoenix/` in the active
 App logs, `voice-logs/`, `crashes/`, and `perf-run.json` redirect to `/dev/null`
 (`0 B` on disk).
 
-| 60-second window (`c646fefe…`) | `write_bytes` | `wchar` | `syscw` | Primary activity |
+| 60-second window | `write_bytes` | `wchar` | `syscw` | Primary activity |
 | --- | ---: | ---: | ---: | --- |
 | Idle, between 120 s flushes | +0 | +18,721 | +2,167 | `eventfd`/pipe wakeups (~8 B/write) |
 | Idle, across one 120 s flush | +2,682,880 B (2.56 MiB) | +2,670,049 | +3,532 | WAL `0 -> 2.65 MB`, 1 media mtime |

@@ -186,7 +186,7 @@ unsafe extern "C" fn detour(
          log::error!("quiet: gateway filter panicked; forwarding unchanged");
          Action::Keep
       });
-   match action {
+   let result = match action {
       Action::Keep => call(gateway, id, out, store, event, ctx),
       Action::Drop => ok(out),
       Action::Replace(json) => {
@@ -196,5 +196,9 @@ unsafe extern "C" fn detour(
          };
          call(gateway, id, out, store, &replaced, ctx)
       },
-   }
+   };
+   // The host handler has now built the READY caches; return free arena pages
+   // once.
+   gateway::trim_after_ready_host(name);
+   result
 }

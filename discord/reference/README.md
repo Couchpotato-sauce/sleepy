@@ -5,8 +5,10 @@ They are not user guides; the changelog and the top-level README are.
 
 ## Current build
 
-- [Phoenix 2.0.101081 port](desktop-101081-port-2026-12-09.md) — build,
-  locator recipes, artifacts and gates.
+- [Phoenix 2.0.101368 port](desktop-101368-2026-12-10.md) — canary build,
+  access gate, HTTP/persist/count/settings recipes, artifacts and gates.
+- [Desktop and Android audit](desktop-101368-audit-2026-12-10.md) — the
+  December 10 ASVS/CWE review, applied fixes and accepted risks.
 - [Security audit](desktop-security-audit-2026-12-09.md) — dependencies,
   unsafe boundaries and ASVS/CWE/OWASP review.
 - [Performance audit](desktop-perf-audit-2026-12-09.md) — prepare time,
@@ -17,6 +19,15 @@ They are not user guides; the changelog and the top-level README are.
   applied panic boundaries and rejected size ideas.
 - [VC-list jitter review](desktop-vc-jitter-2026-12-09.md) — voice-summary and
   voice-category-anchor hides, the joined-channel NOP and model passes.
+- [Desktop and Android audits](desktop-audits-2026-12-10.md) — separate
+  performance, security and cleanliness audits, applied fixes and accepted
+  risks.
+- [Desktop UI cleanup](desktop-ui-2026-12-10.md) — channel-list marker,
+  seek and reveal sites, boost header skip, Checkpoint promo and profile
+  divider hides, and the old-build removals.
+- [Desktop memory and VRAM](desktop-memory-2026-12-10.md) — the running
+  client's PSS breakdown, its DRM memory, the post-READY and periodic trims,
+  the SQLite cache override and the lld ICF size saving.
 - [Sunbird and Gerrit review](sunbird-gerrit-2026-12-09.md) — upstream
   changes considered for the port.
 - [Embed font fix](desktop-embed-font-2026-12-09.md) — the `resolve_font`
@@ -28,6 +39,7 @@ They are not user guides; the changelog and the top-level README are.
 
 ## Historical
 
-Older dated notes stay in place for their measurements. Notes that describe
-the 2498 or 100825 trees are porting references only; they are not current
-behaviour.
+Older dated notes stay in place for their measurements. The
+[101081 port](desktop-101081-port-2026-12-09.md) and the notes that describe
+the 2498 or 100825 trees are porting history only; the loader accepts 101368
+and nothing else.

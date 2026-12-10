@@ -27,7 +27,7 @@ type StyleMutFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
 static ORIGINAL_A: OnceLock<IdFn> = OnceLock::new();
 static ORIGINAL_B: OnceLock<IdFn> = OnceLock::new();
 static ORIGINAL_ELEM: [OnceLock<IdElemFn>; 2] = [const { OnceLock::new() }; 2];
-static ORIGINAL_NAMED: OnceLock<IdNamedFn> = OnceLock::new();
+static ORIGINAL_NAMED: [OnceLock<IdNamedFn>; 3] = [const { OnceLock::new() }; 3];
 static ORIGINAL_MESSAGE_BADGE: OnceLock<IdMessageFn> = OnceLock::new();
 static IMAGE: std::sync::atomic::AtomicPtr<Image<'static>> =
    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
@@ -79,6 +79,7 @@ const UPSELL_PREFIXES: &[u8] = packed!(
    "gift-promo",
    "server-tag-upsell",
    "profile-upsell",
+   "profile-checkpoint-",
    "guild-profile-cta",
    "collectibles-shop",
    "storefront-",
@@ -147,6 +148,12 @@ const DECORATION_PREFIXES: &[u8] = packed!(
    "profile_badge",
    "profile-card-badge",
    "profile-card_badge",
+   "profile-card-banner",
+   "profile-card-effect",
+   "profile-card-frame",
+   "profile-embed-frame",
+   "identity-embed-badge",
+   "identity-badge",
    "profile-embed-badge",
    "profile_embed_badge",
    "username-badges",
@@ -158,6 +165,20 @@ const DECORATION_PREFIXES: &[u8] = packed!(
    "account-edit",
 )
 .as_bytes();
+
+/// Profile popout section dividers and spacers. Hide only the id-bearing
+/// wrapper; the child `divider-hold`/`{}-{}` nodes caused a blank screen when
+/// hidden in an earlier build.
+const PROFILE_DIVIDER_PREFIXES: &[u8] = packed!(
+   "profile-live-divider",
+   "profile-voice-divider",
+   "profile-stream-divider",
+)
+.as_bytes();
+
+fn is_profile_divider(id: &[u8]) -> bool {
+   starts_with_any(id, PROFILE_DIVIDER_PREFIXES)
+}
 
 fn starts_with_any(id: &[u8], prefixes: &[u8]) -> bool {
    let Some(&first) = id.first() else {
@@ -222,6 +243,15 @@ const TAG_PREFIXES: &[u8] = packed!(
    "tag-pill",
    "pinned-first-message-tag",
    "fw-voice-user-tag",
+   "reply-badge",
+   "reply-tag",
+   "tag-bullet",
+   "profile-card-tag",
+   "profile-official-tag",
+   "profile-app-tag",
+   "command-tag",
+   "command-target-tag",
+   "thread-tag",
    "gp-preview-tag",
    "guild-badge",
    "gp-guild-badge",
@@ -268,6 +298,7 @@ const COMPOSER_PREFIXES: &[u8] = packed!(
 /// Server boost surfaces: the boost tab, the server settings page, the goal
 /// menu, applied boost cards and the boost marketing page.
 const BOOST_PREFIXES: &[u8] = packed!(
+   "bp-",
    "guild-powerups",
    "boost-goal",
    "applied-boosts",
@@ -393,7 +424,7 @@ pub fn install(image: &Image<'static>) {
 /// so the two `&str` hooks never see ids such as the `guild-powerups` card.
 /// The prologue hits include unrelated builders; the shared element offset
 /// after the context accessor identifies the id variants this build uses.
-/// 101081 has two: the plain div id and the stateful/child variant.
+/// The build has two: the plain div id and the stateful/child variant.
 fn install_element_id(image: &Image<'static>) {
    let hits = crate::locs::find_bytes(image, "scan:divhide-element-id", &ELEM_PROLOGUE);
    let candidates = hits
@@ -443,8 +474,9 @@ fn install_element_id(image: &Image<'static>) {
    }
 }
 
-/// The `Div::id((&str, u64))` variant has three prologue hits; only the one
-/// with the `+0x390` sentinel check is this build's tag pill entry.
+/// The `Div::id((&str, u64))` variant appears as one to three identical
+/// monomorphizations on the supported builds; each has the `+0x390` sentinel
+/// check and the same tuple ABI.
 fn install_named_integer(image: &Image<'static>) {
    let hits = crate::locs::find_bytes(image, "scan:divhide-named-integer", &NAMED_PREFIX);
    let candidates = hits
@@ -457,36 +489,43 @@ fn install_named_integer(image: &Image<'static>) {
          })
       })
       .collect::<Vec<_>>();
-   if candidates.len() != 1 {
+   if candidates.is_empty() || candidates.len() > ORIGINAL_NAMED.len() {
       log::warn!(
-         "div rows: Div::id((&str, u64)) found {} candidates, expected 1; leaving tag pills stock",
-         candidates.len()
+         "div rows: Div::id((&str, u64)) found {} candidates, expected 1 to {}; leaving tag pills stock",
+         candidates.len(),
+         ORIGINAL_NAMED.len()
       );
       return;
    }
-   let func = candidates[0];
    let prologue = phoenix_hook::pattern::Pattern::new(
       "41 57 41 56 53 48 83 EC 30 48 89 F3 49 89 FE 0F 10 02 48 8B 42 10 C6 44 24 08 05",
    );
-   // SAFETY: constructor time, before Discord's threads. The trampoline is
-   // published before the entry patch, and the candidate has the checked
-   // prologue and sentinel sequence.
-   let hooked = unsafe {
-      image.hook_entry_with(
-         func,
-         prologue,
-         NAMED_PREFIX.len(),
-         detour_named as *const () as usize,
-         |trampoline| {
-            // SAFETY: the trampoline replays the displaced prologue.
-            let original = std::mem::transmute::<usize, IdNamedFn>(trampoline);
-            let _ = ORIGINAL_NAMED.set(original);
-         },
-      )
-   };
-   match hooked {
-      Ok(_) => log::info!("div rows: NamedInteger tag hide hooked @ {func:#x}"),
-      Err(err) => log::warn!("div rows: NamedInteger @ {func:#x}: {err}"),
+   let detours = [
+      detour_named_0 as *const () as usize,
+      detour_named_1 as *const () as usize,
+      detour_named_2 as *const () as usize,
+   ];
+   for (index, &func) in candidates.iter().enumerate() {
+      // SAFETY: constructor time, before Discord's threads. The trampoline is
+      // published before the entry patch, and the candidate has the checked
+      // prologue and sentinel sequence.
+      let hooked = unsafe {
+         image.hook_entry_with(
+            func,
+            prologue,
+            NAMED_PREFIX.len(),
+            detours[index],
+            |trampoline| {
+               // SAFETY: the trampoline replays the displaced prologue.
+               let original = std::mem::transmute::<usize, IdNamedFn>(trampoline);
+               let _ = ORIGINAL_NAMED[index].set(original);
+            },
+         )
+      };
+      match hooked {
+         Ok(_) => log::info!("div rows: NamedInteger tag hide hooked @ {func:#x}"),
+         Err(err) => log::warn!("div rows: NamedInteger @ {func:#x}: {err}"),
+      }
    }
 }
 
@@ -494,26 +533,29 @@ fn install_named_integer(image: &Image<'static>) {
 /// inline. Its Div core lands at `out+0x188`; hide it for the exact
 /// `gp-guild-badge` name.
 fn install_message_badge(image: &Image<'static>) {
-   let Some(base) = image.segments.iter().map(|segment| segment.addr).min() else {
-      log::warn!("div rows: no image base for the message badge builder");
-      return;
-   };
-   let Some(func) = base.checked_add(0x10b_0279c) else {
-      log::warn!("div rows: message badge address overflowed");
-      return;
-   };
-   if !image.is_function(func) {
-      log::warn!("div rows: message badge builder missing");
+   // The generic `ElementId::Name` builder copies its Div core to `out+0x188`.
+   // Its 15-byte entry plus that copy identifies it on both build targets.
+   const PREFIX: [u8; 15] = [
+      0x41, 0x57, 0x41, 0x56, 0x53, 0x48, 0x81, 0xEC, 0x70, 0x01, 0x00, 0x00, 0x48, 0x89, 0xCB,
+   ];
+   let candidates = crate::locs::find_bytes(image, "scan:divhide-message-badge", &PREFIX)
+      .into_iter()
+      .filter(|&func| image.is_function(func))
+      .filter(|&func| {
+         image.read(func, 0x240).is_some_and(|code| {
+            code.windows(7)
+               .any(|w| w == [0x49, 0x8d, 0xbe, 0x88, 0x01, 0x00, 0x00])
+         })
+      })
+      .collect::<Vec<_>>();
+   if candidates.len() != 1 {
+      log::warn!(
+         "div rows: message badge builder found {} candidates, expected 1",
+         candidates.len()
+      );
       return;
    }
-   let tail = image.read(func, 0x240).unwrap_or_default();
-   if !tail
-      .windows(7)
-      .any(|w| w == [0x49, 0x8d, 0xbe, 0x88, 0x01, 0x00, 0x00])
-   {
-      log::warn!("div rows: message badge Div offset changed; leaving it stock");
-      return;
-   }
+   let func = candidates[0];
    // 15 bytes of the entry make the displaced span long enough for an
    // absolute jump and end on an instruction boundary.
    let prologue = phoenix_hook::pattern::Pattern::new(
@@ -557,7 +599,7 @@ unsafe extern "C" fn detour_message_badge(
       }
       // SAFETY: the caller's name is live for the call.
       let name = unsafe { std::slice::from_raw_parts(name_ptr, name_len) };
-      name == b"gp-guild-badge"
+      is_server_tag(name)
    }))
    .unwrap_or(false);
    // SAFETY: forwards the builder's own arguments to the original.
@@ -578,14 +620,15 @@ unsafe extern "C" fn detour_message_badge(
    ret
 }
 
-unsafe extern "C" fn detour_named(
+unsafe fn detour_named_with(
+   index: usize,
    out: *mut u8,
    cx: *mut u8,
    tuple: *const u8,
 ) -> *mut u8 {
-   let tag = catch_unwind(AssertUnwindSafe(|| {
-      if tuple.is_null() || !config::flags().server_tags {
-         return false;
+   let flags = catch_unwind(AssertUnwindSafe(|| {
+      if tuple.is_null() {
+         return IdFlags::default();
       }
       // SAFETY: the caller's tuple is live for the call and holds
       // `{name ptr, name len, u64}`.
@@ -593,27 +636,34 @@ unsafe extern "C" fn detour_named(
       // SAFETY: the length word is inside the same live tuple.
       let len = unsafe { std::ptr::read_unaligned(tuple.add(8).cast::<usize>()) };
       if ptr < 0x10000 || len == 0 || len >= 64 {
-         return false;
+         return IdFlags::default();
       }
       // SAFETY: the tuple's name is live for the call.
       let name = unsafe { std::slice::from_raw_parts(ptr as *const u8, len) };
-      name.starts_with(b"guild-badge") || name.starts_with(b"gp-guild-badge")
+      classify(name, config::flags())
    }))
-   .unwrap_or(false);
+   .unwrap_or_default();
    // SAFETY: forwards the caller's own arguments to the original.
-   let ret = unsafe { ORIGINAL_NAMED.wait()(out, cx, tuple) };
-   if tag {
-      let _ = catch_unwind(AssertUnwindSafe(|| {
-         apply_style(
-            ret,
-            IdFlags {
-               tag: true,
-               ..IdFlags::default()
-            },
-         );
-      }));
+   let ret = unsafe { ORIGINAL_NAMED[index].wait()(out, cx, tuple) };
+   if flags.hidden() {
+      let _ = catch_unwind(AssertUnwindSafe(|| apply_style(ret, flags)));
    }
    ret
+}
+
+unsafe extern "C" fn detour_named_0(out: *mut u8, cx: *mut u8, tuple: *const u8) -> *mut u8 {
+   // SAFETY: this detour replaced the first NamedInteger entry.
+   unsafe { detour_named_with(0, out, cx, tuple) }
+}
+
+unsafe extern "C" fn detour_named_1(out: *mut u8, cx: *mut u8, tuple: *const u8) -> *mut u8 {
+   // SAFETY: this detour replaced the second NamedInteger entry.
+   unsafe { detour_named_with(1, out, cx, tuple) }
+}
+
+unsafe extern "C" fn detour_named_2(out: *mut u8, cx: *mut u8, tuple: *const u8) -> *mut u8 {
+   // SAFETY: this detour replaced the third NamedInteger entry.
+   unsafe { detour_named_with(2, out, cx, tuple) }
 }
 
 unsafe extern "C" fn detour_a(
@@ -638,12 +688,22 @@ unsafe extern "C" fn detour_b(
 
 /// `SLEEPY_LOG_UI=1` logs the ids and decisions for emoji, reaction,
 /// expression and quick-reaction elements, plus every element a hide rule
-/// matches. Digits are replaced, so the log holds component names rather
-/// than account or channel ids. `Div::id` does not expose chat text.
+/// matches. `SLEEPY_LOG_DIV_IDS=1` logs every Div id, which is useful when a
+/// surface still shows. Digits are replaced, so the log holds component names
+/// rather than account or channel ids. `Div::id` does not expose chat text.
 pub(crate) fn ui_logging() -> bool {
    use std::sync::OnceLock;
    static ENABLED: OnceLock<bool> = OnceLock::new();
-   *ENABLED.get_or_init(|| std::env::var_os("SLEEPY_LOG_UI").is_some())
+   *ENABLED.get_or_init(|| {
+      std::env::var_os("SLEEPY_LOG_UI").is_some()
+         || std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some()
+   })
+}
+
+fn log_all_ids() -> bool {
+   use std::sync::OnceLock;
+   static ENABLED: OnceLock<bool> = OnceLock::new();
+   *ENABLED.get_or_init(|| std::env::var_os("SLEEPY_LOG_DIV_IDS").is_some())
 }
 
 fn ui_interest(id: &[u8]) -> bool {
@@ -666,7 +726,7 @@ fn log_ui(id: &[u8], hidden: bool) {
       collections::HashSet,
       sync::{Mutex, OnceLock, PoisonError},
    };
-   if !ui_logging() || (!ui_interest(id) && !hidden) {
+   if !ui_logging() || (!log_all_ids() && !ui_interest(id) && !hidden) {
       return;
    }
    static SEEN: OnceLock<Mutex<HashSet<Vec<u8>>>> = OnceLock::new();
@@ -705,6 +765,7 @@ struct IdFlags {
    cosmetic: bool,
    orbs:     bool,
    voice:    bool,
+   divider:  bool,
 }
 
 impl IdFlags {
@@ -718,6 +779,7 @@ impl IdFlags {
          || self.cosmetic
          || self.orbs
          || self.voice
+         || self.divider
    }
 }
 
@@ -733,6 +795,7 @@ fn classify(id: &[u8], settings: config::Flags) -> IdFlags {
       orbs:     settings.orbs && is_orb(id),
       voice:    settings.voice_summary
          && (id.starts_with(b"voice-summary") || id.starts_with(b"voice-category-anchor")),
+      divider:  settings.profile_dividers && is_profile_divider(id),
    };
    log_ui(id, result.hidden());
    result
@@ -927,6 +990,14 @@ mod tests {
          &b"profile-embed-card-decoration"[..],
          &b"identity-nameplate-tile"[..],
          &b"identity-decoration"[..],
+         &b"profile-card-banner-art"[..],
+         &b"profile-card-banner"[..],
+         &b"profile-card-frame-back"[..],
+         &b"profile-card-frame-12"[..],
+         &b"profile-card-effect-3"[..],
+         &b"profile-embed-frame-7"[..],
+         &b"identity-embed-badges"[..],
+         &b"identity-badge-2"[..],
          &b"profile-badges"[..],
          &b"profile_badge_row"[..],
          &b"profile-card-badges"[..],
@@ -945,6 +1016,15 @@ mod tests {
          &b"settings-row"[..],
          &b"unread-badge"[..],
          &b"notification-badge"[..],
+         &b"us-profile-card"[..],
+         &b"us-profile-card-list"[..],
+         &b"us-profile-card-list-item"[..],
+         &b"profile-card-avatar"[..],
+         &b"profile-card-header"[..],
+         &b"profile-card-body"[..],
+         &b"profile-card-name"[..],
+         &b"profile-embed-display-name-row"[..],
+         &b"profile-embed-avatar"[..],
       ] {
          assert!(!is_decoration(id), "{:?} was hidden", String::from_utf8_lossy(id));
       }
@@ -1060,6 +1140,15 @@ mod tests {
          &b"friend-tag"[..],
          &b"gdm-tags"[..],
          &b"profile-guild-tag"[..],
+         &b"reply-badge"[..],
+         &b"reply-tag"[..],
+         &b"tag-bullet"[..],
+         &b"profile-card-tag"[..],
+         &b"profile-official-tag"[..],
+         &b"profile-app-tag"[..],
+         &b"command-tag"[..],
+         &b"command-target-tag"[..],
+         &b"thread-tag"[..],
          &b"shell-profile-server-tag"[..],
          &b"guild-tag-badges"[..],
          &b"guild_tag_panel"[..],
@@ -1088,8 +1177,59 @@ mod tests {
    }
 
    #[test]
+   fn hides_the_checkpoint_profile_promo() {
+      assert!(is_row(b"profile-checkpoint-123"));
+      assert!(is_row(b"profile-checkpoint-card"));
+      assert!(!is_row(b"checkpoint-intro-popover-card"));
+      assert!(!is_row(b"checkpoint-share-card-1"));
+      assert!(!is_row(b"checkpoint-music"));
+   }
+
+   #[test]
+   fn classify_applies_the_boost_promo_and_divider_switches() {
+      let flags = config::Flags {
+         server_boost: true,
+         promo_rows: true,
+         profile_dividers: true,
+         ..config::Flags::default()
+      };
+      assert!(classify(b"bp-levels", flags).hidden());
+      assert!(classify(b"bp-boost-info", flags).hidden());
+      assert!(classify(b"profile-checkpoint-card", flags).hidden());
+      assert!(classify(b"profile-voice-divider", flags).hidden());
+      assert!(!classify(b"checkpoint-share-card-1", flags).hidden());
+      assert!(!classify(b"component-divider-1", flags).hidden());
+      let off = config::Flags::default();
+      assert!(!classify(b"bp-levels", off).hidden());
+      assert!(!classify(b"profile-checkpoint-card", off).hidden());
+      assert!(!classify(b"profile-voice-divider", off).hidden());
+   }
+
+   #[test]
+   fn hides_only_profile_section_dividers() {
+      for id in [
+         &b"profile-live-divider-voice-hold-1-2"[..],
+         &b"profile-live-divider-1-2-3"[..],
+         &b"profile-voice-divider"[..],
+         &b"profile-stream-divider"[..],
+      ] {
+         assert!(super::is_profile_divider(id), "{:?} was kept", String::from_utf8_lossy(id));
+      }
+      for id in [
+         &b"component-divider-1"[..],
+         &b"divider-hold"[..],
+         &b"channel-list-drop"[..],
+         &b"profile-bio"[..],
+      ] {
+         assert!(!super::is_profile_divider(id), "{:?} was hidden", String::from_utf8_lossy(id));
+      }
+   }
+
+   #[test]
    fn classifies_boost_and_shop_families() {
       assert!(is_boost(b"guild-powerups-row"));
+      assert!(is_boost(b"bp-levels"));
+      assert!(is_boost(b"bp-modal-configure"));
       assert!(is_boost(b"guild-boosting-marketing"));
       assert!(is_boost(b"tab-boost"));
       assert!(is_boost(b"channel-list-boost-goal"));
@@ -1109,6 +1249,8 @@ mod tests {
       assert!(is_staff(b"dm-header-staff-tag"));
       assert!(!is_staff(b"dm-header-name"));
       assert!(!is_boost(b"dm-boostly"));
+      assert!(!is_boost(b"webp-rs"));
+      assert!(!is_boost(b"abp-card"));
       assert!(!is_shop(b"dm-shopping"));
    }
 

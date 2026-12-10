@@ -9,9 +9,9 @@ version.workspace = true
 crate-type = ["cdylib"]
 
 [features]
-default = ["phoenix-101081"]
-# The shipped target is Phoenix 2.0.101081. Old build recipes are not kept.
-phoenix-101081 = ["phoenix-sigs/phoenix-101081"]
+default = ["phoenix-101368"]
+# Selects the 101368 target. Older build recipes are not kept.
+phoenix-101368 = ["phoenix-sigs/phoenix-101368"]
 # Enables the real-binary locator cache benchmark; the loader build leaves it off.
 file-bench = ["phoenix-sigs/file"]
 

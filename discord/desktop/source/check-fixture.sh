@@ -1,8 +1,8 @@
 #!/bin/sh
-# Validate a Linux 2.0.101081 fixture, including its known locator misses.
+# Validate a supported Linux Phoenix fixture against its known locator gaps.
 set -eu
 if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
-  printf '%s\n' 'Usage: check-fixture.sh <extracted Phoenix 2.0.101081 ELF>' >&2
+  printf '%s\n' 'Usage: check-fixture.sh <extracted Phoenix 2.0.101368 ELF>' >&2
   exit 2
 fi
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -11,26 +11,48 @@ if [ ! -x "$scanner" ]; then
   printf '%s\n' 'Build the release sigscan before checking the fixture.' >&2
   exit 2
 fi
-if ! readelf -n -- "$1" | grep -q 'Build ID: 1bbb78e71769ddf86159727e803a7863dd1673e2$'; then
-  printf '%s\n' 'The fixture is not Phoenix 2.0.101081.' >&2
-  exit 2
-fi
+build_id=$(readelf -n -- "$1" 2>/dev/null | sed -n 's/.*Build ID: //p' | head -n 1)
+case "$build_id" in
+  ccd9592ee49cc26abac9ad92b32ebb3ccc0907e2)
+    target=101368
+    expected='emoji check
+message body
+message context menu
+native text fields
+wayland frame'
+    ;;
+  *)
+    printf '%s\n' 'The fixture is not a supported Phoenix build.' >&2
+    exit 2
+    ;;
+esac
 
 status=0
 result=$(LC_ALL=C "$scanner" "$1" check 2>&1) || status=$?
 printf '%s\n' "$result"
 misses=$(printf '%s\n' "$result" | grep '^MISS  ' | cut -c 7-26 | sed 's/ *$//' | LC_ALL=C sort)
-expected='emoji check
-message body
-message context menu
-native text fields
-wayland frame'
+missed=$(printf '%s\n' "$expected" | wc -l | tr -d ' ')
+case "$target" in
+  101368)
+    required='^ok    access gate '
+    extra_required='^ok    build expiry '
+    extra_required_b='^ok    gateway registry '
+    ;;
+esac
 if [ "$status" -ne 1 ] || [ "$misses" != "$expected" ] ||
+   ! printf '%s\n' "$result" | grep -q "$required" ||
+   ! printf '%s\n' "$result" | grep -q "$extra_required" ||
+   ! printf '%s\n' "$result" | grep -q "$extra_required_b" ||
    ! printf '%s\n' "$result" | grep -q '^ok    server tags .*Friends .*Tag list detail .*DM row .*DM header tag .*User tag record ' ||
-   ! printf '%s\n' "$result" | grep -q '^ok    gpui builders ' ||
+   ! printf '%s\n' "$result" | grep -q '^ok    http transport ' ||
+   ! printf '%s\n' "$result" | grep -q '^ok    host allocator ' ||
+   ! printf '%s\n' "$result" | grep -q '^ok    settings section ' ||
+   ! printf '%s\n' "$result" | grep -q '^ok    gpui settings layout ' ||
+   ! printf '%s\n' "$result" | grep -q '^ok    pending counts ' ||
+   ! printf '%s\n' "$result" | grep -q '^ok    relationship counts ' ||
    ! printf '%s\n' "$result" | grep -q '^ok    store persist ' ||
-   ! printf '%s\n' "$result" | grep -qx 'Error: 5 locators missed this build'; then
-  printf '%s\n' 'Unexpected Linux fixture result.' >&2
+   ! printf '%s\n' "$result" | grep -qx "Error: $missed locators missed this build"; then
+  printf '%s\n' "Unexpected Linux 101368 fixture result." >&2
   exit 1
 fi
-printf '%s\n' 'Linux 101081 fixture: all required locators passed; five known misses.'
+printf '%s\n' "Linux $target fixture: all required locators passed; $missed known misses."

@@ -3,7 +3,7 @@
 //! Phoenix's session persist actor flushes dirty in-memory tables every 2 seconds
 //! with a 2,000 KiB (`-2000`) SQLite page cache on a ~45 MB incremental-vacuum
 //! WAL database. Lengthening the dirty debounce interval lets rapid gateway
-//! updates coalesce in RAM before touching `cache.sqlite-wal`, and a 16 MiB
+//! updates coalesce in RAM before touching `cache.sqlite-wal`, and an 8 MiB
 //! SQLite page cache avoids spilling hot index and pointer-map pages during
 //! commits. Clean shutdown (`PersistAndDetachStore`) and the >20,000-item
 //! backlog guard still flush immediately without waiting on the timer.
@@ -16,7 +16,7 @@ use phoenix_hook::image::{
    Image,
 };
 
-use super::LINUX_101081_BUILD_ID;
+use super::LINUX_101368_BUILD_ID;
 use crate::Found;
 
 const PERSIST_DEBOUNCE_IMM_OFFSET: usize = 5;
@@ -28,8 +28,8 @@ const SQLITE_CACHE_IMM_OFFSET: usize = 0x13;
 pub const DEFAULT_DEBOUNCE_SECS: u32 = 120;
 /// Stock dirty-flush debounce interval in seconds.
 pub const STOCK_DEBOUNCE_SECS: u32 = 2;
-/// Default SQLite page cache size in KiB (`PRAGMA cache_size = -16384`; stock is `-2000`).
-pub const DEFAULT_SQLITE_CACHE_KIB: u32 = 16_384;
+/// Default SQLite page cache size in KiB (`PRAGMA cache_size = -8192`; stock is `-2000`).
+pub const DEFAULT_SQLITE_CACHE_KIB: u32 = 8_192;
 /// Stock SQLite page cache size in KiB (`PRAGMA cache_size = -2000`).
 pub const STOCK_SQLITE_CACHE_KIB: u32 = 2_000;
 
@@ -43,31 +43,31 @@ struct Recipe {
    sqlite_stock:   [u8; 77],
 }
 
-const RECIPES: &[Recipe] = &[
-   Recipe {
-      build_id:       &LINUX_101081_BUILD_ID,
-      runtime:        0x1523_2ca0,
-      timers:         0x1523_3038,
-      timers_stock:   &PERSIST_TIMERS_STOCK_101081,
-      runtime_head:   [
-         0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x08,
-         0x02, 0x00, 0x00, 0x49, 0x89, 0xcf, 0x48, 0x89, 0xd3, 0x49, 0x89, 0xf4, 0x49, 0x89,
-         0xfe, 0x48,
-      ],
-      sqlite_options: 0x15c5_8090,
+const RUNTIME_HEAD: [u8; 30] = [
+   0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x08, 0x02,
+   0x00, 0x00, 0x49, 0x89, 0xcf, 0x48, 0x89, 0xd3, 0x49, 0x89, 0xf4, 0x49, 0x89, 0xfe, 0x48,
+];
+
+const RECIPE: Recipe = Recipe {
+      build_id:       &LINUX_101368_BUILD_ID,
+      runtime:        0x1645_dd10,
+      timers:         0x1645_e0a8,
+      timers_stock:   &PERSIST_TIMERS_STOCK,
+      runtime_head:   RUNTIME_HEAD,
+      sqlite_options: 0x16f4_2440,
       sqlite_stock:   [
          0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xfb, 0x48, 0xc7, 0x44, 0x24, 0x18, 0x00,
          0x00, 0x00, 0x02, 0x48, 0xb8, 0xd0, 0x07, 0x00, 0x00, 0xe8, 0x03, 0x00, 0x00, 0x48,
          0x89, 0x44, 0x24, 0x20, 0xc7, 0x44, 0x24, 0x28, 0x00, 0x20, 0x00, 0x00, 0x48, 0xc7,
          0x44, 0x24, 0x08, 0x05, 0x00, 0x00, 0x00, 0xc7, 0x44, 0x24, 0x10, 0x00, 0x00, 0x00,
-         0x00, 0x48, 0x8d, 0x4c, 0x24, 0x08, 0xff, 0x15, 0xe4, 0xbd, 0xd0, 0x02, 0x48, 0x89,
+         0x00, 0x48, 0x8d, 0x4c, 0x24, 0x08, 0xff, 0x15, 0x44, 0x72, 0xf8, 0x02, 0x48, 0x89,
          0xd8, 0x48, 0x83, 0xc4, 0x30, 0x5b, 0xc3,
       ],
-   },
-];
+};
 
-// Build 101081 timer pair: `[rsp+78h]` (`disp8`) and `[rsp+80h..+90h]` (`disp32`).
-const PERSIST_TIMERS_STOCK_101081: [u8; 43] = [
+// Timer pair shared by the 101368 recipe: `[rsp+78h]` (`disp8`) and
+// `[rsp+80h..+90h]` (`disp32`).
+const PERSIST_TIMERS_STOCK: [u8; 43] = [
    0x48, 0xc7, 0x44, 0x24, 0x78, 0x02, 0x00, 0x00, 0x00, 0xc7, 0x84, 0x24, 0x80, 0x00, 0x00, 0x00,
    0x00, 0x00, 0x00, 0x00, 0x48, 0xc7, 0x84, 0x24, 0x88, 0x00, 0x00, 0x00, 0x2c, 0x01, 0x00, 0x00,
    0xc7, 0x84, 0x24, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -89,7 +89,10 @@ pub fn store_persist(image: &Image<'_>) -> Found<StorePersistPatch> {
       return Err(UNSUPPORTED.to_owned());
    }
    let build_id = image.build_id.as_ref().map(BuildId::as_bytes);
-   let recipe = RECIPES.iter().find(|recipe| build_id == Some(recipe.build_id)).ok_or(UNSUPPORTED)?;
+   let recipe = &RECIPE;
+   if build_id != Some(recipe.build_id) {
+      return Err(UNSUPPORTED.to_owned());
+   }
    let base = image
       .segments
       .iter()
@@ -143,7 +146,7 @@ mod tests {
    #[test]
    fn patched_debounce_keeps_timer_instruction_boundaries() {
       let secs_hex = format!("{DEFAULT_DEBOUNCE_SECS:X}h");
-      for recipe in RECIPES {
+      for recipe in [&RECIPE] {
          let mut code = recipe.timers_stock.to_vec();
          code[PERSIST_DEBOUNCE_IMM_OFFSET..PERSIST_DEBOUNCE_IMM_OFFSET + 4]
             .copy_from_slice(&DEFAULT_DEBOUNCE_SECS.to_le_bytes());
@@ -168,7 +171,7 @@ mod tests {
    fn patched_sqlite_cache_keeps_autocheckpoint_and_adjacent_ops() {
       let packed = ((u64::from(STOCK_WAL_AUTOCHECKPOINT_PAGES)) << 32)
          | u64::from(DEFAULT_SQLITE_CACHE_KIB);
-      for recipe in RECIPES {
+      for recipe in [&RECIPE] {
          let mut code = recipe.sqlite_stock;
          code[SQLITE_CACHE_IMM_OFFSET..SQLITE_CACHE_IMM_OFFSET + 4]
             .copy_from_slice(&DEFAULT_SQLITE_CACHE_KIB.to_le_bytes());
@@ -196,7 +199,7 @@ mod tests {
          build_id:      None,
          segments:      vec![Segment {
             addr:       0x1000,
-            bytes:      RECIPES[0].sqlite_stock.as_slice().into(),
+            bytes:      RECIPE.sqlite_stock.as_slice().into(),
             executable: true,
             writable:   false,
          }],
@@ -204,7 +207,7 @@ mod tests {
          pointer_width: 8,
       };
       let unsupported = "no verified store persist sites for this build";
-      for recipe in RECIPES {
+      for recipe in [&RECIPE] {
          image.build_id = None;
          image.eh_frame_hdr = Some(0x1000);
          assert_eq!(store_persist(&image).unwrap_err(), unsupported);

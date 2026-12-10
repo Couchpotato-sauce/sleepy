@@ -42,6 +42,13 @@ const REQUEST_BODY_EMPTY: u64 = 0;
 const REQUEST_BODY_BYTES: u64 = 1;
 /// The response body enum's `Full(Bytes)` variant.
 const RESPONSE_FULL: u64 = 0;
+/// The response body enum's `Stream(Box<dyn Stream>)` variant.
+const RESPONSE_STREAM: u64 = 1;
+
+/// A body stream item's tags: one chunk, the end, or not ready yet.
+const STREAM_CHUNK: u64 = 0;
+const STREAM_END: u64 = 2;
+const STREAM_PENDING: u64 = u64::MAX;
 
 // ---------------------------------------------------------------------------
 // ABI mirror of Desktop Phoenix's `libdiscord/crates/http` transport types
@@ -86,6 +93,7 @@ struct RawPinnedFuture {
 type SendFn = unsafe fn(*const c_void, *mut c_void) -> RawPinnedFuture;
 type PollFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
 type HostAllocFn = unsafe extern "C" fn(usize, usize) -> *mut u8;
+type HostDeallocFn = unsafe extern "C" fn(*mut u8, usize, usize);
 
 struct Installed {
    send: SendFn,
@@ -96,11 +104,21 @@ struct Installed {
    responses: Option<ResultLayout>,
    /// Replacement bodies need a host-allocated `Vec` for `Bytes::to_vec`.
    host_alloc: Option<HostAllocFn>,
+   /// The host's own deallocator frees an inner body stream we replace.
+   host_dealloc: Option<HostDeallocFn>,
 }
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
 static RESPONSES_READY: AtomicBool = AtomicBool::new(false);
 static NO_ALLOCATOR_LOGGED: AtomicBool = AtomicBool::new(false);
+static STREAM_FILTER: OnceLock<bool> = OnceLock::new();
+
+/// Whether streamed response bodies are collected and filtered. The opt-out
+/// exists because the stream vtable is the riskiest host ABI the loader
+/// touches.
+fn stream_filter_enabled() -> bool {
+   *STREAM_FILTER.get_or_init(|| std::env::var_os("SLEEPY_NO_STREAM_FILTER").is_none())
+}
 
 // ---------------------------------------------------------------------------
 // Allocator-isolated `bytes::Bytes` vtable for replaced request bodies.
@@ -229,6 +247,10 @@ pub fn install(image: &Image<'static>) {
       // SAFETY: the locator verified the host allocator's signature.
       unsafe { std::mem::transmute::<usize, HostAllocFn>(addr) }
    });
+   let host_dealloc = found.host_dealloc.map(|addr| {
+      // SAFETY: the locator verified the host deallocator's signature.
+      unsafe { std::mem::transmute::<usize, HostDeallocFn>(addr) }
+   });
    // SAFETY: the transport locator verified the prologue, and this runs from
    // the constructor before Discord's threads. `INSTALLED` is published before
    // the entry jump, so the detour never sees a missing original.
@@ -247,6 +269,7 @@ pub fn install(image: &Image<'static>) {
                request,
                responses,
                host_alloc,
+               host_dealloc,
             };
             let _ = INSTALLED.set(installed);
          },
@@ -259,6 +282,11 @@ pub fn install(image: &Image<'static>) {
    if INSTALLED.get().is_none() {
       log::warn!("discord desktop: HTTP send hook lost its original");
       return;
+   }
+   if host_alloc.is_some() && host_dealloc.is_none() {
+      log::warn!(
+         "discord desktop: the host deallocator is missing; streamed response bodies stay unfiltered"
+      );
    }
    if responses.is_none() {
       log::warn!(
@@ -355,9 +383,15 @@ unsafe fn drop_bytes(body: *mut u8) {
 }
 
 unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFuture {
-   let installed = INSTALLED
-      .get()
-      .expect("send_detour only runs after INSTALLED is set");
+   // The install publishes this before the entry jump, so a missing value is
+   // an invariant failure; never unwind or abort across the FFI boundary.
+   let Some(installed) = INSTALLED.get() else {
+      log::error!("discord desktop: send_detour ran before INSTALLED was set");
+      return RawPinnedFuture {
+         data:   std::ptr::null_mut(),
+         vtable: std::ptr::null(),
+      };
+   };
 
    let track = RESPONSES_READY.load(Ordering::Acquire);
    let mut watched = None;
@@ -457,15 +491,23 @@ unsafe extern "C" fn poll_detour(
    // SAFETY: forward to the original `SendFuture::poll` with the caller's
    // result buffer, which is as large as this build writes. A host panic must
    // not unwind across this `extern "C"` detour.
+   let layout = installed.responses;
+   // SAFETY: forward to the original `SendFuture::poll` with the caller's
+   // result buffer, which is as large as this build writes.
    let polled = panic::catch_unwind(AssertUnwindSafe(|| unsafe {
       (installed.poll)(out, future, cx)
    }));
    if polled.is_err() {
-      log::error!("quiet: HTTP poll panicked; returning the result buffer");
+      log::error!("quiet: HTTP poll panicked; marking the result pending");
+      if let Some(layout) = layout {
+         // SAFETY: the located layout puts the poll tag at word 0, and the
+         // caller's buffer is at least that large.
+         unsafe { out.cast::<u64>().write_unaligned(layout.pending) };
+      }
       return out;
    }
 
-   let Some(layout) = installed.responses else {
+   let Some(layout) = layout else {
       return out;
    };
    // SAFETY: the located layout puts the poll tag at word 0.
@@ -487,13 +529,6 @@ unsafe extern "C" fn poll_detour(
       let body = unsafe { out.cast::<u8>().add(layout.body) };
       // SAFETY: the body enum's tag is a live u64.
       let body_tag = unsafe { body.cast::<u64>().read_unaligned() };
-      if body_tag != RESPONSE_FULL {
-         return;
-      }
-      // SAFETY: the full variant owns a live `Bytes` payload.
-      let bytes = unsafe { body.add(8).cast::<RawBytes>().read_unaligned() };
-      // SAFETY: the payload is live for this poll result.
-      let body_bytes = unsafe { read_bytes(bytes.ptr, bytes.len) };
       // SAFETY: the located layout says the status is a live u16.
       let status = unsafe {
          out.cast::<u8>()
@@ -501,6 +536,37 @@ unsafe extern "C" fn poll_detour(
             .cast::<u16>()
             .read_unaligned()
       };
+      if body_tag == RESPONSE_STREAM {
+         // The transport streams every response body. Collect it and run the
+         // filters when the stream ends; the replacement is one chunk.
+         if installed.host_dealloc.is_none()
+            || !stream_filter_enabled()
+            || !(200..300).contains(&status)
+         {
+            return;
+         }
+         // SAFETY: the stream variant owns a live boxed stream.
+         let inner = unsafe { body.add(8).cast::<RawPinnedFuture>().read_unaligned() };
+         if inner.data.is_null() || inner.vtable.is_null() {
+            return;
+         }
+         let replacement = stream_body::wrap(inner, in_flight, status);
+         // SAFETY: the stream variant takes the replacement box in the same
+         // two words, and the tag stays `RESPONSE_STREAM`.
+         unsafe {
+            body.add(8)
+               .cast::<RawPinnedFuture>()
+               .write_unaligned(replacement);
+         }
+         return;
+      }
+      if body_tag != RESPONSE_FULL {
+         return;
+      }
+      // SAFETY: the full variant owns a live `Bytes` payload.
+      let bytes = unsafe { body.add(8).cast::<RawBytes>().read_unaligned() };
+      // SAFETY: the payload is live for this poll result.
+      let body_bytes = unsafe { read_bytes(bytes.ptr, bytes.len) };
       let Some(new_body) = http::on_response(&in_flight.path, status, body_bytes) else {
          return;
       };
@@ -520,9 +586,387 @@ unsafe extern "C" fn poll_detour(
    out
 }
 
+/// A `Box<dyn Stream>` replacement that collects a streamed response body,
+/// runs the response filters when the stream ends, and yields the filtered
+/// body as one chunk. The host polls and drops this wrapper through its own
+/// `dyn Stream` vtable.
+mod stream_body {
+   use std::{
+      ffi::c_void,
+      mem,
+      panic::{self, AssertUnwindSafe},
+      ptr, slice,
+      sync::atomic::{AtomicBool, AtomicPtr, Ordering},
+   };
+
+   use super::{INSTALLED, RawBytes, RawPinnedFuture, make_owned_bytes, net};
+   use crate::filters::http;
+
+   /// `Poll<Option<Result<Bytes, Error>>>`: the tag, then the payload.
+   #[repr(C)]
+   struct Item {
+      tag:   u64,
+      bytes: RawBytes,
+   }
+
+   /// The body stream's `dyn Stream` vtable. Its methods use the Rust ABI, so
+   /// declaring them here gives the same sret lowering as the host's trait.
+   #[repr(C)]
+   struct Vtable {
+      drop:      unsafe fn(*mut c_void),
+      size:      usize,
+      align:     usize,
+      poll_next: unsafe fn(*mut c_void, *mut c_void) -> Item,
+      size_hint: unsafe fn(*const c_void) -> (usize, Option<usize>),
+   }
+
+   struct Wrapped {
+      inner:       RawPinnedFuture,
+      body:        Vec<u8>,
+      in_flight:   Option<net::InFlight>,
+      status:      u16,
+      done:        bool,
+      passthrough: bool,
+      /// A chunk that has to be returned after the collected prefix.
+      pending:     Option<Item>,
+      /// The host's own end item, re-emitted after a filtered chunk.
+      end_item:    Option<Item>,
+   }
+
+   // Size 0 keeps the host from freeing the box with its allocator; `drop`
+   // frees it with ours.
+   static VTABLE: Vtable = Vtable {
+      drop:      drop_stream,
+      size:      0,
+      align:     1,
+      poll_next,
+      size_hint,
+   };
+
+   /// Bodies above this size are forwarded chunk by chunk instead of being
+   /// buffered in the loader; 16 MiB covers the largest API JSON responses.
+   const COLLECT_MAX: usize = 16 << 20;
+
+   static FILTERED_LOGGED: AtomicBool = AtomicBool::new(false);
+
+   pub(super) fn wrap(
+      inner: RawPinnedFuture,
+      in_flight: net::InFlight,
+      status: u16,
+   ) -> RawPinnedFuture {
+      let wrapped = Box::new(Wrapped {
+         inner,
+         body: Vec::new(),
+         in_flight: Some(in_flight),
+         status,
+         done: false,
+         passthrough: false,
+         pending: None,
+         end_item: None,
+      });
+      RawPinnedFuture {
+         data:   Box::into_raw(wrapped).cast(),
+         vtable: (&raw const VTABLE).cast(),
+      }
+   }
+
+   const fn inner_vtable(wrapped: &Wrapped) -> &'static Vtable {
+      // SAFETY: `inner` is the host's own body stream, whose vtable has this
+      // layout.
+      unsafe { &*wrapped.inner.vtable.cast::<Vtable>() }
+   }
+
+   const fn end() -> Item {
+      Item {
+         tag:   super::STREAM_END,
+         bytes: RawBytes {
+            vtable: ptr::null(),
+            ptr:    ptr::null(),
+            len:    0,
+            data:   AtomicPtr::new(ptr::null_mut()),
+         },
+      }
+   }
+
+   /// Copies a chunk's bytes and drops the host's `Bytes`.
+   fn take_chunk(item: &Item, into: &mut Vec<u8>) {
+      let bytes = &item.bytes;
+      if bytes.len > 0 && !bytes.ptr.is_null() {
+         // SAFETY: a chunk's `Bytes` holds `len` bytes at `ptr`.
+         into.extend_from_slice(unsafe { slice::from_raw_parts(bytes.ptr, bytes.len) });
+      }
+      if !bytes.vtable.is_null() {
+         // SAFETY: the chunk is ours to drop, once, through its own vtable.
+         unsafe {
+            ((*bytes.vtable).drop)(
+               bytes.data.load(Ordering::Relaxed),
+               bytes.ptr,
+               bytes.len,
+            );
+         }
+      }
+   }
+
+   unsafe fn poll_next(this: *mut c_void, cx: *mut c_void) -> Item {
+      // SAFETY: the host polls the box `wrap` made.
+      let wrapped = unsafe { &mut *this.cast::<Wrapped>() };
+      if let Some(item) = wrapped.pending.take() {
+         return item;
+      }
+      if wrapped.done {
+         return wrapped.end_item.take().unwrap_or_else(end);
+      }
+      if wrapped.passthrough {
+         // SAFETY: the inner stream is polled with the host's own context.
+         return unsafe { (inner_vtable(wrapped).poll_next)(wrapped.inner.data, cx) };
+      }
+      loop {
+         // SAFETY: the inner stream is polled with the host's own context.
+         let item = unsafe { (inner_vtable(wrapped).poll_next)(wrapped.inner.data, cx) };
+         match item.tag {
+            super::STREAM_CHUNK => {
+               let grown = wrapped.body.len().saturating_add(item.bytes.len);
+               if grown > COLLECT_MAX {
+                  // Hand the collected prefix back first, then forward the
+                  // rest untouched so no chunk is lost.
+                  wrapped.passthrough = true;
+                  let prefix = mem::take(&mut wrapped.body);
+                  if prefix.is_empty() {
+                     wrapped.in_flight = None;
+                     return item;
+                  }
+                  wrapped.pending = Some(item);
+                  return Item {
+                     tag:   super::STREAM_CHUNK,
+                     bytes: make_owned_bytes(prefix),
+                  };
+               }
+               take_chunk(&item, &mut wrapped.body);
+            },
+            super::STREAM_END => {
+               wrapped.done = true;
+               let end_item = item;
+               let original = mem::take(&mut wrapped.body);
+               let original_len = original.len();
+               let filtered = wrapped.in_flight.take().and_then(|in_flight| {
+                  panic::catch_unwind(AssertUnwindSafe(|| {
+                     http::on_response(&in_flight.path, wrapped.status, &original)
+                  }))
+                  .ok()
+                  .flatten()
+               });
+               let body = filtered.unwrap_or(original);
+               if original_len >= 4 << 20 {
+                  crate::filters::gateway::trim_after_large_payload(original_len);
+               }
+               if body.is_empty() {
+                  return end_item;
+               }
+               if !FILTERED_LOGGED.swap(true, Ordering::Relaxed) {
+                  log::info!("discord desktop: filtered a streamed response body");
+               }
+               wrapped.end_item = Some(end_item);
+               return Item {
+                  tag:   super::STREAM_CHUNK,
+                  bytes: make_owned_bytes(body),
+               };
+            },
+            super::STREAM_PENDING => return item,
+            _ => {
+               // An unknown tag could be a pending item under a different
+               // layout. Forward it and stop collecting instead of ending
+               // the stream early; the host handles the rest untouched.
+               wrapped.passthrough = true;
+               wrapped.body.clear();
+               wrapped.in_flight = None;
+               return item;
+            },
+         }
+      }
+   }
+
+   const unsafe fn size_hint(_this: *const c_void) -> (usize, Option<usize>) {
+      (0, None)
+   }
+
+   unsafe fn drop_stream(this: *mut c_void) {
+      // SAFETY: `this` is the box `wrap` leaked, dropped once.
+      let wrapped = unsafe { Box::from_raw(this.cast::<Wrapped>()) };
+      let vtable = inner_vtable(&wrapped);
+      if !wrapped.inner.data.is_null() {
+         // SAFETY: drops the host's stream in place, once.
+         unsafe { (vtable.drop)(wrapped.inner.data) };
+         if vtable.size > 0
+            && let Some(dealloc) = INSTALLED.get().and_then(|inst| inst.host_dealloc)
+         {
+            // SAFETY: the host boxed the stream with its own allocator at
+            // this size and alignment.
+            unsafe { dealloc(wrapped.inner.data.cast(), vtable.size, vtable.align) };
+         }
+      }
+      // `wrapped` drops the collected body and the in-flight record here.
+   }
+}
+
 #[cfg(test)]
 mod tests {
    use super::*;
+
+   mod streamed_body {
+      use std::{
+         ffi::c_void,
+         ptr,
+         sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
+      };
+
+      use super::super::{RawBytes, RawPinnedFuture, make_owned_bytes, net, read_bytes, stream_body};
+
+      #[repr(C)]
+      struct TestItem {
+         tag:   u64,
+         bytes: RawBytes,
+      }
+
+      #[repr(C)]
+      struct TestVtable {
+         drop:      unsafe fn(*mut c_void),
+         size:      usize,
+         align:     usize,
+         poll_next: unsafe fn(*mut c_void, *mut c_void) -> TestItem,
+         size_hint: unsafe fn(*const c_void) -> (usize, Option<usize>),
+      }
+
+      struct FakeStream {
+         chunks: Vec<Vec<u8>>,
+         at:     usize,
+      }
+
+      static DROPS: AtomicUsize = AtomicUsize::new(0);
+
+      unsafe fn fake_poll_next(this: *mut c_void, _cx: *mut c_void) -> TestItem {
+         // SAFETY: the test owns the box this pointer came from.
+         let fake = unsafe { &mut *this.cast::<FakeStream>() };
+         if let Some(chunk) = fake.chunks.get(fake.at) {
+            fake.at += 1;
+            return TestItem {
+               tag:   0,
+               bytes: make_owned_bytes(chunk.clone()),
+            };
+         }
+         TestItem {
+            tag:   2,
+            bytes: RawBytes {
+               vtable: ptr::null(),
+               ptr:    ptr::null(),
+               len:    0,
+               data:   AtomicPtr::new(ptr::null_mut()),
+            },
+         }
+      }
+
+      unsafe fn fake_drop(this: *mut c_void) {
+         DROPS.fetch_add(1, Ordering::Relaxed);
+         // SAFETY: the test boxed this `FakeStream` and drops it once.
+         drop(unsafe { Box::from_raw(this.cast::<FakeStream>()) });
+      }
+
+      const unsafe fn fake_size_hint(_this: *const c_void) -> (usize, Option<usize>) {
+         (0, None)
+      }
+
+      static FAKE_VTABLE: TestVtable = TestVtable {
+         drop:      fake_drop,
+         size:      0,
+         align:     1,
+         poll_next: fake_poll_next,
+         size_hint: fake_size_hint,
+      };
+
+      fn fake(chunks: &[&[u8]]) -> RawPinnedFuture {
+         let stream = Box::new(FakeStream {
+            chunks: chunks.iter().map(|chunk| chunk.to_vec()).collect(),
+            at: 0,
+         });
+         RawPinnedFuture {
+            data:   Box::into_raw(stream).cast(),
+            vtable: (&raw const FAKE_VTABLE).cast(),
+         }
+      }
+
+      fn wrapped(chunks: &[&[u8]], path: &str, status: u16) -> RawPinnedFuture {
+         stream_body::wrap(
+            fake(chunks),
+            net::InFlight { path: path.to_owned() },
+            status,
+         )
+      }
+
+      unsafe fn poll_once(future: RawPinnedFuture) -> TestItem {
+         // SAFETY: the wrapper's vtable has the same `dyn Stream` shape.
+         let vtable = unsafe { &*future.vtable.cast::<TestVtable>() };
+         // SAFETY: the test polls a live wrapper with a null context; the
+         // wrapper and its fake inner ignore the context.
+         unsafe { (vtable.poll_next)(future.data, ptr::null_mut()) }
+      }
+
+      unsafe fn drop_wrapper(future: RawPinnedFuture) {
+         // SAFETY: drops the wrapper once through its own vtable.
+         let vtable = unsafe { &*future.vtable.cast::<TestVtable>() };
+         // SAFETY: the wrapper is live and dropped once.
+         unsafe { (vtable.drop)(future.data) };
+      }
+
+      #[test]
+      fn a_streamed_user_body_is_filtered_when_it_ends() {
+         let json = br#"{"id":"1","primary_guild":{"tag":"TEST"}}"#;
+         let future = wrapped(&[json, b""], "/users/@me", 200);
+         // SAFETY: the wrapper is live.
+         let chunk = unsafe { poll_once(future) };
+         assert_eq!(chunk.tag, 0);
+         // SAFETY: the replacement chunk points at its own bytes.
+         let body = unsafe { read_bytes(chunk.bytes.ptr, chunk.bytes.len) };
+         let text = String::from_utf8_lossy(body);
+         assert!(text.contains("\"primary_guild\":null"), "{text}");
+         // SAFETY: the item is unreachable after this call.
+         unsafe {
+            ((*chunk.bytes.vtable).drop)(
+               chunk.bytes.data.load(Ordering::Relaxed),
+               chunk.bytes.ptr,
+               chunk.bytes.len,
+            );
+         }
+         // SAFETY: the wrapper is still live.
+         let end = unsafe { poll_once(future) };
+         assert_eq!(end.tag, 2);
+         // SAFETY: the wrapper is dropped once.
+         unsafe { drop_wrapper(future) };
+         assert!(DROPS.load(Ordering::Relaxed) >= 1);
+      }
+
+      #[test]
+      fn a_streamed_error_status_keeps_its_bytes() {
+         let future = wrapped(&[b"server error"], "/users/@me", 500);
+         // SAFETY: the wrapper is live.
+         let chunk = unsafe { poll_once(future) };
+         assert_eq!(chunk.tag, 0);
+         // SAFETY: the chunk points at its own bytes.
+         let body = unsafe { read_bytes(chunk.bytes.ptr, chunk.bytes.len) };
+         assert_eq!(body, b"server error");
+         // SAFETY: the item is unreachable after this call.
+         unsafe {
+            ((*chunk.bytes.vtable).drop)(
+               chunk.bytes.data.load(Ordering::Relaxed),
+               chunk.bytes.ptr,
+               chunk.bytes.len,
+            );
+         }
+         // SAFETY: the wrapper is live until the next poll.
+         let end = unsafe { poll_once(future) };
+         assert_eq!(end.tag, 2);
+         // SAFETY: the wrapper is dropped once.
+         unsafe { drop_wrapper(future) };
+      }
+   }
 
    #[test]
    fn owned_bytes_clone_and_drop_roundtrip() {

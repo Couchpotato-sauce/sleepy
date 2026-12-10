@@ -26,8 +26,10 @@
 //! gateway handlers for the native filters in [`filters`]. It does not embed
 //! a JavaScript engine.
 
-#[cfg(not(feature = "phoenix-101081"))]
-compile_error!("sleepy-quiet is built for Phoenix 2.0.101081; enable `phoenix-101081`");
+#[cfg(not(feature = "phoenix-101368"))]
+compile_error!(
+   "sleepy-quiet is built for Phoenix 2.0.101368; enable `phoenix-101368`"
+);
 
 /// Joins string literals into one newline-delimited blob. A packed list ships
 /// one separator byte per entry instead of a 16-byte slice header; the
@@ -40,6 +42,8 @@ macro_rules! packed {
 
 mod composer;
 mod config;
+mod boost_header;
+mod channel_scroll;
 mod counts;
 mod crash;
 mod divhide;
@@ -57,7 +61,6 @@ mod store_persist;
 mod stream;
 mod tag_badges;
 mod textblock;
-mod voice_pin;
 
 use std::{
    ffi::OsStr,
@@ -228,7 +231,7 @@ pub(crate) fn read_private_file(
    };
    let mut file = std::fs::OpenOptions::new()
       .read(true)
-      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
       .open(path)
       .ok()?;
    let meta = file.metadata().ok()?;
@@ -263,7 +266,7 @@ fn open_log() -> Option<std::fs::File> {
       .create(true)
       .append(true)
       .mode(0o600)
-      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
       .open(path)
       .ok()?;
    // The log can name paths and settings; accept only a regular file owned
@@ -392,16 +395,18 @@ fn prepare(path: String) -> Result<(), String> {
    // `prepare` returns. Leak the descriptor, not the mapping: the segments
    // point into the process executable, which lives for the whole process.
    let image = &*Box::leak(Box::new(image));
-   // The locator recipes are verified for the supported build. A wrong-build
-   // mix would corrupt the client, so any other image stays untouched.
-   if !phoenix_sigs::desktop::is_101081(image) {
-      log::warn!("quiet: unsupported Phoenix build; the loader patches 2.0.101081");
+   // The locator recipes are verified per build. A wrong-build mix would
+   // corrupt the client, so any other image stays untouched.
+   if !phoenix_sigs::desktop::is_101368(image) {
+      log::warn!("quiet: unsupported Phoenix build; the loader patches 2.0.101368");
       return Ok(());
    }
+   log::info!("quiet: Phoenix 2.0.101368");
    timed!("locators", locs::load(image));
    timed!("build expiry", expiry::install(image));
    timed!("store persist", store_persist::install(image));
-   timed!("voice pin", voice_pin::install(image));
+   timed!("boost header", boost_header::install(image));
+   timed!("channel scroll", channel_scroll::install(image));
    timed!("server tags", tag_badges::install(image));
    timed!("access gate", open_access_gate(image));
    if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {

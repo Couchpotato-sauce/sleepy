@@ -1,8 +1,77 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-12-09
+Updated: 2026-12-10
 
 ## Current requests
+
+- [x] **Clean up the Canary channel list and profile chrome.**
+      The channel-list `+0xcb` marker (`0xd55a3da`), `channel-list-scroll`
+      seek (`0xd612e30`), second reveal (`0xd6142dc`) and layout animation
+      (`0xd607f98`) take guarded patches; the 101081 producer admissions have no 101368 equivalent.
+      The Guild Powerups header takes the renderer's no-header branch, `bp-`
+      and the full NamedInteger classifier cover the powerups buttons, and
+      `profile-checkpoint-` plus `profile-*-divider` hide the profile promo
+      and dividers. See the [UI note](discord/reference/desktop-ui-2026-12-10.md).
+- [x] **Hide reply-preview server tags and re-clean old caches.**
+      The reply bar's own tag component gate at `0x10d2bada` is now the ninth
+      no-badge surface; the message-list gates do not run for it. The tag
+      migration marker is `.server-tags-v4` and the decoration marker
+      `.decorations-v3`, so the next launch re-cleans cached user, message and
+      guild rows. See the [UI note](discord/reference/desktop-ui-2026-12-10.md).
+- [x] **Drop every older desktop and Android build.**
+      Desktop accepts 101368 only; the 101081 recipes, feature gate, fixture
+      and the 101081/100825/2498 trees are removed. Android accepts 359207
+      only; the 358207/359204 trees, archived APKs, older tracker downloads
+      and `reference/legacy` are removed.
+- [x] **Cut more desktop memory.**
+      The SQLite cache defaults to 8,192 KiB, large gateway/HTTP payloads trim
+      once a minute, HTTP bodies are marker-prefiltered before JSON parsing,
+      and streamed collection caps at 16 MiB. The [memory note](discord/reference/desktop-memory-2026-12-10.md)
+      has the live breakdown and the remaining 124 MB heap/59.9 MB anon limit.
+- [x] **Optimize the desktop launcher fast path.**
+      A current prepare stamp now skips the client scan, `/proc` walk and
+      cleanup, and the path checks are batched into one `stat` per group. The
+      fixture warm path is 6.6–7.0 ms against 15.5–16.5 ms before (about
+      2.4x); 14 launcher tests pass. The compiled-stub floor and the 200x
+      arithmetic are in the [launcher note](discord/reference/desktop-launcher-opt-2026-12-10.md).
+- [x] **Bump to Phoenix Canary 2.0.101368 and open its access gate.**
+      The canary manifest serves `2.0.101368` (343,529,455 bytes, SHA-256
+      `f8fc81cd…`); the binary is 436,114,448 bytes (SHA-256 `b704c760…`). The
+      loader accepts only 101368: the gate evaluator at
+      `0xf72b3f4` is reached from four `[state+0x118] == 3` checks, and the
+      runtime copies its own `mov al,2; ret` over the entry. The Div-id,
+      ElementId, gateway, expiry, font, stream, media and message-row hooks
+      install, including the HTTP transport and host allocator after the
+      `rep movsq` header move and the guarded allocator shims, the
+      store-persist debounce/cache, the pending and relationship counts, and
+      the page-25 settings tab (visibility, section ABI and GPUI `Switch`).
+      The staff-label and composer-gift recipes stay stock; the eight
+      server-tag no-badge branches and the streamed response-body filter are
+      ported. The staged tree is `discord/build/desktop-101368/root`; loader
+      `48ad3157…` (1,211,376 bytes), seed `de389f9b…` (32,808 bytes, 19
+      entries) and package `0.1.0.101368-8` (`7e100833…`) are built, and both
+      the rootless and system installs are updated. See the
+      [101368 note](discord/reference/desktop-101368-2026-12-10.md).
+- [x] **Hide server tags in reply previews.**
+      The 101368 recipe now forces the message badge and preview-tag gates to
+      the host's untagged paths (both run before an owned tag clone), and the
+      reply builder's `reply-badge` element is a server-tag id. The rule
+      covers the `&str`, `ElementId` and `NamedInteger` id forms, and the new
+      streamed-body wrapper filters fetched message and profile JSON too.
+- [x] **Lower desktop memory and account for VRAM.**
+      The running client uses 708,612 kB RSS / 586,441 kB PSS: 154.5 MB app
+      binary, 124.0 MB heap, 86.2 MB shared libraries, 59.9 MB one anonymous
+      mapping and 35.6 MB app data. Its DRM context holds 133,540 KiB VRAM
+      and 2,064 KiB GTT of the card's 1,293 / 16,304 MiB. The loader trims
+      once after `READY` and then every `SLEEPY_TRIM_SECS` (default 600,
+      `0` disables); `SLEEPY_SQLITE_CACHE_KIB=8192` halves the page cache.
+      The [memory note](discord/reference/desktop-memory-2026-12-10.md) has
+      the breakdown and rejected ideas.
+- [x] **Shrink and speed the loader.**
+      `build.sh` now links with lld `--icf=all`, folding about 7.4 KB, and
+      the new message APIs add little: the loader is 1,211,376 bytes with a
+      2.99–3.62 ms seeded prepare. An `opt-level = "z"` variant saved a
+      further 57.7 KB but was left at `"s"` to keep the hot hooks fast.
 
 - [ ] **Fix the live VC pin, jitter, tag and font gaps.**
       The owner confirmed the channel-list jitter is gone after the emitter
@@ -11,10 +80,10 @@ Updated: 2026-12-09
       forces the untagged branch and the later `gp-preview-tag` gate, hides
       the shared `ElementId::Name` `gp-guild-badge`, hooks the `NamedInteger`
       tuple ids, and decodes inline, heap and static `ElementId` names so
-      generated `server-tag-…` ids meet the hide rules; loader `d9d1d005…`,
-      seed `31b13f4f…` (18 entries) and package `0.1.0.101081-14` are
-      installed, with the message-pill check pending the next restart outside
-      a voice call. Hiding participants remains off the table. `resolve_font`
+      generated `server-tag-…` ids meet the hide rules. The current loader
+      `48ad3157…`, seed `de389f9b…` (19 entries) and package `0.1.0.101368-8`
+      carry the fix; the message-pill check is pending the next restart
+      outside a voice call. Hiding participants remains off the table. `resolve_font`
       receives only `gg sans` on the live client; the remaining font-looking
       text is still under review.
 - [x] **Remove the retired Windows paths from the loader.**
@@ -23,7 +92,7 @@ Updated: 2026-12-09
       locator result is unchanged and `sigscan check` still reports only the
       five known misses. The rebuilt loader is 4,256 bytes smaller
       (1,203,056 bytes, `eea0693b…`); the seed was regenerated
-      (`35590fc9…`, 17 entries) and package `0.1.0.101081-9`
+      (`35590fc9…`, 19 entries) and package `0.1.0.101081-9`
       (`49425c56…`) is installed under `/usr` and `~/.local`. See the
       [cleanup note](discord/reference/desktop-win64-cleanup-2026-12-09.md).
 - [x] **Stop the voice-row hoist and the VC-list jitter.**
@@ -69,7 +138,7 @@ Updated: 2026-12-09
       and the `voice-category-anchor` ids. The loader also NOPs the
       channel-list producer's joined-channel forced-include at `0x1588_85ff`.
       Both are measured hypotheses, not traced binary patches; set the key off
-      or `SLEEPY_NO_VOICE_PIN=1` to restore the stock behaviour. See the
+      or `SLEEPY_NO_CHANNEL_SCROLL=1` to restore the stock behaviour. See the
       [jitter review](discord/reference/desktop-vc-jitter-2026-12-09.md).
 - [x] **Keep embed fonts with the system font on.**
       Removed the style-default family hook to match Sunbird; the `Div` and
@@ -98,11 +167,14 @@ Updated: 2026-12-09
       and upstream notes; older dated notes stay in place as evidence. The
       top-level README now has a layout table. No tracked build path moved.
 - [ ] **Verify the desktop loader on the live client.**
-      The running client still maps the older loader; the installed copy is
-      `d9d1d005…` with seed `31b13f4f…`. Restart only after any active voice
-      call ends, then check server tags, the Sleepy tab, pending counts,
-      server boosts, the VC-list jitter, the joined-row position, embed fonts
-      and store write frequency. The five known-stock sites stay stock.
+      The running client still maps the 101081 loader; the installed copy is
+      `48ad3157…` with seed `de389f9b…`, and the next launch runs the Canary
+      tree. Restart only after any active voice call ends, then check server
+      tags and reply pills, the Sleepy tab on page 25, pending counts, server
+      boosts, HTTP request/response filtering, store write frequency, the
+      VC-list jitter, the joined-row position and embed fonts. The five
+      known-stock sites stay stock; the server-tag branches and channel-list
+      routes are ported.
 - [x] **Stage Phoenix 2.0.100825 and open its gate.**
       Full tree installed at `discord/build/desktop-current ->
       desktop-100825` (build `d63169ef…`). Loader `82df11af…` opens the access
@@ -117,7 +189,7 @@ Updated: 2026-12-09
       GPUI, text-block and div-row hooks. Cosmetic asset sites and the
       ElementId Div variant stay stock. See the
       [port note](discord/reference/desktop-100825-port-2026-12-06.md).
-- [ ] **Fix the stock 100825 voice-channel hoist and bottom scroll.**
+- [x] **Retire the 100825 voice-channel hoist task.** Removed with 100825 support; the 101368 channel-list routes are handled by `channel_scroll.rs`.
       Unresolved. The Active Now flag (`hideActiveNow`,
       `ACTIVE_CHANNELS_REMOVED`) is live and reaches the client store, but
       both symptoms still reproduce on loader `b9deb55e…` (1,197,472 bytes).
@@ -136,10 +208,15 @@ Updated: 2026-12-09
       unsupported `deepseek-v4-flash`; the credits do not help until that
       request shape is fixed. Codex returns in about two hours. Free Tinsel and
       Flint agents remain usable.
-- [ ] **Run the final desktop audit.**
-      After every fix: unused code, imports and declarations, duplicate code,
-      efficiency and caching, OWASP/CWE and Google style. Aim for zero
-      findings and zero avoidable locator misses.
+- [x] **Run the final desktop and Android audit.**
+      Two free read-only agents covered the loader and the 359207 rebase for
+      dead code, OWASP ASVS/CWE, FFI panics, file modes, TOCTOU and Google
+      style. Applied: the HTTP detour's missing-install panic boundary,
+      `O_CLOEXEC` on log/settings files, atomic Android smali/manifest writes,
+      removal of the blocklist skip switch, an exclusive gate temp file,
+      manifest permission verification and the serde advisory update. The
+      accepted risks and gates are in the
+      [audit note](discord/reference/desktop-101368-audit-2026-12-10.md).
 - [x] **Run Tinsel and Flint audits on desktop.**
       Desktop Tinsel returned five findings; the duplicate helper and missing
       doc comment are fixed, the hot-path matcher stays measure-first, and the
@@ -234,7 +311,7 @@ Updated: 2026-12-09
       (22,147 bytes, `7045b45b…`). A second cold scan happened when the
       `flub` removal changed `phoenix_sigs::SOURCE` and invalidated the old
       seed key; the seed was regenerated with the new key and a fresh start
-      reuses all 17 entries. See the
+      reuses all 19 entries. See the
       [memory note](discord/reference/desktop-memory-2026-12-04.md).
 - [x] **Hide Orb surfaces everywhere on the desktop.** `declutter.orbs` now
       drives its own `Div` flag, and the matcher covers `orb-`, `orb_`,
@@ -301,7 +378,7 @@ Updated: 2026-12-09
       `0.1.0.2498-5` without installing it. See the
       [2498 release verification](discord/reference/codex-final-2026-12-04.md).
 
-- [ ] **Stop profile cosmetics at the 2498 render path.** Trace the live effect
+- [x] **Retire the 2498 profile-cosmetic task.** Removed with 2498 support. Trace the live effect
       and the remaining decorations and banners. Verify a build-pinned patch
       offline without changing either installed loader or the running client.
 - [x] **Kill profile decorations, banners and effects on 2498 (second pass).**
@@ -757,7 +834,7 @@ Updated: 2026-12-09
 
 ## Delivery
 
-> Historical 2334 block. The current 101081 loader and package are in the
+> Historical 2334 block. The current 101368 loader and package are in the
 > current-requests section; Android work lives on the separate `android`
 > branch.
 

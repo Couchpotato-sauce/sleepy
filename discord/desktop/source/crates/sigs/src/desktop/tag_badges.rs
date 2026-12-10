@@ -4,11 +4,11 @@
 //! bypass drops in another build. Select a recipe by build ID before checking
 //! its individual sites.
 
-use phoenix_hook::{image::Image, x86::call_target};
+use phoenix_hook::image::Image;
 
 use crate::Found;
 
-mod linux_101081;
+mod linux_101368;
 
 /// The verified in-place write that makes a tag row take its no-badge path.
 #[derive(Clone, Copy, Debug)]
@@ -28,26 +28,17 @@ pub(super) struct Branch {
    pub empty:       &'static [u8],
 }
 
-pub(super) struct DmRowClone {
-   pub args:              &'static [u8],
-   pub call:              [u8; 5],
-   pub clone_function:    (usize, usize),
-   pub clone_head:        &'static [u8],
-   pub clone_empty:       usize,
-   pub clone_empty_bytes: &'static [u8],
-   pub make_absent:       [u8; 5],
-}
-
-pub(super) struct Recipe {
+/// A recipe whose surfaces are all plain branches (no clone rewrite).
+pub(super) struct RecipeFlat {
    pub friends:         Branch,
    pub tag_list_detail: Branch,
    pub dm_row:          Branch,
-   pub dm_clone:        DmRowClone,
    pub dm_header:       Branch,
    pub user_tag_record: Branch,
    pub clan_tag_render: Branch,
    pub message_badge:   Branch,
    pub message_preview: Branch,
+   pub reply_tag:       Branch,
 }
 
 /// Finds all the verified writes for this build or returns no recipe.
@@ -58,8 +49,8 @@ pub fn server_tag_badges(image: &Image<'_>) -> Found<Vec<TagBadgeSkip>> {
       return Err(UNSUPPORTED.to_owned());
    }
    let base = || image.segments.iter().map(|segment| segment.addr).min().ok_or("no image base");
-   if super::is_101081(image) {
-      return locate_recipe(image, base()?, &linux_101081::RECIPE).map(Vec::from);
+   if super::is_101368(image) {
+      return locate_recipe_flat(image, base()?, &linux_101368::RECIPE).map(Vec::from);
    }
    Err(UNSUPPORTED.to_owned())
 }
@@ -106,39 +97,11 @@ impl Branch {
    }
 }
 
-fn check_dm_row(
+fn locate_recipe_flat(
    image: &Image<'_>,
    base: usize,
-   row_branch: &Branch,
-   clone: &'static DmRowClone,
-) -> Option<TagBadgeSkip> {
-   let (branch, _) = row_branch.check(image, base)?;
-   let at = branch.checked_sub(row_branch.compare.len() + clone.call.len())?;
-   let args = at.checked_sub(clone.args.len())?;
-   let row = rebase(base, row_branch.function)?;
-   let clone_bounds = rebase(base, clone.clone_function)?;
-   if !code_eq(image, row, args, clone.args)
-      || !code_eq(image, row, at, &clone.call)
-      || call_target(image, &clone.call, at)? != (clone.call.len(), clone_bounds.0)
-      || image.function_bounds(clone_bounds.0)? != clone_bounds
-      || !code_eq(image, clone_bounds, clone_bounds.0, clone.clone_head)
-      || !code_eq(
-         image,
-         clone_bounds,
-         base.checked_add(clone.clone_empty)?,
-         clone.clone_empty_bytes,
-      )
-   {
-      return None;
-   }
-   Some(TagBadgeSkip {
-      surface: row_branch.surface,
-      at,
-      patch: &clone.make_absent,
-   })
-}
-
-fn locate_recipe(image: &Image<'_>, base: usize, recipe: &'static Recipe) -> Found<[TagBadgeSkip; 8]> {
+   recipe: &'static RecipeFlat,
+) -> Found<[TagBadgeSkip; 9]> {
    let find = |site: &Branch| {
       site
          .check(image, base)
@@ -152,13 +115,13 @@ fn locate_recipe(image: &Image<'_>, base: usize, recipe: &'static Recipe) -> Fou
    Ok([
       find(&recipe.friends)?,
       find(&recipe.tag_list_detail)?,
-      check_dm_row(image, base, &recipe.dm_row, &recipe.dm_clone)
-         .ok_or("DM row clone or no-badge branch changed")?,
+      find(&recipe.dm_row)?,
       find(&recipe.dm_header)?,
       find(&recipe.user_tag_record)?,
       find(&recipe.clan_tag_render)?,
       find(&recipe.message_badge)?,
       find(&recipe.message_preview)?,
+      find(&recipe.reply_tag)?,
    ])
 }
 
@@ -168,16 +131,18 @@ mod tests {
 
    use super::*;
 
-   fn check_recipe(recipe: &Recipe, expected_dm_cmp: &str) {
+   fn check_flat_recipe(recipe: &RecipeFlat) {
       let base = 0x5500_0000_0000;
       for site in [
          &recipe.friends,
          &recipe.tag_list_detail,
+         &recipe.dm_row,
          &recipe.dm_header,
          &recipe.user_tag_record,
          &recipe.clan_tag_render,
          &recipe.message_badge,
          &recipe.message_preview,
+         &recipe.reply_tag,
       ] {
          let at = base + site.at;
          let (target, patch) = force_je(at, site.stock).unwrap();
@@ -190,22 +155,10 @@ mod tests {
          assert_eq!(jump.target, Some(target));
          assert_eq!(jump.addr + jump.len, at + site.stock.len());
       }
-
-      let mut code = recipe.dm_clone.args.to_vec();
-      code.extend_from_slice(&recipe.dm_clone.make_absent);
-      code.extend_from_slice(recipe.dm_row.compare);
-      code.extend_from_slice(recipe.dm_row.stock);
-      let ops = disasm(&code, recipe.dm_row.at + recipe.dm_row.stock.len() - code.len(), usize::MAX);
-      assert_eq!(ops.len(), 6);
-      assert_eq!(ops[2].text, "or qword ptr [rdi],FFFFFFFFFFFFFFFFh");
-      assert_eq!(ops[3].text, "nop");
-      assert_eq!(ops[4].text, expected_dm_cmp);
-      assert_eq!(ops[5].addr, recipe.dm_row.at);
-      assert_eq!(ops[5].target, Some(recipe.dm_row.destination));
    }
 
    #[test]
-   fn recipes_keep_branch_and_clone_invariants() {
-      check_recipe(&linux_101081::RECIPE, "cmp qword ptr [rsp+4E0h],FFFFFFFFFFFFFFFFh");
+   fn canary_recipe_forces_every_branch_to_its_own_empty_path() {
+      check_flat_recipe(&linux_101368::RECIPE);
    }
 }

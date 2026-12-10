@@ -1,9 +1,10 @@
 # Desktop loader internals
 
-> Historical reference. The shipped target is Phoenix 2.0.101081; see the
-> [101081 port note](../../../../discord/reference/desktop-101081-port-2026-12-09.md)
-> for current offsets, the `24:101081:…` seed key and `locs::VERSION` 24.
-> The 2498 and 2383 sections stay as porting history.
+> Current reference. The shipped target is Phoenix 2.0.101368 (Canary) only;
+> older desktop builds are not supported. See the
+> [101368 port note](../../../../discord/reference/desktop-101368-2026-12-10.md)
+> for current offsets, the `29:multi:0c922bf1…` seed key and
+> `locs::VERSION` 29. The 2498 and 2383 sections stay as porting history.
 
 ## GPUI layout and builders (2498)
 
@@ -21,7 +22,7 @@ display           0x277
 - **`Div::id`**: two `&str` monomorphizations share the 20-byte prologue (`41 57 41 56 53 48 83 EC 30 48 89 F3 49 89 FE C6 44 24 08 02`) plus the `ElementId` monomorphization used by the Guild Powerups **Boost Goal** card. Reads id before moving and sets `display = 3` (`Display::None`) on `Div::style_mut()`; it never promotes to the ancestor.
 - **`SharedString`**: 24 bytes (`tag: u8, pad: [u8; 7], ptr: *const u8, len: usize`). Only write `tag 0x18` (`Static`, leaked once at startup). Never construct `tag 0x19` (`Arc<str>`) from the loader.
 - **`TextBlock::new`**: 22-byte prologue checked before hooking. Hides "Not Staff" and exact boost labels.
-- **`TextSystem::resolve_font`**: found from the `failed to resolve font` literal, whose one code reference is the cold panic shim; the shim's callers are `resolve_font`. On 101081 it starts at `0x13de32f0` with the prologue `55 41 57 41 56 41 55 41 54 53 48 83 EC 58`. The entry hook rewrites `Font.family` when it starts with `gg sans` (except `gg sans mono`) or `ABC Ginto`, before GPUI's caches, so every run of an embed title shares one family. The `Div` and `TextBlock` styles stay stock.
+- **`TextSystem::resolve_font`**: found from the `failed to resolve font` literal, whose one code reference is the cold panic shim; the shim's callers are `resolve_font`. The entry is found from the same literal and prologue on each build. The entry hook rewrites `Font.family` when it starts with `gg sans` (except `gg sans mono`) or `ABC Ginto`, before GPUI's caches, so every run of an embed title shares one family. The `Div` and `TextBlock` styles stay stock.
 - **GPUI builder searches**: `gpui()` finds `div_new` by scanning backward from the `set-devmodeDeveloper Mode` anchor for a preceding `lea` whose target is a GPUI `Location` static, then reads `div_new`, `div_flex` and `div_flex_col` from that call. `div_push_any` and `str_into_any` are computed only in `sigscan`, never at runtime.
   - `div_push_any`: matches the direct `call rel32` whose last write to `arg0` is `lea arg0, [parent + disp]` with positive signed `disp8` (2498 opens `div_child_div` with `memcpy`).
   - `str_into_any`: sibling search around `div_child_div` sorted by distance (seed-independent), skipping unreachable sites and clamped to the containing segment.
@@ -37,8 +38,8 @@ display           0x277
 ## Hardening, startup and memory
 
 - **No dead scrollbar patch**: the old Electron-era selectors are absent; removing the patch eliminated cold-start full-image scans.
-- **Seed & prepare (2498 era)**: the 2498 seed used a `21:2498:…` key (`locs::VERSION` 21). The current 101081 seed is `24:101081:368b756c53f07e8e:…` (`locs::VERSION` 24) and reuses all 17 entries in 4.16–4.79 ms. `seed_path` uses `dladdr` (checks return, non-null `dli_fname`, `CStr::to_str`). `Pattern::matches_at` checks prologues without allocating.
-- **Memory & cleanup**: `release_call_index` and one-shot allocator page return only; no trim thread, no `MADV_PAGEOUT`, no `MADV_DONTNEED` over live file mappings. `SegmentBytes` stores live addresses only; trampolines map RW, seal RX, and free on failure.
+- **Seed & prepare**: the current seed is `29:multi:0c922bf1d4b5b1ed:436114448:17399522324849081991` (`locs::VERSION` 29) and reuses all 19 entries in 3.28–3.52 ms. `seed_path` uses `dladdr` (checks return, non-null `dli_fname`, `CStr::to_str`). `Pattern::matches_at` checks prologues without allocating.
+- **Memory & cleanup**: `release_call_index`, a post-READY trim and a rate-limited periodic trim; no trim thread, no `MADV_PAGEOUT`, no `MADV_DONTNEED` over live file mappings. `SegmentBytes` stores live addresses only; trampolines map RW, seal RX, and free on failure.
 - **HTTP & filter safety**:
   - `clean_path` lowercases percent-decoded paths (`/Track`, `/%54rack` -> `/track`), folds empty segments and trailing host dots; `track`/`science` are anchored (routes like `/invites/soundtrack` pass); `/powerups` blocked even under `/channels/`.
   - Oversized tracking requests are dropped/replaced from path; `notrack.rs` drops science requests before body parsing when badge tracking is off.

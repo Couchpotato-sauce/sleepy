@@ -24,26 +24,27 @@ use phoenix_sigs::desktop::{self, SettingsLayout, layout};
 use self::gpui::RawAnyElement;
 use crate::config;
 
-const PAGE: u8 = 24;
+/// The settings page this build uses: 25 on 101368.
+static PAGE: AtomicUsize = AtomicUsize::new(25);
 /// The preview switch is a developer aid; read it once instead of on every
 /// section render.
 static PREVIEW: OnceLock<bool> = OnceLock::new();
 /// `Phoenix` is seven bytes; the settings label is patched in place.
 const NEW_LABEL: &[u8] = b"Sleepy ";
 
-type SectionFn = unsafe extern "C" fn(
+/// The 101368 section renderer takes `(sret, id, ctx)` and reads the page
+/// from `*ctx`.
+type SectionFnNew = unsafe extern "C" fn(
    sret: *mut RawAnyElement,
-   host_state: *mut c_void,
-   host_data: *mut c_void,
-   host_vtable: *const c_void,
-   window: *mut c_void,
-   cx: *mut c_void,
+   id: *const c_void,
+   ctx: *mut c_void,
 ) -> *mut RawAnyElement;
 
-static ORIGINAL: OnceLock<SectionFn> = OnceLock::new();
+static ORIGINAL_NEW: OnceLock<SectionFnNew> = OnceLock::new();
 static PAGE_OFFSET: AtomicUsize = AtomicUsize::new(0);
 
 pub fn install(image: &Image<'static>) {
+   PAGE.store(25, Ordering::Release);
    patch_label(image);
    patch_visibility(image);
    if gpui::locate(image) {
@@ -78,7 +79,7 @@ fn patch_label(image: &Image<'static>) {
    }
    // SAFETY: exact-length `.rodata` string patch before Discord's threads run.
    match unsafe { image.write_code(label.name, NEW_LABEL) } {
-      Ok(()) => log::info!("settings: relabeled page 24 to Sleepy"),
+      Ok(()) => log::info!("settings: relabeled the Phoenix page to Sleepy"),
       Err(err) => log::warn!("settings: relabel failed: {err}"),
    }
 }
@@ -91,15 +92,16 @@ fn patch_visibility(image: &Image<'static>) {
          return;
       },
    };
-   // `0x0f` -> `0x0e` excludes page 24 from the gated switch, so
-   // `is_page_visible(24)` returns true.
-   if image.read(limit, 1) != Some(&[0x0F][..]) {
+   // Lowering the guard limit excludes the Sleepy page from the gated switch,
+   // so `is_page_visible` returns true: 0x10 -> 0x0f on 101368.
+   let (stock, patch) = (0x10_u8, 0x0F_u8);
+   if image.read(limit, 1) != Some(&[stock][..]) {
       log::warn!("settings: the visibility guard at {limit:#x} moved; skipping");
       return;
    }
    // SAFETY: single-byte immediate in `.text`, written from the constructor.
-   match unsafe { image.write_code(limit, &[0x0E]) } {
-      Ok(()) => log::info!("settings: page 24 visibility unlocked"),
+   match unsafe { image.write_code(limit, &[patch]) } {
+      Ok(()) => log::info!("settings: page visibility unlocked"),
       Err(err) => log::warn!("settings: visibility patch failed: {err}"),
    }
 }
@@ -115,18 +117,18 @@ fn hook_section(image: &Image<'static>) {
    PAGE_OFFSET.store(section.page_offset, Ordering::Release);
    let pro = desktop::FRAME_PROLOGUE;
    // SAFETY: runs from the constructor before Discord's threads; the detour
-   // matches `host::section`'s six-argument sret ABI. The trampoline is
-   // published before the entry is patched.
+   // matches the 101368 sret ABI. The trampoline is published before the
+   // entry is patched.
    let hooked = unsafe {
       image.hook_entry_with(
          section.func,
          pro.pattern,
          pro.len,
-         section_detour as *const () as usize,
+         section_detour_new as *const () as usize,
          |trampoline| {
             // SAFETY: the trampoline replays the displaced prologue.
-            let original = std::mem::transmute::<usize, SectionFn>(trampoline);
-            let _ = ORIGINAL.set(original);
+            let original = std::mem::transmute::<usize, SectionFnNew>(trampoline);
+            let _ = ORIGINAL_NEW.set(original);
          },
       )
    };
@@ -141,29 +143,30 @@ fn hook_section(image: &Image<'static>) {
    );
 }
 
-unsafe extern "C" fn section_detour(
+unsafe extern "C" fn section_detour_new(
    sret: *mut RawAnyElement,
-   host_state: *mut c_void,
-   host_data: *mut c_void,
-   host_vtable: *const c_void,
-   window: *mut c_void,
-   cx: *mut c_void,
+   id: *const c_void,
+   ctx: *mut c_void,
 ) -> *mut RawAnyElement {
    let page = catch_unwind(AssertUnwindSafe(|| {
-      if host_state.is_null() {
+      if ctx.is_null() {
+         return u8::MAX;
+      }
+      // SAFETY: `ctx` is the live render context; its first word is the
+      // state pointer the section reads the active page from.
+      let state = unsafe { *ctx.cast::<*const u8>() };
+      if state.is_null() {
          u8::MAX
       } else {
-         // SAFETY: `host_state` is Discord's live HostState for this render.
-         unsafe {
-            *host_state
-               .cast::<u8>()
-               .add(PAGE_OFFSET.load(Ordering::Acquire))
-         }
+         // SAFETY: `state` is Discord's live HostState for this render.
+         unsafe { *state.add(PAGE_OFFSET.load(Ordering::Acquire)) }
       }
    }))
    .unwrap_or(u8::MAX);
    let preview = *PREVIEW.get_or_init(|| std::env::var_os("SLEEPY_SETTINGS_PREVIEW").is_some());
-   let rendered = if !sret.is_null() && (page == PAGE || preview) {
+   let rendered = if !sret.is_null()
+      && (usize::from(page) == PAGE.load(Ordering::Acquire) || preview)
+   {
       catch_unwind(AssertUnwindSafe(|| gpui::render_page(sret))).unwrap_or(false)
    } else {
       false
@@ -171,11 +174,11 @@ unsafe extern "C" fn section_detour(
    if rendered {
       return sret;
    }
-   let Some(original) = ORIGINAL.get().copied() else {
+   let Some(original) = ORIGINAL_NEW.get().copied() else {
       return sret;
    };
-   // SAFETY: forwards all arguments verbatim to the original section renderer.
-   unsafe { original(sret, host_state, host_data, host_vtable, window, cx) }
+   // SAFETY: forwards all arguments verbatim to the original renderer.
+   unsafe { original(sret, id, ctx) }
 }
 
 mod gpui {
@@ -420,7 +423,10 @@ mod gpui {
       fn alloc_action(&self, index: usize) -> *mut RcInner {
          // SAFETY: Discord's `alloc_or_oom`; its `Rc::drop` frees this layout.
          unsafe {
-            let raw = (self.sym.alloc_or_oom)(align_of::<RcInner>(), size_of::<RcInner>());
+            let raw = (self.sym.alloc_or_oom)(
+               size_of::<RcInner>(),
+               align_of::<RcInner>(),
+            );
             if raw.is_null() {
                log::warn!("settings: alloc_or_oom returned null");
                std::process::abort();
@@ -514,6 +520,12 @@ mod gpui {
          value: |config| config.declutter.profile_decorations,
       },
       Row {
+         key: "declutter.profileDividers",
+         label: "Profile dividers",
+         description: "Hide the profile popout's section dividers and spacers.",
+         value: |config| config.declutter.profile_dividers,
+      },
+      Row {
          key: "declutter.serverTags",
          label: "Server tags",
          description: "Hide server and clan tags on users and profiles; takes effect on the next launch.",
@@ -602,12 +614,6 @@ mod gpui {
          label: "Hide friend request counts",
          description: "Keep incoming requests listed without their badge count.",
          value: |config| config.hide_counts.friend_requests,
-      },
-      Row {
-         key: "hideCounts.messageRequests",
-         label: "Hide message request counts",
-         description: "Keep message requests listed without their badge count.",
-         value: |config| config.hide_counts.message_requests,
       },
       Row {
          key: "fakenitro.streamQualityBypass",

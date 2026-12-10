@@ -180,10 +180,7 @@ impl DesktopHttpTransport {
       let host_dealloc = find_host_dealloc(image, send_fn, send_end)
          .or_else(|| host_alloc.and_then(|alloc| dealloc_beside(image, alloc)));
       let (host_alloc, host_dealloc) = match (host_alloc, host_dealloc) {
-         (Some(alloc), Some(dealloc))
-            if allocator_static(image, alloc).is_none()
-               || allocator_static(image, alloc) != allocator_static(image, dealloc) =>
-         {
+         (Some(alloc), Some(dealloc)) if !allocator_pair_ok(image, alloc, dealloc) => {
             (None, None)
          },
          pair => pair,
@@ -510,7 +507,12 @@ fn find_host_alloc(image: &Image<'_>, box_future: usize) -> Option<usize> {
 
 /// Whether the first call in `func` is followed by `test al, al`.
 fn checks_allocator(image: &Image<'_>, func: usize) -> bool {
-   let Some(code) = image.read(func, 0x20) else {
+   // 101368's guard call starts at +0x20, so read far enough to decode it;
+   // fall back near a segment end where the larger window is unmapped.
+   let Some(code) = [0x40, 0x30, 0x20]
+      .into_iter()
+      .find_map(|len| image.read(func, len))
+   else {
       return false;
    };
    // A `ret`-only thunk shares its bytes with the next function, whose call
@@ -518,7 +520,8 @@ fn checks_allocator(image: &Image<'_>, func: usize) -> bool {
    if matches!(code[0], 0xC3 | 0xCC | 0x90) {
       return false;
    }
-   phoenix_hook::x86::disasm(code, func, 12)
+   let lines = phoenix_hook::x86::disasm(code, func, 12);
+   lines
       .iter()
       .find(|line| line.text.starts_with("call "))
       .is_some_and(|call| image.read(call.addr + call.len, 2) == Some(&[0x84, 0xC0]))
@@ -588,10 +591,13 @@ fn dealloc_beside(image: &Image<'_>, alloc: usize) -> Option<usize> {
    /// The shims are a few dozen bytes each, but optimized builds can place
    /// `dealloc` several kilobytes away from `alloc`.
    const NEAR: usize = 0x4000;
-   let global = allocator_static(image, alloc)?;
+   let globals = allocator_statics(image, alloc);
+   if globals.is_empty() {
+      return None;
+   }
    let start = alloc.saturating_sub(NEAR);
    let mut found: Vec<usize> = lea_arg0(image.read(start, 2 * NEAR)?, start)
-      .filter(|&(_, target)| target == global)
+      .filter(|&(_, target)| globals.contains(&target))
       .filter_map(|(lea, _)| Some(image.function_bounds(lea)?.0))
       .filter(|&func| func != alloc && !checks_allocator(image, func) && counts_down(image, func))
       .collect();
@@ -602,12 +608,24 @@ fn dealloc_beside(image: &Image<'_>, alloc: usize) -> Option<usize> {
    }
 }
 
-/// The global allocator static an allocator shim hands its implementation:
-/// the first `lea` of it into the first argument register.
-fn allocator_static(image: &Image<'_>, shim: usize) -> Option<usize> {
-   lea_arg0(image.read(shim, 0x40)?, shim)
-      .next()
-      .map(|(_, target)| target)
+/// The allocator statics an allocator shim hands its helpers through the
+/// first argument. 101368's alloc shim names a guard static twice and the
+/// implementation static once.
+fn allocator_statics(image: &Image<'_>, shim: usize) -> Vec<usize> {
+   let Some(code) = image.read(shim, 0x40) else {
+      return Vec::new();
+   };
+   let mut found: Vec<usize> = lea_arg0(code, shim).map(|(_, target)| target).collect();
+   found.sort_unstable();
+   found.dedup();
+   found
+}
+
+/// Whether the two shims name at least one shared allocator static.
+fn allocator_pair_ok(image: &Image<'_>, alloc: usize, dealloc: usize) -> bool {
+   let allocs = allocator_statics(image, alloc);
+   let deallocs = allocator_statics(image, dealloc);
+   allocs.iter().any(|target| deallocs.contains(target))
 }
 
 /// Whether a cached allocator pair still has the shape the cold locator
@@ -619,15 +637,13 @@ pub fn host_allocator_ok(
    alloc: Option<usize>,
    dealloc: Option<usize>,
 ) -> bool {
-   let valid = |addr: usize| image.is_function(addr) && allocator_static(image, addr).is_some();
+   let valid = |addr: usize| image.is_function(addr) && !allocator_statics(image, addr).is_empty();
    match (alloc, dealloc) {
       (None, None) => true,
       (Some(alloc), None) => valid(alloc),
       (None, Some(dealloc)) => valid(dealloc),
       (Some(alloc), Some(dealloc)) => {
-         valid(alloc)
-            && valid(dealloc)
-            && allocator_static(image, alloc) == allocator_static(image, dealloc)
+         valid(alloc) && valid(dealloc) && allocator_pair_ok(image, alloc, dealloc)
       },
    }
 }

@@ -5,8 +5,8 @@
 # The app tree comes from discord/build/desktop-current/root. Override
 # _appdir or _native for another extracted tree.
 pkgname=discord-phoenix
-pkgver=0.1.0.101081
-pkgrel=14
+pkgver=0.1.0.101368
+pkgrel=8
 pkgdesc="Discord Phoenix desktop with native quiet hooks"
 arch=('x86_64')
 url="https://discord.com/"
@@ -32,7 +32,7 @@ _appdir="${_appdir:-$startdir/../../build/desktop-current/root}"
 _native="${_native:-$startdir/../native}"
 source=("discord-phoenix.sh" "discord-phoenix.desktop"
         "com.discord.libdiscord.desktop" "discord-phoenix.png")
-sha256sums=('08159965e814f33a9b7e175fbc87f62436278f23a55fceb5e328890a6dcb7af3'
+sha256sums=('df511c4976ddda1697c4870ad79b2b38bc62c04b139435a31d4c22a4e2da64f9'
             'c8be10a0706490da4ece52566183df9e8252338549c8f6aaf43c823625fd01b0'
             'e80a9c7a73e41e44dd6eb475bf8bc77bfcdf697d3d980132e26c7df2af8020eb'
             '8e60ce452c16ae0f26282ca1fbaaeded1ecbbaefb0f6a3b35c2990cd33bbdd49')
@@ -49,8 +49,8 @@ package() {
   # match when makepkg enables pipefail.
   notes=$(readelf -n "$_appdir/usr/bin/discord-phoenix" 2>&1 || true)
   case "$notes" in
-    *1bbb78e71769ddf86159727e803a7863dd1673e2*) ;;
-    *) printf '%s\n' 'the app tree is not Phoenix 2.0.101081' >&2; exit 1 ;;
+    *ccd9592ee49cc26abac9ad92b32ebb3ccc0907e2*) ;;
+    *) printf '%s\n' 'the app tree is not Phoenix 2.0.101368' >&2; exit 1 ;;
   esac
   # Reject links or special files that could escape staging or carry
   # privileges into the package.

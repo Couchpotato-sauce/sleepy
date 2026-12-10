@@ -1,7 +1,7 @@
 # Discord Phoenix — desktop
 
 Sleepy patches the native Linux Phoenix client with a small `LD_PRELOAD`
-loader. The client tree is Discord Phoenix 2.0.101081; the loader has no
+loader. The client tree is Discord Phoenix 2.0.101368 (Canary); the loader has no
 JavaScript runtime, no `.js` plugins, and no second host.
 
 - Loader: [`desktop/native/libphoenix.so`](desktop/native/libphoenix.so)
@@ -27,7 +27,7 @@ discord/
 ```sh
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101081-14-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101368-8-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix` and the launcher
@@ -55,6 +55,7 @@ The canonical defaults are in `desktop/native/quietctl.py` and `config.rs`.
 
 ## Support
 
-The current build misses five locators: Wayland frame, message body, message
-context menu, native text fields, and emoji check. The other checks pass. See
-the [101081 port note](reference/desktop-101081-port-2026-12-09.md).
+Only Phoenix 2.0.101368 is supported. The build misses five locators: Wayland
+frame, message body, message context menu, native text fields, and emoji
+check. The other checks pass. See the
+[101368 note](reference/desktop-101368-2026-12-10.md).

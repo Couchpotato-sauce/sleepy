@@ -229,6 +229,40 @@ class LauncherTest(unittest.TestCase):
         self.assertIn("LAUNCH", second.stdout)
         self.assertEqual(called.read_text().count("1"), 1)
 
+    def test_current_stamp_skips_the_client_scan(self):
+        data = self.xdg / "discord-phoenix" / "discord-phoenix"
+        data.mkdir(parents=True, mode=0o700)
+        prefs = data / "device_prefs.json"
+        prefs.write_text("{}")
+        prefs.chmod(0o600)
+        self.helper_wrapper()
+        marker = self.tmp / "pgrep-called"
+        fakebin = self.fake_pgrep(f'echo called >> "{marker}"; exit 1')
+        env = self.env_with_pgrep(fakebin)
+        self.run_launcher(env=env)
+        self.assertTrue(marker.exists())
+        marker.unlink()
+        self.run_launcher(env=env)
+        self.assertFalse(marker.exists(), "the warm path ran pgrep")
+
+    def test_changed_config_leaves_the_fast_path(self):
+        data = self.xdg / "discord-phoenix" / "discord-phoenix"
+        data.mkdir(parents=True, mode=0o700)
+        prefs = data / "device_prefs.json"
+        prefs.write_text("{}")
+        prefs.chmod(0o600)
+        self.helper_wrapper()
+        marker = self.tmp / "pgrep-called"
+        fakebin = self.fake_pgrep(f'echo called >> "{marker}"; exit 1')
+        env = self.env_with_pgrep(fakebin)
+        self.run_launcher(env=env)
+        marker.unlink()
+        config = self.xdg / "discord-phoenix" / "quiet.json"
+        config.write_text("{}\n")
+        config.chmod(0o600)
+        self.run_launcher(env=env)
+        self.assertTrue(marker.exists(), "a changed config stayed on the fast path")
+
     def test_running_client_skips_prepare(self):
         data = self.xdg / "discord-phoenix" / "discord-phoenix"
         data.mkdir(parents=True, mode=0o700)

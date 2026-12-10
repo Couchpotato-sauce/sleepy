@@ -29,7 +29,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 26;
+const VERSION: u32 = 29;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -326,7 +326,7 @@ pub fn save() {
          .write(true)
          .create_new(true)
          .mode(0o600)
-         .custom_flags(libc::O_NOFOLLOW)
+         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
          .open(&tmp)?;
       file.set_permissions(fs::Permissions::from_mode(0o600))?;
       file.write_all(&bytes)?;
@@ -746,7 +746,7 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
          // cache cannot point the detour at another host field.
          (0x100..=0x2000).contains(&section.page_offset)
             && image.is_function(section.func)
-            && image.read(section.func, 0x160).is_some_and(|head| {
+            && image.read(section.func, 0x300).is_some_and(|head| {
                let disp = u32::try_from(section.page_offset)
                   .unwrap_or(u32::MAX)
                   .to_le_bytes();

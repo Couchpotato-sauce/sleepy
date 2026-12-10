@@ -589,26 +589,32 @@ impl ArgTracker {
       let Some(offset) = self.field(memory.base(), memory.displacement()) else {
          return;
       };
-      let store = if instruction.mnemonic() == Mnemonic::Movsb {
-         let Some(len) = self
-            .constant(Register::RCX)
-            .filter(|_| instruction.has_rep_prefix())
-         else {
-            return;
-         };
-         Store {
-            offset,
-            size: addr(len),
-            constant: None,
+      let string_len = if instruction.has_rep_prefix() {
+         match instruction.mnemonic() {
+            Mnemonic::Movsb => self.constant(Register::RCX).map(addr),
+            Mnemonic::Movsq => self
+               .constant(Register::RCX)
+               .and_then(|len| addr(len).checked_mul(8)),
+            _ => None,
          }
       } else {
-         let size = memory.memory_size().size();
-         Store {
-            offset,
-            size,
-            constant: self.stored(instruction, size),
-         }
+         None
       };
+      let store = string_len.map_or_else(
+         || {
+            let size = memory.memory_size().size();
+            Store {
+               offset,
+               size,
+               constant: self.stored(instruction, size),
+            }
+         },
+         |len| Store {
+            offset,
+            size: len,
+            constant: None,
+         },
+      );
       self.found.stores.push(store);
    }
 
@@ -735,15 +741,20 @@ impl ArgTracker {
             self.found.dispatches.push(offset);
             None
          },
-         (Mnemonic::Movsb, ..) if instruction.has_rep_prefix() => {
+         (Mnemonic::Movsb | Mnemonic::Movsq, ..) if instruction.has_rep_prefix() => {
             let offset = self.pointer(Register::RSI)?;
             let &(_, len) = self
                .constant
                .iter()
                .find(|(register, _)| *register == Register::RCX)?;
+            let len = if instruction.mnemonic() == Mnemonic::Movsq {
+               addr(len).checked_mul(8)?
+            } else {
+               addr(len)
+            };
             self.found.copies.push(StructCopy {
                offset,
-               len: addr(len),
+               len,
                after_calls: self.found.calls.len(),
             });
             None

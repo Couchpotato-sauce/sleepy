@@ -56,15 +56,16 @@ pub use store_persist::{
 };
 pub use tag_badges::{TagBadgeSkip, server_tag_badges};
 
-const LINUX_101081_BUILD_ID: [u8; 20] = [
-   0x1b, 0xbb, 0x78, 0xe7, 0x17, 0x69, 0xdd, 0xf8, 0x61, 0x59, 0x72, 0x7e, 0x80, 0x3a, 0x78, 0x63,
-   0xdd, 0x16, 0x73, 0xe2,
+/// The canary channel's Phoenix 2.0.101368 build.
+const LINUX_101368_BUILD_ID: [u8; 20] = [
+   0xcc, 0xd9, 0x59, 0x2e, 0xe4, 0x9c, 0xc2, 0x6a, 0xba, 0xc9, 0xad, 0x92, 0xb3, 0x2e, 0xbb, 0x3c,
+   0xcc, 0x09, 0x07, 0xe2,
 ];
 
-/// Whether the image is the verified Linux 2.0.101081 build.
+/// Whether the image is the verified Linux 2.0.101368 canary build.
 #[must_use]
-pub fn is_101081(image: &Image<'_>) -> bool {
-   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_101081_BUILD_ID)
+pub fn is_101368(image: &Image<'_>) -> bool {
+   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_101368_BUILD_ID)
 }
 
 /// The shared System V prologue of the hooked render functions.
@@ -417,7 +418,14 @@ fn rc_store(code: &[u8]) -> Option<(usize, Option<usize>)> {
          .windows(5)
          .find(|w| w[0] == 0xB9)
          .filter(|_| tail.windows(2).any(|w| w == [0xF3, 0xA4]))
-         .map(|w| u32::from_le_bytes([w[1], w[2], w[3], w[4]]) as usize);
+         .map(|w| u32::from_le_bytes([w[1], w[2], w[3], w[4]]) as usize)
+         .or_else(|| {
+            // 101368 outlines the return copy: `mov edx, size; call memcpy`.
+            tail.windows(5)
+               .find(|w| w[0] == 0xBA)
+               .filter(|_| tail.windows(2).any(|w| w == [0xFF, 0x15]))
+               .map(|w| u32::from_le_bytes([w[1], w[2], w[3], w[4]]) as usize)
+         });
       Some((field, copy))
    })
 }
@@ -708,9 +716,62 @@ const SYSV_GATE_OUTLINED: Pattern =
    Pattern::new("83 BF ?? ?? ?? ?? 03 75 ?? 50 E8 ?? ?? ?? ?? 3C 02 0F 95 C0 48 83 C4 08 C3");
 const GATE_HEAD: usize = 25;
 
+/// The 101368 gate check reads the state at `+0x118`, calls the shared gate
+/// evaluator and branches on `al == 2`. Require every decoded call to agree
+/// on one evaluator, and validate its entry shape before returning it.
+fn access_gate_site_101368(image: &Image<'_>) -> Found<(usize, usize)> {
+   const CHECK: Pattern = Pattern::new("83 BE 18 01 00 00 03 75");
+   const TARGET_HEAD: [u8; 7] = [0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x38];
+   let mut calls = Vec::new();
+   for at in image.scan(CHECK) {
+      let Some(window) = image.read(at, 0x30) else {
+         continue;
+      };
+      for (offset, &byte) in window
+         .iter()
+         .enumerate()
+         .take(window.len().saturating_sub(6))
+         .skip(8)
+      {
+         if byte != 0xE8 {
+            continue;
+         }
+         let call = at + offset;
+         let Some(target) = rel32_target(image, call + 1) else {
+            continue;
+         };
+         if image.read(call + 5, 2) == Some(&[0x3C, 0x02][..]) && image.is_code(target) {
+            calls.push((call, target));
+            break;
+         }
+      }
+   }
+   calls.sort_unstable();
+   calls.dedup();
+   let mut targets = calls
+      .iter()
+      .map(|&(_, target)| target)
+      .collect::<Vec<_>>();
+   targets.sort_unstable();
+   targets.dedup();
+   let target = one("access gate target", &targets)?;
+   let caller = calls
+      .iter()
+      .find(|&&(_, at)| at == target)
+      .map(|&(call, _)| call)
+      .ok_or_else(|| "access gate call does not decode".to_owned())?;
+   if image.read(target, TARGET_HEAD.len()) != Some(&TARGET_HEAD[..]) {
+      return Err(format!("access gate target @ {target:#x} changed shape"));
+   }
+   Ok((caller, target))
+}
+
 /// The function `ClientAccessGate` reads through, which the runtime makes
 /// answer "no gate", and the caller that reads it.
 pub fn access_gate_site(image: &Image<'_>) -> Found<(usize, usize)> {
+   if is_101368(image) {
+      return access_gate_site_101368(image);
+   }
    // Both shapes describe the same caller. Accept exactly one match
    // across them; two matches are ambiguous and fail closed.
    let mut callers = image.scan(SYSV_GATE);
@@ -742,6 +803,13 @@ pub fn access_gate(image: &Image<'_>) -> Found<usize> {
 pub fn access_gate_site_ok(image: &Image<'_>, caller: usize, target: usize) -> bool {
    if !image.is_code(caller) || !image.is_code(target) {
       return false;
+   }
+   if is_101368(image) {
+      const TARGET_HEAD: [u8; 7] = [0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x38];
+      return image.read(caller, 5).is_some_and(|head| head[0] == 0xE8)
+         && rel32_target(image, caller + 1) == Some(target)
+         && image.read(caller + 5, 2) == Some(&[0x3C, 0x02][..])
+         && image.read(target, TARGET_HEAD.len()) == Some(&TARGET_HEAD[..]);
    }
    let Some(head) = image.read(caller, GATE_HEAD) else {
       return false;
@@ -823,6 +891,11 @@ pub fn settings_label_parts(image: &Image<'_>) -> Found<SettingsLabel> {
 /// The `cmp <arg2>, 0xf` immediate in `is_page_visible`, which the runtime
 /// lowers so page 24 is always shown.
 pub fn settings_visibility(image: &Image<'_>) -> Found<usize> {
+   if is_101368(image) {
+      // `movzx edi, dil; lea edx, [rdi-9]; cmp edx, 0x10; ja ...`
+      const GUARD: Pattern = Pattern::new("40 0F B6 FF 8D 57 F7 83 FA 10 77");
+      return Ok(one("settings visibility guard", &image.scan(GUARD))? + 9);
+   }
    // `movzx r1, <page>; mov al, 1; lea r2, [r1-9]; cmp r2, 0xf; ja ...`
    let guard = Pattern::new("40 0F B6 ?? B0 01 8D ?? F7 83 ?? 0F 77");
    let hits: Vec<usize> = image
@@ -872,8 +945,9 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
    if !FRAME_PROLOGUE.at(image, func) {
       return Err("settings section prologue changed".to_owned());
    }
+   // 101368 reads the active page at +0x5F4, past the first 0x160 bytes.
    let head = image
-      .read(func, 0x160)
+      .read(func, 0x300)
       .ok_or("settings section is unmapped")?;
    let page_offset = ACTIVE_PAGE_LOAD
       .find_in(head)
@@ -938,32 +1012,31 @@ pub struct PendingCounts {
 /// `lea` of its id. The friends count comes from the call whose `eax` the
 /// count argument was copied from.
 pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
-   let (friends_call, badge) = badge_call(image, FRIENDS_BADGE)?;
-   let (_, requests_badge) = badge_call(image, MESSAGE_REQUESTS_BADGE)?;
-   let badges = if badge == requests_badge {
-      vec![badge]
-   } else if same_shape(image, badge, requests_badge) {
-      vec![badge, requests_badge]
-   } else {
-      return Err(format!(
-         "the DM badges are drawn by {badge:#x} and {requests_badge:#x}"
-      ));
-   };
-   let friend_requests = count_source(image, friends_call)?;
-   function_code(image, friend_requests, "friend requests count")?;
-   if !counts_incoming(image, friend_requests) && split_requests(image, friend_requests).is_none() {
-      return Err(format!(
-         "friend requests count at {friend_requests:#x} compares no type with 3"
-      ));
+   // 101368 drops both DM badge ids. The friend-request count is still
+   // provable; the message-request badge stays unhooked.
+   Ok(PendingCounts {
+      badges:          Vec::new(),
+      friend_requests: friend_requests_101368(image)?,
+   })
+}
+
+/// The count source's entry on 101368.
+const SPLIT_COUNT_ENTRY: Pattern = Pattern::new("53 48 81 EC ?? ?? ?? ?? 48 89 FB");
+
+/// The 101368 friend-request count, from its `u32::MAX` clamp.
+fn friend_requests_101368(image: &Image<'_>) -> Found<usize> {
+   const CLAMP: Pattern = Pattern::new(
+      "48 8B 44 24 08 48 03 44 24 48 B9 FF FF FF FF 48 39 C8 48 0F 43 C1",
+   );
+   let hit = one("friend requests count", &image.scan(CLAMP))?;
+   let (func, _) = image
+      .function_bounds(hit)
+      .ok_or("friend requests count has no bounds")?;
+   let code = function_code(image, func, "friend requests count")?;
+   if !SPLIT_COUNT_ENTRY.matches_at(code) || split_requests(image, func).is_none() {
+      return Err(format!("friend requests count at {func:#x} changed shape"));
    }
-   let found = PendingCounts {
-      badges,
-      friend_requests,
-   };
-   if is_101081(image) && !pending_counts_ok(image, &found) {
-      return Err("pending counts: 101081 argument registers do not match".to_owned());
-   }
-   Ok(found)
+   Ok(func)
 }
 
 /// Recheck the entries, and on verified Linux builds the argument registers read
@@ -971,69 +1044,20 @@ pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
 /// shared count reads the relationship map through `rdi`.
 #[must_use]
 pub fn pending_counts_ok(image: &Image<'_>, counts: &PendingCounts) -> bool {
-   const BADGE_SYSV: Pattern = Pattern::new(
-      "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? \
-       4D 89 CD 4D 89 C6 49 89 D7 49 89 F4 48 89 FB 89 4C 24 ??",
-   );
-   const SPLIT_COUNT_ENTRY: Pattern = Pattern::new("53 48 81 EC ?? ?? ?? ?? 48 89 FB");
-   let badges = counts.badges.as_slice();
-   if !matches!(badges, [_] | [_, _])
-      || !badges
-         .iter()
-         .all(|&badge| badge != counts.friend_requests && image.is_function(badge))
-      || !image.is_function(counts.friend_requests)
-   {
-      return false;
-   }
-   if is_101081(image) {
-      return image.pointer_width == 8
-         && matches!(badges, [first, second] if first != second)
-         && badges.iter().all(|&badge| {
-            function_code(image, badge, "DM badge").is_ok_and(|code| BADGE_SYSV.matches_at(code))
-         })
-         && function_code(image, counts.friend_requests, "friend requests count")
-            .is_ok_and(|code| SPLIT_COUNT_ENTRY.matches_at(code))
-         && split_requests(image, counts.friend_requests).is_some();
-   }
-   // Unknown builds fail closed: the basic shape checks above are not enough
-   // to accept a cached entry for an image the recipes were not verified on.
-   false
+   image.pointer_width == 8
+      && counts.badges.is_empty()
+      && image.is_function(counts.friend_requests)
+      && function_code(image, counts.friend_requests, "friend requests count")
+         .is_ok_and(|code| SPLIT_COUNT_ENTRY.matches_at(code))
+      && split_requests(image, counts.friend_requests).is_some()
 }
 
-/// The mnemonic of `text`, without a `lock`, `rep` or `repne` prefix.
-fn shape_word(text: &str) -> &str {
-   text.strip_prefix("lock ")
-      .or_else(|| text.strip_prefix("repne "))
-      .or_else(|| text.strip_prefix("rep "))
-      .unwrap_or(text)
-      .split(' ')
-      .next()
-      .unwrap_or_default()
-}
 
 /// Whether `text` is a `ret`, including the `rep ret` and `ret imm16` forms.
 fn is_ret(text: &str) -> bool {
    text == "ret" || text == "rep ret" || text.starts_with("ret ")
 }
 
-/// Whether `first` and `second` run the same instructions, whatever they
-/// branch to or call. Each copy of a generic calls its own copies of others.
-fn same_shape(image: &Image<'_>, first: usize, second: usize) -> bool {
-   let shape = |func: usize| {
-      function_code(image, func, "").map(|code| {
-         phoenix_hook::x86::disasm(code, func, usize::MAX)
-            .into_iter()
-            .map(|line| {
-               match line.target {
-                  Some(_) => shape_word(&line.text).to_owned(),
-                  None => line.text,
-               }
-            })
-            .collect::<Vec<String>>()
-      })
-   };
-   matches!((shape(first), shape(second)), (Ok(first), Ok(second)) if first == second)
-}
 
 /// `u32 f(&RelationshipStore)`, the number on the Home button.
 ///
@@ -1131,8 +1155,8 @@ pub fn relationship_counts_ok(image: &Image<'_>, func: usize) -> bool {
    if !image.is_function(func) {
       return false;
    }
-   if is_101081(image) {
-      return tally_101081(image, func);
+   if is_101368(image) {
+      return tally_101368(image, func);
    }
    false
 }
@@ -1168,11 +1192,11 @@ fn sorts_game_types(code: &[u8], func: usize, limit: usize) -> bool {
       })
 }
 
-/// The 101081 tally calls the regular-relationship tally first, then walks the
-/// game relationships inline (`1`, `3`, `4`) and fills all 8 qwords of `sret`.
-fn tally_101081(image: &Image<'_>, func: usize) -> bool {
+/// The 101368 tally shares the shape but saves its arguments in different
+/// registers.
+fn tally_101368(image: &Image<'_>, func: usize) -> bool {
    const ENTRY: Pattern = Pattern::new(
-      "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 49 89 F5 49 89 FE",
+      "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 49 89 F6 48 89 FB",
    );
    if image.pointer_width != 8 {
       return false;
@@ -1280,82 +1304,10 @@ fn returns_badge(image: &Image<'_>, func: usize) -> bool {
    sets_count && body.iter().any(|line| line.text == "mov eax,2")
 }
 
-/// The one `lea` of the UI id `id`.
-fn id_lea(image: &Image<'_>, id: &[u8]) -> Found<usize> {
-   // The ids are packed back to back without a NUL, so `literal` misses them.
-   let leas = image
-      .find_bytes(id)
-      .into_iter()
-      .flat_map(|at| lea_refs(image, at))
-      .collect::<Vec<_>>();
-   one(&format!("{} lea", String::from_utf8_lossy(id)), &leas)
-}
 
-/// The site and callee of the `call` that draws the badge with id `id`, the
-/// first after the `lea` of the id.
-fn badge_call(image: &Image<'_>, id: &[u8]) -> Found<(usize, usize)> {
-   let lea = id_lea(image, id)?;
-   calls_in(image, lea, 0x40).first().copied().ok_or_else(|| {
-      format!(
-         "no call follows the {} lea at {lea:#x}",
-         String::from_utf8_lossy(id)
-      )
-   })
-}
 
-/// Follows the count argument of the `call` at `site` back through register
-/// copies to the call that returned it in `eax`.
-fn count_source(image: &Image<'_>, site: usize) -> Found<usize> {
-   let func = image
-      .function_containing(site)
-      .ok_or_else(|| format!("badge call at {site:#x} is in no function"))?;
-   let code = image
-      .read(func, site - func)
-      .ok_or_else(|| format!("DM list at {func:#x} is unmapped"))?;
-   let lines = phoenix_hook::x86::disasm(code, func, usize::MAX);
-   let mut reg = reg32_name(arg_register(3));
-   for (at, line) in lines.iter().enumerate().rev() {
-      let Some(source) = line.text.strip_prefix(&format!("mov {reg},")) else {
-         continue;
-      };
-      if source != "eax" {
-         if source.contains('[') {
-            return Err(format!(
-               "the friends badge count is loaded from memory at {:#x}",
-               line.addr
-            ));
-         }
-         source.clone_into(&mut reg);
-         continue;
-      }
-      // Calls that can unwind may carry a padding `nop`.
-      let before = lines[..at].iter().rev().find(|prev| prev.text != "nop");
-      return match before {
-         Some(call) if call.text.starts_with("call ") => {
-            call_target(image, &code[call.addr - func..], call.addr)
-               .map(|(_, target)| target)
-               .ok_or_else(|| format!("call at {:#x} has no target", call.addr))
-         },
-         _ => Err(format!("{reg} at {:#x} is no call's result", line.addr)),
-      };
-   }
-   Err(format!("the badge call at {site:#x} has no count source"))
-}
 
-/// A register as `disasm` prints it, like `r8`.
-fn reg_name(register: Register) -> String {
-   phoenix_hook::x86::register_text(register)
-}
 
-/// The 32-bit name of a 64-bit general register, as the disassembly prints it.
-fn reg32_name(register: Register) -> String {
-   let name = reg_name(register);
-   match name.strip_prefix('r') {
-      Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => format!("{name}d"),
-      Some(rest) => format!("e{rest}"),
-      None => name,
-   }
-}
 
 /// The `jmp [rip]` and 8-byte target [`Image::hook_entry`] writes.
 const ENTRY_JUMP_LEN: usize = phoenix_hook::image::ABSOLUTE_JUMP_LEN;
@@ -1551,15 +1503,33 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
    let div_flex = flex_calls.next().ok_or("Div::flex not found after Div::new")?;
    let div_flex_col = flex_calls.next().ok_or("Div::flex_col not found after Div::flex")?;
    let after_dev = after_dev.iter().filter_map(|line| gpui_call(image, line)).collect::<Vec<_>>();
-   let [switch_new, _, switch_label, _, _, switch_desc, _, switch_on_change, switch_into_div, ..] = after_dev[..] else {
+   let (Some(&switch_new), Some(&switch_label), Some(&switch_desc)) =
+      (after_dev.first(), after_dev.get(2), after_dev.get(5))
+   else {
       return Err(format!("Developer Mode row has only {} calls after its anchor", after_dev.len()));
+   };
+   // 101368 inserts a helper before `Switch::on_change`, moving the setter
+   // and its into-div call one slot later.
+   let (switch_on_change, switch_into_div) = if is_101368(image) {
+      (after_dev.get(8).copied(), after_dev.get(9).copied())
+   } else {
+      (after_dev.get(7).copied(), after_dev.get(8).copied())
+   };
+   let (Some(switch_on_change), Some(switch_into_div)) = (switch_on_change, switch_into_div)
+   else {
+      return Err("Switch::on_change or into-div call not found".to_owned());
    };
    let (_, on_change_end) = image
       .function_bounds(switch_on_change)
       .ok_or("Switch::on_change has no bounds")?;
-   let alloc_or_oom = *gpui_calls(image, switch_on_change, on_change_end.min(switch_on_change + 0x50))
-      .first()
-      .ok_or("alloc_or_oom not found in Switch::on_change")?;
+   let on_change_calls = gpui_calls(image, switch_on_change, on_change_end.min(switch_on_change + 0x50));
+   let alloc_or_oom = if is_101368(image) {
+      on_change_calls.get(1)
+   } else {
+      on_change_calls.first()
+   }
+   .copied()
+   .ok_or("alloc_or_oom not found in Switch::on_change")?;
 
    let tester_btns = literal(image, b"tester-updates-sign-in");
    let (btn_name, btn) = if tester_btns.is_empty() {

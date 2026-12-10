@@ -418,21 +418,30 @@ pub fn on_response(path: &str, status: u16, body: &[u8]) -> Option<Vec<u8>> {
    if !(200..300).contains(&status) || body.is_empty() || body.len() > MAX_RESPONSE_BODY {
       return None;
    }
-   let mut value = serde_json::from_slice::<Value>(body).ok()?;
    let config = config::get();
-   let mut changed = declutter::response(&mut value, path, &config);
-   // The bulk user-guild-settings fetch can arrive after READY and would
-   // otherwise restore the client's hoisting default for every guild.
-   if path == "/users/@me/guilds/settings" {
-      changed |= super::gateway::force_channel_hoisting(&mut value);
-   }
+   let clean = path.split('?').next().unwrap_or(path);
+   let settings = clean == "/users/@me/guilds/settings";
    // The channel-list fetch can arrive after READY; keep the Active Now
    // membership flags consistent with the gateway snapshots.
    let guild_channels = config.hide_active_now
-      && path
-         .split('?')
-         .next()
-         .is_some_and(|clean| clean.starts_with("/guilds/") && clean.trim_end_matches('/').ends_with("/channels"));
+      && clean.starts_with("/guilds/")
+      && clean.trim_end_matches('/').ends_with("/channels");
+   // Most watched bodies carry none of the fields the filters touch. The
+   // gateway's byte marker scan keeps those out of a serde DOM; the two
+   // special paths need their own keys parsed.
+   if !settings
+      && !guild_channels
+      && !super::gateway::may_have_declutter(body)
+   {
+      return None;
+   }
+   let mut value = serde_json::from_slice::<Value>(body).ok()?;
+   let mut changed = declutter::response(&mut value, path, &config);
+   // The bulk user-guild-settings fetch can arrive after READY and would
+   // otherwise restore the client's hoisting default for every guild.
+   if settings {
+      changed |= super::gateway::force_channel_hoisting(&mut value);
+   }
    if guild_channels {
       changed |= super::gateway::mark_channel_array(&mut value);
       changed |= super::gateway::mark_active_channels_removed(&mut value);
@@ -590,6 +599,35 @@ mod tests {
          "/users/@me/entitlements"
       );
       assert_eq!(clean_path("/guilds/../quests"), "/quests");
+   }
+
+   #[test]
+   fn response_prefilter_covers_every_http_only_shop_key() {
+      for body in [
+         br#"{"offers":[]}"#.as_slice(),
+         br#"{"announcements":[]}"#.as_slice(),
+         br#"{"categories":[]}"#.as_slice(),
+         br#"{"products":[]}"#.as_slice(),
+         br#"{"items":[]}"#.as_slice(),
+         br#"{"skus":[]}"#.as_slice(),
+         br#"{"collections":[]}"#.as_slice(),
+         br#"{"purchases":[]}"#.as_slice(),
+         br#"{"entitlements":[]}"#.as_slice(),
+         br#"{"balance":0}"#.as_slice(),
+         br#"{"storefront":{"x":1}}"#.as_slice(),
+      ] {
+         assert!(
+            crate::filters::gateway::may_have_declutter(body),
+            "{} was skipped",
+            String::from_utf8_lossy(body)
+         );
+      }
+   }
+
+   #[test]
+   fn marker_free_response_bodies_are_not_parsed() {
+      assert!(on_response("/users/@me", 200, br#"{"id":"1","username":"x"}"#).is_none());
+      assert!(on_response("/channels/1/messages", 200, br#"{"id":"2"}"#).is_none());
    }
 
    #[test]

@@ -42,6 +42,7 @@ DEFAULTS = {
         "serverBoost": True,
         "serverShop": True,
         "voiceSummary": True,
+        "profileDividers": True,
     },
     "notrack": {"disableAnalytics": True, "allowBadgeTracking": False},
     "clearUrls": True,
@@ -67,7 +68,6 @@ DEFAULTS = {
     },
     "hideCounts": {
         "friendRequests": True,
-        "messageRequests": True,
     },
     "systemFont": True,
 }
@@ -276,7 +276,7 @@ def migrate_decorations(data: Path, config: dict) -> None:
         if not owned_path(folder, stat.S_ISDIR):
             continue
         path = folder / "cache.sqlite"
-        marker = folder / ".decorations-v2"
+        marker = folder / ".decorations-v3"
         if marker.exists() or marker.is_symlink():
             continue
         try:
@@ -435,7 +435,7 @@ def migrate_tags(data: Path) -> None:
         if not owned_path(folder, stat.S_ISDIR):
             continue
         path = folder / "cache.sqlite"
-        marker = folder / ".server-tags-v3"
+        marker = folder / ".server-tags-v4"
         if marker.exists() or marker.is_symlink():
             continue
         try:
@@ -624,12 +624,12 @@ def prepare_markers(data: Path, config: dict):
     for folder in caches:
         folder_path = Path(folder)
         if tags:
-            marker = folder_path / ".server-tags-v3"
+            marker = folder_path / ".server-tags-v4"
             if not marker_ok(marker):
                 return None
             markers.append(str(marker))
         if decorations:
-            marker = folder_path / ".decorations-v2"
+            marker = folder_path / ".decorations-v3"
             if not marker_ok(marker):
                 return None
             markers.append(str(marker))

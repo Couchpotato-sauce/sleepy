@@ -10,8 +10,8 @@ Updated: 2026-12-11
       normal `onPipModeChanged(false)` cleanup instead of leaving the opaque
       cover. The sink also protects call/PiP ids and forwards the missing
       marker compounds. The suite applies 67 targets; the APK is
-      `c414d170…` (249,356,192 bytes). No device was attached, so the phone
-      install check remains. See the [359209
+      `c414d170…` (249,356,192 bytes). The phone install and launch are
+      verified; the real call-switch check remains. See the [359209
       note](discord/reference/android-359209-2026-12-11.md).
 
 - [x] **Rebase to Discord 359209 and drop 359207.**
@@ -23,8 +23,11 @@ Updated: 2026-12-11
       its prologue and `2026-11-phoenix-app-access` reference check.
       `02-patch.sh` reports 67 applied and 0 failed; the sink template is
       `90383243…` and the unsigned APK `c414d170…` (249,356,192 bytes) is
-      staged in `dist/`. The phone was not connected, so signing and install
-      remain. See the [rebase note](discord/reference/android-359209-2026-12-11.md).
+      staged in `dist/`. The phone was connected on 2026-12-11: Sleepy Signer
+      signed `d88dc240…` and installed it over `com.discord`;
+      `versionCode=359209` and a clean launch were verified. The manual
+      call-switch and settings checks remain. See the
+      [rebase note](discord/reference/android-359209-2026-12-11.md).
 - [x] **Run the 359209 audits.** OWASP ASVS, CWE, Google developer style,
       dead-code removal, unsafe review and Kimi 3.1 Pro/claude-codex second
       opinions ran. The fixes pin split sums, refuse split symlinks, require

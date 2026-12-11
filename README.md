@@ -4,7 +4,7 @@ Sleepy is a patched Discord Phoenix client for Linux x86_64. It runs the
 native Phoenix tree with a small `LD_PRELOAD` loader and no JavaScript
 runtime: no QuickJS, no `.js` plugins, no webview, and no daemon.
 
-- App: Discord Phoenix 2.0.101368 (Canary); older desktop builds are not supported
+- App: Discord Phoenix 2.0.101441 (Canary); older desktop builds are not supported
 - Loader: `discord/desktop/native/libphoenix.so`
 - Install: `discord/desktop/arch/PKGBUILD` (pacman) or
   `discord/desktop/install-user.sh` (rootless)
@@ -31,15 +31,15 @@ runtime: no QuickJS, no `.js` plugins, no webview, and no daemon.
 ## Performance
 
 The loader and launcher rows are current. See the
-[101368 note](discord/reference/desktop-101368-2026-12-10.md) and the
+[101441 note](discord/reference/desktop-101441-2026-12-11.md) and the
 [memory note](discord/reference/desktop-memory-2026-12-10.md) for artifact
 hashes and measurements.
 
 | Workload | Result |
 | --- | ---: |
-| Stripped 101368 loader size (`48ad3157…`) | 1,211,376 bytes |
-| Warm loader prepare, 101368 with the packaged seed | 3.28–3.52 ms (19 reused) |
-| Cold loader prepare, 101368 sandbox | 808 ms |
+| Stripped 101441 loader size (`cf653385…`) | 1,196,064 bytes |
+| Warm loader prepare, 101441 with the packaged seed | 3.4 ms (19 reused) |
+| Cold loader prepare, 101441 sandbox | 769.7 ms |
 | Store persist write bench, 120 s synthetic replay | 24.4 MB → 3.86 MB (-84.2%) |
 | Dock launch overhead, optimized launcher warm path | 40.9 ms median (49.5 ms before) |
 | Launcher prepare skip vs forced prepare, stub harness | 15.42 ms vs 63.88 ms median (48.46 ms saved) |
@@ -66,8 +66,9 @@ unless `SLEEPY_LOG_PATH` names a file.
 
 ## Memory and VRAM
 
-The running Phoenix 2.0.101368 client measured 708,612 kB RSS / 586,441 kB
-PSS with 223,040 kB anonymous and 362,208 kB file-backed PSS. By mapping:
+The last measured Phoenix 2.0.101368 client used 708,612 kB RSS / 586,441 kB
+PSS with 223,040 kB anonymous and 362,208 kB file-backed PSS. The 101441
+client is not measured until the next restart. By mapping:
 154.5 MB app binary, 124.0 MB heap, 86.2 MB shared libraries, 59.9 MB one
 unnamed anonymous region, 35.6 MB app data and 10.5 MB fonts/caches. The
 client's DRM context held 133,540 KiB VRAM and 2,064 KiB GTT; the 16,304 MiB

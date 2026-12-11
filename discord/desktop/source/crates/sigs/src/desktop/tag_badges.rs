@@ -8,37 +8,37 @@ use phoenix_hook::image::Image;
 
 use crate::Found;
 
-mod linux_101368;
+mod linux_101441;
 
 /// The verified in-place write that makes a tag row take its no-badge path.
 #[derive(Clone, Copy, Debug)]
 pub struct TagBadgeSkip {
    pub surface: &'static str,
-   pub at:      usize,
-   pub patch:   &'static [u8],
+   pub at: usize,
+   pub patch: &'static [u8],
 }
 
 pub(super) struct Branch {
-   pub surface:     &'static str,
-   pub function:    (usize, usize),
-   pub at:          usize,
-   pub compare:     &'static [u8],
-   pub stock:       &'static [u8],
+   pub surface: &'static str,
+   pub function: (usize, usize),
+   pub at: usize,
+   pub compare: &'static [u8],
+   pub stock: &'static [u8],
    pub destination: usize,
-   pub empty:       &'static [u8],
+   pub empty: &'static [u8],
 }
 
 /// A recipe whose surfaces are all plain branches (no clone rewrite).
 pub(super) struct RecipeFlat {
-   pub friends:         Branch,
+   pub friends: Branch,
    pub tag_list_detail: Branch,
-   pub dm_row:          Branch,
-   pub dm_header:       Branch,
+   pub dm_row: Branch,
+   pub dm_header: Branch,
    pub user_tag_record: Branch,
    pub clan_tag_render: Branch,
-   pub message_badge:   Branch,
+   pub message_badge: Branch,
    pub message_preview: Branch,
-   pub reply_tag:       Branch,
+   pub reply_tag: Branch,
 }
 
 /// Finds all the verified writes for this build or returns no recipe.
@@ -48,9 +48,16 @@ pub fn server_tag_badges(image: &Image<'_>) -> Found<Vec<TagBadgeSkip>> {
    if image.eh_frame_hdr.is_none() || image.pointer_width != 8 {
       return Err(UNSUPPORTED.to_owned());
    }
-   let base = || image.segments.iter().map(|segment| segment.addr).min().ok_or("no image base");
-   if super::is_101368(image) {
-      return locate_recipe_flat(image, base()?, &linux_101368::RECIPE).map(Vec::from);
+   let base = || {
+      image
+         .segments
+         .iter()
+         .map(|segment| segment.addr)
+         .min()
+         .ok_or("no image base")
+   };
+   if super::is_101441(image) {
+      return locate_recipe_flat(image, base()?, &linux_101441::RECIPE).map(Vec::from);
    }
    Err(UNSUPPORTED.to_owned())
 }
@@ -60,12 +67,17 @@ pub fn server_tag_badges(image: &Image<'_>) -> Found<Vec<TagBadgeSkip>> {
 fn force_je(at: usize, code: &[u8]) -> Option<(usize, &'static [u8])> {
    let (len, displacement, patch): (_, _, &[_]) = match code {
       [0x74, rel, ..] => (2, isize::from(rel.cast_signed()), &[0xeb]),
-      [0x0f, 0x84, a, b, c, d, ..] => {
-         (6, i32::from_le_bytes([*a, *b, *c, *d]) as isize, &[0x90, 0xe9])
-      },
+      [0x0f, 0x84, a, b, c, d, ..] => (
+         6,
+         i32::from_le_bytes([*a, *b, *c, *d]) as isize,
+         &[0x90, 0xe9],
+      ),
       _ => return None,
    };
-   Some((at.checked_add(len)?.checked_add_signed(displacement)?, patch))
+   Some((
+      at.checked_add(len)?.checked_add_signed(displacement)?,
+      patch,
+   ))
 }
 
 fn rebase(base: usize, (start, end): (usize, usize)) -> Option<(usize, usize)> {
@@ -159,6 +171,6 @@ mod tests {
 
    #[test]
    fn canary_recipe_forces_every_branch_to_its_own_empty_path() {
-      check_flat_recipe(&linux_101368::RECIPE);
+      check_flat_recipe(&linux_101441::RECIPE);
    }
 }

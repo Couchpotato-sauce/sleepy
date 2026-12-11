@@ -30,7 +30,7 @@ discord/desktop/install-user.sh
 # System package from the extracted tree
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101368-8-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101441-1-x86_64.pkg.tar.zst
 ```
 
 ## Layout
@@ -49,19 +49,19 @@ sudo pacman -U discord-phoenix-0.1.0.101368-8-x86_64.pkg.tar.zst
 
 ## Desktop specifics
 
-- **Phoenix 2.0.101368 (Canary) is the only supported desktop build.** The
-  tree is `discord/build/desktop-current -> desktop-101368` (version
-  `0.1.0-dev.20261210181953.g6eef3d1`, build ID `ccd9592e…`, 436,114,448
-  bytes, binary SHA-256 `b704c760…`). The loader refuses any other build;
-  the 101081, 2498 and 100825 recipes and build trees are removed. The
-  installed loader is `48ad3157…` (1,211,376 bytes) with seed `de389f9b…`
-  (32,808 bytes, 19 entries, key
-  `29:multi:4c02a1bad4b5b1ed:436114448:17399522324849081991`); package
-  `0.1.0.101368-8` (`7e100833…`, 370,985,983 bytes) carries it. The rootless
-  install and system package `0.1.0.101368-8` are installed. See the
-  [101368 note](discord/reference/desktop-101368-2026-12-10.md) and the
-  [UI cleanup note](discord/reference/desktop-ui-2026-12-10.md). The access
-  gate is the evaluator at `0xf72b3f4`; the locator scans the four
+- **Phoenix 2.0.101441 (Canary) is the only supported desktop build.** The
+  tree is `discord/build/desktop-current -> desktop-101441` (version
+  `0.1.0-dev.20261211105704.gb577eb2`, build ID `274a0a7a…`, 437,555,808
+  bytes, binary SHA-256 `9e0aa062…`). The loader refuses any other build;
+  the 101368, 101081, 2498 and 100825 recipes and build trees are removed.
+  The installed loader is `cf653385…` (1,196,064 bytes) with seed `fa9720ca…`
+  (32,487 bytes, 19 entries, key
+  `30:multi:30991798a9e825d3:437555808:771677294657513441`); package
+  `0.1.0.101441-1` (`fe147a18…`, 371,419,197 bytes) is built. The rootless
+  install carries the new loader and seed; installing the system package over
+  101368 needs the owner's sudo password. See the
+  [101441 note](discord/reference/desktop-101441-2026-12-11.md). The access
+  gate is the evaluator at `0xff104a4`; the locator scans the four
   `[state+0x118] == 3` checks and copies `mov al,2; ret` over the entry. The
   message-badge builder is found by its prologue and `out+0x188` copy, the
   `NamedInteger` hook accepts up to three monomorphizations, and
@@ -75,17 +75,16 @@ sudo pacman -U discord-phoenix-0.1.0.101368-8-x86_64.pkg.tar.zst
   error, and a success carries a stream at `+0x178`. The loader wraps that
   `dyn Stream`, collects up to 16 MiB, runs the response filters at the end
   and yields one filtered chunk; larger bodies pass through, and
-  `SLEEPY_NO_STREAM_FILTER=1` leaves streamed bodies untouched. The eight
-  server-tag no-badge branches are ported; the `TextBlock` staff label and
-  composer gift button stay stock. The channel-list marker
-  (`0xd55a3da`), `channel-list-scroll` seek (`0xd612e30`), second reveal
-  registration (`0xd6142dc`) and `channel-list-layout` animation call
-  (`0xd607f98`) are patched; `SLEEPY_NO_CHANNEL_SCROLL=1` keeps them
-  stock. The Guild Powerups sidebar header is skipped when
-  `declutter.serverBoost` is on (`SLEEPY_NO_BOOST_HEADER=1` opts out), and
-  `profile-checkpoint-` promo ids and `profile-*-divider` ids are hidden by
-  the Div rules. `sigscan check` reports five known misses; `check-fixture.sh`
-  accepts 101368 only.
+  `SLEEPY_NO_STREAM_FILTER=1` leaves streamed bodies untouched. The nine
+  server-tag no-badge branches are ported; the `TextBlock` staff label hooks
+  through the new 24-byte prologue, and the composer gift button stays
+  stock. The channel-list marker, scroll seek, second reveal and
+  layout-animation patches are removed; the gateway still forces
+  `channel_hoisting` off and strips the visual experiment assignment. The
+  Guild Powerups sidebar header is skipped when `declutter.serverBoost` is
+  on (`SLEEPY_NO_BOOST_HEADER=1` opts out), and `profile-checkpoint-` promo
+  ids and `profile-*-divider` ids are hidden by the Div rules. `sigscan
+  check` reports five known misses; `check-fixture.sh` accepts 101441 only.
 - `~/.local/bin/discord-phoenix` runs the extracted Phoenix tree with a
   disk-backed data directory. `install-user.sh` installs the launcher, loader
   and seed. The system package installs the same files under `/usr` and the
@@ -111,17 +110,17 @@ sudo pacman -U discord-phoenix-0.1.0.101368-8-x86_64.pkg.tar.zst
   loader takes the client's own no-badge or empty paths in the row builders,
   tag lists, clan tag variants, the DM row's absent-tag path and the shared
   user record's absent tag field, which removes the whole pill and leaves the
-  source allocation owned by the store; the patches check the exact 101368
+  source allocation owned by the store; the patches check the exact 101441
   build and apply at startup. Message badges take the message-badge and
-  preview gates at `0xc214244` and `0xc213804`, the shared
-  `ElementId::Name` builder at `0x118a9373` hides the tag Div, and the
+  preview gates at `0xc2b9ef4` and `0xc2b94b4`, the shared
+  `ElementId::Name` builder hides the tag Div, and the
   `Div::id((&str, u64))` entries handle the stack-built `NamedInteger` ids. The `ElementId`
   decoder reads inline (tag 0..=23), heap (0x19) and static (0x18) SmolStr
   names, so generated `server-tag-…` ids take the hide rules too. Text blocks that contain a color emoji use the
-  system font; the old host-font exemption is gone. The GPUI builders find
-  `div_new` by scanning backward from the `set-devmode` anchor for a
-  `Location` static, and accept the `memcpy`-first child push and sibling
-  string-element shape.
+  system font; the old host-font exemption is gone. The GPUI builders no
+  longer form one call-order chain, so the 101441 recipe verifies each exact
+  builder address by function bounds and entry bytes, and reads the style and
+  `Switch` layouts from the verified functions.
 - **Profile cosmetics.** `declutter.profileDecorations` (default on) nulls
   decoration, nameplate, effect, frame, style, and banner fields through the
   HTTP, gateway and Div-id filters. The old exact asset-literal and branch
@@ -199,11 +198,11 @@ sudo pacman -U discord-phoenix-0.1.0.101368-8-x86_64.pkg.tar.zst
   `sleepy-quiet` at `s`. A full `z` build saved about 56 KB but raised the
   2383 warm prepare to 17 ms; `s` kept it around 4.9 ms. `build.sh` links
   with lld's `--icf=all` when `ld.lld` exists, which folded about 7.4 KB. The
-  stripped loader is 1,211,376 bytes; a small custom instruction formatter
+  stripped loader is 1,196,064 bytes; a small custom instruction formatter
   replaced the iced Intel formatter and its `intel` feature. The final seeded
-  sandbox reused 19 locators and prepared in 3.28–3.52 ms after an 808 ms cold
+  sandbox reused 19 locators and prepared in 3.4 ms after a 769.7 ms cold
   scan. These are not desktop measurements.
-- The source coalesces Phoenix's store persist actor on 101368:
+- The source coalesces Phoenix's store persist actor on 101441:
   the dirty debounce moves from 2 s to 120 s and the SQLite page cache from
   2,000 KiB to 8,192 KiB. Clean shutdown and a >20,000-item backlog still
   flush immediately; a hard crash can lose up to 120 s of cached updates,
@@ -211,12 +210,12 @@ sudo pacman -U discord-phoenix-0.1.0.101368-8-x86_64.pkg.tar.zst
   `SLEEPY_STORE_PERSIST_SECS` overrides the interval (1–3600) and
   `SLEEPY_SQLITE_CACHE_KIB` sets the page cache (512–65,536; 16,384
   restores the older, larger cache).
-- The shipped seed is keyed to the 101368 build
-  (`29:multi:4c02a1bad4b5b1ed:436114448:17399522324849081991`, 32,808 bytes,
-  `de389f9b…`, 19 entries), so a normal start reuses every entry and
-  revalidates every hit. The `div_push_any`/
-  `str_into_any` searches are `sigscan`-only; the runtime hooks never read
-  them.
+- The shipped seed is keyed to the 101441 build
+  (`30:multi:30991798a9e825d3:437555808:771677294657513441`, 32,487 bytes,
+  `fa9720ca…`, 19 entries), so a normal start reuses every entry and
+  revalidates every hit. The `div_push_any` and `str_into_any` fields are
+  diagnostics only; the 101441 recipe leaves them empty and the runtime hooks
+  never read them.
 - The launcher copies the packaged seed only when the cache is missing or
   older, and checks the settings helper with `-maxdepth 0`. The
   `settings_section` cache validator uses the in-place `cmp`. `gpui_style`
@@ -236,9 +235,9 @@ target/release/sigscan \
   ../../build/desktop-current/root/usr/bin/discord-phoenix check
 ```
 
-`check-fixture.sh` accepts the 101368 fixture with five known misses
+`check-fixture.sh` accepts the 101441 fixture with five known misses
 (Wayland frame, message body, message context menu, native text fields and
-emoji check). On 101368 the access gate, HTTP
+emoji check). On 101441 the access gate, HTTP
 transport and host allocator, store persist, counts, settings page and GPUI
 layout resolve; the rest should pass.
 

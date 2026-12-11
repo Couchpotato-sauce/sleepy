@@ -17,27 +17,12 @@
 //! Addresses are hex at the file's preferred base. One below the base is an
 //! RVA. Every address printed carries its RVA too, for a live process's base.
 
-use std::{
-   collections::HashMap,
-   env,
-   fs,
-};
+use std::{collections::HashMap, env, fs};
 
-use misstep::{
-   OptionExt,
-   ResultExt,
-};
-use phoenix_hook::{
-   image::Image,
-   pattern::Pattern,
-   x86,
-};
+use misstep::{OptionExt, ResultExt};
+use phoenix_hook::{image::Image, pattern::Pattern, x86};
 use phoenix_sigs::{
-   Found,
-   desktop,
-   file::BinaryFile,
-   http::DesktopHttpTransport,
-   registry::GatewayRegistry,
+   Found, desktop, file::BinaryFile, http::DesktopHttpTransport, registry::GatewayRegistry,
 };
 
 const USAGE: &str = "usage: sigscan <discord-phoenix ELF> [check | strings <text> | refs <addr> | \
@@ -88,14 +73,12 @@ fn main() -> misstep::Result<()> {
 #[expect(clippy::too_many_lines, reason = "one report per locator")]
 fn check(image: &Image<'_>) -> misstep::Result<()> {
    let mut missed = 0;
-   let mut report = |name: &str, found: Found<String>| {
-      match found {
-         Ok(detail) => println!("ok    {name:<20} {detail}"),
-         Err(why) => {
-            missed += 1;
-            println!("MISS  {name:<20} {why}");
-         },
-      }
+   let mut report = |name: &str, found: Found<String>| match found {
+      Ok(detail) => println!("ok    {name:<20} {detail}"),
+      Err(why) => {
+         missed += 1;
+         println!("MISS  {name:<20} {why}");
+      },
    };
    let at = |addr: usize| format!("{addr:#x}");
    let registry = GatewayRegistry::locate(image).map_err(|err| err.to_string());
@@ -107,239 +90,232 @@ fn check(image: &Image<'_>) -> misstep::Result<()> {
          .map_err(Clone::clone),
    );
    let http = DesktopHttpTransport::locate(image);
-         report(
-            "http transport",
-            http.as_ref().map_err(Clone::clone).and_then(|http| {
-               desktop::FRAME_PROLOGUE
-                  .at(image, http.send_fn)
-                  .then(|| format!("{} request {:x?}", at(http.send_fn), http.request))
-                  .ok_or_else(|| "send prologue changed".to_owned())
-            }),
-         );
-         report(
-            "http responses",
-            http.as_ref().map_err(Clone::clone).and_then(|http| {
-               http
-                  .responses
-                  .clone()
-                  .map(|layout| format!("{} {layout:x?}", at(http.poll_fn)))
-            }),
-         );
-         report(
-            "host allocator",
-            match http
-               .as_ref()
-               .ok()
-               .map(|http| (http.host_alloc, http.host_dealloc))
-            {
-               Some((Some(alloc), Some(dealloc))) => {
-                  Ok(format!("alloc {}, dealloc {}", at(alloc), at(dealloc)))
-               },
-               Some((alloc, dealloc)) => {
-                  Err(format!(
-                     "alloc {}, dealloc {}",
-                     alloc.map_or_else(|| "missing".to_owned(), at),
-                     dealloc.map_or_else(|| "missing".to_owned(), at)
-                  ))
-               },
-               None => Err("no http transport".to_owned()),
-            },
-         );
-         report("settings layer", desktop::settings_layer(image).map(at));
-         report("access gate", desktop::access_gate(image).map(at));
-         report(
-            "build expiry",
-            desktop::build_expiry(image).map(|found| {
-               format!(
-                  "{} (tail {}, {} bytes)",
-                  at(found.state),
-                  at(found.tail),
-                  found.len
-               )
-            }),
-         );
-         report(
-            "server tags",
-               desktop::server_tag_badges(image).map(|sites| {
-                  sites
-                     .iter()
-                     .map(|site| format!("{} {}", site.surface, at(site.at)))
-                     .collect::<Vec<_>>()
-                     .join(", ")
-               }),
-            );
-            report(
-               "wayland frame",
-               desktop::wayland_frame(image).map(|found| {
-                  format!(
-                     "{} (force_render +{:#x}, ping {})",
-                     at(found.frame),
-                     found.force_render,
-                     at(found.ping)
-                  )
-               }),
-            );
+   report(
+      "http transport",
+      http.as_ref().map_err(Clone::clone).and_then(|http| {
+         desktop::FRAME_PROLOGUE
+            .at(image, http.send_fn)
+            .then(|| format!("{} request {:x?}", at(http.send_fn), http.request))
+            .ok_or_else(|| "send prologue changed".to_owned())
+      }),
+   );
+   report(
+      "http responses",
+      http.as_ref().map_err(Clone::clone).and_then(|http| {
+         http
+            .responses
+            .clone()
+            .map(|layout| format!("{} {layout:x?}", at(http.poll_fn)))
+      }),
+   );
+   report(
+      "host allocator",
+      match http
+         .as_ref()
+         .ok()
+         .map(|http| (http.host_alloc, http.host_dealloc))
+      {
+         Some((Some(alloc), Some(dealloc))) => {
+            Ok(format!("alloc {}, dealloc {}", at(alloc), at(dealloc)))
+         },
+         Some((alloc, dealloc)) => Err(format!(
+            "alloc {}, dealloc {}",
+            alloc.map_or_else(|| "missing".to_owned(), at),
+            dealloc.map_or_else(|| "missing".to_owned(), at)
+         )),
+         None => Err("no http transport".to_owned()),
+      },
+   );
+   report("settings layer", desktop::settings_layer(image).map(at));
+   report("access gate", desktop::access_gate(image).map(at));
+   report(
+      "build expiry",
+      desktop::build_expiry(image).map(|found| {
+         format!(
+            "{} (tail {}, {} bytes)",
+            at(found.state),
+            at(found.tail),
+            found.len
+         )
+      }),
+   );
+   report(
+      "server tags",
+      desktop::server_tag_badges(image).map(|sites| {
+         sites
+            .iter()
+            .map(|site| format!("{} {}", site.surface, at(site.at)))
+            .collect::<Vec<_>>()
+            .join(", ")
+      }),
+   );
+   report(
+      "wayland frame",
+      desktop::wayland_frame(image).map(|found| {
+         format!(
+            "{} (force_render +{:#x}, ping {})",
+            at(found.frame),
+            found.force_render,
+            at(found.ping)
+         )
+      }),
+   );
 
-            report(
-               "store persist",
-               desktop::store_persist(image).map(|patch| {
-                  format!(
-                     "debounce {} ({}s -> {}s), sqlite cache {} ({} -> {} KiB)",
-                     at(patch.debounce_imm),
-                     desktop::STOCK_DEBOUNCE_SECS,
-                     desktop::DEFAULT_DEBOUNCE_SECS,
-                     at(patch.sqlite_cache_imm),
-                     desktop::STOCK_SQLITE_CACHE_KIB,
-                     desktop::DEFAULT_SQLITE_CACHE_KIB,
-                  )
-               }),
-            );
-         report(
-            "staff flag",
-            desktop::staff(image).map(|field| format!("{field:x?}")),
-         );
-         report(
-            "settings label",
-            desktop::settings_label_parts(image)
-               .map(|label| format!("{} (id {})", at(label.name), at(label.id))),
-         );
-         report(
-            "settings visibility",
-            desktop::settings_visibility(image).map(at),
-         );
-         report(
-            "settings section",
-            desktop::settings_section(image)
-               .map(|section| format!("{} (page +{:#x})", at(section.func), section.page_offset)),
-         );
-         let gpui = desktop::gpui(image);
-         // The runtime skips message accessories without the text and push
-         // primitives, so a miss here is a miss of the builders.
-         report(
-            "gpui builders",
-            gpui.as_ref().map_err(Clone::clone).and_then(|gpui| {
-               match (gpui.div_push_any, gpui.str_into_any) {
-                  (Some(push), Some(text)) => {
-                     Ok(format!(
-                        "{} (push_any {}, str_into_any {})",
-                        at(gpui.div_new),
-                        at(push),
-                        at(text)
-                     ))
-                  },
-                  (push, text) => Err(format!("push_any {push:x?}, str_into_any {text:x?}")),
-               }
-            }),
-         );
-         let layout = gpui
-            .as_ref()
-            .map_err(|_| "needs the builders".to_owned())
-            .and_then(|gpui| desktop::gpui_settings_layout(image, gpui));
-         report(
-            "gpui settings layout",
-            layout
-               .as_ref()
-               .map(|l| format!("style {:x?} {:x?}", l.style, l.switch))
-               .map_err(Clone::clone),
-         );
-         let row = desktop::message_row(image);
-         report(
-            "message row",
-            row.as_ref()
-               .map(|row| format!("{} (id +{:#x})", at(row.func), row.msg_id_offset))
-               .map_err(Clone::clone),
-         );
-         report(
-            "message body",
-            row.as_ref()
-               .map_err(|_| "needs the message row".to_owned())
-               .and_then(|row| desktop::message_body(image, row.func))
-               .map(|body| {
-                  format!(
-                     "{} (id +{:#x}, colors +{:#x})",
-                     at(body.func),
-                     body.msg_id_offset,
-                     body.row_colors_offset
-                  )
-               }),
-         );
-         report(
-            "message context menu",
-            desktop::message_context_menu(image).map(|menu| {
-               format!(
-                  "{} (msg +{:#x}, id +{:#x}, ch +{:#x}) {:x?}",
-                  at(menu.build_fn),
-                  menu.msg_ptr_offset,
-                  menu.msg_id_offset,
-                  menu.channel_id_offset,
-                  menu.layout,
-               )
-            }),
-         );
-         report(
-            "native text fields",
-            desktop::text_fields(image).map(|tf| {
-               format!(
-                  "single={}, multi={}, ti={}, ta={}, get={}, set={} {:x?}",
-                  at(tf.cx_new_single),
-                  at(tf.cx_new_multiline),
-                  at(tf.text_input_new),
-                  at(tf.text_area_new),
-                  at(tf.text_get),
-                  at(tf.set_value),
-                  tf.layout,
-               )
-            }),
-         );
-         report("media fetch", desktop::media_fetch(image).map(at));
-         report("resolve font", desktop::resolve_font(image).map(at));
-         report(
-            "emoji check",
-            desktop::emoji_check(image).and_then(|check| {
-               desktop::EMOJI_CHECK_PROLOGUE
-                  .at(image, check.func)
-                  .then(|| format!("{} (intention +{:#x})", at(check.func), check.intention))
-                  .ok_or_else(|| "prologue changed".to_owned())
-            }),
-         );
-         report(
-            "stream quality",
-            desktop::stream_quality(image).map(at),
-         );
-         report(
-            "va scaler",
-            desktop::va_scaler_lookup(image)
-               .map(|skip| format!("{} {:02x?}", at(skip.at), skip.patch)),
-         );
-         let point = |func| desktop::hook_point(image, func).map(|hook| match hook {
-            desktop::HookPoint::Entry(prologue) => format!("entry/{}", prologue.len),
-            desktop::HookPoint::Slots(slots) => format!("slots/{}", slots.len()),
-         });
-         report(
-            "pending counts",
-            desktop::pending_counts(image).and_then(|counts| {
-               let home = desktop::home_count(image, counts.friend_requests)?;
-               let badge = desktop::home_badge(image, counts.friend_requests)?;
-               let badges = counts.badges.iter().map(|&f| point(f)).collect::<Result<Vec<_>, _>>()?;
-               Ok(format!(
-                  "{} badge(s) [{}], requests {} [{}], home {} [{}], home badge {} [{}]",
-                  badges.len(),
-                  badges.join(", "),
-                  at(counts.friend_requests),
-                  point(counts.friend_requests)?,
-                  at(home),
-                  point(home)?,
-                  at(badge),
-                  point(badge)?
-               ))
-            }),
-         );
-         report(
-            "relationship counts",
-            desktop::relationship_counts(image).and_then(|func| {
-               Ok(format!("{} [{}]", at(func), point(func)?))
-            }),
-         );
+   report(
+      "store persist",
+      desktop::store_persist(image).map(|patch| {
+         format!(
+            "debounce {} ({}s -> {}s), sqlite cache {} ({} -> {} KiB)",
+            at(patch.debounce_imm),
+            desktop::STOCK_DEBOUNCE_SECS,
+            desktop::DEFAULT_DEBOUNCE_SECS,
+            at(patch.sqlite_cache_imm),
+            desktop::STOCK_SQLITE_CACHE_KIB,
+            desktop::DEFAULT_SQLITE_CACHE_KIB,
+         )
+      }),
+   );
+   report(
+      "staff flag",
+      desktop::staff(image).map(|field| format!("{field:x?}")),
+   );
+   report(
+      "settings label",
+      desktop::settings_label_parts(image).map(|label| {
+         format!(
+            "{} (id {}, length {:x?})",
+            at(label.name),
+            at(label.id),
+            label.length
+         )
+      }),
+   );
+   report(
+      "settings visibility",
+      desktop::settings_visibility(image).map(at),
+   );
+   report(
+      "settings section",
+      desktop::settings_section(image)
+         .map(|section| format!("{} (page +{:#x})", at(section.func), section.page_offset)),
+   );
+   let gpui = desktop::gpui(image);
+   // `div_push_any` and `str_into_any` are diagnostic-only builder
+   // fields the runtime never reads, so a `None` is not a miss.
+   report(
+      "gpui builders",
+      gpui.as_ref().map_err(Clone::clone).map(|gpui| {
+         format!(
+            "{} (push_any {:x?}, str_into_any {:x?})",
+            at(gpui.div_new),
+            gpui.div_push_any,
+            gpui.str_into_any
+         )
+      }),
+   );
+   let layout = gpui
+      .as_ref()
+      .map_err(|_| "needs the builders".to_owned())
+      .and_then(|gpui| desktop::gpui_settings_layout(image, gpui));
+   report(
+      "gpui settings layout",
+      layout
+         .as_ref()
+         .map(|l| format!("style {:x?} {:x?}", l.style, l.switch))
+         .map_err(Clone::clone),
+   );
+   let row = desktop::message_row(image);
+   report(
+      "message row",
+      row.as_ref()
+         .map(|row| format!("{} (id +{:#x})", at(row.func), row.msg_id_offset))
+         .map_err(Clone::clone),
+   );
+   report(
+      "message body",
+      row.as_ref()
+         .map_err(|_| "needs the message row".to_owned())
+         .and_then(|row| desktop::message_body(image, row.func))
+         .map(|body| {
+            format!(
+               "{} (id +{:#x}, colors +{:#x})",
+               at(body.func),
+               body.msg_id_offset,
+               body.row_colors_offset
+            )
+         }),
+   );
+   report(
+      "message context menu",
+      desktop::message_context_menu(image).map(|menu| {
+         format!(
+            "{} (msg +{:#x}, id +{:#x}, ch +{:#x}) {:x?}",
+            at(menu.build_fn),
+            menu.msg_ptr_offset,
+            menu.msg_id_offset,
+            menu.channel_id_offset,
+            menu.layout,
+         )
+      }),
+   );
+   report(
+      "native text fields",
+      desktop::text_fields(image).map(|tf| {
+         format!(
+            "single={}, multi={}, ti={}, ta={}, get={}, set={} {:x?}",
+            at(tf.cx_new_single),
+            at(tf.cx_new_multiline),
+            at(tf.text_input_new),
+            at(tf.text_area_new),
+            at(tf.text_get),
+            at(tf.set_value),
+            tf.layout,
+         )
+      }),
+   );
+   report("media fetch", desktop::media_fetch(image).map(at));
+   report("resolve font", desktop::resolve_font(image).map(at));
+   report(
+      "emoji check",
+      desktop::emoji_check(image).and_then(|check| {
+         desktop::EMOJI_CHECK_PROLOGUE
+            .at(image, check.func)
+            .then(|| format!("{} (intention +{:#x})", at(check.func), check.intention))
+            .ok_or_else(|| "prologue changed".to_owned())
+      }),
+   );
+   report("stream quality", desktop::stream_quality(image).map(at));
+   report(
+      "va scaler",
+      desktop::va_scaler_lookup(image).map(|skip| format!("{} {:02x?}", at(skip.at), skip.patch)),
+   );
+   let point = |func| {
+      desktop::hook_point(image, func).map(|hook| match hook {
+         desktop::HookPoint::Entry(prologue) => format!("entry/{}", prologue.len),
+         desktop::HookPoint::Slots(slots) => format!("slots/{}", slots.len()),
+      })
+   };
+   report(
+      "pending counts",
+      desktop::pending_counts(image).and_then(|counts| {
+         let home = desktop::home_count(image, counts.friend_requests)?;
+         let badge = desktop::home_badge(image, counts.friend_requests)?;
+         Ok(format!(
+            "requests {} [{}], home {} [{}], home badge {} [{}]",
+            at(counts.friend_requests),
+            point(counts.friend_requests)?,
+            at(home),
+            point(home)?,
+            at(badge),
+            point(badge)?
+         ))
+      }),
+   );
+   report(
+      "relationship counts",
+      desktop::relationship_counts(image)
+         .and_then(|func| Ok(format!("{} [{}]", at(func), point(func)?))),
+   );
    if missed > 0 {
       return Err(misstep::Report::msg(format!(
          "{missed} locators missed this build"
@@ -398,7 +374,7 @@ fn dump(image: &Image<'_>) -> misstep::Result<()> {
 
 struct Tools<'a> {
    image: &'a Image<'a>,
-   base:  usize,
+   base: usize,
 }
 
 impl Tools<'_> {

@@ -709,10 +709,7 @@ impl ArgTracker {
          {
             let source = instruction.op1_register();
             if let Some(offset) = self.value(source)
-               && !matches!(
-                  self.holds(target),
-                  Some(Holds::Pointer(_) | Holds::Slot(_))
-               )
+               && !matches!(self.holds(target), Some(Holds::Pointer(_) | Holds::Slot(_)))
             {
                Some((target, Holds::Value(offset)))
             } else if let Some(offset) = self.value(target)
@@ -1344,14 +1341,14 @@ mod tests {
       // `sub` + `cmovae` + `lea` must keep `Holds::Value(0x78)` intact through
       // `movsxd`.
       let code = [
-         0x48, 0x8B, 0x47, 0x78,             // mov rax, [rdi+0x78]
-         0x48, 0x83, 0xE8, 0x02,             // sub rax, 2
-         0x6A, 0x03,                         // push 3
-         0x59,                               // pop rcx
-         0x48, 0x0F, 0x43, 0xC8,             // cmovae rcx, rax
-         0x48, 0x8D, 0x51, 0x01,             // lea rdx, [rcx+1]
-         0x49, 0x0F, 0x47, 0xD0,             // cmova rdx, r8
-         0x48, 0x63, 0x0C, 0x96,             // movsxd rcx, [rsi+rdx*4]
+         0x48, 0x8B, 0x47, 0x78, // mov rax, [rdi+0x78]
+         0x48, 0x83, 0xE8, 0x02, // sub rax, 2
+         0x6A, 0x03, // push 3
+         0x59, // pop rcx
+         0x48, 0x0F, 0x43, 0xC8, // cmovae rcx, rax
+         0x48, 0x8D, 0x51, 0x01, // lea rdx, [rcx+1]
+         0x49, 0x0F, 0x47, 0xD0, // cmova rdx, r8
+         0x48, 0x63, 0x0C, 0x96, // movsxd rcx, [rsi+rdx*4]
       ];
       let used = arg_use(0, &code, 0x1000);
       assert_eq!(used.dispatches, [0x78]);
@@ -1362,18 +1359,18 @@ mod tests {
       // `SendFuture::poll` sets the `Err` tag before jumping over an `Ok` path
       // that clobbers the register linearly before converging at `mov [r14], r13`.
       let code = [
-         0x49, 0x89, 0xFE,       // 0x1000: mov r14, rdi
-         0x6A, 0x02,             // 0x1003: push 2
-         0x41, 0x5D,             // 0x1005: pop r13
-         0xEB, 0x03,             // 0x1007: jmp 0x100C
-         0x4D, 0x8B, 0x2F,       // 0x1009: mov r13, [r15]
-         0x4D, 0x89, 0x2E,       // 0x100C: mov [r14], r13
+         0x49, 0x89, 0xFE, // 0x1000: mov r14, rdi
+         0x6A, 0x02, // 0x1003: push 2
+         0x41, 0x5D, // 0x1005: pop r13
+         0xEB, 0x03, // 0x1007: jmp 0x100C
+         0x4D, 0x8B, 0x2F, // 0x1009: mov r13, [r15]
+         0x4D, 0x89, 0x2E, // 0x100C: mov [r14], r13
       ];
       assert_eq!(
          arg_use(0, &code, 0x1000).stores,
          [Store {
-            offset:   0,
-            size:     8,
+            offset: 0,
+            size: 8,
             constant: Some(2),
          }]
       );

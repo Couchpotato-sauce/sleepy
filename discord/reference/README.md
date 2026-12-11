@@ -5,8 +5,14 @@ They are not user guides; the changelog and the top-level README are.
 
 ## Current build
 
-- [Phoenix 2.0.101368 port](desktop-101368-2026-12-10.md) — canary build,
-  access gate, HTTP/persist/count/settings recipes, artifacts and gates.
+- [Phoenix 2.0.101441 port](desktop-101441-2026-12-11.md) — canary build,
+  access gate, settings builder recipe, tag branches, HTTP/persist/count
+  recipes, artifacts and gates.
+- [101441 audits](desktop-101441-audits-2026-12-11.md) — ASVS/CWE/style,
+  unsafe and memory reviews; applied fixes, rejected ideas and accepted
+  boundaries for desktop and Android.
+- [Phoenix 2.0.101368 port](desktop-101368-2026-12-10.md) — the previous
+  canary build; kept for its measurements.
 - [Desktop and Android audit](desktop-101368-audit-2026-12-10.md) — the
   December 10 ASVS/CWE review, applied fixes and accepted risks.
 - [Security audit](desktop-security-audit-2026-12-09.md) — dependencies,
@@ -41,5 +47,5 @@ They are not user guides; the changelog and the top-level README are.
 
 Older dated notes stay in place for their measurements. The
 [101081 port](desktop-101081-port-2026-12-09.md) and the notes that describe
-the 2498 or 100825 trees are porting history only; the loader accepts 101368
-and nothing else.
+the 2498 or 100825 trees, and the [101368 port](desktop-101368-2026-12-10.md),
+are porting history only; the loader accepts 101441 and nothing else.

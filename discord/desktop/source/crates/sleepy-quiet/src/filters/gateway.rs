@@ -234,14 +234,16 @@ fn is_voice_hoisting_assignment(entry: &Value) -> bool {
    entry
       .as_array()
       .and_then(|fields| {
-         fields
-            .first()
-            .and_then(|first| {
-               first
-                  .as_str()
-                  .map(|name| name == VOICE_HOISTING_EXPERIMENT)
-                  .or_else(|| first.as_u64().map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH))
-            })
+         fields.first().and_then(|first| {
+            first
+               .as_str()
+               .map(|name| name == VOICE_HOISTING_EXPERIMENT)
+               .or_else(|| {
+                  first
+                     .as_u64()
+                     .map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH)
+               })
+         })
       })
       .unwrap_or(false)
       || entry
@@ -249,7 +251,10 @@ fn is_voice_hoisting_assignment(entry: &Value) -> bool {
          .and_then(|id| {
             id.as_str()
                .map(|name| name == VOICE_HOISTING_EXPERIMENT)
-               .or_else(|| id.as_u64().map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH))
+               .or_else(|| {
+                  id.as_u64()
+                     .map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH)
+               })
          })
          .unwrap_or(false)
       || entry
@@ -257,7 +262,10 @@ fn is_voice_hoisting_assignment(entry: &Value) -> bool {
          .and_then(|id| {
             id.as_str()
                .map(|name| name == VOICE_HOISTING_EXPERIMENT)
-               .or_else(|| id.as_u64().map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH))
+               .or_else(|| {
+                  id.as_u64()
+                     .map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH)
+               })
          })
          .unwrap_or(false)
 }
@@ -343,7 +351,10 @@ fn sort_guild_channels(value: &mut Value) -> bool {
       let object = channel.as_object()?;
       object.get("type")?.as_i64()?;
       let id = object.get("id")?.as_str()?.parse().ok()?;
-      let position = object.get("position").and_then(Value::as_i64).unwrap_or(i64::MAX);
+      let position = object
+         .get("position")
+         .and_then(Value::as_i64)
+         .unwrap_or(i64::MAX);
       Some((position, id))
    }
 
@@ -477,8 +488,7 @@ const fn second_table() -> [u32; 256] {
          end += 1;
       }
       if end > at + 1 {
-         table[DECLUTTER_MARKERS[at] as usize] |=
-            1 << (DECLUTTER_MARKERS[at + 1] & 31);
+         table[DECLUTTER_MARKERS[at] as usize] |= 1 << (DECLUTTER_MARKERS[at + 1] & 31);
       }
       at = end + 1;
    }
@@ -487,11 +497,12 @@ const fn second_table() -> [u32; 256] {
 const DECLUTTER_SECOND: [u32; 256] = second_table();
 
 fn starts_marker(data: &[u8], at: usize) -> bool {
-   data.get(at + 1).is_some_and(|second| {
-      DECLUTTER_SECOND[data[at] as usize] & (1 << (second & 31)) != 0
-   }) && DECLUTTER_MARKERS
-      .split(|&byte| byte == b'\n')
-      .any(|marker| !marker.is_empty() && data[at..].starts_with(marker))
+   data
+      .get(at + 1)
+      .is_some_and(|second| DECLUTTER_SECOND[data[at] as usize] & (1 << (second & 31)) != 0)
+      && DECLUTTER_MARKERS
+         .split(|&byte| byte == b'\n')
+         .any(|marker| !marker.is_empty() && data[at..].starts_with(marker))
 }
 
 fn may_have_declutter_scalar(data: &[u8]) -> bool {
@@ -590,10 +601,7 @@ pub(crate) const MAX_GATEWAY_BODY: usize = 64 << 20;
 /// returns free startup arenas once the client is up. It is not a thread and
 /// runs at most one time. `SLEEPY_NO_READY_TRIM=1` opts out.
 pub(crate) fn trim_after_ready_host(name: &str) {
-   use std::sync::atomic::{
-      AtomicBool,
-      Ordering,
-   };
+   use std::sync::atomic::{AtomicBool, Ordering};
    static DONE: AtomicBool = AtomicBool::new(false);
    if !matches!(name, "READY" | "READY_SUPPLEMENTAL") || DONE.swap(true, Ordering::AcqRel) {
       return;
@@ -632,10 +640,7 @@ fn trim_secs(raw: Option<&str>) -> u64 {
 fn trim_periodically() {
    use std::sync::{
       OnceLock,
-      atomic::{
-         AtomicU64,
-         Ordering,
-      },
+      atomic::{AtomicU64, Ordering},
    };
    static SECS: OnceLock<u64> = OnceLock::new();
    static START: OnceLock<std::time::Instant> = OnceLock::new();
@@ -671,10 +676,7 @@ fn trim_periodically() {
 pub(crate) fn trim_after_large_payload(bytes: usize) {
    use std::sync::{
       OnceLock,
-      atomic::{
-         AtomicU64,
-         Ordering,
-      },
+      atomic::{AtomicU64, Ordering},
    };
    const THRESHOLD: usize = 4 << 20;
    const MIN_INTERVAL: u64 = 60;
@@ -688,10 +690,12 @@ pub(crate) fn trim_after_large_payload(bytes: usize) {
       .elapsed()
       .as_secs();
    let last = LAST.load(Ordering::Relaxed);
-   if now < last.saturating_add(MIN_INTERVAL)
-      || LAST
-         .compare_exchange(last, now, Ordering::AcqRel, Ordering::Relaxed)
-         .is_err()
+   if last != 0 && now < last.saturating_add(MIN_INTERVAL) {
+      return;
+   }
+   if LAST
+      .compare_exchange(last, now.max(1), Ordering::AcqRel, Ordering::Relaxed)
+      .is_err()
    {
       return;
    }
@@ -874,7 +878,10 @@ mod prefilter_tests {
       assert_eq!(value["channel_hoisting"], false);
       assert!(
          matches!(
-            run("USER_GUILD_SETTINGS_UPDATE", r#"{"guild_id":"2","channel_hoisting":false}"#),
+            run(
+               "USER_GUILD_SETTINGS_UPDATE",
+               r#"{"guild_id":"2","channel_hoisting":false}"#
+            ),
             Action::Keep
          ),
          "an already forced update was rewritten"
@@ -933,7 +940,11 @@ mod prefilter_tests {
          r#"{"user":{"id":"1","primary_guild":{"tag":"x"}}}"#,
          "]".repeat(20),
       );
-      for name in ["USER_UPDATE", "CHANNEL_RECIPIENT_ADD", "MESSAGE_SEARCH_RESULTS"] {
+      for name in [
+         "USER_UPDATE",
+         "CHANNEL_RECIPIENT_ADD",
+         "MESSAGE_SEARCH_RESULTS",
+      ] {
          let Action::Replace(json) = run(name, &data) else {
             panic!("{name} kept its tag fields");
          };
@@ -946,7 +957,10 @@ mod prefilter_tests {
          assert_eq!(user["user"]["id"], "1");
          assert!(user["user"].get("collectibles").is_none());
       }
-      assert!(matches!(run("USER_UPDATE", r#"{"primary_guild":null}"#), Action::Keep));
+      assert!(matches!(
+         run("USER_UPDATE", r#"{"primary_guild":null}"#),
+         Action::Keep
+      ));
    }
 
    #[test]
@@ -969,12 +983,16 @@ mod prefilter_tests {
 
    #[test]
    fn reports_a_partial_sticker_removal_as_a_replacement() {
-      let config: Config = serde_json::from_str(r#"{"extras":{"blockedStickers":"12345"}}"#).unwrap();
+      let config: Config =
+         serde_json::from_str(r#"{"extras":{"blockedStickers":"12345"}}"#).unwrap();
       let mut value = serde_json::json!({"sticker_items":[{"id":"12345"}, {"id":"67890"}]});
       let Action::Replace(json) = replace_message(&mut value, &config, false) else {
          panic!("the filtered message was not returned");
       };
-      assert_eq!(serde_json::from_str::<Value>(&json).unwrap(), serde_json::json!({"sticker_items":[{"id":"67890"}]}));
+      assert_eq!(
+         serde_json::from_str::<Value>(&json).unwrap(),
+         serde_json::json!({"sticker_items":[{"id":"67890"}]})
+      );
    }
 
    #[test]
@@ -994,15 +1012,18 @@ mod prefilter_tests {
          ] {
             payload[offset..offset + marker.len()].copy_from_slice(marker);
             // SAFETY: the runtime check covers the required features.
-            assert_eq!(unsafe { super::may_have_declutter_avx512(&payload) }, super::may_have_declutter_scalar(&payload));
+            let vector = unsafe { super::may_have_declutter_avx512(&payload) };
+            assert_eq!(vector, super::may_have_declutter_scalar(&payload));
             payload[offset..offset + marker.len()].fill(b'x');
          }
          let long = vec![b'x'; 4096 + 17];
          // SAFETY: the runtime check covers the required features.
-         assert_eq!(unsafe { super::may_have_declutter_avx512(&long) }, super::may_have_declutter_scalar(&long));
+         let vector = unsafe { super::may_have_declutter_avx512(&long) };
+         assert_eq!(vector, super::may_have_declutter_scalar(&long));
          let high = vec![0xFF; 1024];
          // SAFETY: the runtime check covers the required features.
-         assert_eq!(unsafe { super::may_have_declutter_avx512(&high) }, super::may_have_declutter_scalar(&high));
+         let vector = unsafe { super::may_have_declutter_avx512(&high) };
+         assert_eq!(vector, super::may_have_declutter_scalar(&high));
       }
    }
 
@@ -1018,29 +1039,38 @@ mod prefilter_tests {
          let rounds = 200;
          let scalar = std::time::Instant::now();
          for _ in 0..rounds {
-            std::hint::black_box(super::may_have_declutter_scalar(std::hint::black_box(&data)));
+            std::hint::black_box(super::may_have_declutter_scalar(std::hint::black_box(
+               &data,
+            )));
          }
          let scalar = scalar.elapsed();
          let avx = std::time::Instant::now();
          for _ in 0..rounds {
             // SAFETY: the runtime check covers the required features.
-            std::hint::black_box(unsafe { super::may_have_declutter_avx512(std::hint::black_box(&data)) });
+            std::hint::black_box(unsafe {
+               super::may_have_declutter_avx512(std::hint::black_box(&data))
+            });
          }
          let avx = avx.elapsed();
-         let payload = br#"{"status":"online","activities":[],"client_status":{"desktop":"online"}}"#;
+         let payload =
+            br#"{"status":"online","activities":[],"client_status":{"desktop":"online"}}"#;
          let mut realistic = Vec::with_capacity(payload.len() * 20_000);
          while realistic.len() < (2 << 20) {
             realistic.extend_from_slice(payload);
          }
          let scalar2 = std::time::Instant::now();
          for _ in 0..rounds {
-            std::hint::black_box(super::may_have_declutter_scalar(std::hint::black_box(&realistic)));
+            std::hint::black_box(super::may_have_declutter_scalar(std::hint::black_box(
+               &realistic,
+            )));
          }
          let scalar2 = scalar2.elapsed();
          let avx2 = std::time::Instant::now();
          for _ in 0..rounds {
             // SAFETY: the runtime check covers the required features.
-            std::hint::black_box(unsafe { super::may_have_declutter_avx512(std::hint::black_box(&realistic)) });
+            std::hint::black_box(unsafe {
+               super::may_have_declutter_avx512(std::hint::black_box(&realistic))
+            });
          }
          let avx2 = avx2.elapsed();
          eprintln!("prefilter nohit scalar={scalar:?} avx512={avx:?}");

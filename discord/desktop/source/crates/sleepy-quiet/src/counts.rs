@@ -3,23 +3,17 @@
 //!
 //! The friend requests count is answered with 0 where Phoenix computes it, for
 //! the DM list's Friends row and the inbox's Friends tab, and taken out of the
-//! Home button's count and the badge built like it. The message requests count
-//! also decides whether the Message Requests row shows, so only its DM badge
-//! draws 0. The switches live under `hideCounts` in `quiet.json`.
+//! Home button's count and the badge built like it. The switch lives under
+//! `hideCounts` in `quiet.json`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
 use phoenix_hook::image::Image;
-use phoenix_sigs::{
-   Found,
-   desktop::{FRIENDS_BADGE, HookPoint, MESSAGE_REQUESTS_BADGE},
-};
+use phoenix_sigs::{Found, desktop::HookPoint};
 
 use crate::{config, locs};
 
-/// The DM list's row badge, `fn(out, id: &str, count: u32, _, _) -> out`.
-type BadgeFn = unsafe extern "C" fn(*mut u8, *const u8, usize, u32, usize, usize) -> *mut u8;
 /// `u32 f(&RelationshipStore)`.
 type CountFn = unsafe extern "C" fn(*const u8) -> u32;
 
@@ -31,11 +25,6 @@ const TALLY_INCOMING: usize = 1;
 /// The tally's count after them, which its readers only add to the others.
 const TALLY_SUMMED: usize = 2;
 
-/// Linux builds draw each DM badge through its own copy of the badge.
-const BADGES: usize = 2;
-const BADGE_SLOTS: [&str; BADGES] = ["count_slots:dm_friends", "count_slots:dm_requests"];
-static BADGE: [OnceLock<BadgeFn>; BADGES] = [const { OnceLock::new() }; BADGES];
-const BADGE_DETOURS: [BadgeFn; BADGES] = [badge::<0>, badge::<1>];
 static FRIEND_REQUESTS: OnceLock<CountFn> = OnceLock::new();
 static TALLY: OnceLock<TallyFn> = OnceLock::new();
 
@@ -50,23 +39,6 @@ pub fn install(image: &Image<'static>) {
       },
    };
 
-   for (index, &func) in found.badges.iter().take(BADGES).enumerate() {
-      // SAFETY: runs before Discord's threads, and the detour has the badge's
-      // ABI. The trampoline is published before the entry is patched.
-      unsafe {
-         hook(
-            image,
-            Ok(func),
-            BADGE_SLOTS[index],
-            BADGE_DETOURS[index] as usize,
-            |original| {
-               // SAFETY: the trampoline replays the displaced instructions and
-               // continues in the badge.
-               let _ = BADGE[index].set(std::mem::transmute::<usize, BadgeFn>(original));
-            },
-         );
-      }
-   }
    // SAFETY: as above, for the count's ABI.
    unsafe {
       hook(
@@ -143,39 +115,9 @@ unsafe fn hook<F: FnOnce(usize)>(
    }
 }
 
-extern "C" fn badge<const N: usize>(
-   out: *mut u8,
-   id: *const u8,
-   id_len: usize,
-   count: u32,
-   cx: usize,
-   window: usize,
-) -> *mut u8 {
-   // The jump is written just before `BADGE` is set, all before Discord runs.
-   let original = *BADGE[N].wait();
-   let hidden = catch_unwind(AssertUnwindSafe(|| {
-      if id.is_null() || (id as usize) < 0x10000 || id_len == 0 || id_len >= 64 {
-         false
-      } else {
-         // SAFETY: Phoenix passes the id as a live `&str`; the cap keeps a
-         // corrupt length from becoming an unbounded slice.
-         let id_bytes = unsafe { std::slice::from_raw_parts(id, id_len) };
-         let flags = config::flags();
-         id_bytes == FRIENDS_BADGE && flags.hide_friend_requests
-            || id_bytes == MESSAGE_REQUESTS_BADGE && flags.hide_message_requests
-      }
-   }))
-   .unwrap_or(false);
-   let count = if hidden { 0 } else { count };
-   // SAFETY: the trampoline runs the original with Phoenix's arguments.
-   unsafe { original(out, id, id_len, count, cx, window) }
-}
-
 extern "C" fn friend_requests(store: *const u8) -> u32 {
-   let hide = catch_unwind(AssertUnwindSafe(|| {
-      config::flags().hide_friend_requests
-   }))
-   .unwrap_or(false);
+   let hide =
+      catch_unwind(AssertUnwindSafe(|| config::flags().hide_friend_requests)).unwrap_or(false);
    if hide {
       return 0;
    }

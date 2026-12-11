@@ -16,7 +16,7 @@
    clippy::too_many_lines,
    clippy::unnecessary_wraps,
    clippy::useless_let_if_seq,
-   clippy::wildcard_imports,
+   clippy::wildcard_imports
 )]
 
 //! Native desktop hooks for Phoenix: access gate, HTTP and gateway filters.
@@ -26,10 +26,8 @@
 //! gateway handlers for the native filters in [`filters`]. It does not embed
 //! a JavaScript engine.
 
-#[cfg(not(feature = "phoenix-101368"))]
-compile_error!(
-   "sleepy-quiet is built for Phoenix 2.0.101368; enable `phoenix-101368`"
-);
+#[cfg(not(feature = "phoenix-101441"))]
+compile_error!("sleepy-quiet is built for Phoenix 2.0.101441; enable `phoenix-101441`");
 
 /// Joins string literals into one newline-delimited blob. A packed list ships
 /// one separator byte per entry instead of a 16-byte slice header; the
@@ -40,10 +38,9 @@ macro_rules! packed {
    };
 }
 
+mod boost_header;
 mod composer;
 mod config;
-mod boost_header;
-mod channel_scroll;
 mod counts;
 mod crash;
 mod divhide;
@@ -397,16 +394,15 @@ fn prepare(path: String) -> Result<(), String> {
    let image = &*Box::leak(Box::new(image));
    // The locator recipes are verified per build. A wrong-build mix would
    // corrupt the client, so any other image stays untouched.
-   if !phoenix_sigs::desktop::is_101368(image) {
-      log::warn!("quiet: unsupported Phoenix build; the loader patches 2.0.101368");
+   if !phoenix_sigs::desktop::is_101441(image) {
+      log::warn!("quiet: unsupported Phoenix build; the loader patches 2.0.101441");
       return Ok(());
    }
-   log::info!("quiet: Phoenix 2.0.101368");
+   log::info!("quiet: Phoenix 2.0.101441");
    timed!("locators", locs::load(image));
    timed!("build expiry", expiry::install(image));
    timed!("store persist", store_persist::install(image));
    timed!("boost header", boost_header::install(image));
-   timed!("channel scroll", channel_scroll::install(image));
    timed!("server tags", tag_badges::install(image));
    timed!("access gate", open_access_gate(image));
    if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {
@@ -461,7 +457,9 @@ extern "C" fn init() {
    // library, before any host thread can fork, so the interposers never call
    // `dlsym` from a forked child.
    crash::install();
-   let Some(path) = claim() else { return; };
+   let Some(path) = claim() else {
+      return;
+   };
    ACTIVE.store(true, Ordering::Release);
    logging();
    match panic::catch_unwind(AssertUnwindSafe(|| {

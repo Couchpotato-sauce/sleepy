@@ -307,8 +307,10 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
    let tags_only = is_quest || is_account || is_promo || is_shop;
 
    if let Value::Array(items) = value {
-      if (is_quest && declutter.quests || is_promo && declutter.promotions
-         || is_shop && declutter.shop) && !items.is_empty()
+      if (is_quest && declutter.quests
+         || is_promo && declutter.promotions
+         || is_shop && declutter.shop)
+         && !items.is_empty()
       {
          items.clear();
          return true;
@@ -565,9 +567,9 @@ mod tests {
 
    #[test]
    fn decoration_masters_can_be_turned_off() {
-      let config = serde_json::from_str(
-         r#"{"declutter":{"profileDecorations":false,"serverTags":false}}"#,
-      ).expect("parse declutter settings");
+      let config =
+         serde_json::from_str(r#"{"declutter":{"profileDecorations":false,"serverTags":false}}"#)
+            .expect("parse declutter settings");
       let mut value = serde_json::json!({
          "avatar_decoration_data": {"asset": "x"},
          "primary_guild": {"tag": "x"},

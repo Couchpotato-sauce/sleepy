@@ -12,7 +12,7 @@ checkout.
 | `build.sh` | Tests, lint, feature matrix, release build and copy into `../native/`. |
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. The shipped loader targets Linux Phoenix 2.0.101368
+`sleepy-quiet` at `s`. The shipped loader targets Linux Phoenix 2.0.101441
 only; older desktop recipes are removed. The remaining gaps are below.
 
 ## Build
@@ -21,29 +21,29 @@ only; older desktop recipes are removed. The remaining gaps are below.
 discord/desktop/source/build.sh
 ```
 
-The script builds the loader and `sigscan` for the 101368 target. Do not use a
+The script builds the loader and `sigscan` for the 101441 target. Do not use a
 workspace-wide `--all-features` build for the shipped loader.
 
 ### Feature matrix
 
-`phoenix-101368` is the only target feature.
+`phoenix-101441` is the only target feature.
 
 | Command | Purpose |
 | --- | --- |
-| `cargo build --locked --release --target-dir target -p sleepy-quiet` | Default shipped loader for Linux Phoenix 2.0.101368. |
-| `cargo build --locked --release --target-dir target -p sigscan` | Offline locator checker for 101368. |
+| `cargo build --locked --release --target-dir target -p sleepy-quiet` | Default shipped loader for Linux Phoenix 2.0.101441. |
+| `cargo build --locked --release --target-dir target -p sigscan` | Offline locator checker for 101441. |
 
 ### Build coverage
 
-The 101368 build includes the access-gate, GPUI-builder, gateway-registry,
+The 101441 build includes the access-gate, GPUI-builder, gateway-registry,
 HTTP, ElementId, store-persist, pending and relationship count, page-25
-settings and message-row recipes. The staff label and composer gift button
-stay stock; the eight server-tag no-badge branches are ported. `sigscan`
-reports five known misses. See the
-[101368 evidence](../../reference/desktop-101368-2026-12-10.md). The GPUI
-builder finds `div_new` by scanning backward from the `set-devmode` anchor for
-a `Location` static; the settings-section validator reads the in-place `cmp`
-within the first 0x300 bytes.
+settings and message-row recipes. The staff label hooks through the new
+24-byte prologue and the composer gift button stays stock; the nine server-tag
+no-badge branches are ported. `sigscan` reports five known misses. See the
+[101441 evidence](../../reference/desktop-101441-2026-12-11.md). The GPUI
+builders are verified by exact function bounds and entry bytes; the
+settings-section validator accepts the `movzx`/`mov` page load within the
+first 0x300 bytes.
 
 ## Locator seed
 

@@ -38,7 +38,14 @@ fn is_log_path(path: &[u8]) -> bool {
       && (path.ends_with(b".log") || contains(path, b".log.")))
       || contains(path, b"/discord-phoenix/voice-logs/")
       || contains(path, b"/discord-phoenix/crashes/")
-      || contains(path, b"perf-run.json")
+      || is_perf_run(path)
+}
+
+/// The app writes `perf-run.json` and its atomic temp beside it; a file that
+/// merely contains the name is not ours to redirect.
+fn is_perf_run(path: &[u8]) -> bool {
+   let name = path.rsplit(|&byte| byte == b'/').next().unwrap_or(path);
+   name == b"perf-run.json" || name.starts_with(b".perf-run.json")
 }
 
 fn redirected(path: *const c_char, flags: c_int) -> Option<c_int> {
@@ -88,8 +95,14 @@ fn real_fopen(name: &'static [u8]) -> Option<Fopen> {
    })
 }
 
-unsafe fn fopen_redirect(path: *const c_char, mode: *const c_char, name: &'static [u8]) -> *mut libc::FILE {
-   let Some(real) = real_fopen(name) else { return std::ptr::null_mut() };
+unsafe fn fopen_redirect(
+   path: *const c_char,
+   mode: *const c_char,
+   name: &'static [u8],
+) -> *mut libc::FILE {
+   let Some(real) = real_fopen(name) else {
+      return std::ptr::null_mut();
+   };
    if !crate::active() || path.is_null() {
       // SAFETY: forwards the caller's valid fopen arguments.
       return unsafe { real(path, mode) };
@@ -187,6 +200,9 @@ mod tests {
       ));
       assert!(!is_log_path(
          b"/home/x/.local/share/discord-phoenix/quiet.log"
+      ));
+      assert!(!is_log_path(
+         b"/home/x/.local/share/discord-phoenix/my-perf-run.json"
       ));
       assert!(!is_log_path(
          b"/home/x/.local/share/discord-phoenix/device_prefs.json"

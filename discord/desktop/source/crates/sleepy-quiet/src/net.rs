@@ -52,7 +52,10 @@ fn api_base(url: &str) -> Option<&str> {
       .strip_suffix(":443")
       .unwrap_or(authority)
       .trim_end_matches('.');
-   if !API_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host)) {
+   if !API_HOSTS
+      .iter()
+      .any(|allowed| allowed.eq_ignore_ascii_case(host))
+   {
       return None;
    }
    let version = rest[slash..].strip_prefix("/api/v")?;
@@ -75,7 +78,9 @@ pub fn api_path(url: &str) -> Option<&str> {
 /// The filters' tracking record for the response to `method url`, if they want it.
 pub fn watch_response(method: &str, url: &str) -> Option<InFlight> {
    let path = crate::filters::http::response_path(method, api_path(url)?)?;
-   Some(InFlight { path: path.into_owned() })
+   Some(InFlight {
+      path: path.into_owned(),
+   })
 }
 
 /// Associates a new future with its filters, clearing any cancelled
@@ -114,11 +119,23 @@ mod tests {
    #[test]
    fn a_reused_future_address_does_not_keep_the_cancelled_request() {
       let id = 42;
-      track_response(id, watch_response("GET", "https://discord.com/api/v9/users/@me"));
+      track_response(
+         id,
+         watch_response("GET", "https://discord.com/api/v9/users/@me"),
+      );
       track_response(id, None);
       assert!(take_response(id).is_none());
-      track_response(id, watch_response("POST", "https://discord.com/api/v9/users/@me/messages/search/tabs?limit=50"));
-      assert_eq!(take_response(id).unwrap().path, "/users/@me/messages/search/tabs");
+      track_response(
+         id,
+         watch_response(
+            "POST",
+            "https://discord.com/api/v9/users/@me/messages/search/tabs?limit=50",
+         ),
+      );
+      assert_eq!(
+         take_response(id).unwrap().path,
+         "/users/@me/messages/search/tabs"
+      );
    }
 
    #[test]

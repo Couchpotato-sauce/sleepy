@@ -1,8 +1,44 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-12-10
+Updated: 2026-12-11
 
 ## Current requests
+
+- [x] **Widen the upstream declutter and anti-telemetry coverage.**
+      Added the `dc-telemetry` and Dads hosts, the Discord-hosted
+      `/error-reporting-proxy`, nested shop/monetisation routes, and
+      case-insensitive tracker keys. The real voice-message composer id and
+      boost progress bars are hidden by their existing switches. The
+      Android side gained the errmon, contact-sync and debug-log rules. See
+      the [audit note](discord/reference/desktop-101441-audits-2026-12-11.md).
+
+- [x] **Port the desktop loader to Phoenix 2.0.101441 and drop 101368.**
+      The canary manifest serves `2.0.101441` (343,620,264 bytes, SHA-256
+      `35f2d0fe…`); the binary is 437,555,808 bytes (SHA-256 `9e0aa062…`,
+      build ID `274a0a7a…`). The access gate moves to `0xff104a4`; the
+      settings body renderer to `0xa4fe711` with the active page at `+0x614`;
+      the GPUI builders are a verified exact-address recipe; the nine tag
+      branches, store-persist sites and boost-header branch are re-derived.
+      The channel-list marker, seek, reveal and layout-animation patches are
+      removed at the owner's request. Loader `cf653385…` (1,196,064 bytes),
+      seed `fa9720ca…` (32,487 bytes, 19 entries) and package
+      `0.1.0.101441-1` (`fe147a18…`) are built; the rootless install carries
+      them. See the [101441 note](discord/reference/desktop-101441-2026-12-11.md).
+- [x] **Run the final 101441 audits.**
+      OWASP ASVS, CWE, the Google developer style checks, dead-code removal,
+      `cargo audit`, unsafe review and Kimi 3.1 Pro/claude-codex second
+      opinions ran. The fixes are the bounded HTTP/stream readers, the
+      canceled-stream drop, canonical pointer checks, sigscan-only locator
+      gating, the disabled-marker cleanup and the Android split/atomic-write
+      hardening. Accepted boundaries and rejected suggestions are in the
+      [audit note](discord/reference/desktop-101441-audits-2026-12-11.md).
+- [x] **Review the upstream projects for transferable ideas.**
+      Sunbird's fetched upstream, `re-discord-phoenix-rust`, `astral`,
+      `phencord`, `phoenix-tracker`, `discord-phoenix-lite` and
+      `protonncord-phoenix` were checked. The settings label length bug and
+      the `guild_tag_raster`/forum/app-tag id split were the useful findings;
+      no plugin was ported. The remaining `*-tag-*` ids belong to forum,
+      app-command, 2FA and settings surfaces, not server tags.
 
 - [x] **Clean up the Canary channel list and profile chrome.**
       The channel-list `+0xcb` marker (`0xd55a3da`), `channel-list-scroll`
@@ -19,10 +55,10 @@ Updated: 2026-12-10
       `.decorations-v3`, so the next launch re-cleans cached user, message and
       guild rows. See the [UI note](discord/reference/desktop-ui-2026-12-10.md).
 - [x] **Drop every older desktop and Android build.**
-      Desktop accepts 101368 only; the 101081 recipes, feature gate, fixture
-      and the 101081/100825/2498 trees are removed. Android accepts 359207
-      only; the 358207/359204 trees, archived APKs, older tracker downloads
-      and `reference/legacy` are removed.
+      Desktop accepts 101441 only; the 101081 and 101368 recipes, feature
+      gates, fixtures and trees are removed. Android accepts 359209 only; the
+      358207/359204/359207 trees, archived APKs, older tracker downloads and
+      `reference/legacy` are removed.
 - [x] **Cut more desktop memory.**
       The SQLite cache defaults to 8,192 KiB, large gateway/HTTP payloads trim
       once a minute, HTTP bodies are marker-prefiltered before JSON parsing,

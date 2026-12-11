@@ -29,7 +29,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 29;
+const VERSION: u32 = 30;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -423,8 +423,6 @@ fn gpui_ok(image: &Image<'_>, gpui: &Gpui) -> bool {
       gpui.switch_new,
       gpui.switch_into_div,
       gpui.alloc_or_oom,
-      gpui.switch_label,
-      gpui.switch_desc,
       gpui.switch_on_change,
    ];
    code.into_iter().all(|addr| image.is_function(addr))
@@ -454,25 +452,33 @@ fn style_ok(style: &StyleOffsets) -> bool {
    ];
    let mut sorted = fields;
    sorted.sort_unstable_by_key(|field| field.0);
-   sorted.iter().all(|&(offset, len)| {
-      offset.checked_add(len).is_some_and(|end| end <= bytes)
-   }) && sorted.windows(2).all(|pair| {
-      pair[0]
-         .0
-         .checked_add(pair[0].1)
-         .is_some_and(|end| end <= pair[1].0)
-   }) && style.font_family.is_multiple_of(8)
+   sorted
+      .iter()
+      .all(|&(offset, len)| offset.checked_add(len).is_some_and(|end| end <= bytes))
+      && sorted.windows(2).all(|pair| {
+         pair[0]
+            .0
+            .checked_add(pair[0].1)
+            .is_some_and(|end| end <= pair[1].0)
+      })
+      && style.font_family.is_multiple_of(8)
 }
 
 fn switch_ok(switch: &desktop::SwitchLayout) -> bool {
    let size = switch.size;
-   let mut fields = [(switch.label, 24), (switch.description, 24), (switch.on_change, 16)];
+   let mut fields = [
+      (switch.label, 24),
+      (switch.description, 24),
+      (switch.on_change, 16),
+   ];
    fields.sort_unstable();
    (8..=desktop::layout::SCRATCH_CAP).contains(&size)
-      && fields.iter().all(|&(offset, width)| {
-         offset.is_multiple_of(8) && offset.saturating_add(width) <= size
-      })
-      && fields.windows(2).all(|pair| pair[0].0.saturating_add(pair[0].1) <= pair[1].0)
+      && fields
+         .iter()
+         .all(|&(offset, width)| offset.is_multiple_of(8) && offset.saturating_add(width) <= size)
+      && fields
+         .windows(2)
+         .all(|pair| pair[0].0.saturating_add(pair[0].1) <= pair[1].0)
 }
 
 fn http_ok(image: &Image<'_>, http: &DesktopHttpTransport) -> bool {
@@ -530,8 +536,8 @@ fn http_ok(image: &Image<'_>, http: &DesktopHttpTransport) -> bool {
 /// function, so a malformed cache cannot move the font writes.
 #[derive(Clone, Copy, Serialize, serde::Deserialize)]
 struct CachedStyle {
-   style:  StyleOffsets,
-   fmt:    usize,
+   style: StyleOffsets,
+   fmt: usize,
    digest: u64,
 }
 
@@ -591,7 +597,7 @@ pub fn gpui_style(image: &Image<'_>, gpui: &Gpui) -> Found<StyleOffsets> {
 /// the function, so a malformed cache cannot retarget the font hook.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct CachedResolveFont {
-   func:   usize,
+   func: usize,
    digest: u64,
 }
 
@@ -684,12 +690,7 @@ struct GateSite {
 pub fn access_gate(image: &Image<'_>) -> Found<usize> {
    get_validated::<GateSite>(
       "access_gate",
-      || {
-         desktop::access_gate_site(image).map(|(caller, target)| GateSite {
-            caller,
-            target,
-         })
-      },
+      || desktop::access_gate_site(image).map(|(caller, target)| GateSite { caller, target }),
       |site| desktop::access_gate_site_ok(image, site.caller, site.target),
    )
    .map(|site| site.target)
@@ -723,7 +724,17 @@ pub fn settings_label_parts(image: &Image<'_>) -> Found<SettingsLabel> {
    get_validated(
       "settings_label_parts",
       || desktop::settings_label_parts(image),
-      |label| image.read(label.name, 7).is_some() && image.read(label.id, 1).is_some(),
+      |label| {
+         image
+            .read(label.name, 13)
+            .is_some_and(|head| head.starts_with(b"Phoenix"))
+            && image
+               .read(label.id, 16)
+               .is_some_and(|id| id.starts_with(b"DESKTOP_PHOENIX"))
+            && label.length.is_none_or(|at| {
+               image.is_code(at) && image.read(at, 4) == Some(&11u32.to_le_bytes())
+            })
+      },
    )
 }
 
@@ -731,7 +742,11 @@ pub fn settings_visibility(image: &Image<'_>) -> Found<usize> {
    get_validated(
       "settings_visibility",
       || desktop::settings_visibility(image),
-      |&func| image.is_code(func),
+      |&func| {
+         image.is_code(func)
+            && image.read(func.saturating_sub(9), 10)
+               == Some(&[0x40, 0x0F, 0xB6, 0xFF, 0x8D, 0x57, 0xF7, 0x83, 0xFA, 0x10])
+      },
    )
 }
 
@@ -750,12 +765,23 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
                let disp = u32::try_from(section.page_offset)
                   .unwrap_or(u32::MAX)
                   .to_le_bytes();
+               // `mov bl, [r15 + disp32]` and `cmp byte ptr [r15 + disp32],
+               // imm8` are the older forms; 101441 loads the page through
+               // `movzx r32, byte ptr [r12 + disp32]`.
                head
                   .windows(7)
                   .any(|window| window[..3] == [0x41, 0x8A, 0x9F] && window[3..] == disp)
                   || head
                      .windows(8)
                      .any(|window| window[..3] == [0x41, 0x80, 0xBF] && window[3..7] == disp)
+                  || head
+                     .windows(8)
+                     .any(|window| window[..4] == [0x41, 0x8A, 0x84, 0x24] && window[4..8] == disp)
+                  || head.windows(9).any(|window| {
+                     window[..4] == [0x41, 0x0F, 0xB6, 0x84]
+                        && window[4] == 0x24
+                        && window[5..9] == disp
+                  })
             })
       },
    )

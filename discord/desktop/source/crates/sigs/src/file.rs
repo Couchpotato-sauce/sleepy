@@ -1,29 +1,14 @@
 //! The Linux `x86_64` ELF viewed the way the dynamic linker maps it, for
 //! offline tools.
 
-use std::{
-   borrow::Cow,
-   num::TryFromIntError,
-};
+use std::{borrow::Cow, num::TryFromIntError};
 
 use object::{
    Endianness,
-   elf::{
-      self,
-      FileHeader64,
-   },
-   read::elf::{
-      FileHeader,
-      ProgramHeader,
-      SectionHeader,
-      SectionTable,
-   },
+   elf::{self, FileHeader64},
+   read::elf::{FileHeader, ProgramHeader, SectionHeader, SectionTable},
 };
-use phoenix_hook::image::{
-   BuildId,
-   Image,
-   Segment,
-};
+use phoenix_hook::image::{BuildId, Image, Segment};
 
 #[derive(Debug, flub::Error)]
 pub enum FileError {
@@ -31,7 +16,7 @@ pub enum FileError {
    NotElf { path: String },
    #[error("{path}: {source}")]
    Parse {
-      path:   String,
+      path: String,
       #[source]
       source: object::Error,
    },
@@ -43,7 +28,7 @@ pub enum FileError {
    Relocation { path: String, offset: usize },
    #[error("{path}: address does not fit in usize")]
    Address {
-      path:   String,
+      path: String,
       #[source]
       source: TryFromIntError,
    },
@@ -75,22 +60,16 @@ impl<'a> ElfFile<'a> {
    }
 
    fn build(path: &str, data: &'a [u8]) -> Result<Self, FileError> {
-      let parse = |source| {
-         FileError::Parse {
-            path: path.to_owned(),
-            source,
-         }
+      let parse = |source| FileError::Parse {
+         path: path.to_owned(),
+         source,
       };
-      let truncated = || {
-         FileError::Truncated {
-            path: path.to_owned(),
-         }
+      let truncated = || FileError::Truncated {
+         path: path.to_owned(),
       };
-      let address = |source| {
-         FileError::Address {
-            path: path.to_owned(),
-            source,
-         }
+      let address = |source| FileError::Address {
+         path: path.to_owned(),
+         source,
       };
 
       let header = FileHeader64::<Endianness>::parse(data).map_err(parse)?;
@@ -99,7 +78,7 @@ impl<'a> ElfFile<'a> {
          elf::EM_X86_64 => 8,
          other => {
             return Err(FileError::Machine {
-               path:    path.to_owned(),
+               path: path.to_owned(),
                machine: other.0,
             });
          },
@@ -121,15 +100,15 @@ impl<'a> ElfFile<'a> {
          match segment.p_type(endian) {
             elf::PT_LOAD => {
                image.segments.push(Segment {
-                  addr:       vaddr,
-                  bytes:      mapped(bytes, segment.p_memsz(endian))
+                  addr: vaddr,
+                  bytes: mapped(bytes, segment.p_memsz(endian))
                      .map_err(|size| FileError::TooLarge {
                         path: path.to_owned(),
                         size,
                      })?
                      .into(),
                   executable: flags.0 & elf::PF_X.0 != 0,
-                  writable:   flags.0 & elf::PF_W.0 != 0,
+                  writable: flags.0 & elf::PF_W.0 != 0,
                });
             },
             elf::PT_NOTE if image.build_id.is_none() => image.build_id = BuildId::from_notes(bytes),
@@ -193,12 +172,12 @@ where
 {
    for section in sections.iter() {
       let contents = || {
-         section.data(endian, data).map_err(|source| {
-            FileError::Parse {
+         section
+            .data(endian, data)
+            .map_err(|source| FileError::Parse {
                path: path.to_owned(),
                source,
-            }
-         })
+            })
       };
 
       let relocs = match section.sh_type(endian) {
@@ -210,11 +189,9 @@ where
          let segment = segments
             .iter_mut()
             .find(|segment| segment.contains(offset))
-            .ok_or_else(|| {
-               FileError::Relocation {
-                  path: path.to_owned(),
-                  offset,
-               }
+            .ok_or_else(|| FileError::Relocation {
+               path: path.to_owned(),
+               offset,
             })?;
          let Some(at) = offset.checked_sub(segment.addr) else {
             return Err(FileError::Relocation {
@@ -228,10 +205,7 @@ where
                offset,
             });
          };
-         let Some(slot) = at
-            .checked_add(8)
-            .and_then(|end| bytes.get_mut(at..end))
-         else {
+         let Some(slot) = at.checked_add(8).and_then(|end| bytes.get_mut(at..end)) else {
             return Err(FileError::Relocation {
                path: path.to_owned(),
                offset,

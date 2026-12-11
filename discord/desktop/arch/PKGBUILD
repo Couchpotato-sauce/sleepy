@@ -5,8 +5,8 @@
 # The app tree comes from discord/build/desktop-current/root. Override
 # _appdir or _native for another extracted tree.
 pkgname=discord-phoenix
-pkgver=0.1.0.101368
-pkgrel=8
+pkgver=0.1.0.101441
+pkgrel=1
 pkgdesc="Discord Phoenix desktop with native quiet hooks"
 arch=('x86_64')
 url="https://discord.com/"
@@ -49,8 +49,8 @@ package() {
   # match when makepkg enables pipefail.
   notes=$(readelf -n "$_appdir/usr/bin/discord-phoenix" 2>&1 || true)
   case "$notes" in
-    *ccd9592ee49cc26abac9ad92b32ebb3ccc0907e2*) ;;
-    *) printf '%s\n' 'the app tree is not Phoenix 2.0.101368' >&2; exit 1 ;;
+    *274a0a7abc97400d463373f184ea92946c795697*) ;;
+    *) printf '%s\n' 'the app tree is not Phoenix 2.0.101441' >&2; exit 1 ;;
   esac
   # Reject links or special files that could escape staging or carry
   # privileges into the package.

@@ -96,7 +96,8 @@ const MAX_EVENT_NAME: usize = 128;
 /// `raw` describes live UTF-8 bytes owned by the host for the duration of the
 /// gateway call.
 unsafe fn text(raw: &RawStr, max: usize) -> Option<&str> {
-   if raw.ptr.is_null() || (raw.ptr as usize) < 0x10000 || raw.len > max {
+   let addr = raw.ptr as usize;
+   if raw.ptr.is_null() || addr < 0x10000 || addr >> 47 != 0 || raw.len > max {
       return None;
    }
    // SAFETY: forwarded from the caller.
@@ -108,7 +109,8 @@ unsafe fn text(raw: &RawStr, max: usize) -> Option<&str> {
 /// `raw` describes live bytes owned by the host for the duration of the
 /// gateway call.
 unsafe fn bytes<'a>(raw: &RawStr, max: usize) -> Option<&'a [u8]> {
-   if raw.ptr.is_null() || (raw.ptr as usize) < 0x10000 || raw.len > max {
+   let addr = raw.ptr as usize;
+   if raw.ptr.is_null() || addr < 0x10000 || addr >> 47 != 0 || raw.len > max {
       return None;
    }
    // SAFETY: forwarded from the caller.
@@ -181,8 +183,8 @@ unsafe extern "C" fn detour(
    };
    // Only the filter is retried as pass-through on panic. The original must
    // run at most once, even if its unwind ABI changes in a later build.
-   let action = panic::catch_unwind(AssertUnwindSafe(|| gateway::run(name, data)))
-      .unwrap_or_else(|_| {
+   let action =
+      panic::catch_unwind(AssertUnwindSafe(|| gateway::run(name, data))).unwrap_or_else(|_| {
          log::error!("quiet: gateway filter panicked; forwarding unchanged");
          Action::Keep
       });
@@ -191,7 +193,10 @@ unsafe extern "C" fn detour(
       Action::Drop => ok(out),
       Action::Replace(json) => {
          let replaced = GatewayEvent {
-            data: RawStr { ptr: json.as_ptr(), len: json.len() },
+            data: RawStr {
+               ptr: json.as_ptr(),
+               len: json.len(),
+            },
             ..*event
          };
          call(gateway, id, out, store, &replaced, ctx)

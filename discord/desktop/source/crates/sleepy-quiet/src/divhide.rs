@@ -8,10 +8,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
    OnceLock,
-   atomic::{
-      AtomicUsize,
-      Ordering,
-   },
+   atomic::{AtomicUsize, Ordering},
 };
 
 use phoenix_hook::image::Image;
@@ -49,8 +46,8 @@ const PROLOGUE: [u8; 20] = [
 /// stores the id into the element directly, so neither `&str` nor the
 /// pointer `ElementId` entries see it.
 const NAMED_PREFIX: [u8; 27] = [
-   0x41, 0x57, 0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xF3, 0x49, 0x89, 0xFE,
-   0x0F, 0x10, 0x02, 0x48, 0x8B, 0x42, 0x10, 0xC6, 0x44, 0x24, 0x08, 0x05,
+   0x41, 0x57, 0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xF3, 0x49, 0x89, 0xFE, 0x0F,
+   0x10, 0x02, 0x48, 0x8B, 0x42, 0x10, 0xC6, 0x44, 0x24, 0x08, 0x05,
 ];
 const ELEM_PROLOGUE: [u8; 20] = [
    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x49, 0x89, 0xD7, 0x48, 0x89,
@@ -184,9 +181,9 @@ fn starts_with_any(id: &[u8], prefixes: &[u8]) -> bool {
    let Some(&first) = id.first() else {
       return false;
    };
-   prefixes.split(|&byte| byte == b'\n').any(|prefix| {
-      prefix.first() == Some(&first) && !prefix.is_empty() && id.starts_with(prefix)
-   })
+   prefixes
+      .split(|&byte| byte == b'\n')
+      .any(|prefix| prefix.first() == Some(&first) && !prefix.is_empty() && id.starts_with(prefix))
 }
 
 fn is_decoration(id: &[u8]) -> bool {
@@ -292,6 +289,7 @@ const COMPOSER_PREFIXES: &[u8] = packed!(
    "gift-icon",
    "voice-message-send",
    "composer-voice-message",
+   "Record Voice Message",
 )
 .as_bytes();
 
@@ -315,6 +313,8 @@ const BOOST_PREFIXES: &[u8] = packed!(
    "boost-progress",
    "guild-boost",
    "premium-guild-",
+   "guild.action:premium_progress_bar",
+   "guild-premium-progress-bar",
    "channel_list_boost",
    "boost_goal",
    "boost_row",
@@ -386,10 +386,7 @@ pub fn install(image: &Image<'static>) {
    STYLE_MUT.store(gpui.div_style_mut, Ordering::Release);
    DISPLAY.store(style.display, Ordering::Release);
    SIZE_HEIGHT.store(style.size[1], Ordering::Release);
-   IMAGE.store(
-      std::ptr::from_ref(image).cast_mut(),
-      Ordering::Release,
-   );
+   IMAGE.store(std::ptr::from_ref(image).cast_mut(), Ordering::Release);
    let prologue = phoenix_hook::pattern::Pattern::new(
       "41 57 41 56 53 48 83 EC 30 48 89 F3 49 89 FE C6 44 24 08",
    );
@@ -484,8 +481,12 @@ fn install_named_integer(image: &Image<'static>) {
       .filter(|&func| image.is_function(func))
       .filter(|&func| {
          image.read(func, 0x80).is_some_and(|code| {
-            code.windows(8).any(|w| w == [0x80, 0xb8, 0x90, 0x03, 0x00, 0x00, 0xff, 0x74])
-               && code.windows(7).any(|w| w == [0x49, 0x81, 0xc7, 0x90, 0x03, 0x00, 0x00])
+            code
+               .windows(8)
+               .any(|w| w == [0x80, 0xb8, 0x90, 0x03, 0x00, 0x00, 0xff, 0x74])
+               && code
+                  .windows(7)
+                  .any(|w| w == [0x49, 0x81, 0xc7, 0x90, 0x03, 0x00, 0x00])
          })
       })
       .collect::<Vec<_>>();
@@ -543,7 +544,8 @@ fn install_message_badge(image: &Image<'static>) {
       .filter(|&func| image.is_function(func))
       .filter(|&func| {
          image.read(func, 0x240).is_some_and(|code| {
-            code.windows(7)
+            code
+               .windows(7)
                .any(|w| w == [0x49, 0x8d, 0xbe, 0x88, 0x01, 0x00, 0x00])
          })
       })
@@ -558,9 +560,8 @@ fn install_message_badge(image: &Image<'static>) {
    let func = candidates[0];
    // 15 bytes of the entry make the displaced span long enough for an
    // absolute jump and end on an instruction boundary.
-   let prologue = phoenix_hook::pattern::Pattern::new(
-      "41 57 41 56 53 48 81 EC 70 01 00 00 48 89 CB",
-   );
+   let prologue =
+      phoenix_hook::pattern::Pattern::new("41 57 41 56 53 48 81 EC 70 01 00 00 48 89 CB");
    // SAFETY: constructor time, before Discord's threads. The builder bounds
    // and the Div-core copy sequence are checked above.
    let hooked = unsafe {
@@ -591,6 +592,7 @@ unsafe extern "C" fn detour_message_badge(
    let tag = catch_unwind(AssertUnwindSafe(|| {
       if name_ptr.is_null()
          || (name_ptr as usize) < 0x10000
+         || (name_ptr as usize) >> 47 != 0
          || name_len == 0
          || name_len >= 64
          || !config::flags().server_tags
@@ -607,27 +609,29 @@ unsafe extern "C" fn detour_message_badge(
    if tag && !ret.is_null() {
       let _ = catch_unwind(AssertUnwindSafe(|| {
          // SAFETY: the builder copies its Div core to `out+0x188`; the
-         // offset is checked at install time.
-         apply_style(
-            unsafe { ret.add(0x188) },
-            IdFlags {
-               tag: true,
-               ..IdFlags::default()
-            },
-         );
+         // offset is checked at install time and the sum cannot wrap.
+         if let Some(div) = (ret as usize).checked_add(0x188) {
+            apply_style(
+               div as *mut u8,
+               IdFlags {
+                  tag: true,
+                  ..IdFlags::default()
+               },
+            );
+         }
       }));
    }
    ret
 }
 
-unsafe fn detour_named_with(
-   index: usize,
-   out: *mut u8,
-   cx: *mut u8,
-   tuple: *const u8,
-) -> *mut u8 {
+unsafe fn detour_named_with(index: usize, out: *mut u8, cx: *mut u8, tuple: *const u8) -> *mut u8 {
    let flags = catch_unwind(AssertUnwindSafe(|| {
-      if tuple.is_null() {
+      let tuple_addr = tuple as usize;
+      if tuple.is_null()
+         || tuple_addr < 0x10000
+         || tuple_addr >> 47 != 0
+         || tuple_addr.checked_add(8).is_none()
+      {
          return IdFlags::default();
       }
       // SAFETY: the caller's tuple is live for the call and holds
@@ -635,7 +639,7 @@ unsafe fn detour_named_with(
       let ptr = unsafe { std::ptr::read_unaligned(tuple.cast::<usize>()) };
       // SAFETY: the length word is inside the same live tuple.
       let len = unsafe { std::ptr::read_unaligned(tuple.add(8).cast::<usize>()) };
-      if ptr < 0x10000 || len == 0 || len >= 64 {
+      if ptr < 0x10000 || ptr >> 47 != 0 || len == 0 || len >= 64 {
          return IdFlags::default();
       }
       // SAFETY: the tuple's name is live for the call.
@@ -747,25 +751,22 @@ fn log_ui(id: &[u8], hidden: bool) {
       })
       .collect::<Vec<_>>();
    if seen.insert(clean.clone()) {
-      log::info!(
-         "ui id: {} hidden={hidden}",
-         String::from_utf8_lossy(&clean)
-      );
+      log::info!("ui id: {} hidden={hidden}", String::from_utf8_lossy(&clean));
    }
 }
 
 #[derive(Clone, Copy, Default)]
 struct IdFlags {
-   row:      bool,
+   row: bool,
    composer: bool,
-   boost:    bool,
-   shop:     bool,
-   staff:    bool,
-   tag:      bool,
+   boost: bool,
+   shop: bool,
+   staff: bool,
+   tag: bool,
    cosmetic: bool,
-   orbs:     bool,
-   voice:    bool,
-   divider:  bool,
+   orbs: bool,
+   voice: bool,
+   divider: bool,
 }
 
 impl IdFlags {
@@ -785,24 +786,25 @@ impl IdFlags {
 
 fn classify(id: &[u8], settings: config::Flags) -> IdFlags {
    let result = IdFlags {
-      row:      settings.promo_rows && is_row(id),
+      row: settings.promo_rows && is_row(id),
       composer: settings.composer_buttons && starts_with_any(id, COMPOSER_PREFIXES),
-      boost:    settings.server_boost && is_boost(id),
-      shop:     settings.server_shop && is_shop(id),
-      staff:    settings.staff_tag && is_staff(id),
-      tag:      settings.server_tags && is_server_tag(id),
+      boost: settings.server_boost && is_boost(id),
+      shop: settings.server_shop && is_shop(id),
+      staff: settings.staff_tag && is_staff(id),
+      tag: settings.server_tags && is_server_tag(id),
       cosmetic: settings.profile_decorations && is_decoration(id),
-      orbs:     settings.orbs && is_orb(id),
-      voice:    settings.voice_summary
+      orbs: settings.orbs && is_orb(id),
+      voice: settings.voice_summary
          && (id.starts_with(b"voice-summary") || id.starts_with(b"voice-category-anchor")),
-      divider:  settings.profile_dividers && is_profile_divider(id),
+      divider: settings.profile_dividers && is_profile_divider(id),
    };
    log_ui(id, result.hidden());
    result
 }
 
 fn apply_style(ret: *mut u8, flags: IdFlags) {
-   if ret.is_null() || !flags.hidden() {
+   let ret_addr = ret as usize;
+   if ret.is_null() || ret_addr < 0x10000 || ret_addr >> 47 != 0 || !flags.hidden() {
       return;
    }
    let style_mut = STYLE_MUT.load(Ordering::Acquire);
@@ -831,7 +833,12 @@ unsafe fn handle(
    // our classification or style write from crossing the host's C boundary.
    let flags = catch_unwind(AssertUnwindSafe(|| {
       let settings = config::flags();
-      if id_ptr.is_null() || (id_ptr as usize) < 0x10000 || id_len == 0 || id_len >= 64 {
+      if id_ptr.is_null()
+         || (id_ptr as usize) < 0x10000
+         || (id_ptr as usize) >> 47 != 0
+         || id_len == 0
+         || id_len >= 64
+      {
          IdFlags::default()
       } else {
          // SAFETY: Div::id's id argument is live for the duration of this call.
@@ -940,7 +947,8 @@ unsafe fn detour_elem(
    let (flags, named) = catch_unwind(AssertUnwindSafe(|| {
       let image = IMAGE.load(Ordering::Acquire);
       let settings = config::flags();
-      if id.is_null() || image.is_null() {
+      let id_addr = id as usize;
+      if id.is_null() || id_addr < 0x10000 || id_addr >> 47 != 0 || image.is_null() {
          (IdFlags::default(), false)
       } else {
          // SAFETY: Div::id(ElementId) passes a live id struct, and `image` is
@@ -1008,7 +1016,11 @@ mod tests {
          &b"acct-edit"[..],
          &b"account-edit-list-item"[..],
       ] {
-         assert!(is_decoration(id), "{:?} was kept", String::from_utf8_lossy(id));
+         assert!(
+            is_decoration(id),
+            "{:?} was kept",
+            String::from_utf8_lossy(id)
+         );
       }
       for id in [
          &b"channel-1"[..],
@@ -1026,7 +1038,11 @@ mod tests {
          &b"profile-embed-display-name-row"[..],
          &b"profile-embed-avatar"[..],
       ] {
-         assert!(!is_decoration(id), "{:?} was hidden", String::from_utf8_lossy(id));
+         assert!(
+            !is_decoration(id),
+            "{:?} was hidden",
+            String::from_utf8_lossy(id)
+         );
       }
    }
 
@@ -1068,7 +1084,6 @@ mod tests {
          assert!(!is_row(id), "{:?} was hidden", String::from_utf8_lossy(id));
       }
    }
-
 
    #[test]
    fn orbs_switch_hides_orb_surfaces_even_without_promo_rows() {
@@ -1121,7 +1136,11 @@ mod tests {
             String::from_utf8_lossy(id)
          );
       }
-      for id in [&b"voice-users"[..], &b"voice-panel"[..], &b"channel-voice"[..]] {
+      for id in [
+         &b"voice-users"[..],
+         &b"voice-panel"[..],
+         &b"channel-voice"[..],
+      ] {
          assert!(
             !classify(id, on).hidden(),
             "{:?} was hidden",
@@ -1159,7 +1178,11 @@ mod tests {
          &b"wysiwyg-server-tag-focus"[..],
          &b"tag-picker-create"[..],
       ] {
-         assert!(is_server_tag(id), "{:?} was kept", String::from_utf8_lossy(id));
+         assert!(
+            is_server_tag(id),
+            "{:?} was kept",
+            String::from_utf8_lossy(id)
+         );
       }
       for id in [
          &b"channel-1"[..],
@@ -1213,7 +1236,11 @@ mod tests {
          &b"profile-voice-divider"[..],
          &b"profile-stream-divider"[..],
       ] {
-         assert!(super::is_profile_divider(id), "{:?} was kept", String::from_utf8_lossy(id));
+         assert!(
+            super::is_profile_divider(id),
+            "{:?} was kept",
+            String::from_utf8_lossy(id)
+         );
       }
       for id in [
          &b"component-divider-1"[..],
@@ -1221,7 +1248,11 @@ mod tests {
          &b"channel-list-drop"[..],
          &b"profile-bio"[..],
       ] {
-         assert!(!super::is_profile_divider(id), "{:?} was hidden", String::from_utf8_lossy(id));
+         assert!(
+            !super::is_profile_divider(id),
+            "{:?} was hidden",
+            String::from_utf8_lossy(id)
+         );
       }
    }
 

@@ -8,10 +8,8 @@
 //!
 //! This crate targets Linux `x86_64` Desktop Phoenix only.
 
-#[cfg(not(feature = "phoenix-101368"))]
-compile_error!(
-   "phoenix-sigs is built for Phoenix 2.0.101368; enable `phoenix-101368`"
-);
+#[cfg(not(feature = "phoenix-101441"))]
+compile_error!("phoenix-sigs is built for Phoenix 2.0.101441; enable `phoenix-101441`");
 
 pub mod desktop;
 #[cfg(feature = "file")]
@@ -46,10 +44,11 @@ fn one<T: Copy>(what: &str, found: &[T]) -> Found<T> {
 
 /// `flag_override: Option<_>` in the store state, as the byte offsets of its
 /// tag and value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(
+   Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct StaffField {
-   pub tag:   usize,
+   pub tag: usize,
    pub value: usize,
 }
 

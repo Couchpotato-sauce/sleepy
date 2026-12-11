@@ -59,7 +59,6 @@ fn rewrite_message_body(body: &[u8], config: &config::Config) -> RequestAction {
 /// Hosts that never need to be reached by a privacy build. These are checked
 /// on the full URL because they are not Discord API paths.
 const BLOCKED_HOSTS: &str = packed!(
-
    "app.adjust.com",
    "api.spotify.com",
    "braintreegateway.com",
@@ -77,6 +76,8 @@ const BLOCKED_HOSTS: &str = packed!(
    "doubleclick.net",
    "googlesyndication.com",
    "datadog.discord.tools",
+   "dads.discord.tools",
+   "dads-stg.discord.tools",
    // PayPal's conversion beacon and FraudNet logger. Payment pages stay
    // reachable; only the analytics paths are blocked.
    "b.stats.paypal.com",
@@ -115,6 +116,7 @@ const BLOCKED_HOSTS: &str = packed!(
    // either host leave the process.
    "phoenix-external-reports.vibeyard.tools",
    "phoenix-errmon.vibeyard.tools",
+   "dc-telemetry",
    "litix.io",
    "amplitude.com",
    "segment.io",
@@ -125,7 +127,6 @@ const BLOCKED_HOSTS: &str = packed!(
 /// request (rather than only emptying the reply) keeps them off the network
 /// and stops retries from re-fetching them.
 const BLOCKED_PATHS: &str = packed!(
-
    // Analytics, science and error reporting. These cover both the direct
    // routes and the hyphenated spellings used by the mobile bundle. The
    // `/science` route stays with `notrack`, which keeps the badge policy.
@@ -139,7 +140,10 @@ const BLOCKED_PATHS: &str = packed!(
    "/crash-report",
    "/external-reports",
    "/debug/temporal",
+   "/debug/store-country",
+   "/debug-logs",
    "/connections/spotify",
+   "/connections/contacts",
    "/activities/statistics",
    "/users/@me/activities/statistics",
    "/users/@me/survey",
@@ -207,6 +211,23 @@ const BLOCKED_PATHS: &str = packed!(
    "/entitlement",
 );
 
+/// Nested routes that escape the top-level prefixes above and, for the
+/// channel-scoped surfaces, the `/channels/` exemption. These match anywhere
+/// in the path, not only at its start.
+const NESTED_BLOCKED_PATHS: &str = packed!(
+   "/creator-monetization/",
+   "/role-subscriptions/",
+   "/game-shop/",
+   "/storefront",
+   "/collectibles-marketing",
+   "/collectibles-purchases",
+   "/virtual-currency/",
+   "/outbound-promotions",
+   "/partner-perks",
+   "/wishlist",
+   "/debug/store-country",
+);
+
 /// The authority (`host[:port]`) of an absolute URL.
 fn authority(url: &str) -> &str {
    let rest = url.split_once("://").map_or(url, |(_, after)| after);
@@ -229,29 +250,39 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
    let authority = authority(url);
    // Userinfo is not part of the host; a URL such as
    // `https://user@sentry.io/x` must still match the blocked host.
-   let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+   let host = authority
+      .rsplit_once('@')
+      .map_or(authority, |(_, host)| host);
    let hostname = if let Some(rest) = host.strip_prefix('[') {
       rest.split_once(']').map_or(rest, |(inside, _)| inside)
    } else {
       host.split(':').next().unwrap_or(host)
    }
    .trim_end_matches('.');
-   let path = url.split_once("://").map_or(url, |(_, rest)| {
-      rest.find('/').map_or("", |at| &rest[at..])
-   });
+   let path = url
+      .split_once("://")
+      .map_or(url, |(_, rest)| rest.find('/').map_or("", |at| &rest[at..]));
    let paypal_logger = hostname.eq_ignore_ascii_case("www.paypal.com")
       && clean_path(path).contains("/xoplatform/logger");
    let blocked = BLOCKED_HOSTS.split('\n').any(|blocked| {
       if blocked.is_empty() {
          false
       } else if blocked.contains('.') {
-         hostname.eq_ignore_ascii_case(blocked)
-            || has_domain_suffix(hostname, blocked)
+         hostname.eq_ignore_ascii_case(blocked) || has_domain_suffix(hostname, blocked)
       } else {
          contains_ignore_ascii_case(hostname.as_bytes(), blocked.as_bytes())
       }
    });
    if paypal_logger || blocked {
+      return RequestAction::Drop;
+   }
+   // The Sentry proxy is not under /api, so api_path() would skip it. Gate it
+   // on Discord's own hosts instead of matching the path globally.
+   let discord_host = hostname.eq_ignore_ascii_case("discord.com")
+      || has_domain_suffix(hostname, "discord.com")
+      || hostname.eq_ignore_ascii_case("discordapp.com")
+      || has_domain_suffix(hostname, "discordapp.com");
+   if discord_host && clean_path(path).contains("/error-reporting-proxy") {
       return RequestAction::Drop;
    }
    // Decoration, nameplate, effect and banner images come from the CDN, not
@@ -274,9 +305,7 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
       // path. Dropping the moving sources leaves the effect layer empty.
       let effect_asset = flags.profile_decorations
          && asset.contains("/assets/content/")
-         && (asset.ends_with(".webm")
-            || asset.ends_with(".mp4")
-            || asset.ends_with(".riv"));
+         && (asset.ends_with(".webm") || asset.ends_with(".mp4") || asset.ends_with(".riv"));
       let tag_asset = flags.server_tags && asset.contains("/clan-badges/");
       if decoration || effect_asset || tag_asset {
          return RequestAction::Drop;
@@ -293,6 +322,9 @@ fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
    let config = config::get();
    let clean = clean_path(path);
    if clean.contains("/powerups")
+      || NESTED_BLOCKED_PATHS
+         .split('\n')
+         .any(|blocked| !blocked.is_empty() && clean.contains(blocked))
       || (!clean.starts_with("/channels/")
          && BLOCKED_PATHS
             .split('\n')
@@ -347,7 +379,8 @@ pub fn response_path<'a>(method: &str, path: &'a str) -> Option<std::borrow::Cow
    } else if method.eq_ignore_ascii_case("POST") || method.eq_ignore_ascii_case("PATCH") {
       // Search tabs and message writes return user data too. Keep other
       // writes and uploads off the response path.
-      (clean.starts_with("/channels/") || clean.starts_with("/guilds/")
+      (clean.starts_with("/channels/")
+         || clean.starts_with("/guilds/")
          || clean.starts_with("/users/@me/"))
          && (clean.ends_with("/messages") || clean.contains("/messages/"))
    } else {
@@ -429,10 +462,7 @@ pub fn on_response(path: &str, status: u16, body: &[u8]) -> Option<Vec<u8>> {
    // Most watched bodies carry none of the fields the filters touch. The
    // gateway's byte marker scan keeps those out of a serde DOM; the two
    // special paths need their own keys parsed.
-   if !settings
-      && !guild_channels
-      && !super::gateway::may_have_declutter(body)
-   {
+   if !settings && !guild_channels && !super::gateway::may_have_declutter(body) {
       return None;
    }
    let mut value = serde_json::from_slice::<Value>(body).ok()?;
@@ -513,11 +543,39 @@ mod tests {
          RequestAction::Drop
       ));
       assert!(matches!(
+         on_request_url(
+            "POST",
+            "https://discord.com/api/v9/guilds/1/creator-monetization/foo",
+            b""
+         ),
+         RequestAction::Drop
+      ));
+      assert!(matches!(
+         on_request_url("GET", "https://discord.com/api/v9/channels/1/messages", b""),
+         RequestAction::Pass
+      ));
+      assert!(matches!(
          on_request_url("GET", "https://discord.com/api/v9/storefront", b""),
          RequestAction::Drop
       ));
       assert!(matches!(
          on_request_url("GET", "https://api.spotify.com/v1/me/player", b""),
+         RequestAction::Drop
+      ));
+      assert!(matches!(
+         on_request_url("POST", "https://dc-telemetry.net/v1/events", b""),
+         RequestAction::Drop
+      ));
+      assert!(matches!(
+         on_request_url("GET", "https://dads.discord.tools/creative", b""),
+         RequestAction::Drop
+      ));
+      assert!(matches!(
+         on_request_url(
+            "POST",
+            "https://discord.com/error-reporting-proxy/envelope",
+            b""
+         ),
          RequestAction::Drop
       ));
       assert!(matches!(
@@ -666,8 +724,7 @@ mod tests {
    #[test]
    fn guild_settings_responses_lose_channel_hoisting() {
       let settings = br#"[{"guild_id":"1","muted":false,"channel_hoisting":true},{"guild_id":"2","muted":true,"channel_hoisting":false}]"#;
-      let out =
-         on_response("/users/@me/guilds/settings", 200, settings).expect("a replacement");
+      let out = on_response("/users/@me/guilds/settings", 200, settings).expect("a replacement");
       let value: Value = serde_json::from_slice(&out).unwrap();
       assert_eq!(value[0]["channel_hoisting"], false);
       assert_eq!(value[1]["channel_hoisting"], false);
@@ -676,10 +733,15 @@ mod tests {
    #[test]
    fn response_filters_only_watch_known_paths() {
       for (method, path) in [
-         ("GET", "/quests/@me"), ("GET", "/users/@me"), ("GET", "/channels"),
-         ("GET", "/channels/42/messages"), ("POST", "/users/@me/messages/search/tabs"),
-         ("PATCH", "/channels/42/messages/1"), ("GET", "/relationships"),
-         ("GET", "/users/@me/relationships"), ("GET", "/private-channels"),
+         ("GET", "/quests/@me"),
+         ("GET", "/users/@me"),
+         ("GET", "/channels"),
+         ("GET", "/channels/42/messages"),
+         ("POST", "/users/@me/messages/search/tabs"),
+         ("PATCH", "/channels/42/messages/1"),
+         ("GET", "/relationships"),
+         ("GET", "/users/@me/relationships"),
+         ("GET", "/private-channels"),
          ("GET", "/users/@me/guilds/settings"),
       ] {
          assert_eq!(response_path(method, path).as_deref(), Some(path));

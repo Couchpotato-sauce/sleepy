@@ -8,10 +8,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
    OnceLock,
-   atomic::{
-      AtomicUsize,
-      Ordering,
-   },
+   atomic::{AtomicUsize, Ordering},
 };
 
 use phoenix_hook::image::Image;
@@ -41,17 +38,14 @@ pub fn install(image: &Image<'static>) {
    };
    STYLE_MUT.store(gpui.div_style_mut, Ordering::Release);
    DISPLAY.store(style.display, Ordering::Release);
-   const HOOK_LEN: usize = 22;
-   let prologue = phoenix_hook::pattern::Pattern::new(
-      "55 41 57 41 56 53 48 81 EC 38 07 00 00 49 89 D6 48 89 F3 49 89 FF",
-   );
+   let prologue = phoenix_sigs::desktop::TEXT_BLOCK_PROLOGUE;
    // SAFETY: constructor time, before Discord's threads. Publish before the
    // entry patch so the detour never observes an empty slot.
    let hooked = unsafe {
       image.hook_entry_with(
          gpui.text_block,
-         prologue,
-         HOOK_LEN,
+         prologue.pattern,
+         prologue.len,
          detour as *const () as usize,
          |trampoline| {
             // SAFETY: the trampoline replays the displaced prologue.

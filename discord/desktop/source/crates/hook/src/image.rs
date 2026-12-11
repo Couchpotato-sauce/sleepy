@@ -60,7 +60,10 @@ impl PageProtCache {
    /// fills all requested pages found in that snapshot.
    fn resting_protections(&mut self, pages: &[usize]) -> Result<Vec<(usize, c_int)>, crate::Error> {
       if pages.iter().all(|page| self.pages.contains_key(page)) {
-         return Ok(pages.iter().map(|&page| (page, self.pages[&page])).collect());
+         return Ok(pages
+            .iter()
+            .map(|&page| (page, self.pages[&page]))
+            .collect());
       }
       let maps = std::fs::read_to_string("/proc/self/maps")
          .map_err(|source| crate::Error::Protect { addr: 0, source })?;
@@ -85,7 +88,9 @@ impl PageProtCache {
 
 #[cfg(unix)]
 fn lock_protect() -> std::sync::MutexGuard<'static, PageProtCache> {
-   PROTECT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+   PROTECT
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// `jmp [rip]` followed by its 8-byte target.
@@ -271,12 +276,17 @@ pub struct Segment<'a> {
 impl Segment<'_> {
    #[must_use]
    pub fn contains(&self, addr: usize) -> bool {
-      addr.checked_sub(self.addr).is_some_and(|offset| offset < self.bytes.len())
+      addr
+         .checked_sub(self.addr)
+         .is_some_and(|offset| offset < self.bytes.len())
    }
 
    fn covers_live(&self, addr: usize, len: usize) -> bool {
-      let Some((start, size)) = self.bytes.mapped else { return false; };
-      addr.checked_sub(start)
+      let Some((start, size)) = self.bytes.mapped else {
+         return false;
+      };
+      addr
+         .checked_sub(start)
          .and_then(|offset| offset.checked_add(len))
          .is_some_and(|end| end <= size)
    }
@@ -321,7 +331,11 @@ fn restore_pages(
          // instead of trusting a stale value.
          cache.invalidate(addr);
          if result.is_ok() {
-            result = Err(crate::Error::Restore { addr, state, source });
+            result = Err(crate::Error::Restore {
+               addr,
+               state,
+               source,
+            });
          }
       } else {
          cache.insert_resting(addr, prot);
@@ -358,7 +372,8 @@ unsafe fn swap_protected(
    }
    for &(slot, value) in writes {
       // SAFETY: the caller guarantees aligned, unborrowed slots, now writable.
-      previous.push(unsafe { AtomicUsize::from_ptr(slot as *mut usize) }.swap(value, Ordering::AcqRel));
+      previous
+         .push(unsafe { AtomicUsize::from_ptr(slot as *mut usize) }.swap(value, Ordering::AcqRel));
    }
    restore_pages(cache, restore, page_size, "patch applied")?;
    Ok(previous)
@@ -399,7 +414,8 @@ impl Image<'static> {
                continue;
             };
             let len = header.p_memsz as usize;
-            if len == 0 || addr == 0 || len > isize::MAX as usize || addr.checked_add(len).is_none() {
+            if len == 0 || addr == 0 || len > isize::MAX as usize || addr.checked_add(len).is_none()
+            {
                continue;
             }
             match header.p_type {
@@ -419,7 +435,8 @@ impl Image<'static> {
          }
          // PT_NOTE is metadata, not a separate readable mapping. Read only
          // file-backed note bytes that fit in a readable load segment.
-         image.build_id = headers.iter()
+         image.build_id = headers
+            .iter()
             .filter(|header| header.p_type == libc::PT_NOTE)
             .find_map(|header| {
                let addr = bias.checked_add(header.p_vaddr as usize)?;
@@ -466,7 +483,10 @@ impl Image<'static> {
       let width = size_of::<usize>();
       for &(slot, _) in writes {
          if !slot.is_multiple_of(width)
-            || !self.segments.iter().any(|segment| segment.covers_live(slot, width))
+            || !self
+               .segments
+               .iter()
+               .any(|segment| segment.covers_live(slot, width))
          {
             return Err(crate::Error::Unmapped { addr: slot });
          }
@@ -557,7 +577,9 @@ impl Image<'static> {
          if bytes.is_empty() {
             continue;
          }
-         let end = addr.checked_add(bytes.len()).ok_or(crate::Error::Unmapped { addr })?;
+         let end = addr
+            .checked_add(bytes.len())
+            .ok_or(crate::Error::Unmapped { addr })?;
          let span = addr..end;
          let earlier = writes.len();
          for word in (span.start & !(WORD - 1)..span.end).step_by(WORD) {
@@ -565,7 +587,8 @@ impl Image<'static> {
             let mut current: [u8; WORD] = if let Some((_, value)) = &prior {
                value.to_le_bytes()
             } else {
-               self.read(word, WORD)
+               self
+                  .read(word, WORD)
                   .and_then(|current| current.try_into().ok())
                   .ok_or(crate::Error::Unmapped { addr: word })?
             };
@@ -603,12 +626,19 @@ impl Image<'static> {
       detour: usize,
       publish: F,
    ) -> Result<usize, crate::Error> {
-      let refuse = |message| crate::Error::Attach { target: addr, message };
-      let resume = addr.checked_add(prologue_len)
+      let refuse = |message| crate::Error::Attach {
+         target: addr,
+         message,
+      };
+      let resume = addr
+         .checked_add(prologue_len)
          .ok_or(crate::Error::Unmapped { addr })?;
       if !self.segments.iter().any(|segment| {
          segment.executable && segment.covers_live(addr, prologue_len.saturating_add(1))
-      }) || !self.function_bounds(addr).is_some_and(|(start, end)| addr == start && resume < end) {
+      }) || !self
+         .function_bounds(addr)
+         .is_some_and(|(start, end)| addr == start && resume < end)
+      {
          return Err(refuse("the patch does not fit inside a live function"));
       }
       let displaced = self
@@ -887,7 +917,6 @@ impl Image<'_> {
          }
       }
    }
-
 }
 
 /// Bytes a `DW_EH_PE_*` pointer encoding takes.
@@ -944,9 +973,15 @@ mod tests {
       };
       // SAFETY: no other thread or borrow can access the test words.
       unsafe {
-         assert!(image.write_code_batch(&[(addr + 1, &[1, 2]), (addr + WORD * 2, &[3])]).is_err());
+         assert!(
+            image
+               .write_code_batch(&[(addr + 1, &[1, 2]), (addr + WORD * 2, &[3])])
+               .is_err()
+         );
          assert_eq!(image.read(addr, WORD * 2), Some(&[0; WORD * 2][..]));
-         image.write_code_batch(&[(addr + 1, &[1, 2]), (addr + 2, &[9]), (addr + WORD, &[3])]).unwrap();
+         image
+            .write_code_batch(&[(addr + 1, &[1, 2]), (addr + 2, &[9]), (addr + WORD, &[3])])
+            .unwrap();
       }
       let mut expected = [0; WORD * 2];
       expected[1] = 1;
@@ -1019,9 +1054,15 @@ mod tests {
       // SAFETY: no other thread or borrow can access the test words.
       unsafe {
          image.swap_words_locked(&mut cache, &[(addr, 1)]).unwrap();
-         image.swap_words_locked(&mut cache, &[(addr + WORD, 2)]).unwrap();
+         image
+            .swap_words_locked(&mut cache, &[(addr + WORD, 2)])
+            .unwrap();
       }
-      assert_eq!(cache.maps_reads(), before + 1, "same-page writes should reuse cached protection");
+      assert_eq!(
+         cache.maps_reads(),
+         before + 1,
+         "same-page writes should reuse cached protection"
+      );
       assert_eq!(backing, [1, 2]);
    }
 
@@ -1053,7 +1094,10 @@ mod tests {
          image.swap_words_locked(&mut cache, &[(addr, 7)]).unwrap();
       }
       assert_eq!(cache.maps_reads(), before + 1);
-      assert_eq!(cache.pages.get(&page).copied(), Some(libc::PROT_READ | libc::PROT_WRITE));
+      assert_eq!(
+         cache.pages.get(&page).copied(),
+         Some(libc::PROT_READ | libc::PROT_WRITE)
+      );
       // Simulate our own protection change completing: the next lookup must not
       // trust a stale resting value if it was invalidated.
       cache.invalidate(page);
@@ -1062,8 +1106,15 @@ mod tests {
       unsafe {
          image.swap_words_locked(&mut cache, &[(addr, 9)]).unwrap();
       }
-      assert_eq!(cache.maps_reads(), before + 1, "invalidated page must be re-read");
-      assert_eq!(cache.pages.get(&page).copied(), Some(libc::PROT_READ | libc::PROT_WRITE));
+      assert_eq!(
+         cache.maps_reads(),
+         before + 1,
+         "invalidated page must be re-read"
+      );
+      assert_eq!(
+         cache.pages.get(&page).copied(),
+         Some(libc::PROT_READ | libc::PROT_WRITE)
+      );
       assert_eq!(backing[0], 9);
    }
 
@@ -1087,7 +1138,10 @@ mod tests {
             ..
          }
       ));
-      assert!(!cache.pages.contains_key(&page), "a failed restore drops the cached value");
+      assert!(
+         !cache.pages.contains_key(&page),
+         "a failed restore drops the cached value"
+      );
    }
 
    #[cfg(unix)]
@@ -1101,7 +1155,11 @@ mod tests {
       let page = unmapped_page();
       let err = cache.resting_protections(&[page]);
       assert!(matches!(err, Err(crate::Error::Unmapped { addr }) if addr == page));
-      assert_eq!(cache.maps_reads(), before + 1, "unknown mapping should parse maps once");
+      assert_eq!(
+         cache.maps_reads(),
+         before + 1,
+         "unknown mapping should parse maps once"
+      );
       assert!(!cache.pages.contains_key(&page));
    }
 
@@ -1113,9 +1171,15 @@ mod tests {
       for line in maps.lines() {
          let mut fields = line.split_ascii_whitespace();
          let Some(range) = fields.next() else { continue };
-         let Some((start, end)) = range.split_once('-') else { continue };
-         let Ok(start) = usize::from_str_radix(start, 16) else { continue };
-         let Ok(end) = usize::from_str_radix(end, 16) else { continue };
+         let Some((start, end)) = range.split_once('-') else {
+            continue;
+         };
+         let Ok(start) = usize::from_str_radix(start, 16) else {
+            continue;
+         };
+         let Ok(end) = usize::from_str_radix(end, 16) else {
+            continue;
+         };
          if cursor + page <= start {
             return cursor;
          }

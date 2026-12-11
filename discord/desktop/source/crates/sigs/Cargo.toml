@@ -6,9 +6,9 @@ license.workspace = true
 version.workspace = true
 
 [features]
-default = ["phoenix-101368"]
-# Selects the 101368 target. Older build recipes are not kept.
-phoenix-101368 = []
+default = ["phoenix-101441"]
+# Selects the 101441 target. Older build recipes are not kept.
+phoenix-101441 = []
 # Offline Linux ELF parsing for sigscan.
 file = ["dep:object", "dep:flub"]
 # Diagnostic-only builder fields that the runtime never reads.

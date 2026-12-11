@@ -10,12 +10,7 @@
 use memchr::memchr_iter;
 use phoenix_hook::{
    image::Image,
-   x86::{
-      Store,
-      arg_register,
-      call_target,
-      jump_target,
-   },
+   x86::{Store, arg_register, call_target, jump_target},
 };
 
 use crate::Found;
@@ -38,54 +33,51 @@ pub const RESPONSE_BODY_SIZE: usize = 0x28;
 const RESPONSE_BODY_STREAM: u64 = 1;
 
 /// Where a located `poll` result keeps the fields the runtime touches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ResultLayout {
    /// The whole result's size.
-   pub size:    usize,
+   pub size: usize,
    /// Word 0 of a `Poll::Pending`.
    pub pending: u64,
    /// Word 0 of a `Poll::Ready(Err)`.
-   pub err:     u64,
+   pub err: u64,
    /// The `u16` status.
-   pub status:  usize,
+   pub status: usize,
    /// The body enum's tag, followed by its payload.
-   pub body:    usize,
+   pub body: usize,
 }
 
 /// Where `send`'s request keeps the fields the runtime reads, after the
 /// `http::HeaderMap` it starts with. Builds move them as fields are added.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RequestLayout {
    /// The body enum's tag, followed by its `Bytes`.
-   pub body:   usize,
+   pub body: usize,
    /// The URL `String`.
-   pub url:    usize,
+   pub url: usize,
    /// The `http::Method`.
    pub method: usize,
 }
 
 /// Located vtable slots and host allocator entry points for Desktop Phoenix's
 /// `libdiscord/crates/http` transport.
-#[derive(Debug, Clone)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DesktopHttpTransport {
    /// All read-only vtable slots holding `ReqwestTransport::send` (may be
    /// duplicated across LLVM CGUs).
-   pub send_slots:   Vec<usize>,
+   pub send_slots: Vec<usize>,
    /// Original `ReqwestTransport::send` function address.
-   pub send_fn:      usize,
+   pub send_fn: usize,
    /// Where `send`'s request keeps its fields.
-   pub request:      RequestLayout,
+   pub request: RequestLayout,
    /// All read-only vtable slots holding `SendFuture::poll`.
-   pub poll_slots:   Vec<usize>,
+   pub poll_slots: Vec<usize>,
    /// Original `SendFuture::poll` function address.
-   pub poll_fn:      usize,
+   pub poll_fn: usize,
    /// How `poll` lays out its result.
-   pub responses:    Found<ResultLayout>,
+   pub responses: Found<ResultLayout>,
    /// Host's `__rust_alloc(size, align)` if located.
-   pub host_alloc:   Option<usize>,
+   pub host_alloc: Option<usize>,
    /// Host's `__rust_dealloc(ptr, size, align)` if located.
    pub host_dealloc: Option<usize>,
 }
@@ -139,7 +131,6 @@ impl DesktopHttpTransport {
       send_end: usize,
       request: RequestLayout,
    ) -> Found<Self> {
-
       // 2. Every `dyn Transport` vtable slot in read-only data pointing to `send_fn`.
       // Those slots are diagnostics for `sigscan`; the loader only patches the
       // returned future's poll slots, so it skips the extra scan.
@@ -180,9 +171,7 @@ impl DesktopHttpTransport {
       let host_dealloc = find_host_dealloc(image, send_fn, send_end)
          .or_else(|| host_alloc.and_then(|alloc| dealloc_beside(image, alloc)));
       let (host_alloc, host_dealloc) = match (host_alloc, host_dealloc) {
-         (Some(alloc), Some(dealloc)) if !allocator_pair_ok(image, alloc, dealloc) => {
-            (None, None)
-         },
+         (Some(alloc), Some(dealloc)) if !allocator_pair_ok(image, alloc, dealloc) => (None, None),
          pair => pair,
       };
 
@@ -507,7 +496,7 @@ fn find_host_alloc(image: &Image<'_>, box_future: usize) -> Option<usize> {
 
 /// Whether the first call in `func` is followed by `test al, al`.
 fn checks_allocator(image: &Image<'_>, func: usize) -> bool {
-   // 101368's guard call starts at +0x20, so read far enough to decode it;
+   // 101441's guard call starts at +0x20, so read far enough to decode it;
    // fall back near a segment end where the larger window is unmapped.
    let Some(code) = [0x40, 0x30, 0x20]
       .into_iter()
@@ -532,11 +521,7 @@ fn checks_allocator(image: &Image<'_>, func: usize) -> bool {
 /// argument. Leaf functions have no unwind entry, so inner call targets are
 /// checked via `is_code`. Other leaves end the same way, so the target must
 /// also count the freed bytes down with `lock sub`.
-fn find_host_dealloc(
-   image: &Image<'_>,
-   send_fn: usize,
-   send_end: usize,
-) -> Option<usize> {
+fn find_host_dealloc(image: &Image<'_>, send_fn: usize, send_end: usize) -> Option<usize> {
    let tails = crate::desktop::imm_loads(arg_register(2), 1);
    let dealloc_in = |code: &[u8], ip: usize| {
       tails.iter().find_map(|tail| {
@@ -609,7 +594,7 @@ fn dealloc_beside(image: &Image<'_>, alloc: usize) -> Option<usize> {
 }
 
 /// The allocator statics an allocator shim hands its helpers through the
-/// first argument. 101368's alloc shim names a guard static twice and the
+/// first argument. 101441's alloc shim names a guard static twice and the
 /// implementation static once.
 fn allocator_statics(image: &Image<'_>, shim: usize) -> Vec<usize> {
    let Some(code) = image.read(shim, 0x40) else {
@@ -632,11 +617,7 @@ fn allocator_pair_ok(image: &Image<'_>, alloc: usize, dealloc: usize) -> bool {
 /// requires: each present address is a function that names a static allocator
 /// in its first argument, and a pair names the same one.
 #[must_use]
-pub fn host_allocator_ok(
-   image: &Image<'_>,
-   alloc: Option<usize>,
-   dealloc: Option<usize>,
-) -> bool {
+pub fn host_allocator_ok(image: &Image<'_>, alloc: Option<usize>, dealloc: Option<usize>) -> bool {
    let valid = |addr: usize| image.is_function(addr) && !allocator_statics(image, addr).is_empty();
    match (alloc, dealloc) {
       (None, None) => true,
@@ -686,19 +667,17 @@ mod tests {
       let mut code = vec![0u8; 0x40];
       code[0] = 0xC3;
       // The allocator-shaped prologue starts at the next address.
-      code[1..12].copy_from_slice(&[
-         0x41, 0x56, 0x53, 0x50, 0xE8, 0, 0, 0, 0, 0x84, 0xC0,
-      ]);
+      code[1..12].copy_from_slice(&[0x41, 0x56, 0x53, 0x50, 0xE8, 0, 0, 0, 0, 0x84, 0xC0]);
       let image = Image {
-         path:          String::new(),
-         build_id:      None,
-         segments:      vec![phoenix_hook::image::Segment {
-            addr:       0x1000,
-            bytes:      code.into(),
+         path: String::new(),
+         build_id: None,
+         segments: vec![phoenix_hook::image::Segment {
+            addr: 0x1000,
+            bytes: code.into(),
             executable: true,
-            writable:   false,
+            writable: false,
          }],
-         eh_frame_hdr:  None,
+         eh_frame_hdr: None,
          pointer_width: 8,
       };
       assert!(!super::checks_allocator(&image, 0x1000));
@@ -710,8 +689,8 @@ mod tests {
       assert_eq!(
          request_layout(SEND, 0x1000),
          Ok(RequestLayout {
-            body:   0x78,
-            url:    0xB0,
+            body: 0x78,
+            url: 0xB0,
             method: 0xF8,
          })
       );
@@ -772,11 +751,11 @@ mod tests {
       assert_eq!(
          layout(POLL),
          Ok(ResultLayout {
-            size:    0x1C8,
+            size: 0x1C8,
             pending: u64::MAX,
-            err:     2,
-            status:  0x1C0,
-            body:    0x178,
+            err: 2,
+            status: 0x1C0,
+            body: 0x178,
          })
       );
    }

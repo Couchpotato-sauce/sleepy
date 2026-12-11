@@ -3,10 +3,7 @@
 use std::time::Instant;
 
 use phoenix_sigs::{
-   desktop,
-   file::BinaryFile,
-   http::DesktopHttpTransport,
-   registry::GatewayRegistry,
+   desktop, file::BinaryFile, http::DesktopHttpTransport, registry::GatewayRegistry,
 };
 
 fn time<T>(name: &str, f: impl FnOnce() -> T) -> T {

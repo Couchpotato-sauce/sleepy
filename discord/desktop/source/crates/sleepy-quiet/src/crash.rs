@@ -41,8 +41,7 @@ fn lookup_exec() -> Option<ExecVp> {
 /// Resolves the next symbols before the app starts any threads, so a
 /// forked child never enters `dlsym` from an interposer.
 pub fn install() {
-   let spawn = lookup_spawn()
-      .map_or(std::ptr::null_mut(), |next| next as *mut c_void);
+   let spawn = lookup_spawn().map_or(std::ptr::null_mut(), |next| next as *mut c_void);
    let exec = lookup_exec().map_or(std::ptr::null_mut(), |next| next as *mut c_void);
    let _ = NEXT.compare_exchange(
       std::ptr::null_mut(),

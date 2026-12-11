@@ -15,15 +15,9 @@ use std::{
    sync::OnceLock,
 };
 
-use phoenix_hook::{
-   image::Image,
-   pattern::Pattern,
-};
+use phoenix_hook::{image::Image, pattern::Pattern};
 
-use crate::{
-   config,
-   shared_string,
-};
+use crate::{config, shared_string};
 
 /// `TextSystem::resolve_font`'s entry: six pushes and `sub rsp, 58h`.
 const PROLOGUE: Pattern = Pattern::new("55 41 57 41 56 41 55 41 54 53 48 83 EC 58");
@@ -175,9 +169,7 @@ fn detect() -> String {
    let Some(mut command) = fc_match() else {
       return "sans-serif".to_owned();
    };
-   let output = command
-      .args(["-f", "%{family[0]}", "sans-serif"])
-      .output();
+   let output = command.args(["-f", "%{family[0]}", "sans-serif"]).output();
    output
       .ok()
       .filter(|output| output.status.success())
@@ -269,10 +261,7 @@ fn write_cache(family: &str) {
 
 #[cfg(test)]
 mod tests {
-   use super::{
-      is_discord_family,
-      parse_cache,
-   };
+   use super::{is_discord_family, parse_cache};
 
    #[test]
    fn cache_requires_the_current_stamp() {

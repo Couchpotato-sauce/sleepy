@@ -13,7 +13,8 @@
 /// `value` must point at a live `SharedString` held by the caller for the
 /// duration of the returned slice.
 pub unsafe fn bytes<'a>(value: *const u8) -> Option<&'a [u8]> {
-   if value.is_null() {
+   let value_addr = value as usize;
+   if value.is_null() || value_addr < 0x10000 || value_addr >> 47 != 0 {
       return None;
    }
    // SAFETY: the caller guarantees a live `SharedString`.
@@ -36,6 +37,7 @@ pub unsafe fn bytes<'a>(value: *const u8) -> Option<&'a [u8]> {
          let len = unsafe { value.add(16).cast::<usize>().read_unaligned() };
          if base.is_null()
             || (base as usize) < 0x10000
+            || (base as usize) >> 47 != 0
             || (base as usize).checked_add(16).is_none()
          {
             return None;
@@ -47,6 +49,7 @@ pub unsafe fn bytes<'a>(value: *const u8) -> Option<&'a [u8]> {
    };
    if data.is_null()
       || (data as usize) < 0x10000
+      || (data as usize) >> 47 != 0
       || len == 0
       || len >= 128
       || (data as usize).checked_add(len).is_none()
@@ -96,10 +99,7 @@ pub unsafe fn replace_with_static(value: *mut u8, text: &'static str) {
 
 #[cfg(test)]
 mod tests {
-   use super::{
-      bytes,
-      replace_with_static,
-   };
+   use super::{bytes, replace_with_static};
 
    #[test]
    fn reads_the_inline_variant() {
@@ -175,7 +175,8 @@ mod tests {
          unsafe { replace_with_static(value.as_mut_ptr(), "Noto Sans") };
          if tag <= 0x19 {
             // SAFETY: the static replacement is live in `value`.
-            assert_eq!(unsafe { bytes(value.as_ptr()) }, Some(b"Noto Sans".as_slice()));
+            let replaced = unsafe { bytes(value.as_ptr()) };
+            assert_eq!(replaced, Some(b"Noto Sans".as_slice()));
          } else {
             // An unknown tag is not a SharedString and must stay untouched.
             assert_eq!(value[0], tag);

@@ -52,30 +52,30 @@ discord/desktop/install-user.sh
 # System package
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101368-8-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101441-1-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 `/usr/bin/discord-phoenix`, and the loader and seed at
 `/usr/lib/discord-phoenix`.
 
-The package is `0.1.0.101368-8`. Phoenix 2.0.101368 is the only supported
-build; the app tree is `discord/build/desktop-current -> desktop-101368`
-(version `0.1.0-dev.20261210181953.g6eef3d1`, build ID `ccd9592e…`), and the
-loader is `48ad3157…` (1,211,376 bytes) with seed `de389f9b…` (32,808 bytes,
-19 entries). Older 101081, 2498 and 100825 recipes and trees are removed, and
-the loader refuses any other build. The gate, HTTP/allocator, persist, counts,
-settings, server-tag branches and channel-list patches are derived for 101368;
-`sigscan` reports five known stock misses. The rootless install and system
-package `0.1.0.101368-8` are installed. See the
-[101368 note](discord/reference/desktop-101368-2026-12-10.md) and the
-[UI cleanup note](discord/reference/desktop-ui-2026-12-10.md).
+The package is `0.1.0.101441-1`. Phoenix 2.0.101441 is the only supported
+build; the app tree is `discord/build/desktop-current -> desktop-101441`
+(version `0.1.0-dev.20261211105704.gb577eb2`, build ID `274a0a7a…`), and the
+loader is `cf653385…` (1,196,064 bytes) with seed `fa9720ca…` (32,487 bytes,
+19 entries). Older 101368, 101081, 2498 and 100825 recipes and trees are
+removed, and the loader refuses any other build. The gate, HTTP/allocator,
+persist, counts, settings, server-tag branches and builder recipe are derived
+for 101441; `sigscan` reports five known stock misses. The rootless install
+carries the new loader and seed; installing the system package over 101368
+needs the owner's sudo password. See the
+[101441 note](discord/reference/desktop-101441-2026-12-11.md).
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. The stripped loader is 1,211,376 bytes; lld
+`sleepy-quiet` at `s`. The stripped loader is 1,196,064 bytes; lld
 `--icf=all` folded about 7.4 KB; a small custom instruction formatter replaced
 the iced Intel formatter and its `intel` feature. The final sandbox measured a
-3.28–3.52 ms warm prepare after an 808 ms cold scan; the write reduction is
+3.4 ms warm prepare after a 769.7 ms cold scan; the write reduction is
 described in CLAUDE.md.
 
 `discord/desktop/source/` is the canonical workspace: it builds the shipped
@@ -91,7 +91,7 @@ an optional upstream checkout for research only.
 | `TextSystem::resolve_font` | Swaps `gg sans` and `ABC Ginto` families for the desktop family before GPUI caches or shapes text, so every run of an embed title shares one family; `gg sans mono` stays stock so code blocks stay monospaced |
 | pending-count builders | Hides friend and message request badges |
 | gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, opt-in channel-array position sort (default off) |
-| voice order | Forces `channel_hoisting` off, removes the visual experiment assignment, and disables the channel-list marker, scroll seek, second reveal and layout animation (`SLEEPY_NO_CHANNEL_SCROLL=1` opts out) |
+| voice order | Forces `channel_hoisting` off and removes the visual experiment assignment; the channel-list marker, seek, reveal and animation patches are removed |
 | HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing, and tag stripping, including streamed response bodies |
 | server tag badges | Takes the client's own no-badge or empty path in the Friends, DM, tag-list, clan-tag, and row-tag builders, including the DM row's whole-pill absent path and the shared user record's absent tag field |
 | build expiry | Copies the Alpha state function's own "not expiring" return over its entry; `SLEEPY_NO_EXPIRY=1` leaves it |
@@ -106,14 +106,13 @@ off: the rewrite made the channel list jump to the bottom. The gateway also forc
 `USER_GUILD_SETTINGS_UPDATE` and the `GET /users/@me/guilds/settings`
 response, and removes the `2025-12_voice_channel_hoisting` assignment; that
 experiment only styles the row. The store does not carry the
-`channel_hoisting` key. The model can still emit pinned descriptors through
-its separate `+0xb6` gate; the `+0xcb` marker, seek and second-reveal routes
-are disabled, along with the `channel-list-layout` animation call. The retained-list clamp remains stock and
-need a live trace if vibration persists.
+`channel_hoisting` key. The loader no longer patches the channel-list
+marker, seek, reveal or layout-animation routes; the retained-list clamp
+stays stock.
 
 The server tag badge patch covers the rows whose streamed user objects the
 HTTP filter never sees. It is gated by `serverTags`, checks the exact Phoenix
-2.0.101368 build, the branch bytes, and the destination, and runs once at
+2.0.101441 build, the branch bytes, and the destination, and runs once at
 startup. Turning the setting off takes effect on the next start, not in the
 running client.
 
@@ -156,4 +155,4 @@ crash queue and `perf-run.json` opens to `/dev/null`.
 - [Desktop OWASP audit](discord/reference/desktop-owasp-2026-11-29.md)
 - [Phoenix 2334 notes](discord/reference/phoenix-2334-2026-11-29.md)
 - [GPUI offsets and hooks](.claude/skills/desktop-equicord-update/references/desktop-internals.md)
-- [101368 canary port](discord/reference/desktop-101368-2026-12-10.md)
+- [101441 canary port](discord/reference/desktop-101441-2026-12-11.md)

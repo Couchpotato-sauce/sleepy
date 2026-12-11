@@ -75,7 +75,6 @@ pub struct Flags {
    pub profile_dividers: bool,
    pub system_font: bool,
    pub hide_friend_requests: bool,
-   pub hide_message_requests: bool,
 }
 
 const FLAG_PROMO_ROWS: u16 = 1 << 0;
@@ -86,7 +85,6 @@ const FLAG_STAFF_TAG: u16 = 1 << 4;
 const FLAG_SYSTEM_FONT: u16 = 1 << 5;
 const FLAG_PROFILE_DECORATIONS: u16 = 1 << 6;
 const FLAG_HIDE_FRIEND_REQUESTS: u16 = 1 << 7;
-const FLAG_HIDE_MESSAGE_REQUESTS: u16 = 1 << 8;
 const FLAG_SERVER_TAGS: u16 = 1 << 9;
 const FLAG_ORBS: u16 = 1 << 10;
 const FLAG_VOICE_SUMMARY: u16 = 1 << 11;
@@ -133,9 +131,6 @@ fn flag_bits(config: &Config) -> u16 {
    if config.hide_counts.friend_requests {
       bits |= FLAG_HIDE_FRIEND_REQUESTS;
    }
-   if config.hide_counts.message_requests {
-      bits |= FLAG_HIDE_MESSAGE_REQUESTS;
-   }
    bits
 }
 
@@ -153,7 +148,6 @@ fn flags_from_bits(bits: u16) -> Flags {
       profile_dividers: bits & FLAG_PROFILE_DIVIDERS != 0,
       system_font: bits & FLAG_SYSTEM_FONT != 0,
       hide_friend_requests: bits & FLAG_HIDE_FRIEND_REQUESTS != 0,
-      hide_message_requests: bits & FLAG_HIDE_MESSAGE_REQUESTS != 0,
    }
 }
 
@@ -246,14 +240,12 @@ impl Default for Declutter {
 #[serde(default, rename_all = "camelCase")]
 pub struct HideCounts {
    pub friend_requests: bool,
-   pub message_requests: bool,
 }
 
 impl Default for HideCounts {
    fn default() -> Self {
       Self {
          friend_requests: true,
-         message_requests: true,
       }
    }
 }
@@ -441,9 +433,9 @@ fn id_set(value: &str) -> HashSet<String> {
 /// a permission repair triggers a reload.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Stamp {
-   modified:   Option<SystemTime>,
-   inode:      u64,
-   ctime:      i64,
+   modified: Option<SystemTime>,
+   inode: u64,
+   ctime: i64,
    ctime_nsec: i64,
 }
 
@@ -451,9 +443,9 @@ fn stamp(path: &std::path::Path) -> Option<Stamp> {
    use std::os::unix::fs::MetadataExt;
    let meta = std::fs::symlink_metadata(path).ok()?;
    meta.file_type().is_file().then(|| Stamp {
-      modified:   meta.modified().ok(),
-      inode:      meta.ino(),
-      ctime:      meta.ctime(),
+      modified: meta.modified().ok(),
+      inode: meta.ino(),
+      ctime: meta.ctime(),
       ctime_nsec: meta.ctime_nsec(),
    })
 }
@@ -705,15 +697,12 @@ mod tests {
    }
 
    #[test]
-   fn request_count_flags_follow_each_switch() {
+   fn request_count_flags_follow_the_switch() {
       let mut config = Config::default();
-      for (friends, messages) in [(true, true), (false, true), (true, false), (false, false)] {
-         config.hide_counts.friend_requests = friends;
-         config.hide_counts.message_requests = messages;
-         let flags = flags_from_bits(flag_bits(&config));
-         assert_eq!(flags.hide_friend_requests, friends);
-         assert_eq!(flags.hide_message_requests, messages);
-      }
+      config.hide_counts.friend_requests = false;
+      assert!(!flags_from_bits(flag_bits(&config)).hide_friend_requests);
+      config.hide_counts.friend_requests = true;
+      assert!(flags_from_bits(flag_bits(&config)).hide_friend_requests);
    }
 
    #[test]
@@ -751,16 +740,16 @@ mod tests {
    #[test]
    fn hide_active_now_defaults_on_and_parses_off() {
       assert!(Config::default().hide_active_now);
-      let config: Config = serde_json::from_str(r#"{"hideActiveNow":false}"#)
-         .expect("parse the Active Now gate");
+      let config: Config =
+         serde_json::from_str(r#"{"hideActiveNow":false}"#).expect("parse the Active Now gate");
       assert!(!config.hide_active_now);
    }
 
    #[test]
    fn sort_guild_channels_gate_defaults_off_and_parses_on() {
       assert!(!Config::default().sort_guild_channels);
-      let config: Config = serde_json::from_str(r#"{"sortGuildChannels":true}"#)
-         .expect("parse the sort gate");
+      let config: Config =
+         serde_json::from_str(r#"{"sortGuildChannels":true}"#).expect("parse the sort gate");
       assert!(config.sort_guild_channels);
    }
 }

@@ -22,7 +22,7 @@ class PrepareTest(unittest.TestCase):
         self.data = Path(tmp.name) / "data"
         self.cache = self.data / "store" / "profile" / "cache.sqlite"
         self.cache.parent.mkdir(parents=True)
-        self.marker = self.cache.with_name(".server-tags-v3")
+        self.marker = self.cache.with_name(".server-tags-v4")
         self.config = self.data / "quiet.json"
         with closing(sqlite3.connect(self.cache)) as conn, conn:
             conn.execute("CREATE TABLE users(k INTEGER PRIMARY KEY, v BLOB)")
@@ -84,7 +84,7 @@ class PrepareTest(unittest.TestCase):
         self.assertIn("profiles=1\n", text)
         self.assertIn(f"cache={self.cache.parent}\n", text)
         self.assertIn(f"marker={self.marker}\n", text)
-        self.assertIn(f"marker={self.cache.with_name('.decorations-v2')}\n", text)
+        self.assertIn(f"marker={self.cache.with_name('.decorations-v3')}\n", text)
         self.assertIn(f"marker={self.data / '.cosmetics-media-v1'}\n", text)
         self.assertEqual(stamp.stat().st_mode & 0o777, 0o600)
 
@@ -196,7 +196,7 @@ class PrepareTest(unittest.TestCase):
             conn.execute("UPDATE users SET v=? WHERE k=0", (json.dumps(row).encode(),))
         self.config.write_text("{}")
         self.cli("_prepare", self.data, "0")
-        marker = self.cache.with_name(".decorations-v2")
+        marker = self.cache.with_name(".decorations-v3")
         self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
         with closing(sqlite3.connect(self.cache)) as conn:
             value = conn.execute("SELECT v FROM users WHERE k=0").fetchone()[0]
@@ -207,6 +207,27 @@ class PrepareTest(unittest.TestCase):
         ):
             self.assertNotIn(key, cleaned)
         self.assertEqual(cleaned["content"], "hello")
+
+    def test_disabled_filters_clear_their_markers_for_a_later_enable(self):
+        decorations = self.cache.with_name(".decorations-v3")
+        media = self.data / ".cosmetics-media-v1"
+        self.config.write_text("{}")
+        self.cli("_prepare", self.data, "0")
+        self.assertTrue(self.marker.exists())
+        self.assertTrue(decorations.exists())
+        self.assertTrue(media.exists())
+        self.config.write_text(
+            '{"declutter":{"serverTags":false,"profileDecorations":false}}'
+        )
+        self.cli("_prepare", self.data, "0")
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(decorations.exists())
+        self.assertFalse(media.exists())
+        self.config.write_text("{}")
+        self.cli("_prepare", self.data, "0")
+        self.assertTrue(self.marker.exists())
+        self.assertTrue(decorations.exists())
+        self.assertTrue(media.exists())
 
     def test_cosmetic_media_purge_is_one_shot(self):
         media = self.data / "media" / "public" / "small"

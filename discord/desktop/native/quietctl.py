@@ -312,7 +312,7 @@ def migrate_decorations(data: Path, config: dict) -> None:
                         "OR instr(CAST(v AS TEXT), 'display_name_style') "
                         "OR instr(CAST(v AS TEXT), 'collectibles') "
                         "OR instr(CAST(v AS TEXT), 'banner') "
-                        "OR instr(CAST(v AS TEXT), char(92) || 'u')) ORDER BY k LIMIT 8",
+                        "OR instr(CAST(v AS TEXT), char(92) || 'u')) ORDER BY k LIMIT 1",
                         (*parameters, 16 << 20),
                     ).fetchall()
                     if not rows:
@@ -467,7 +467,7 @@ def migrate_tags(data: Path) -> None:
                         "AND length(CAST(v AS BLOB)) <= ? AND ("
                         "instr(CAST(v AS TEXT), 'primary_guild') OR instr(CAST(v AS TEXT), 'guild_tag') "
                         "OR instr(CAST(v AS TEXT), 'clan_tag') OR instr(CAST(v AS TEXT), 'features') "
-                        "OR instr(CAST(v AS TEXT), char(92) || 'u')) ORDER BY k LIMIT 8",
+                        "OR instr(CAST(v AS TEXT), char(92) || 'u')) ORDER BY k LIMIT 1",
                         (*parameters, 16 << 20),
                     ).fetchall()
                     if not rows:
@@ -700,6 +700,41 @@ def write_prepare_stamp(
             pass
 
 
+def clear_disabled_markers(data: Path, config: dict) -> None:
+    """Drop stale markers so a later enable re-runs its cache migration."""
+    tags = server_tags(config)
+    decorations = profile_decorations(config)
+    if tags and decorations:
+        return
+    try:
+        owned = owned_path(data, stat.S_ISDIR) and owned_path(data / "store", stat.S_ISDIR)
+    except FileNotFoundError:
+        return
+    if not owned:
+        return
+    for folder in (data / "store").iterdir():
+        try:
+            if not owned_path(folder, stat.S_ISDIR):
+                continue
+        except FileNotFoundError:
+            continue
+        for name, enabled in (
+            (".server-tags-v4", tags),
+            (".decorations-v3", decorations),
+        ):
+            if enabled:
+                continue
+            try:
+                (folder / name).unlink()
+            except OSError:
+                pass
+    if not decorations:
+        try:
+            (data / ".cosmetics-media-v1").unlink()
+        except OSError:
+            pass
+
+
 def prepare(data: Path, idle: bool, stamp: bool = False, helper_sum=None) -> int:
     valid = True
     try:
@@ -725,6 +760,8 @@ def prepare(data: Path, idle: bool, stamp: bool = False, helper_sum=None) -> int
         except (OSError, ValueError, RecursionError):
             ok = False
         try:
+            if valid:
+                clear_disabled_markers(data, config)
             if valid and server_tags(config):
                 migrate_tags(data)
             if valid and profile_decorations(config):

@@ -18,7 +18,7 @@ pub enum Error {
       seed: &'static str,
    },
    Ambiguous {
-      seed:  &'static str,
+      seed: &'static str,
       slots: Vec<usize>,
    },
 }
@@ -38,8 +38,7 @@ impl std::error::Error for Error {}
 
 /// A gateway event that exists in the loaded target. Only
 /// [`GatewayRegistry`] makes these, so holding one proves the event is live.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct EventId(usize);
 
 impl EventId {
@@ -50,14 +49,13 @@ impl EventId {
    }
 }
 
-#[derive(Clone, Debug)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GatewayEntry {
-   pub name:    String,
+   pub name: String,
    /// All registry table slots holding this event's `{name_ptr, name_len,
    /// handler}` record. Desktop builds can emit duplicate copies of the
    /// static domain table across codegen units.
-   pub slots:   Vec<usize>,
+   pub slots: Vec<usize>,
    pub handler: usize,
 }
 
@@ -118,7 +116,10 @@ impl GatewayRegistry {
                .bytes()
                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
          {
-            return Err(format!("{:?}: the event name is not an event id", entry.name));
+            return Err(format!(
+               "{:?}: the event name is not an event id",
+               entry.name
+            ));
          }
          if entry.slots.is_empty() {
             return Err(format!("{}: the event has no registry slot", entry.name));
@@ -137,9 +138,15 @@ impl GatewayRegistry {
                image.read(name, len)
             });
             if image.is_code(slot) || name != Some(entry.name.as_bytes()) {
-               return Err(format!("{}: the registry slot holds another record", entry.name));
+               return Err(format!(
+                  "{}: the registry slot holds another record",
+                  entry.name
+               ));
             }
-            match slot.checked_add(2 * image.pointer_width).and_then(|addr| image.read_usize(addr)) {
+            match slot
+               .checked_add(2 * image.pointer_width)
+               .and_then(|addr| image.read_usize(addr))
+            {
                Some(found) if found == entry.handler => {},
                Some(found) => {
                   return Err(format!(
@@ -162,7 +169,10 @@ impl GatewayRegistry {
       }
       for (index, entry) in self.entries.iter().enumerate() {
          if self.by_name.get(&entry.name) != Some(&EventId(index)) {
-            return Err(format!("{}: the saved name index is incomplete", entry.name));
+            return Err(format!(
+               "{}: the saved name index is incomplete",
+               entry.name
+            ));
          }
       }
       Ok(())
@@ -197,12 +207,10 @@ fn locate_primary(image: &Image<'_>) -> Result<Vec<GatewayEntry>, Error> {
 
    match seeds.as_slice() {
       [(slot, _)] => Ok(walk_from_slot(image, *slot)),
-      _ => {
-         Err(Error::Ambiguous {
-            seed:  SEED,
-            slots: seeds.iter().map(|(slot, _)| *slot).collect(),
-         })
-      },
+      _ => Err(Error::Ambiguous {
+         seed: SEED,
+         slots: seeds.iter().map(|(slot, _)| *slot).collect(),
+      }),
    }
 }
 
@@ -238,8 +246,8 @@ fn entry(image: &Image<'_>, slot: usize) -> Option<GatewayEntry> {
       return None;
    }
    Some(GatewayEntry {
-      name:    String::from_utf8(name.to_vec()).ok()?,
-      slots:   vec![slot],
+      name: String::from_utf8(name.to_vec()).ok()?,
+      slots: vec![slot],
       handler,
    })
 }
@@ -288,7 +296,10 @@ fn walk_flat(image: &Image<'_>, seed: &'static str) -> Result<Vec<GatewayEntry>,
       for entry in entries {
          if let Some(existing) = out.iter_mut().find(|known| known.name == entry.name) {
             if existing.handler != entry.handler {
-               if source_size.get(&entry.name).is_none_or(|&origin| origin <= size) {
+               if source_size
+                  .get(&entry.name)
+                  .is_none_or(|&origin| origin <= size)
+               {
                   return Err(Error::Ambiguous {
                      seed,
                      slots: seeds.iter().map(|(slot, _)| *slot).collect(),

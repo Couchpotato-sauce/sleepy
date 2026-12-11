@@ -1,10 +1,7 @@
 //! Hashes the locator sources into `phoenix_sigs::SOURCE`, so a saved locator
 //! result is never reused after the locators change.
 
-use std::{
-   fs,
-   path::Path,
-};
+use std::{fs, path::Path};
 
 fn collect(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
    let Ok(entries) = fs::read_dir(dir) else {

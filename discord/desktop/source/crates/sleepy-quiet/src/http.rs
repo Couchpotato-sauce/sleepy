@@ -336,7 +336,13 @@ unsafe fn read_str(raw: &RawVec) -> Option<&str> {
    if raw.len == 0 {
       return Some("");
    }
-   if raw.ptr.is_null() || (raw.ptr as usize) < 0x10000 || raw.len > raw.cap || raw.len > 64 << 10 {
+   let addr = raw.ptr as usize;
+   if raw.ptr.is_null()
+      || addr < 0x10000
+      || addr >> 47 != 0
+      || raw.len > raw.cap
+      || raw.len > 64 << 10
+   {
       return None;
    }
    // SAFETY: host guarantees valid UTF-8 `String` bytes.
@@ -346,12 +352,16 @@ unsafe fn read_str(raw: &RawVec) -> Option<&str> {
 /// # Safety
 ///
 /// `ptr` is a live host buffer of `len` bytes for the returned lifetime.
-unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
-   if len == 0 || len > http::MAX_RESPONSE_BODY || (ptr as usize) < 0x10000 {
-      return &[];
+unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
+   if len == 0 {
+      return Some(&[]);
+   }
+   let addr = ptr as usize;
+   if ptr.is_null() || addr < 0x10000 || addr >> 47 != 0 || len > http::MAX_RESPONSE_BODY {
+      return None;
    }
    // SAFETY: host guarantees the buffer is valid for `len` bytes.
-   unsafe { slice::from_raw_parts(ptr, len) }
+   Some(unsafe { slice::from_raw_parts(ptr, len) })
 }
 
 /// # Safety
@@ -360,12 +370,16 @@ unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
 unsafe fn read_method(raw: *const u8) -> &'static str {
    // No filter needs an extension method. Do not read its payload or treat
    // an unknown tag as GET.
-   if raw.is_null() || (raw as usize) < 0x10000 {
+   let addr = raw as usize;
+   if raw.is_null() || addr < 0x10000 || addr >> 47 != 0 {
       return "";
    }
    // SAFETY: the caller guarantees a live `http::Method`.
    let tag = unsafe { raw.read() };
-   STANDARD_METHODS.get(usize::from(tag)).copied().unwrap_or_default()
+   STANDARD_METHODS
+      .get(usize::from(tag))
+      .copied()
+      .unwrap_or_default()
 }
 
 /// Drops the `Bytes` payload at `body + 8` through its own vtable.
@@ -388,7 +402,7 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
    let Some(installed) = INSTALLED.get() else {
       log::error!("discord desktop: send_detour ran before INSTALLED was set");
       return RawPinnedFuture {
-         data:   std::ptr::null_mut(),
+         data: std::ptr::null_mut(),
          vtable: std::ptr::null(),
       };
    };
@@ -405,7 +419,9 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
          // SAFETY: reading the live Method's tag first, then its variant.
          let method_text = unsafe { read_method(base.add(layout.method)) };
          // SAFETY: `url` points at the live String checked above.
-         let Some(url_text) = (unsafe { read_str(url) }) else { return; };
+         let Some(url_text) = (unsafe { read_str(url) }) else {
+            return;
+         };
          // SAFETY: `req` is a live request; the body field is inside it.
          let body = unsafe { base.add(layout.body) };
          // SAFETY: the body enum's tag is a live u64.
@@ -413,8 +429,9 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
          let body_bytes = if body_tag == REQUEST_BODY_BYTES {
             // SAFETY: the Bytes follows the tag and is live.
             let bytes = unsafe { body.add(8).cast::<RawBytes>().read_unaligned() };
-            // SAFETY: the Bytes fields point at its live payload.
-            unsafe { read_bytes(bytes.ptr, bytes.len) }
+            // SAFETY: the Bytes fields point at its live payload. An
+            // unreadable body leaves the URL-only filters in charge.
+            unsafe { read_bytes(bytes.ptr, bytes.len) }.unwrap_or_default()
          } else {
             &[]
          };
@@ -448,10 +465,7 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
                   // SAFETY: the Bytes slot is large enough and the tag is
                   // written last.
                   unsafe {
-                     body
-                        .add(8)
-                        .cast::<RawBytes>()
-                        .write_unaligned(replacement);
+                     body.add(8).cast::<RawBytes>().write_unaligned(replacement);
                      body.cast::<u64>().write_unaligned(REQUEST_BODY_BYTES);
                   }
                }
@@ -554,7 +568,8 @@ unsafe extern "C" fn poll_detour(
          // SAFETY: the stream variant takes the replacement box in the same
          // two words, and the tag stays `RESPONSE_STREAM`.
          unsafe {
-            body.add(8)
+            body
+               .add(8)
                .cast::<RawPinnedFuture>()
                .write_unaligned(replacement);
          }
@@ -565,8 +580,12 @@ unsafe extern "C" fn poll_detour(
       }
       // SAFETY: the full variant owns a live `Bytes` payload.
       let bytes = unsafe { body.add(8).cast::<RawBytes>().read_unaligned() };
-      // SAFETY: the payload is live for this poll result.
-      let body_bytes = unsafe { read_bytes(bytes.ptr, bytes.len) };
+      let original_len = bytes.len;
+      // SAFETY: the payload is live for this poll result. An unreadable
+      // body stays untouched instead of being filtered as empty.
+      let Some(body_bytes) = (unsafe { read_bytes(bytes.ptr, bytes.len) }) else {
+         return;
+      };
       let Some(new_body) = http::on_response(&in_flight.path, status, body_bytes) else {
          return;
       };
@@ -577,6 +596,7 @@ unsafe extern "C" fn poll_detour(
          drop_bytes(body);
          body.add(8).cast::<RawBytes>().write_unaligned(replacement);
       }
+      crate::filters::gateway::trim_after_large_payload(original_len);
    }))
    .is_err()
    {
@@ -605,7 +625,7 @@ mod stream_body {
    /// `Poll<Option<Result<Bytes, Error>>>`: the tag, then the payload.
    #[repr(C)]
    struct Item {
-      tag:   u64,
+      tag: u64,
       bytes: RawBytes,
    }
 
@@ -613,32 +633,32 @@ mod stream_body {
    /// declaring them here gives the same sret lowering as the host's trait.
    #[repr(C)]
    struct Vtable {
-      drop:      unsafe fn(*mut c_void),
-      size:      usize,
-      align:     usize,
+      drop: unsafe fn(*mut c_void),
+      size: usize,
+      align: usize,
       poll_next: unsafe fn(*mut c_void, *mut c_void) -> Item,
       size_hint: unsafe fn(*const c_void) -> (usize, Option<usize>),
    }
 
    struct Wrapped {
-      inner:       RawPinnedFuture,
-      body:        Vec<u8>,
-      in_flight:   Option<net::InFlight>,
-      status:      u16,
-      done:        bool,
+      inner: RawPinnedFuture,
+      body: Vec<u8>,
+      in_flight: Option<net::InFlight>,
+      status: u16,
+      done: bool,
       passthrough: bool,
       /// A chunk that has to be returned after the collected prefix.
-      pending:     Option<Item>,
+      pending: Option<Item>,
       /// The host's own end item, re-emitted after a filtered chunk.
-      end_item:    Option<Item>,
+      end_item: Option<Item>,
    }
 
    // Size 0 keeps the host from freeing the box with its allocator; `drop`
    // frees it with ours.
    static VTABLE: Vtable = Vtable {
-      drop:      drop_stream,
-      size:      0,
-      align:     1,
+      drop: drop_stream,
+      size: 0,
+      align: 1,
       poll_next,
       size_hint,
    };
@@ -665,7 +685,7 @@ mod stream_body {
          end_item: None,
       });
       RawPinnedFuture {
-         data:   Box::into_raw(wrapped).cast(),
+         data: Box::into_raw(wrapped).cast(),
          vtable: (&raw const VTABLE).cast(),
       }
    }
@@ -678,31 +698,47 @@ mod stream_body {
 
    const fn end() -> Item {
       Item {
-         tag:   super::STREAM_END,
+         tag: super::STREAM_END,
          bytes: RawBytes {
             vtable: ptr::null(),
-            ptr:    ptr::null(),
-            len:    0,
-            data:   AtomicPtr::new(ptr::null_mut()),
+            ptr: ptr::null(),
+            len: 0,
+            data: AtomicPtr::new(ptr::null_mut()),
          },
+      }
+   }
+
+   /// Drops a chunk's host `Bytes` through its own vtable.
+   fn drop_item(item: Item) {
+      let bytes = item.bytes;
+      if !bytes.vtable.is_null() {
+         // SAFETY: the item is ours and dropped once.
+         unsafe {
+            ((*bytes.vtable).drop)(bytes.data.load(Ordering::Relaxed), bytes.ptr, bytes.len);
+         }
       }
    }
 
    /// Copies a chunk's bytes and drops the host's `Bytes`.
    fn take_chunk(item: &Item, into: &mut Vec<u8>) {
       let bytes = &item.bytes;
-      if bytes.len > 0 && !bytes.ptr.is_null() {
+      // A hostile or corrupt chunk length must not create a huge slice.
+      if bytes.len > 0
+         && bytes.len <= COLLECT_MAX
+         && !bytes.ptr.is_null()
+         && (bytes.ptr as usize) >= 0x10000
+      {
          // SAFETY: a chunk's `Bytes` holds `len` bytes at `ptr`.
-         into.extend_from_slice(unsafe { slice::from_raw_parts(bytes.ptr, bytes.len) });
+         let chunk = unsafe { slice::from_raw_parts(bytes.ptr, bytes.len) };
+         // Reserve exactly the incoming chunk so geometric growth cannot
+         // allocate far past `COLLECT_MAX`.
+         into.reserve_exact(chunk.len());
+         into.extend_from_slice(chunk);
       }
       if !bytes.vtable.is_null() {
          // SAFETY: the chunk is ours to drop, once, through its own vtable.
          unsafe {
-            ((*bytes.vtable).drop)(
-               bytes.data.load(Ordering::Relaxed),
-               bytes.ptr,
-               bytes.len,
-            );
+            ((*bytes.vtable).drop)(bytes.data.load(Ordering::Relaxed), bytes.ptr, bytes.len);
          }
       }
    }
@@ -725,7 +761,11 @@ mod stream_body {
          let item = unsafe { (inner_vtable(wrapped).poll_next)(wrapped.inner.data, cx) };
          match item.tag {
             super::STREAM_CHUNK => {
-               let grown = wrapped.body.len().saturating_add(item.bytes.len);
+               let Some(grown) = wrapped.body.len().checked_add(item.bytes.len) else {
+                  wrapped.passthrough = true;
+                  wrapped.in_flight = None;
+                  return item;
+               };
                if grown > COLLECT_MAX {
                   // Hand the collected prefix back first, then forward the
                   // rest untouched so no chunk is lost.
@@ -737,7 +777,7 @@ mod stream_body {
                   }
                   wrapped.pending = Some(item);
                   return Item {
-                     tag:   super::STREAM_CHUNK,
+                     tag: super::STREAM_CHUNK,
                      bytes: make_owned_bytes(prefix),
                   };
                }
@@ -767,7 +807,7 @@ mod stream_body {
                }
                wrapped.end_item = Some(end_item);
                return Item {
-                  tag:   super::STREAM_CHUNK,
+                  tag: super::STREAM_CHUNK,
                   bytes: make_owned_bytes(body),
                };
             },
@@ -791,7 +831,16 @@ mod stream_body {
 
    unsafe fn drop_stream(this: *mut c_void) {
       // SAFETY: `this` is the box `wrap` leaked, dropped once.
-      let wrapped = unsafe { Box::from_raw(this.cast::<Wrapped>()) };
+      let mut wrapped = unsafe { Box::from_raw(this.cast::<Wrapped>()) };
+      // A canceled stream can still own the chunk held in `pending`, and a
+      // completed one can own the end item. Both carry host allocations that
+      // their vtables must release.
+      if let Some(item) = wrapped.pending.take() {
+         drop_item(item);
+      }
+      if let Some(item) = wrapped.end_item.take() {
+         drop_item(item);
+      }
       let vtable = inner_vtable(&wrapped);
       if !wrapped.inner.data.is_null() {
          // SAFETY: drops the host's stream in place, once.
@@ -819,26 +868,28 @@ mod tests {
          sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
       };
 
-      use super::super::{RawBytes, RawPinnedFuture, make_owned_bytes, net, read_bytes, stream_body};
+      use super::super::{
+         RawBytes, RawPinnedFuture, make_owned_bytes, net, read_bytes, stream_body,
+      };
 
       #[repr(C)]
       struct TestItem {
-         tag:   u64,
+         tag: u64,
          bytes: RawBytes,
       }
 
       #[repr(C)]
       struct TestVtable {
-         drop:      unsafe fn(*mut c_void),
-         size:      usize,
-         align:     usize,
+         drop: unsafe fn(*mut c_void),
+         size: usize,
+         align: usize,
          poll_next: unsafe fn(*mut c_void, *mut c_void) -> TestItem,
          size_hint: unsafe fn(*const c_void) -> (usize, Option<usize>),
       }
 
       struct FakeStream {
          chunks: Vec<Vec<u8>>,
-         at:     usize,
+         at: usize,
       }
 
       static DROPS: AtomicUsize = AtomicUsize::new(0);
@@ -849,17 +900,17 @@ mod tests {
          if let Some(chunk) = fake.chunks.get(fake.at) {
             fake.at += 1;
             return TestItem {
-               tag:   0,
+               tag: 0,
                bytes: make_owned_bytes(chunk.clone()),
             };
          }
          TestItem {
-            tag:   2,
+            tag: 2,
             bytes: RawBytes {
                vtable: ptr::null(),
-               ptr:    ptr::null(),
-               len:    0,
-               data:   AtomicPtr::new(ptr::null_mut()),
+               ptr: ptr::null(),
+               len: 0,
+               data: AtomicPtr::new(ptr::null_mut()),
             },
          }
       }
@@ -875,9 +926,9 @@ mod tests {
       }
 
       static FAKE_VTABLE: TestVtable = TestVtable {
-         drop:      fake_drop,
-         size:      0,
-         align:     1,
+         drop: fake_drop,
+         size: 0,
+         align: 1,
          poll_next: fake_poll_next,
          size_hint: fake_size_hint,
       };
@@ -888,7 +939,7 @@ mod tests {
             at: 0,
          });
          RawPinnedFuture {
-            data:   Box::into_raw(stream).cast(),
+            data: Box::into_raw(stream).cast(),
             vtable: (&raw const FAKE_VTABLE).cast(),
          }
       }
@@ -896,7 +947,9 @@ mod tests {
       fn wrapped(chunks: &[&[u8]], path: &str, status: u16) -> RawPinnedFuture {
          stream_body::wrap(
             fake(chunks),
-            net::InFlight { path: path.to_owned() },
+            net::InFlight {
+               path: path.to_owned(),
+            },
             status,
          )
       }
@@ -924,7 +977,7 @@ mod tests {
          let chunk = unsafe { poll_once(future) };
          assert_eq!(chunk.tag, 0);
          // SAFETY: the replacement chunk points at its own bytes.
-         let body = unsafe { read_bytes(chunk.bytes.ptr, chunk.bytes.len) };
+         let body = unsafe { read_bytes(chunk.bytes.ptr, chunk.bytes.len) }.unwrap();
          let text = String::from_utf8_lossy(body);
          assert!(text.contains("\"primary_guild\":null"), "{text}");
          // SAFETY: the item is unreachable after this call.
@@ -950,7 +1003,7 @@ mod tests {
          let chunk = unsafe { poll_once(future) };
          assert_eq!(chunk.tag, 0);
          // SAFETY: the chunk points at its own bytes.
-         let body = unsafe { read_bytes(chunk.bytes.ptr, chunk.bytes.len) };
+         let body = unsafe { read_bytes(chunk.bytes.ptr, chunk.bytes.len) }.unwrap();
          assert_eq!(body, b"server error");
          // SAFETY: the item is unreachable after this call.
          unsafe {
@@ -969,13 +1022,31 @@ mod tests {
    }
 
    #[test]
+   fn unreadable_bytes_are_refused() {
+      // SAFETY: testing the guard paths only; none of these pointers is
+      // dereferenced.
+      unsafe {
+         assert_eq!(read_bytes(std::ptr::null(), 1), None);
+         assert_eq!(read_bytes(0x1000 as *const u8, 1), None);
+         assert_eq!(
+            read_bytes(0x1_0000 as *const u8, http::MAX_RESPONSE_BODY + 1),
+            None
+         );
+         assert_eq!(read_bytes(0x1_0000 as *const u8, 0), Some(&[][..]));
+      }
+   }
+
+   #[test]
    fn owned_bytes_clone_and_drop_roundtrip() {
       let raw = make_owned_bytes(b"hello sleepy".to_vec());
       assert_eq!(raw.len, 12);
       // SAFETY: testing our own vtable clone and double drop.
       unsafe {
          let cloned = ((*raw.vtable).clone)(&raw.data, raw.ptr, raw.len);
-         assert_eq!(read_bytes(cloned.ptr, cloned.len), b"hello sleepy");
+         assert_eq!(
+            read_bytes(cloned.ptr, cloned.len),
+            Some(&b"hello sleepy"[..])
+         );
          ((*raw.vtable).drop)(raw.data.load(Ordering::Relaxed), raw.ptr, raw.len);
          ((*cloned.vtable).drop)(cloned.data.load(Ordering::Relaxed), cloned.ptr, cloned.len);
       }

@@ -176,11 +176,12 @@ fn clean_one(url: &str) -> Option<String> {
       } else {
          key
       };
-      let scoped = matches!(key, "s" | "t" | "feature" | "pp" | "si");
-      let tracker = is_tracker_key(key)
+      let key_lower = key.to_ascii_lowercase();
+      let scoped = matches!(key_lower.as_str(), "s" | "t" | "feature" | "pp" | "si");
+      let tracker = is_tracker_key(&key_lower)
          || (scoped && {
             let lower = lower_host.get_or_insert_with(|| host.to_ascii_lowercase());
-            scoped_tracker(key, lower)
+            scoped_tracker(&key_lower, lower)
          });
       if tracker {
          changed = true;
@@ -329,6 +330,10 @@ mod tests {
       assert_eq!(
          clean_links("see https://example.com/a?utm_source=x&id=2&fbclid=z#frag").as_deref(),
          Some("see https://example.com/a?id=2#frag")
+      );
+      assert_eq!(
+         clean_links("https://example.com/a?UTM_SOURCE=x&id=2").as_deref(),
+         Some("https://example.com/a?id=2")
       );
    }
 

@@ -1,7 +1,7 @@
 # Desktop Phoenix
 
 The desktop entry and the `discord-phoenix` command start the current Phoenix
-tree (2.0.101368). `arch/` holds the launcher, desktop entry, and icon.
+tree (2.0.101441). `arch/` holds the launcher, desktop entry, and icon.
 
 | Path | Purpose |
 | --- | --- |
@@ -33,11 +33,9 @@ jump. The per-guild `channel_hoisting` user setting is forced off in `READY`,
 `READY_SUPPLEMENTAL`, `USER_GUILD_SETTINGS_UPDATE` and the
 `GET /users/@me/guilds/settings` response, and the
 `2025-12_voice_channel_hoisting` experiment assignment is removed; that
-experiment only styles the row. The loader also clears the channel-list
-`+0xcb` marker, the `channel-list-scroll` seek, the second reveal
-registration and the `channel-list-layout` animation, so the list does not
-vibrate or seek on a voice-state change; set
-`SLEEPY_NO_CHANNEL_SCROLL=1` to keep the stock routes.
+experiment only styles the row. The loader no longer patches the channel-list
+marker, seek, reveal or layout-animation routes; the list keeps its stock
+behaviour there.
 
 The loader also injects a native **Sleepy** tab into User Settings page 25.
 Its Mana switches write `quiet.json` directly; the filters reload it. The page
@@ -62,20 +60,20 @@ the host allocator locator follows the ELF GOT shim; without that allocator,
 only gateway payloads are filtered. `GUILD_TAGS` features are stripped, the
 tag element ids are set to `display: none`, decoration and banner layers are
 hidden by id as a fallback, and the first start removes old tag and decoration
-fields from each profile's `cache.sqlite` (`.server-tags-v3` and
-`.decorations-v2` markers) in that profile's store directory. Streamed
+fields from each profile's `cache.sqlite` (`.server-tags-v4` and
+`.decorations-v3` markers) in that profile's store directory. Streamed
 response bodies are collected and filtered at stream end. The loader takes the
 client's own no-badge branches in the Friends and DM row builders, both shared
 tag-list builders, the clan tag list, detail and GPUI variants, the row tag
 components, the DM row's absent-tag path, the DM header tag and the shared
-user record's tag field. Those patches check the exact 101368 build, branch
+user record's tag field. Those patches check the exact 101441 build, branch
 bytes and destination. The HTTP response, gateway and Div-id rules, including
 `reply-badge`, cover fetched data. The HTTP and Div-id fallbacks read your
 settings at startup. Banner asset matching is
 shared with guild banners, and the Div-id fallback can hide cosmetic controls.
 To opt out of those startup changes, turn **Profile decorations** off and
 restart when you are not in a call. See the
-[101368 note](../reference/desktop-101368-2026-12-10.md) for what the sandbox
+[101441 note](../reference/desktop-101441-2026-12-11.md) for what the sandbox
 run does and does not verify.
 
 The loader also removes the Alpha build-expiry killswitch. It finds the state
@@ -98,10 +96,10 @@ later starts skip the lookup until a font changes. Restart after changing
 The loader releases its temporary locator index and returns free allocator
 pages after READY and periodically. The install ships a locator seed next to the loader, so
 the first start after an install is shorter than a full scan instead of
-scanning the 436 MB binary. The last 2334 full-hook warm measurement was
+scanning the 437 MB binary. The last 2334 full-hook warm measurement was
 4.88 ms on the old loader (historical). The shipped seed is keyed to the
-101368 build; a sandbox run installed every hook and measured an 808 ms cold
-prepare. A seeded start reused 19 entries and prepared in 3.28–3.52 ms; later
+101441 build; a sandbox run installed every hook and measured a 769.7 ms cold
+prepare. A seeded start reused 19 entries and prepared in 3.4 ms; later
 starts reuse the seed and revalidate every hit. A cold
 fontconfig cache adds about 170 ms. The loader still revalidates every hit
 before using it.
@@ -118,7 +116,7 @@ The launcher keeps login, store and cache on disk under
 `~/.local/share/discord-phoenix`, so the store does not use tmpfs. It also runs
 a one-time cache migration for each profile that removes old server-tag fields
 and `GUILD_TAGS` features before the app starts and then writes a
-`.server-tags-v3` marker; it never prints cache content and is skipped when
+`.server-tags-v4` marker; it never prints cache content and is skipped when
 Server tags is off. The loader discards the app's `perf-run.json` writes. The
 launcher re-enforces five Performance settings on idle launches when the
 `desktop.performance` object exists (deleting it opts out), keeps animated
@@ -146,9 +144,9 @@ loader blocks the Sentry, errmon and external-reports hosts at the transport.
 The launcher clears queued crash files when no client is running.
 
 Both install paths read `discord/build/desktop-current/root`. Extract the
-Phoenix 2.0.101368 canary build there first; the app tree is not checked in.
+Phoenix 2.0.101441 canary build there first; the app tree is not checked in.
 The current package is
-`https://canary.dl2.discordapp.net/distro/phoenix/canary/linux/x64/2.0.101368/full.distro`.
+`https://canary.dl2.discordapp.net/distro/phoenix/canary/linux/x64/2.0.101441/full.distro`.
 The public manifest is
 `https://updates.discord.com/distributions/phoenix/manifests/latest?channel=canary&platform=linux&arch=x64`.
 
@@ -158,7 +156,7 @@ Build the loader from the published source workspace:
 discord/desktop/source/build.sh
 ```
 
-The default build targets Linux Phoenix 2.0.101368 only. Older desktop
+The default build targets Linux Phoenix 2.0.101441 only. Older desktop
 recipes are removed.
 
 ```sh
@@ -175,10 +173,10 @@ gateway-registry, both ElementId, message-row and server-tag recipes. The
 `TextBlock` staff label and the composer gift button stay stock.
 `declutter.voiceSummary` hides the channel row summary and the voice-category
 anchors that resize when people join or leave a VC. The channel-list marker,
-seek, reveal and layout-animation routes are disabled; set `SLEEPY_NO_CHANNEL_SCROLL=1` to keep
-them stock. `sigscan` reports only the five known misses: Wayland frame,
-message body, message context menu, native text fields and emoji check. See
-the [101368 note](../reference/desktop-101368-2026-12-10.md).
+seek, reveal and layout-animation patches are removed. `sigscan` reports only
+the five known misses: Wayland frame, message body, message context menu,
+native text fields and emoji check. See the
+[101441 note](../reference/desktop-101441-2026-12-11.md).
 
 Regenerate `native/quiet-locators.json` when the signature sources or a
 loader-local scan change. Bump `locs::VERSION` for a loader-local scan change.
@@ -195,7 +193,7 @@ Build and install the system package from the extracted tree:
 ```sh
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101368-8-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101441-1-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at

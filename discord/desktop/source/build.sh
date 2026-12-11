@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the desktop loader from this source tree.
 #
-# The shipped loader targets Linux Phoenix 2.0.101368; older recipes are
+# The shipped loader targets Linux Phoenix 2.0.101441; older recipes are
 # gone. sigscan works on the same build offline. Do not use a
 # workspace-wide --all-features build for the loader artifact.
 set -eu
@@ -13,7 +13,7 @@ cargo clippy --locked -p phoenix-hook --all-targets -- -D warnings
 cargo test --locked --release -p phoenix-hook -p phoenix-sigs
 cargo clippy --locked --release -p phoenix-sigs -p sigscan -- -D warnings
 
-cargo check --locked -p sleepy-quiet --no-default-features --features phoenix-101368
+cargo check --locked -p sleepy-quiet --no-default-features --features phoenix-101441
 
 # Build sigscan for offline checks, then the loader. lld folds identical
 # functions, which trims the loader without changing its behavior.

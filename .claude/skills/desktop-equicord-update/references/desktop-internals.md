@@ -1,9 +1,9 @@
 # Desktop loader internals
 
-> Current reference. The shipped target is Phoenix 2.0.101368 (Canary) only;
+> Current reference. The shipped target is Phoenix 2.0.101441 (Canary) only;
 > older desktop builds are not supported. See the
-> [101368 port note](../../../../discord/reference/desktop-101368-2026-12-10.md)
-> for current offsets, the `29:multi:0c922bf1…` seed key and
+> [101441 port note](../../../../discord/reference/desktop-101441-2026-12-11.md)
+> for current offsets, the `30:multi:47b5e018…` seed key and
 > `locs::VERSION` 29. The 2498 and 2383 sections stay as porting history.
 
 ## GPUI layout and builders (2498)
@@ -23,7 +23,7 @@ display           0x277
 - **`SharedString`**: 24 bytes (`tag: u8, pad: [u8; 7], ptr: *const u8, len: usize`). Only write `tag 0x18` (`Static`, leaked once at startup). Never construct `tag 0x19` (`Arc<str>`) from the loader.
 - **`TextBlock::new`**: 22-byte prologue checked before hooking. Hides "Not Staff" and exact boost labels.
 - **`TextSystem::resolve_font`**: found from the `failed to resolve font` literal, whose one code reference is the cold panic shim; the shim's callers are `resolve_font`. The entry is found from the same literal and prologue on each build. The entry hook rewrites `Font.family` when it starts with `gg sans` (except `gg sans mono`) or `ABC Ginto`, before GPUI's caches, so every run of an embed title shares one family. The `Div` and `TextBlock` styles stay stock.
-- **GPUI builder searches**: `gpui()` finds `div_new` by scanning backward from the `set-devmodeDeveloper Mode` anchor for a preceding `lea` whose target is a GPUI `Location` static, then reads `div_new`, `div_flex` and `div_flex_col` from that call. `div_push_any` and `str_into_any` are computed only in `sigscan`, never at runtime.
+- **GPUI builders**: `gpui()` returns the verified 101441 addresses after checking each function bounds and entry bytes. The style and `Switch` layouts are read from `Div::new`, `Switch::new` and `Switch::on_change`. `div_push_any` and `str_into_any` are diagnostic-only and left empty.
   - `div_push_any`: matches the direct `call rel32` whose last write to `arg0` is `lea arg0, [parent + disp]` with positive signed `disp8` (2498 opens `div_child_div` with `memcpy`).
   - `str_into_any`: sibling search around `div_child_div` sorted by distance (seed-independent), skipping unreachable sites and clamped to the containing segment.
 - **Validation bounds**: the `settings_section` cache validator uses the 2498 in-place `cmp byte ptr [r15 + disp32], imm8`. `gpui_style` rejects `Div::new` stores past the 0x100-byte runtime buffer. `style_ok` and `gpui_ok` validate only runtime-read fields; HTTP locator does not require `send_slots`.
@@ -38,7 +38,7 @@ display           0x277
 ## Hardening, startup and memory
 
 - **No dead scrollbar patch**: the old Electron-era selectors are absent; removing the patch eliminated cold-start full-image scans.
-- **Seed & prepare**: the current seed is `29:multi:0c922bf1d4b5b1ed:436114448:17399522324849081991` (`locs::VERSION` 29) and reuses all 19 entries in 3.28–3.52 ms. `seed_path` uses `dladdr` (checks return, non-null `dli_fname`, `CStr::to_str`). `Pattern::matches_at` checks prologues without allocating.
+- **Seed & prepare**: the current seed is `30:multi:30991798a9e825d3:437555808:771677294657513441` (`locs::VERSION` 30) and reuses all 19 entries in 3.1–3.5 ms. `seed_path` uses `dladdr` (checks return, non-null `dli_fname`, `CStr::to_str`). `Pattern::matches_at` checks prologues without allocating.
 - **Memory & cleanup**: `release_call_index`, a post-READY trim and a rate-limited periodic trim; no trim thread, no `MADV_PAGEOUT`, no `MADV_DONTNEED` over live file mappings. `SegmentBytes` stores live addresses only; trampolines map RW, seal RX, and free on failure.
 - **HTTP & filter safety**:
   - `clean_path` lowercases percent-decoded paths (`/Track`, `/%54rack` -> `/track`), folds empty segments and trailing host dots; `track`/`science` are anchored (routes like `/invites/soundtrack` pass); `/powerups` blocked even under `/channels/`.

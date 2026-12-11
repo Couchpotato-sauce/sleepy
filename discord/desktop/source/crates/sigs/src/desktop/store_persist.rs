@@ -11,12 +11,9 @@
 //! Both sites are gated on the exact build ID, unwind bounds, and surrounding
 //! opcode bytes so any other build fails closed.
 
-use phoenix_hook::image::{
-   BuildId,
-   Image,
-};
+use phoenix_hook::image::{BuildId, Image};
 
-use super::LINUX_101368_BUILD_ID;
+use super::LINUX_101441_BUILD_ID;
 use crate::Found;
 
 const PERSIST_DEBOUNCE_IMM_OFFSET: usize = 5;
@@ -34,38 +31,38 @@ pub const DEFAULT_SQLITE_CACHE_KIB: u32 = 8_192;
 pub const STOCK_SQLITE_CACHE_KIB: u32 = 2_000;
 
 struct Recipe {
-   build_id:       &'static [u8; 20],
-   runtime:        usize,
-   timers:         usize,
-   timers_stock:   &'static [u8],
-   runtime_head:   [u8; 30],
+   build_id: &'static [u8; 20],
+   runtime: usize,
+   timers: usize,
+   timers_stock: &'static [u8],
+   runtime_head: [u8; 30],
    sqlite_options: usize,
-   sqlite_stock:   [u8; 77],
+   sqlite_stock: [u8; 77],
 }
 
 const RUNTIME_HEAD: [u8; 30] = [
-   0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x08, 0x02,
-   0x00, 0x00, 0x49, 0x89, 0xcf, 0x48, 0x89, 0xd3, 0x49, 0x89, 0xf4, 0x49, 0x89, 0xfe, 0x48,
+   0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x08, 0x02, 0x00,
+   0x00, 0x49, 0x89, 0xcf, 0x48, 0x89, 0xd3, 0x49, 0x89, 0xf4, 0x49, 0x89, 0xfe, 0x48,
 ];
 
 const RECIPE: Recipe = Recipe {
-      build_id:       &LINUX_101368_BUILD_ID,
-      runtime:        0x1645_dd10,
-      timers:         0x1645_e0a8,
-      timers_stock:   &PERSIST_TIMERS_STOCK,
-      runtime_head:   RUNTIME_HEAD,
-      sqlite_options: 0x16f4_2440,
-      sqlite_stock:   [
-         0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xfb, 0x48, 0xc7, 0x44, 0x24, 0x18, 0x00,
-         0x00, 0x00, 0x02, 0x48, 0xb8, 0xd0, 0x07, 0x00, 0x00, 0xe8, 0x03, 0x00, 0x00, 0x48,
-         0x89, 0x44, 0x24, 0x20, 0xc7, 0x44, 0x24, 0x28, 0x00, 0x20, 0x00, 0x00, 0x48, 0xc7,
-         0x44, 0x24, 0x08, 0x05, 0x00, 0x00, 0x00, 0xc7, 0x44, 0x24, 0x10, 0x00, 0x00, 0x00,
-         0x00, 0x48, 0x8d, 0x4c, 0x24, 0x08, 0xff, 0x15, 0x44, 0x72, 0xf8, 0x02, 0x48, 0x89,
-         0xd8, 0x48, 0x83, 0xc4, 0x30, 0x5b, 0xc3,
-      ],
+   build_id: &LINUX_101441_BUILD_ID,
+   runtime: 0x1659_51e0,
+   timers: 0x1659_5578,
+   timers_stock: &PERSIST_TIMERS_STOCK,
+   runtime_head: RUNTIME_HEAD,
+   sqlite_options: 0x1707_af00,
+   sqlite_stock: [
+      0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xfb, 0x48, 0xc7, 0x44, 0x24, 0x18, 0x00, 0x00,
+      0x00, 0x02, 0x48, 0xb8, 0xd0, 0x07, 0x00, 0x00, 0xe8, 0x03, 0x00, 0x00, 0x48, 0x89, 0x44,
+      0x24, 0x20, 0xc7, 0x44, 0x24, 0x28, 0x00, 0x20, 0x00, 0x00, 0x48, 0xc7, 0x44, 0x24, 0x08,
+      0x05, 0x00, 0x00, 0x00, 0xc7, 0x44, 0x24, 0x10, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x4c,
+      0x24, 0x08, 0xff, 0x15, 0x4c, 0xe2, 0xfa, 0x02, 0x48, 0x89, 0xd8, 0x48, 0x83, 0xc4, 0x30,
+      0x5b, 0xc3,
+   ],
 };
 
-// Timer pair shared by the 101368 recipe: `[rsp+78h]` (`disp8`) and
+// Timer pair shared by the 101441 recipe: `[rsp+78h]` (`disp8`) and
 // `[rsp+80h..+90h]` (`disp32`).
 const PERSIST_TIMERS_STOCK: [u8; 43] = [
    0x48, 0xc7, 0x44, 0x24, 0x78, 0x02, 0x00, 0x00, 0x00, 0xc7, 0x84, 0x24, 0x80, 0x00, 0x00, 0x00,
@@ -77,7 +74,7 @@ const PERSIST_TIMERS_STOCK: [u8; 43] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StorePersistPatch {
    /// Virtual address of the 4-byte `timer_A` debounce seconds immediate.
-   pub debounce_imm:     usize,
+   pub debounce_imm: usize,
    /// Virtual address of the 4-byte SQLite `cache_size` KiB immediate.
    pub sqlite_cache_imm: usize,
 }
@@ -99,8 +96,10 @@ pub fn store_persist(image: &Image<'_>) -> Found<StorePersistPatch> {
       .map(|segment| segment.addr)
       .min()
       .ok_or("no image base")?;
-   let debounce_imm = debounce_site(image, base, recipe).ok_or("persist runtime timer shape changed")?;
-   let sqlite_cache_imm = sqlite_options_site(image, base, recipe).ok_or("sqlite default options shape changed")?;
+   let debounce_imm =
+      debounce_site(image, base, recipe).ok_or("persist runtime timer shape changed")?;
+   let sqlite_cache_imm =
+      sqlite_options_site(image, base, recipe).ok_or("sqlite default options shape changed")?;
    Ok(StorePersistPatch {
       debounce_imm,
       sqlite_cache_imm,
@@ -169,13 +168,14 @@ mod tests {
 
    #[test]
    fn patched_sqlite_cache_keeps_autocheckpoint_and_adjacent_ops() {
-      let packed = ((u64::from(STOCK_WAL_AUTOCHECKPOINT_PAGES)) << 32)
-         | u64::from(DEFAULT_SQLITE_CACHE_KIB);
+      let packed =
+         ((u64::from(STOCK_WAL_AUTOCHECKPOINT_PAGES)) << 32) | u64::from(DEFAULT_SQLITE_CACHE_KIB);
       for recipe in [&RECIPE] {
          let mut code = recipe.sqlite_stock;
          code[SQLITE_CACHE_IMM_OFFSET..SQLITE_CACHE_IMM_OFFSET + 4]
             .copy_from_slice(&DEFAULT_SQLITE_CACHE_KIB.to_le_bytes());
-         let stock = phoenix_hook::x86::disasm(&recipe.sqlite_stock, recipe.sqlite_options, usize::MAX);
+         let stock =
+            phoenix_hook::x86::disasm(&recipe.sqlite_stock, recipe.sqlite_options, usize::MAX);
          let patched = phoenix_hook::x86::disasm(&code, recipe.sqlite_options, usize::MAX);
          assert_eq!(stock.len(), patched.len());
          assert_eq!(stock[4].text, "mov rax,3E8000007D0h");
@@ -195,25 +195,23 @@ mod tests {
       use phoenix_hook::image::Segment;
 
       let mut image = Image {
-         path:          String::new(),
-         build_id:      None,
-         segments:      vec![Segment {
-            addr:       0x1000,
-            bytes:      RECIPE.sqlite_stock.as_slice().into(),
+         path: String::new(),
+         build_id: None,
+         segments: vec![Segment {
+            addr: 0x1000,
+            bytes: RECIPE.sqlite_stock.as_slice().into(),
             executable: true,
-            writable:   false,
+            writable: false,
          }],
-         eh_frame_hdr:  Some(0x1000),
+         eh_frame_hdr: Some(0x1000),
          pointer_width: 8,
       };
       let unsupported = "no verified store persist sites for this build";
-      for recipe in [&RECIPE] {
-         image.build_id = None;
-         image.eh_frame_hdr = Some(0x1000);
-         assert_eq!(store_persist(&image).unwrap_err(), unsupported);
-         image.build_id = Some(BuildId::from_bytes(recipe.build_id).unwrap());
-         image.eh_frame_hdr = None;
-         assert_eq!(store_persist(&image).unwrap_err(), unsupported);
-      }
+      image.build_id = None;
+      image.eh_frame_hdr = Some(0x1000);
+      assert_eq!(store_persist(&image).unwrap_err(), unsupported);
+      image.build_id = Some(BuildId::from_bytes(RECIPE.build_id).unwrap());
+      image.eh_frame_hdr = None;
+      assert_eq!(store_persist(&image).unwrap_err(), unsupported);
    }
 }

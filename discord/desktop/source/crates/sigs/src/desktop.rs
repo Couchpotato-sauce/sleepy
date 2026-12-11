@@ -11,61 +11,36 @@
 //! trailing NUL.
 
 use std::{
-   collections::{
-      HashMap,
-      HashSet,
-   },
-   sync::{
-      Arc,
-      Mutex,
-      PoisonError,
-   },
+   collections::{HashMap, HashSet},
+   sync::{Arc, Mutex, PoisonError},
 };
 
 use phoenix_hook::{
-   image::{
-      BuildId,
-      Image,
-   },
+   image::{BuildId, Image},
    pattern::Pattern,
-   x86::{
-      Line,
-      Register,
-      arg_register,
-      call_target,
-      disasm,
-      jump_target,
-   },
+   x86::{Register, arg_register, call_target, jump_target},
 };
 
-use crate::{
-   Found,
-   StaffField,
-   one,
-};
+use crate::{Found, StaffField, one};
 
 mod store_persist;
 mod tag_badges;
 pub use store_persist::{
-   DEFAULT_DEBOUNCE_SECS,
-   DEFAULT_SQLITE_CACHE_KIB,
-   STOCK_DEBOUNCE_SECS,
-   STOCK_SQLITE_CACHE_KIB,
-   StorePersistPatch,
-   store_persist,
+   DEFAULT_DEBOUNCE_SECS, DEFAULT_SQLITE_CACHE_KIB, STOCK_DEBOUNCE_SECS, STOCK_SQLITE_CACHE_KIB,
+   StorePersistPatch, store_persist,
 };
 pub use tag_badges::{TagBadgeSkip, server_tag_badges};
 
-/// The canary channel's Phoenix 2.0.101368 build.
-const LINUX_101368_BUILD_ID: [u8; 20] = [
-   0xcc, 0xd9, 0x59, 0x2e, 0xe4, 0x9c, 0xc2, 0x6a, 0xba, 0xc9, 0xad, 0x92, 0xb3, 0x2e, 0xbb, 0x3c,
-   0xcc, 0x09, 0x07, 0xe2,
+/// The canary channel's Phoenix 2.0.101441 build.
+const LINUX_101441_BUILD_ID: [u8; 20] = [
+   0x27, 0x4a, 0x0a, 0x7a, 0xbc, 0x97, 0x40, 0x0d, 0x46, 0x33, 0x73, 0xf1, 0x84, 0xea, 0x92, 0x94,
+   0x6c, 0x79, 0x56, 0x97,
 ];
 
-/// Whether the image is the verified Linux 2.0.101368 canary build.
+/// Whether the image is the verified Linux 2.0.101441 canary build.
 #[must_use]
-pub fn is_101368(image: &Image<'_>) -> bool {
-   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_101368_BUILD_ID)
+pub fn is_101441(image: &Image<'_>) -> bool {
+   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_101441_BUILD_ID)
 }
 
 /// The shared System V prologue of the hooked render functions.
@@ -76,14 +51,21 @@ pub fn is_101368(image: &Image<'_>) -> bool {
 /// `sub rsp, imm32`.
 pub const FRAME_PROLOGUE: Prologue = Prologue {
    pattern: Pattern::new("55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ??"),
-   len:     17,
+   len: 17,
+};
+
+/// `TextBlock::new` on 2.0.101441: six pushes, `sub rsp, 0x790` and the three
+/// argument saves the staff-label hook displaces.
+pub const TEXT_BLOCK_PROLOGUE: Prologue = Prologue {
+   pattern: Pattern::new("55 41 57 41 56 41 54 53 48 81 EC 90 07 00 00 49 89 D6 48 89 F3 49 89 FF"),
+   len: 24,
 };
 
 /// `getEmojiUnavailableReason`, a leaf: its first five instructions on
 /// System V, up to the `jne`.
 pub const EMOJI_CHECK_PROLOGUE: Prologue = Prologue {
    pattern: Pattern::new("0F B6 ?? ?? B0 03 89 ?? 83 ?? 02 83 ?? 0E"),
-   len:     14,
+   len: 14,
 };
 
 /// A function entry [`Image::hook_entry`] can displace: whole instructions
@@ -91,7 +73,7 @@ pub const EMOJI_CHECK_PROLOGUE: Prologue = Prologue {
 #[derive(Clone, Copy, Debug)]
 pub struct Prologue {
    pub pattern: Pattern,
-   pub len:     usize,
+   pub len: usize,
 }
 
 impl Prologue {
@@ -129,43 +111,6 @@ pub(crate) fn imm_loads(register: Register, value: u8) -> [Vec<u8>; 2] {
    [mov, pop]
 }
 
-/// `cmp r8, imm8` on a register's low byte.
-#[cfg(feature = "sigscan")]
-fn cmp_byte(register: Register, value: u8) -> Vec<u8> {
-   match reg(register) {
-      (number, 1) => vec![0x41, 0x80, 0xF8 | number, value],
-      (number, _) if number >= 4 => vec![0x40, 0x80, 0xF8 | number, value],
-      (number, _) => vec![0x80, 0xF8 | number, value],
-   }
-}
-
-/// The displacement of `lea register, [base + disp8|disp32]` at the start
-/// of `code`, whatever the base. A disp32 form is accepted too.
-#[cfg(feature = "sigscan")]
-fn lea_disp(code: &[u8], register: Register) -> Option<i32> {
-   let (number, ext) = reg(register);
-   let [rex, 0x8D, modrm, ..] = *code else {
-      return None;
-   };
-   let rest = code.get(3..)?;
-   let mod_bits = modrm >> 6;
-   // `rsp` and `rbp` bases address the stack, not a struct.
-   if rex & 0xFC != 0x48 | ext << 2
-      || modrm & 0x38 != number << 3
-      || !matches!(mod_bits, 1 | 2)
-      || matches!(modrm & 7, 4 | 5)
-   {
-      return None;
-   }
-   match mod_bits {
-      1 => rest.first().map(|&disp| i32::from(disp.cast_signed())),
-      2 => rest
-         .get(..4)
-         .map(|disp| i32::from_le_bytes([disp[0], disp[1], disp[2], disp[3]])),
-      _ => None,
-   }
-}
-
 /// The size of the first `alloc(size, 8)` in `code`: `mov arg0, size` and
 /// then the alignment into `arg1`.
 fn alloc_size(code: &[u8]) -> Option<usize> {
@@ -189,6 +134,7 @@ fn lea_rip(register: Register) -> [u8; 3] {
 
 /// `op r64, [base + disp8]` with `REX.W`, up to the displacement. `base` is
 /// never `rsp` or `r12`, which need a SIB byte.
+#[cfg(any(feature = "sigscan", test))]
 fn rm_disp8(op: u8, register: Register, base: Register) -> [u8; 3] {
    let ((number, ext), (base, base_ext)) = (reg(register), reg(base));
    [0x48 | ext << 2 | base_ext, op, 0x40 | number << 3 | base]
@@ -212,6 +158,7 @@ pub mod layout {
    /// `gpui::AnyElement`, a boxed element and its vtable.
    pub const ANY_ELEMENT: usize = 0x20;
    /// `gpui::Entity<T>`: id, `Weak` and `TypeId`.
+   #[cfg(any(feature = "sigscan", test))]
    pub(crate) const ENTITY: usize = 0x20;
 }
 
@@ -219,7 +166,7 @@ pub mod layout {
 /// [`call_target`] into code, or every RIP-relative `lea`. One pass replaces a
 /// `.text` scan per lookup, about a second each on the Phoenix binary.
 struct RefIndex {
-   key:  (usize, usize, u64),
+   key: (usize, usize, u64),
    base: usize,
    refs: Vec<u64>,
 }
@@ -355,6 +302,7 @@ impl RefIndex {
    }
 
    /// `(site, target)` for every reference whose target passes `keep`.
+   #[cfg(any(feature = "sigscan", test))]
    fn matching(&self, keep: impl Fn(usize) -> bool) -> Vec<(usize, usize)> {
       self
          .refs
@@ -420,8 +368,9 @@ fn rc_store(code: &[u8]) -> Option<(usize, Option<usize>)> {
          .filter(|_| tail.windows(2).any(|w| w == [0xF3, 0xA4]))
          .map(|w| u32::from_le_bytes([w[1], w[2], w[3], w[4]]) as usize)
          .or_else(|| {
-            // 101368 outlines the return copy: `mov edx, size; call memcpy`.
-            tail.windows(5)
+            // 101441 outlines the return copy: `mov edx, size; call memcpy`.
+            tail
+               .windows(5)
                .find(|w| w[0] == 0xBA)
                .filter(|_| tail.windows(2).any(|w| w == [0xFF, 0x15]))
                .map(|w| u32::from_le_bytes([w[1], w[2], w[3], w[4]]) as usize)
@@ -430,24 +379,9 @@ fn rc_store(code: &[u8]) -> Option<(usize, Option<usize>)> {
    })
 }
 
-/// The field a `SharedString` setter replaces: `movzx eax, byte [reg + d];
-/// cmp al, 0xff; ...; cmp al, 0x19`, the drop of the old value.
-fn shared_string_setter(code: &[u8]) -> Option<usize> {
-   (0..code.len()).find_map(|at| {
-      let w = code.get(at..at + 9)?;
-      if w[0..2] != [0x0F, 0xB6] || w[2] & 0xF8 != 0x80 || w[2] == 0x84 || w[7..9] != [0x3C, 0xFF] {
-         return None;
-      }
-      let after = code.get(at + 9..(at + 21).min(code.len()))?;
-      after
-         .windows(2)
-         .any(|w| w == [0x3C, 0x19])
-         .then(|| u32::from_le_bytes([w[3], w[4], w[5], w[6]]) as usize)
-   })
-}
-
 /// Offsets of `mov byte [reg + d8], 0xff` stores, a `None` written into an
 /// `Option<SharedString>`.
+#[cfg(any(feature = "sigscan", test))]
 fn none_stores(code: &[u8]) -> Vec<usize> {
    code
       .windows(4)
@@ -457,6 +391,7 @@ fn none_stores(code: &[u8]) -> Vec<usize> {
 }
 
 /// The 32-bit immediate after the first `prefix`.
+#[cfg(any(feature = "sigscan", test))]
 fn imm_after(code: &[u8], prefix: &[u8]) -> Option<usize> {
    let at = code.windows(prefix.len()).position(|w| w == prefix)? + prefix.len();
    let imm = code.get(at..at + 4)?;
@@ -506,6 +441,7 @@ fn lea_refs_many(image: &Image<'_>, targets: &[usize]) -> HashMap<usize, Vec<usi
 }
 
 /// `(site, callee)` for every `call rel32` whose callee passes `keep`.
+#[cfg(any(feature = "sigscan", test))]
 fn call_sites(image: &Image<'_>, keep: impl Fn(usize) -> bool) -> Vec<(usize, usize)> {
    call_index(image).matching(keep)
 }
@@ -621,14 +557,13 @@ pub(crate) fn callees(image: &Image<'_>, start: usize, end: usize) -> Vec<usize>
 }
 
 /// The Alpha build-expiry state function and its own "not expiring" return.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BuildExpiry {
    /// The state function the runtime can rewrite.
    pub state: usize,
    /// The `xor eax, eax; ret` its channel check falls through to.
-   pub tail:  usize,
-   pub len:   usize,
+   pub tail: usize,
+   pub len: usize,
 }
 
 /// The entry check: channel byte at `+0x11` (or `+0x12`) is zero, else return
@@ -669,7 +604,8 @@ pub fn build_expiry(image: &Image<'_>) -> Found<BuildExpiry> {
             continue;
          }
          let has = |head: &[u8], constant: &[u8]| {
-            code.windows(head.len() + constant.len())
+            code
+               .windows(head.len() + constant.len())
                .any(|window| window.starts_with(head) && window.ends_with(constant))
          };
          if !has(&DAYS_ADD, &EXPIRY)
@@ -716,10 +652,10 @@ const SYSV_GATE_OUTLINED: Pattern =
    Pattern::new("83 BF ?? ?? ?? ?? 03 75 ?? 50 E8 ?? ?? ?? ?? 3C 02 0F 95 C0 48 83 C4 08 C3");
 const GATE_HEAD: usize = 25;
 
-/// The 101368 gate check reads the state at `+0x118`, calls the shared gate
+/// The 101441 gate check reads the state at `+0x118`, calls the shared gate
 /// evaluator and branches on `al == 2`. Require every decoded call to agree
 /// on one evaluator, and validate its entry shape before returning it.
-fn access_gate_site_101368(image: &Image<'_>) -> Found<(usize, usize)> {
+fn access_gate_site_101441(image: &Image<'_>) -> Found<(usize, usize)> {
    const CHECK: Pattern = Pattern::new("83 BE 18 01 00 00 03 75");
    const TARGET_HEAD: [u8; 7] = [0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x38];
    let mut calls = Vec::new();
@@ -748,10 +684,7 @@ fn access_gate_site_101368(image: &Image<'_>) -> Found<(usize, usize)> {
    }
    calls.sort_unstable();
    calls.dedup();
-   let mut targets = calls
-      .iter()
-      .map(|&(_, target)| target)
-      .collect::<Vec<_>>();
+   let mut targets = calls.iter().map(|&(_, target)| target).collect::<Vec<_>>();
    targets.sort_unstable();
    targets.dedup();
    let target = one("access gate target", &targets)?;
@@ -769,8 +702,8 @@ fn access_gate_site_101368(image: &Image<'_>) -> Found<(usize, usize)> {
 /// The function `ClientAccessGate` reads through, which the runtime makes
 /// answer "no gate", and the caller that reads it.
 pub fn access_gate_site(image: &Image<'_>) -> Found<(usize, usize)> {
-   if is_101368(image) {
-      return access_gate_site_101368(image);
+   if is_101441(image) {
+      return access_gate_site_101441(image);
    }
    // Both shapes describe the same caller. Accept exactly one match
    // across them; two matches are ambiguous and fail closed.
@@ -780,7 +713,11 @@ pub fn access_gate_site(image: &Image<'_>) -> Found<(usize, usize)> {
    callers.dedup();
    let caller = one("access gate caller", &callers)?;
    let head = image.read(caller, GATE_HEAD).unwrap_or_default();
-   let call = if SYSV_GATE_OUTLINED.matches_at(head) { 10 } else { 7 };
+   let call = if SYSV_GATE_OUTLINED.matches_at(head) {
+      10
+   } else {
+      7
+   };
    let target = rel32_target(image, caller + call + 1).ok_or("access gate call does not decode")?;
    if image.is_code(target) {
       Ok((caller, target))
@@ -804,7 +741,7 @@ pub fn access_gate_site_ok(image: &Image<'_>, caller: usize, target: usize) -> b
    if !image.is_code(caller) || !image.is_code(target) {
       return false;
    }
-   if is_101368(image) {
+   if is_101441(image) {
       const TARGET_HEAD: [u8; 7] = [0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x38];
       return image.read(caller, 5).is_some_and(|head| head[0] == 0xE8)
          && rel32_target(image, caller + 1) == Some(target)
@@ -828,7 +765,7 @@ pub fn access_gate_site_ok(image: &Image<'_>, caller: usize, target: usize) -> b
 /// where 0xFF is usable and 2 premium locked.
 #[derive(Clone, Copy, Debug)]
 pub struct EmojiCheck {
-   pub func:      usize,
+   pub func: usize,
    /// `EmojiContext.intention`, 3 (`CHAT`) for the message box.
    pub intention: usize,
 }
@@ -838,6 +775,7 @@ pub struct EmojiCheck {
 /// `movzx r, byte [ctx + intention]; mov al, 3; mov r2, r; or r2, 2;
 /// cmp r2, 14; jne; ret`. The intention's offset is read back from the
 /// `movzx`, which must address the context argument.
+#[cfg(feature = "sigscan")]
 pub fn emoji_check(image: &Image<'_>) -> Found<EmojiCheck> {
    let check = Pattern::new("0F B6 ?? ?? B0 03 89 ?? 83 ?? 02 83 ?? 0E 75 01 C3");
    // And where the `movzx`'s ModRM sits.
@@ -845,31 +783,31 @@ pub fn emoji_check(image: &Image<'_>) -> Found<EmojiCheck> {
    let func = one("emoji check", &image.scan(check))?;
    let (context, _) = reg(arg_register(1));
    match image.read(func + modrm, 2) {
-      Some(&[modrm, disp]) if modrm & 0xC7 == 0x40 | context => {
-         Ok(EmojiCheck {
-            func,
-            intention: usize::from(disp),
-         })
-      },
+      Some(&[modrm, disp]) if modrm & 0xC7 == 0x40 | context => Ok(EmojiCheck {
+         func,
+         intention: usize::from(disp),
+      }),
       _ => Err(format!("emoji check at {func:#x} reads no context byte")),
    }
 }
 
-/// Settings page 24's sidebar name, `Phoenix`, and its id,
+/// The gated settings page's sidebar name, `Phoenix`, and its id,
 /// `DESKTOP_PHOENIX`, both relabeled in place.
-#[derive(Clone, Copy, Debug)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SettingsLabel {
    pub name: usize,
-   pub id:   usize,
+   pub id: usize,
+   /// The 4-byte length immediate stored beside the name load, when the
+   /// loader builds the label record right after the `lea`.
+   pub length: Option<usize>,
 }
 
-/// Page 24's label, from its one loader: `lea rax, [name]` with length 7,
+/// The gated Phoenix page's label, from its one loader: `lea rax, [name]`, a length store,
 /// then a load of the id. The linker places the two literals apart.
 pub fn settings_label_parts(image: &Image<'_>) -> Found<SettingsLabel> {
    const NAME: &[u8] = b"Phoenix";
    let ids = image.find_bytes(b"DESKTOP_PHOENIX");
-   let mut found: Vec<(usize, usize)> = lea_refs_many(image, &ids)
+   let mut found: Vec<(usize, usize, usize)> = lea_refs_many(image, &ids)
       .into_iter()
       .flat_map(|(id, loads)| loads.into_iter().map(move |lea| (id, lea)))
       .filter_map(|(id, lea)| {
@@ -878,20 +816,34 @@ pub fn settings_label_parts(image: &Image<'_>) -> Found<SettingsLabel> {
          let at = window
             .windows(3)
             .rposition(|w| w == lea_rip(Register::RAX))?;
-         let name = rel32_target(image, start + at + 3)?;
-         (image.read(name, NAME.len())? == NAME).then_some((name, id))
+         let name_lea = start + at;
+         let name = rel32_target(image, name_lea + 3)?;
+         (image.read(name, NAME.len())? == NAME).then_some((name, id, name_lea))
       })
       .collect();
    found.sort_unstable();
    found.dedup();
-   let (name, id) = one("settings label loader", &found)?;
-   Ok(SettingsLabel { name, id })
+   let (name, id, name_lea) = one("settings label loader", &found)?;
+   // `mov qword ptr [r + 8], <name len>` immediately after the `lea`.
+   let length = image.read(name_lea, 0x40).and_then(|code| {
+      (0..code.len().saturating_sub(8)).find_map(|at| {
+         let rex = *code.get(at)?;
+         let imm = code.get(at + 4..at + 8)?;
+         (rex & 0xF8 == 0x48
+            && code.get(at + 1) == Some(&0xC7)
+            && code.get(at + 2).is_some_and(|modrm| modrm & 0xC7 == 0x40)
+            && code.get(at + 3) == Some(&0x08)
+            && (6..=32).contains(&u32::from_le_bytes(imm.try_into().ok()?)))
+         .then_some(name_lea + at + 4)
+      })
+   });
+   Ok(SettingsLabel { name, id, length })
 }
 
 /// The `cmp <arg2>, 0xf` immediate in `is_page_visible`, which the runtime
-/// lowers so page 24 is always shown.
+/// lowers so the last gated page (25) is always shown.
 pub fn settings_visibility(image: &Image<'_>) -> Found<usize> {
-   if is_101368(image) {
+   if is_101441(image) {
       // `movzx edi, dil; lea edx, [rdi-9]; cmp edx, 0x10; ja ...`
       const GUARD: Pattern = Pattern::new("40 0F B6 FF 8D 57 F7 83 FA 10 77");
       return Ok(one("settings visibility guard", &image.scan(GUARD))? + 9);
@@ -909,10 +861,7 @@ pub fn settings_visibility(image: &Image<'_>) -> Found<usize> {
          let (zx, lea, cmp) = (bytes[3], bytes[7], bytes[10]);
          let r1 = (zx >> 3) & 7;
          let r2 = (lea >> 3) & 7;
-         zx & 0xC7 == 0xC7
-            && lea & 0xC7 == 0x40 | r1
-            && r1 != 4
-            && cmp == 0xF8 | r2
+         zx & 0xC7 == 0xC7 && lea & 0xC7 == 0x40 | r1 && r1 != 4 && cmp == 0xF8 | r2
       })
       .collect();
    Ok(one("settings visibility guard", &hits)? + 11)
@@ -922,60 +871,76 @@ pub fn settings_visibility(image: &Image<'_>) -> Found<usize> {
 /// the active page.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Section {
-   pub func:        usize,
+   pub func: usize,
    pub page_offset: usize,
 }
 
 pub fn settings_section(image: &Image<'_>) -> Found<Section> {
-   /// `mov bl, [r15 + disp32]`, loading `self.active_page`.
-   const ACTIVE_PAGE_LOAD: Pattern = Pattern::new("41 8A 9F ?? ?? ?? ??");
-   let anchors = image.find_bytes(b"account-loading");
-   let (name, anchor) = if anchors.is_empty() {
-      (
-         "set-devmode",
-         one("set-devmode", &image.find_bytes(b"set-devmodeDeveloper Mode"))?,
-      )
-   } else {
-      ("account-loading", one("account-loading", &anchors)?)
-   };
-   let lea = one(&format!("{name} load"), &lea_refs(image, anchor))?;
-   let (func, _) = image
-      .function_bounds(lea)
-      .ok_or("settings section has no unwind entry")?;
+   // `privacy-loading` and `notifications-loading` are loaded by one function:
+   // the renderer that switches on the active page and builds every page body.
+   let mut funcs = Vec::new();
+   for literal in [
+      b"privacy-loading".as_slice(),
+      b"notifications-loading".as_slice(),
+   ] {
+      let anchor = one("settings loading id", &image.find_bytes(literal))?;
+      let lea = one("settings loading id load", &lea_refs(image, anchor))?;
+      let (func, _) = image
+         .function_bounds(lea)
+         .ok_or("settings section has no unwind entry")?;
+      funcs.push(func);
+   }
+   let (func, other) = (funcs[0], funcs[1]);
+   if func != other {
+      return Err(format!(
+         "the settings loading ids load from different functions: {func:#x} and {other:#x}"
+      ));
+   }
    if !FRAME_PROLOGUE.at(image, func) {
       return Err("settings section prologue changed".to_owned());
    }
-   // 101368 reads the active page at +0x5F4, past the first 0x160 bytes.
+   // 101441 reads the active page byte from the state at +0x614, past the
+   // first 0x100 bytes.
    let head = image
       .read(func, 0x300)
       .ok_or("settings section is unmapped")?;
-   let page_offset = ACTIVE_PAGE_LOAD
-      .find_in(head)
-      .into_iter()
-      .filter_map(|at| imm32(image, func + at + 3))
-      .find(|disp| (0x100..=0x2000).contains(disp));
-   let page_offset = page_offset.or_else(|| cmp_page_offset(head));
-   let page_offset = page_offset.ok_or("settings section active page load not found")?;
+   let page_offset = page_byte_offset(head).ok_or("settings section active page load not found")?;
    Ok(Section { func, page_offset })
 }
 
-/// The in-place form compares the active page byte instead of loading
-/// it into `bl` first: `cmp byte ptr [self + page], imm8`. The match is
-/// restricted to the page offset range and the `cmp /7` opcode, so a stray
-/// byte cannot win.
-fn cmp_page_offset(head: &[u8]) -> Option<usize> {
-   for at in 0..head.len().saturating_sub(7) {
-      // `41 80 BF <disp32> <imm8>`: cmp byte ptr [r15 + page], imm8. The
-      // same r15 self register the `mov bl, [r15 + page]` load uses.
-      let (Some(&rex), Some(&opcode), Some(&modrm)) =
-         (head.get(at), head.get(at + 1), head.get(at + 2))
-      else {
-         continue;
+/// The displacement of the first byte load or compare whose memory operand is
+/// `[base + disp32]` and whose displacement sits in the page range. Accepts
+/// `mov r8, [base + page]`, `movzx r32, byte ptr [base + page]` and
+/// `cmp byte ptr [base + page], imm8`.
+fn page_byte_offset(head: &[u8]) -> Option<usize> {
+   for at in 0..head.len().saturating_sub(11) {
+      let mut cursor = at;
+      let rex = head[cursor];
+      if rex & 0xF0 == 0x40 {
+         cursor += 1;
+      }
+      let opcode = *head.get(cursor)?;
+      let modrm_at = match opcode {
+         0x8A | 0x80 => cursor + 1,
+         0x0F if head.get(cursor + 1) == Some(&0xB6) => cursor + 2,
+         _ => continue,
       };
-      if rex != 0x41 || opcode != 0x80 || modrm != 0xBF {
+      let modrm = *head.get(modrm_at)?;
+      // mod = 10 (disp32); the SIB form needs no index, and `cmp /7`.
+      if modrm & 0xC0 != 0x80 || (opcode == 0x80 && modrm >> 3 & 7 != 7) {
          continue;
       }
-      let disp_at = at + 3;
+      let disp_at = if modrm & 7 == 4 {
+         let sib = *head.get(modrm_at + 1)?;
+         // No index. Base 4 is `no base` only when REX.B is clear; with it
+         // set the base is r12, which is the state register here.
+         if sib >> 3 & 7 != 4 || sib & 7 == 4 && rex & 1 == 0 {
+            continue;
+         }
+         modrm_at + 2
+      } else {
+         modrm_at + 1
+      };
       let Some(bytes) = head.get(disp_at..disp_at + 4) else {
          continue;
       };
@@ -990,44 +955,29 @@ fn cmp_page_offset(head: &[u8]) -> Option<usize> {
    None
 }
 
-/// The id the DM list gives its pending friend requests badge.
-pub const FRIENDS_BADGE: &[u8] = b"dm-friends-badge";
-/// The id the DM list gives its message requests badge.
-pub const MESSAGE_REQUESTS_BADGE: &[u8] = b"dm-message-requests-badge";
-
 /// What draws Phoenix's pending friend and message request counts.
-#[derive(Clone, Debug)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PendingCounts {
-   /// The DM list's row badge, `fn(out, id: &str, count: u32, _, _) -> out`,
-   /// which draws [`FRIENDS_BADGE`] and [`MESSAGE_REQUESTS_BADGE`] only. Linux
-   /// builds give each id its own copy of it.
-   pub badges:          Vec<usize>,
    /// `u32 f(&RelationshipStore)`, the incoming friend and game friend
    /// requests the DM list's Friends row and the inbox's Friends tab show.
    pub friend_requests: usize,
 }
 
-/// The DM list draws both badges through one builder, each call just after the
-/// `lea` of its id. The friends count comes from the call whose `eax` the
-/// count argument was copied from.
+/// The friends count comes from the call whose `eax` the count argument was
+/// copied from. 101441 drops both DM badge ids, so only the count is hooked.
 pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
-   // 101368 drops both DM badge ids. The friend-request count is still
-   // provable; the message-request badge stays unhooked.
    Ok(PendingCounts {
-      badges:          Vec::new(),
-      friend_requests: friend_requests_101368(image)?,
+      friend_requests: friend_requests_101441(image)?,
    })
 }
 
-/// The count source's entry on 101368.
+/// The count source's entry on 101441.
 const SPLIT_COUNT_ENTRY: Pattern = Pattern::new("53 48 81 EC ?? ?? ?? ?? 48 89 FB");
 
-/// The 101368 friend-request count, from its `u32::MAX` clamp.
-fn friend_requests_101368(image: &Image<'_>) -> Found<usize> {
-   const CLAMP: Pattern = Pattern::new(
-      "48 8B 44 24 08 48 03 44 24 48 B9 FF FF FF FF 48 39 C8 48 0F 43 C1",
-   );
+/// The 101441 friend-request count, from its `u32::MAX` clamp.
+fn friend_requests_101441(image: &Image<'_>) -> Found<usize> {
+   const CLAMP: Pattern =
+      Pattern::new("48 8B 44 24 08 48 03 44 24 48 B9 FF FF FF FF 48 39 C8 48 0F 43 C1");
    let hit = one("friend requests count", &image.scan(CLAMP))?;
    let (func, _) = image
       .function_bounds(hit)
@@ -1045,19 +995,16 @@ fn friend_requests_101368(image: &Image<'_>) -> Found<usize> {
 #[must_use]
 pub fn pending_counts_ok(image: &Image<'_>, counts: &PendingCounts) -> bool {
    image.pointer_width == 8
-      && counts.badges.is_empty()
       && image.is_function(counts.friend_requests)
       && function_code(image, counts.friend_requests, "friend requests count")
          .is_ok_and(|code| SPLIT_COUNT_ENTRY.matches_at(code))
       && split_requests(image, counts.friend_requests).is_some()
 }
 
-
 /// Whether `text` is a `ret`, including the `rep ret` and `ret imm16` forms.
 fn is_ret(text: &str) -> bool {
    text == "ret" || text == "rep ret" || text.starts_with("ret ")
 }
-
 
 /// `u32 f(&RelationshipStore)`, the number on the Home button.
 ///
@@ -1155,8 +1102,8 @@ pub fn relationship_counts_ok(image: &Image<'_>, func: usize) -> bool {
    if !image.is_function(func) {
       return false;
    }
-   if is_101368(image) {
-      return tally_101368(image, func);
+   if is_101441(image) {
+      return tally_101441(image, func);
    }
    false
 }
@@ -1192,12 +1139,11 @@ fn sorts_game_types(code: &[u8], func: usize, limit: usize) -> bool {
       })
 }
 
-/// The 101368 tally shares the shape but saves its arguments in different
+/// The 101441 tally shares the shape but saves its arguments in different
 /// registers.
-fn tally_101368(image: &Image<'_>, func: usize) -> bool {
-   const ENTRY: Pattern = Pattern::new(
-      "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 49 89 F6 48 89 FB",
-   );
+fn tally_101441(image: &Image<'_>, func: usize) -> bool {
+   const ENTRY: Pattern =
+      Pattern::new("55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 49 89 F6 48 89 FB");
    if image.pointer_width != 8 {
       return false;
    }
@@ -1251,8 +1197,8 @@ fn split_requests(image: &Image<'_>, func: usize) -> Option<(usize, usize)> {
    let [(_, regular), (_, game)] = calls[..] else {
       return None;
    };
-   let game_ok = function_code(image, game, "")
-      .is_ok_and(|game_code| sorts_game_types(game_code, game, 0xC0));
+   let game_ok =
+      function_code(image, game, "").is_ok_and(|game_code| sorts_game_types(game_code, game, 0xC0));
    (regular != game && sorts_relationships(image, regular) && game_ok).then_some((regular, game))
 }
 
@@ -1304,11 +1250,6 @@ fn returns_badge(image: &Image<'_>, func: usize) -> bool {
    sets_count && body.iter().any(|line| line.text == "mov eax,2")
 }
 
-
-
-
-
-
 /// The `jmp [rip]` and 8-byte target [`Image::hook_entry`] writes.
 const ENTRY_JUMP_LEN: usize = phoenix_hook::image::ABSOLUTE_JUMP_LEN;
 
@@ -1342,7 +1283,7 @@ pub fn entry_prologue(image: &Image<'_>, func: usize) -> Found<Prologue> {
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct HookSlot {
    pub address: usize,
-   reference:   usize,
+   reference: usize,
 }
 
 impl HookSlot {
@@ -1400,7 +1341,7 @@ pub fn hook_slots(image: &Image<'_>, func: usize) -> Found<Vec<HookSlot>> {
 /// bytes that make it unconditional.
 #[derive(Clone, Copy, Debug)]
 pub struct VaScalerSkip {
-   pub at:    usize,
+   pub at: usize,
    pub patch: &'static [u8],
 }
 
@@ -1446,210 +1387,121 @@ pub fn va_scaler_lookup(image: &Image<'_>) -> Found<VaScalerSkip> {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Gpui {
    /// The `Location` `div_new` takes, a static in `.rdata`.
-   pub caller_loc:       usize,
+   pub caller_loc: usize,
    /// The call instruction that receives the Location and the `lea` that
    /// loads it. A cached entry rechecks this edge before use.
-   pub div_new_call:     usize,
-   pub caller_loc_lea:   usize,
-   pub div_new:          usize,
-   pub div_flex:         usize,
-   pub div_flex_col:     usize,
-   pub div_style_mut:    usize,
-   pub div_child_div:    usize,
-   pub div_into_any:     usize,
+   pub div_new_call: usize,
+   pub caller_loc_lea: usize,
+   pub div_new: usize,
+   pub div_flex: usize,
+   pub div_flex_col: usize,
+   pub div_style_mut: usize,
+   pub div_child_div: usize,
+   pub div_into_any: usize,
    /// Only `sigscan` prints these; the runtime hooks do not read them.
    #[cfg(feature = "sigscan")]
-   pub div_push_any:     Option<usize>,
+   pub div_push_any: Option<usize>,
    #[cfg(feature = "sigscan")]
-   pub str_into_any:     Option<usize>,
-   pub text_block:       usize,
-   pub switch_new:       usize,
-   pub switch_into_div:  usize,
-   pub alloc_or_oom:     usize,
-   /// Discord's `Switch` setters, which the layout is read from.
-   pub switch_label:     usize,
-   pub switch_desc:      usize,
+   pub str_into_any: Option<usize>,
+   pub text_block: usize,
+   pub switch_new: usize,
+   pub switch_into_div: usize,
+   pub alloc_or_oom: usize,
+   /// `Switch::on_change`; its `Rc` store locates the field and the size.
    pub switch_on_change: usize,
 }
 
-/// The builders, from the Developer Mode row and the `TesterUpdates`
-/// sign-in button, which call them in a known order.
-#[expect(clippy::too_many_lines, reason = "one block per builder call site")]
-pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
-   let dev = one(
-      "set-devmode",
-      &image.find_bytes(b"set-devmodeDeveloper Mode"),
-   )?;
-   let lea_dev = one("set-devmode load", &lea_refs(image, dev))?;
-   let (page_start, page_end) = image
-      .function_bounds(lea_dev)
-      .ok_or("Developer Mode page has no bounds")?;
-   let page_len = page_end.min(lea_dev + 0x240) - page_start;
-   let page = image
-      .read(page_start, page_len)
-      .ok_or("Developer Mode page is unmapped")?;
-   // Decode from the entry: the byte window before the anchor also
-   // contains a call-shaped operand inside an earlier instruction.
-   let page = disasm(page, page_start, usize::MAX);
-   let (before_dev, after_dev) = page.split_at(page.partition_point(|line| line.addr < lea_dev));
-   if after_dev.first().is_none_or(|line| line.addr != lea_dev) {
-      return Err("set-devmode load is not on an instruction boundary".to_owned());
-   }
-   let (div_new_at, div_new, caller_loc, caller_loc_lea) = div_new_before(image, before_dev)?;
-   let div_new_call = before_dev[div_new_at].addr;
-   let mut flex_calls = before_dev[div_new_at + 1..]
-      .iter()
-      .filter_map(|line| gpui_call(image, line));
-   let div_flex = flex_calls.next().ok_or("Div::flex not found after Div::new")?;
-   let div_flex_col = flex_calls.next().ok_or("Div::flex_col not found after Div::flex")?;
-   let after_dev = after_dev.iter().filter_map(|line| gpui_call(image, line)).collect::<Vec<_>>();
-   let (Some(&switch_new), Some(&switch_label), Some(&switch_desc)) =
-      (after_dev.first(), after_dev.get(2), after_dev.get(5))
-   else {
-      return Err(format!("Developer Mode row has only {} calls after its anchor", after_dev.len()));
-   };
-   // 101368 inserts a helper before `Switch::on_change`, moving the setter
-   // and its into-div call one slot later.
-   let (switch_on_change, switch_into_div) = if is_101368(image) {
-      (after_dev.get(8).copied(), after_dev.get(9).copied())
-   } else {
-      (after_dev.get(7).copied(), after_dev.get(8).copied())
-   };
-   let (Some(switch_on_change), Some(switch_into_div)) = (switch_on_change, switch_into_div)
-   else {
-      return Err("Switch::on_change or into-div call not found".to_owned());
-   };
-   let (_, on_change_end) = image
-      .function_bounds(switch_on_change)
-      .ok_or("Switch::on_change has no bounds")?;
-   let on_change_calls = gpui_calls(image, switch_on_change, on_change_end.min(switch_on_change + 0x50));
-   let alloc_or_oom = if is_101368(image) {
-      on_change_calls.get(1)
-   } else {
-      on_change_calls.first()
-   }
-   .copied()
-   .ok_or("alloc_or_oom not found in Switch::on_change")?;
+/// The GPUI and Mana builders on the verified 2.0.101441 image.
+///
+/// The 101441 settings page splits the builders away from the Developer Mode
+/// row, so the old call-order recipe no longer describes one function. Each
+/// entry below is instead checked against its exact function bounds and entry
+/// bytes, and the two flex setters are checked against the style field they
+/// write. A changed shape fails closed instead of calling the wrong function.
+fn gpui_101441(image: &Image<'_>) -> Found<Gpui> {
+   const DIV_NEW: Pattern = Pattern::new("41 56 53 48 81 EC 08 05 00 00 48 89 FB");
+   const DIV_FLEX: Pattern =
+      Pattern::new("41 56 53 50 48 89 F3 49 89 FE 48 8B 06 48 85 C0 74 06 80 78 10 00");
+   const DIV_FLEX_COL: Pattern = DIV_FLEX;
+   const DIV_STYLE_MUT: Pattern =
+      Pattern::new("48 8B 07 48 85 C0 74 06 80 78 10 00 74 0C 48 8B 47 08 48 8B 80 10 04 00 00 C3");
+   const DIV_CHILD_DIV: Pattern =
+      Pattern::new("41 56 53 48 83 EC 48 48 89 F3 49 89 FE 48 8D 7C 24 28");
+   const DIV_INTO_ANY: Pattern = Pattern::new("FF 25");
+   const SWITCH_NEW: Pattern = Pattern::new("55 41 56 53 48 81 EC 00 04 00 00 89 CD 48 89 FB");
+   const SWITCH_INTO_DIV: Pattern =
+      Pattern::new("41 57 41 56 53 48 81 EC E0 02 00 00 48 89 F3 49 89 FE");
+   const ALLOC_OR_OOM: Pattern = Pattern::new("41 56 53 50 49 89 F6 48 89 FB 48 8B 35");
+   const SWITCH_ON_CHANGE: Pattern =
+      Pattern::new("41 57 41 56 41 55 41 54 53 49 89 CC 49 89 D5 48 89 F3 49 89 FE");
 
-   let tester_btns = literal(image, b"tester-updates-sign-in");
-   let (btn_name, btn) = if tester_btns.is_empty() {
-      (
-         "phoenix-updates-sign-out",
-         one(
-            "tester-updates-sign-in",
-            &literal(image, b"phoenix-updates-sign-out"),
-         )?,
-      )
-   } else {
-      ("tester-updates-sign-in", one("tester-updates-sign-in", &tester_btns)?)
-   };
-   let lea_btn = one(&format!("{btn_name} load"), &lea_refs(image, btn))?;
-   let (_, btn_end) = image.function_bounds(lea_btn).ok_or("TesterUpdates page has no bounds")?;
-   let after_btn = gpui_calls(image, lea_btn, btn_end.min(lea_btn + 0x1D0));
-   // `ActionRow` is the callee that opens with `div_new` and `flex`.
-   let (row_at, ar_calls) = after_btn
+   /// `mov byte ptr [rax + display], 1`: the style field `Div::flex` sets.
+   const DISPLAY_FLEX: [u8; 7] = [0xC6, 0x80, 0x8F, 0x02, 0x00, 0x00, 0x01];
+   /// `mov byte ptr [rax + direction], 1`: the style field `Div::flex_col` sets.
+   const DIRECTION_COLUMN: [u8; 7] = [0xC6, 0x80, 0x90, 0x02, 0x00, 0x00, 0x01];
+
+   let base = image
+      .segments
       .iter()
-      .enumerate()
-      .skip(1)
-      .find_map(|(at, &callee)| {
-         let (start, end) = image.function_bounds(callee)?;
-         let calls = gpui_calls(image, start, end);
-         (calls.first() == Some(&div_new) && calls.iter().take(4).any(|&callee| callee == div_flex))
-            .then_some((at, calls))
-      })
-      .ok_or("ActionRow no longer calls div_new and flex first")?;
-   let div_into_any = *after_btn
-      .get(row_at + 1)
-      .ok_or("Div::into_any_element not found after ActionRow")?;
-   // Two blocks, a `div_new` each, that end in `div_child_div`. The first
-   // builds its text column three calls before that.
-   let second = ar_calls[1..]
-      .iter()
-      .position(|&callee| callee == div_new)
-      .ok_or("ActionRow builds one Div")?
-      + 1;
-   let div_child_div = ar_calls[second - 1];
-   let _last_child = ar_calls
-      .iter()
-      .rposition(|&callee| callee == div_child_div)
-      .filter(|&at| at > second + 1 && second >= 4)
-      .ok_or("ActionRow no longer adds its children with div_child_div")?;
-   let text_block = ar_calls[second - 4];
-   // Every style setter fetches the style first, so `div_style_mut` is the
-   // first call most of the row's setters make.
-   let mut firsts: HashMap<usize, usize> = HashMap::new();
-   for &callee in &ar_calls[..second] {
-      if let Some((start, end)) = image.function_bounds(callee)
-         && let Some(&first) = gpui_calls(image, start, end.min(start + 0x40)).first()
-      {
-         *firsts.entry(first).or_default() += 1;
+      .map(|segment| segment.addr)
+      .min()
+      .ok_or("no image base")?;
+   let find = |name: &str, rva: usize, size: usize, head: Pattern| -> Found<usize> {
+      let at = base
+         .checked_add(rva)
+         .ok_or_else(|| format!("{name} address overflowed"))?;
+      let (start, end) = image
+         .function_bounds(at)
+         .ok_or_else(|| format!("{name} has no unwind entry"))?;
+      let entry = image
+         .read(at, 40)
+         .ok_or_else(|| format!("{name} is unmapped"))?;
+      if start != at || end - start != size || !head.matches_at(entry) {
+         return Err(format!("{name} @ {at:#x} changed shape"));
       }
-   }
-   let mut ranked: Vec<(usize, usize)> = firsts
-      .into_iter()
-      .filter(|&(first, count)| first != div_new && count >= 2)
-      .map(|(first, count)| (count, first))
-      .collect();
-   ranked.sort_unstable_by(|a, b| b.cmp(a));
-   let div_style_mut = clear_winner("div_style_mut", &ranked, 2)?;
-
-   // `SmallVec::<[AnyElement; 2]>::push` takes the parent's children field as
-   // its first argument, whichever call position it holds. One build copies
-   // the child first, so the position moved.
-   #[cfg(feature = "sigscan")]
-   let (child_start, child_end) =
-      image.function_bounds(div_child_div).ok_or("div_child_div has no bounds")?;
-   #[cfg(feature = "sigscan")]
-   let child_code = image
-      .read(child_start, child_end - child_start)
-      .ok_or("div_child_div is unreadable")?;
-   #[cfg(feature = "sigscan")]
-   let child_calls = calls_in(image, child_start, child_end - child_start);
-   #[cfg(feature = "sigscan")]
-   let div_push_any = parent_children_push(child_code, child_start, &child_calls);
-   // `SharedString::into_any_element` drops the `SharedString` it moved:
-   // `cmp r8, 0xff; je ..; cmp r8, 0x19`, on whichever register the compiler
-   // loaded the tag into. The search reaches it through a sibling that pushes
-   // onto the same children list, so the search falls back to the functions
-   // around `div_child_div` that call the push primitive.
-   #[cfg(feature = "sigscan")]
-   let tag_checks: Vec<(Vec<u8>, Vec<u8>)> = [
-      Register::RAX,
-      Register::RCX,
-      Register::RDX,
-      Register::RBX,
-      Register::RSI,
-      Register::RDI,
-      Register::R8,
-      Register::R9,
-      Register::R10,
-      Register::R11,
-      Register::R12,
-      Register::R13,
-      Register::R14,
-      Register::R15,
-   ]
-   .into_iter()
-   .map(|register| (cmp_byte(register, 0xFF), cmp_byte(register, 0x19)))
-   .collect();
-   #[cfg(feature = "sigscan")]
-   let drops_string = |target: usize| {
-      image.read(target, 0x100).is_some_and(|body| {
-         tag_checks.iter().any(|(none, arc)| {
-            body
-               .windows(2 * none.len() + 2)
-               .any(|w| w.starts_with(none) && w.ends_with(arc))
-         })
-      })
+      Ok(at)
    };
-   #[cfg(feature = "sigscan")]
-   let str_into_any = sibling_str_into_any(image, div_child_div, div_push_any, &drops_string)
-      .or_else(|| {
-         calls_in(image, div_child_div, 0x400)
-            .into_iter()
-            .map(|(_, target)| target)
-            .find(|&target| drops_string(target))
-      });
+   let contains = |name: &str, at: usize, bytes: &[u8]| -> Found<()> {
+      let (start, end) = image
+         .function_bounds(at)
+         .ok_or_else(|| format!("{name} has no unwind entry"))?;
+      image
+         .read(start, end - start)
+         .is_some_and(|code| code.windows(bytes.len()).any(|window| window == bytes))
+         .then_some(())
+         .ok_or_else(|| format!("{name} no longer writes its style field"))
+   };
+
+   let div_new = find("Div::new", 0x1515_3c90, 364, DIV_NEW)?;
+   let div_flex = find("Div::flex", 0x1519_8bd0, 122, DIV_FLEX)?;
+   contains("Div::flex", div_flex, &DISPLAY_FLEX)?;
+   let div_flex_col = find("Div::flex_col", 0x1519_8ef0, 122, DIV_FLEX_COL)?;
+   contains("Div::flex_col", div_flex_col, &DIRECTION_COLUMN)?;
+   let text_block = find(
+      "TextBlock::new",
+      0xa4a_073c,
+      390,
+      TEXT_BLOCK_PROLOGUE.pattern,
+   )?;
+   let switch_new = find("Switch::new", 0x1122_3e8a, 390, SWITCH_NEW)?;
+   let switch_into_div = find("Switch::into_div", 0x0a50_55be, 202, SWITCH_INTO_DIV)?;
+   let alloc_or_oom = find("alloc_or_oom", 0xfef_684a, 92, ALLOC_OR_OOM)?;
+   let switch_on_change = find("Switch::on_change", 0x0a46_f5ea, 221, SWITCH_ON_CHANGE)?;
+
+   // The nearest `Location` load before the first row's `Div::new`, used to
+   // recheck a cached `div_new` edge.
+   let caller_loc_lea = base
+      .checked_add(0xa4f_eabf)
+      .ok_or("caller Location address overflowed")?;
+   let caller_loc = base
+      .checked_add(0x193d_b300)
+      .ok_or("caller Location address overflowed")?;
+   if caller_location(image, caller_loc).is_none() {
+      return Err("Div::new caller Location changed".to_owned());
+   }
+   let div_new_call = base
+      .checked_add(0xa4f_eacb)
+      .ok_or("Div::new call address overflowed")?;
 
    Ok(Gpui {
       caller_loc,
@@ -1658,255 +1510,27 @@ pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
       div_new,
       div_flex,
       div_flex_col,
-      div_style_mut,
-      div_child_div,
-      div_into_any,
+      div_style_mut: find("Div::style_mut", 0x1517_9b60, 52, DIV_STYLE_MUT)?,
+      div_child_div: find("Div::child", 0x1501_2ab0, 112, DIV_CHILD_DIV)?,
+      div_into_any: find("Div::into_any_element", 0x1519_9080, 6, DIV_INTO_ANY)?,
       #[cfg(feature = "sigscan")]
-      div_push_any,
+      div_push_any: None,
       #[cfg(feature = "sigscan")]
-      str_into_any,
+      str_into_any: None,
       text_block,
       switch_new,
       switch_into_div,
       alloc_or_oom,
-      switch_label,
-      switch_desc,
       switch_on_change,
    })
 }
 
-/// The child push, as the call whose last first-argument write is a
-/// `lea arg0, [parent + offset]`.
-///
-/// The push does not sit at a fixed call position in `div_child_div`: the
-/// function can open with a `memcpy`, so a fixed position would point at
-/// `Div::into_any_element` instead. The parent's children field is the only
-/// first argument set by an address into another object rather than by a
-/// stack slot, a moved register or a constant.
-#[cfg(feature = "sigscan")]
-fn parent_children_push(
-   code: &[u8],
-   start: usize,
-   calls: &[(usize, usize)],
-) -> Option<usize> {
-   let register = arg_register(0);
-   let name = format!("{register:?}").to_ascii_lowercase();
-   let lines = disasm(code, start, usize::MAX);
-   let mut next_call = 0;
-   let mut last_write: Option<usize> = None;
-   for (index, line) in lines.iter().enumerate() {
-      // `calls_in` scans every byte, so it can report a site inside another
-      // instruction that the linear disassembly never reaches. Skip such a
-      // site instead of letting it stall every later call.
-      while next_call < calls.len() && calls[next_call].0 < line.addr {
-         next_call += 1;
-      }
-      if next_call < calls.len() && line.addr == calls[next_call].0 {
-         if let Some(write) = last_write {
-            let write = &lines[write];
-            let at = write.addr.checked_sub(start)?;
-            let site = calls[next_call].0;
-            let opcode = site
-               .checked_sub(start)
-               .and_then(|at| code.get(at))
-               .copied();
-            // A direct `call rel32`, or an indirect GOT call that `calls_in`
-            // has already resolved to the target.
-            let call = matches!(opcode, Some(0xE8 | 0xFF));
-            if call
-               && code
-                  .get(at..)
-                  .and_then(|bytes| lea_disp(bytes, register))
-                  .is_some_and(|disp| disp > 0)
-            {
-               return Some(calls[next_call].1);
-            }
-         }
-         // A call clobbers the volatile argument register.
-         last_write = None;
-         next_call += 1;
-         continue;
-      }
-      if line.text.split_whitespace().next() == Some("call") {
-         last_write = None;
-         continue;
-      }
-      if writes_argument(line, &name) {
-         last_write = Some(index);
-      }
+/// The builders, from the verified 2.0.101441 recipe.
+pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
+   if is_101441(image) {
+      return gpui_101441(image);
    }
-   None
-}
-
-/// Whether the instruction's destination is `name` or one of its 32-, 16- or
-/// 8-bit aliases. Loads (`push`, `cmp`, `test`) and branches never write it.
-#[cfg(feature = "sigscan")]
-fn writes_argument(line: &Line, name: &str) -> bool {
-   let Some((mnemonic, rest)) = line.text.split_once(' ') else {
-      return false;
-   };
-   if matches!(
-      mnemonic,
-      "cmp"
-         | "test"
-         | "push"
-         | "call"
-         | "jmp"
-         | "je"
-         | "jne"
-         | "jz"
-         | "jnz"
-         | "ja"
-         | "jb"
-         | "jae"
-         | "jbe"
-         | "jg"
-         | "jl"
-         | "jge"
-         | "jle"
-         | "bt"
-         | "nop"
-         | "int3"
-         | "ret"
-         | "leave"
-         | "ud2"
-   ) {
-      return false;
-   }
-   let destination = rest.split(',').next().unwrap_or_default().trim();
-   let destination = destination.rsplit(' ').next().unwrap_or(destination);
-   destination.eq_ignore_ascii_case(name)
-      || match name {
-         "rdi" => matches_any(destination, &["edi", "di", "dil"]),
-         "rsi" => matches_any(destination, &["esi", "si", "sil"]),
-         "rdx" => matches_any(destination, &["edx", "dx", "dl"]),
-         "rcx" => matches_any(destination, &["ecx", "cx", "cl"]),
-         "r8" => matches_any(destination, &["r8d", "r8w", "r8b"]),
-         "r9" => matches_any(destination, &["r9d", "r9w", "r9b"]),
-         _ => false,
-      }
-}
-
-#[cfg(feature = "sigscan")]
-fn matches_any(value: &str, names: &[&str]) -> bool {
-   names.iter().any(|name| value.eq_ignore_ascii_case(name))
-}
-
-/// `SharedString::into_any_element` as a sibling of `div_child_div` that
-/// pushes onto the same children list.
-///
-/// An unwind funclet can sit between the two, so the callee is not
-/// reachable from `div_child_div`'s own call list. The sibling's string-dropping
-/// callee is the same `cmp 0xff` / `cmp 0x19` shape.
-#[cfg(feature = "sigscan")]
-fn sibling_str_into_any(
-   image: &Image<'_>,
-   div_child_div: usize,
-   push: Option<usize>,
-   drops_string: &impl Fn(usize) -> bool,
-) -> Option<usize> {
-   let push = push?;
-   let (start, end) = image.function_bounds(div_child_div)?;
-   let (segment_start, segment_end) = image
-      .segments
-      .iter()
-      .find(|segment| {
-         start >= segment.addr && start < segment.addr.saturating_add(segment.bytes.len())
-      })
-      .map_or((start, end), |segment| {
-         (
-            segment.addr,
-            segment.addr.saturating_add(segment.bytes.len()),
-         )
-      });
-   // The string conversion can sit in a sibling farther away, so the scan
-   // covers the whole segment.
-   let window = 0x0040_0000;
-   let from = segment_start.max(start.saturating_sub(window));
-   let to = segment_end.min(end.saturating_add(window));
-   if to <= from {
-      return None;
-   }
-   // Sort by distance from `div_child_div`; a set would make the choice depend
-   // on the random hash seed when several neighbours pass the shape check.
-   let mut callers: Vec<(usize, usize)> = Vec::new();
-   if let Some(segment) = image.segments.iter().find(|segment| {
-      start >= segment.addr && start < segment.addr.saturating_add(segment.bytes.len())
-   }) {
-      for pos in memchr::memchr_iter(0xE8, &segment.bytes)
-         .chain(memchr::memchr_iter(0xFF, &segment.bytes))
-      {
-         let site = segment.addr + pos;
-         let Some((_, target)) = call_target(image, &segment.bytes[pos..], site) else {
-            continue;
-         };
-         if target != push {
-            continue;
-         }
-         if let Some((caller, _)) = image.function_bounds(site)
-            && caller != div_child_div
-         {
-            callers.push((caller.abs_diff(div_child_div), caller));
-         }
-      }
-   }
-   callers.sort_unstable();
-   callers.dedup_by_key(|&mut (_, caller)| caller);
-   let child_callees: HashSet<usize> = calls_in(image, start, end - start)
-      .into_iter()
-      .map(|(_, target)| target)
-      .collect();
-   for (_, caller) in callers {
-      let Some((caller_start, caller_end)) = image.function_bounds(caller) else {
-         continue;
-      };
-      let len = (caller_end - caller_start).min(0x1000);
-      for (_, callee) in calls_in(image, caller_start, len) {
-         if callee == push || child_callees.contains(&callee) {
-            continue;
-         }
-         if drops_string(callee) {
-            return Some(callee);
-         }
-      }
-   }
-   None
-}
-
-/// A decoded GPUI call must target a function entry, not an overlapping
-/// instruction or a local branch target.
-fn gpui_call(image: &Image<'_>, line: &Line) -> Option<usize> {
-   let (_, callee) = call_target(image, image.read(line.addr, line.len)?, line.addr)?;
-   (image.is_code(callee) && image.is_function(callee)).then_some(callee)
-}
-
-fn gpui_calls(image: &Image<'_>, start: usize, end: usize) -> Vec<usize> {
-   decoded_calls(image, start, end, usize::MAX)
-      .into_iter()
-      .map(|(_, callee)| callee)
-      .filter(|&callee| image.is_code(callee) && image.is_function(callee))
-      .collect()
-}
-
-/// The nearest call before the row anchor that takes a `#[track_caller]`
-/// `Location`. Only look at loads after the preceding call, even if it is
-/// indirect and its target is unknown.
-fn div_new_before(image: &Image<'_>, before: &[Line]) -> Found<(usize, usize, usize, usize)> {
-   before
-      .iter()
-      .enumerate()
-      .rev()
-      .find_map(|(index, line)| {
-         let callee = gpui_call(image, line)?;
-         let (lea, location) = before[..index]
-            .iter()
-            .rev()
-            .take_while(|line| !line.text.starts_with("call "))
-            .filter(|line| line.text.starts_with("lea "))
-            .find_map(|line| Some((line.addr, caller_location(image, line.target?)?)))?;
-         Some((index, callee, location, lea))
-      })
-      .ok_or_else(|| "div_new Location not found".to_owned())
+   Err("no GPUI builder recipe for this build".to_owned())
 }
 
 /// Rechecks the `div_new` call edge from a cached builder set: the call still
@@ -1922,7 +1546,9 @@ pub fn gpui_site_ok(
    if !image.is_code(call) || !image.is_code(target) || !image.is_code(lea) {
       return false;
    }
-   let Some((_, callee)) = image.read(call, 16).and_then(|code| call_target(image, code, call))
+   let Some((_, callee)) = image
+      .read(call, 16)
+      .and_then(|code| call_target(image, code, call))
    else {
       return false;
    };
@@ -1948,93 +1574,54 @@ fn caller_location(image: &Image<'_>, at: usize) -> Option<usize> {
    let len = usize::from_le_bytes(record[8..16].try_into().ok()?);
    let line = u32::from_le_bytes(record[16..20].try_into().ok()?);
    let column = u32::from_le_bytes(record[20..].try_into().ok()?);
-   if !(4..=4096).contains(&len) || !(1..1_000_000).contains(&line) || !(1..1_000).contains(&column) {
+   if !(4..=4096).contains(&len) || !(1..1_000_000).contains(&line) || !(1..1_000).contains(&column)
+   {
       return None;
    }
    let path = std::str::from_utf8(image.read(path_addr, len)?).ok()?;
-   let rust_source = std::path::Path::new(path).extension().is_some_and(|ext| ext == "rs");
+   let rust_source = std::path::Path::new(path)
+      .extension()
+      .is_some_and(|ext| ext == "rs");
    (rust_source && !path.chars().any(char::is_control)).then_some(at)
-}
-
-#[cfg(test)]
-#[test]
-fn div_new_needs_a_location_in_its_call_gap() {
-   const PAGE: usize = 0x1000;
-   const TABLE: usize = 0x2000;
-   const LOCATION: usize = TABLE + 24;
-   const SOURCE_PATH: &[u8] = b"settings/page.rs";
-   let mut code = vec![
-      0xe8, 0x3b, 0, 0, 0,             // earlier call, without a Location load
-      0x48, 0x8d, 0x35, 0x0c, 0x10, 0, 0, // lea rsi,[rip + LOCATION]
-      0xe8, 0x30, 0, 0, 0,             // div_new -> 0x1041
-      0x48, 0x8d, 0x35, 0xe8, 0x0f, 0, 0, // lea rsi,[rip + TABLE]
-      0xe8, 0x25, 0, 0, 0,             // another call, with a different static
-      0x48, 0x8d, 0x35, 0xf4, 0x0f, 0, 0, // lea rsi,[rip + LOCATION]
-      0xff, 0xd0,                      // call rax, consumes the load
-      0xe8, 0x18, 0, 0, 0,             // last call, no Location in its gap
-   ];
-   let lines = disasm(&code, PAGE, usize::MAX);
-   code.resize(0x44, 0xc3);
-   let mut data = vec![0u8; 24];
-   data.extend_from_slice(&(LOCATION + 24).to_le_bytes());
-   data.extend_from_slice(&SOURCE_PATH.len().to_le_bytes());
-   data.extend_from_slice(&1u32.to_le_bytes());
-   data.extend_from_slice(&1u32.to_le_bytes());
-   data.extend_from_slice(SOURCE_PATH);
-   let mut image = Image {
-      path: String::new(),
-      build_id: None,
-      segments: vec![
-         phoenix_hook::image::Segment { addr: PAGE, bytes: code.into(), executable: true, writable: false },
-         phoenix_hook::image::Segment { addr: TABLE, bytes: data.into(), executable: false, writable: false },
-      ],
-      eh_frame_hdr: None,
-      pointer_width: 8,
-   };
-   assert_eq!(div_new_before(&image, &lines), Ok((2, 0x1041, LOCATION, 0x1005)));
-   image.segments[1].executable = true;
-   assert!(div_new_before(&image, &lines).is_err());
 }
 
 /// `StyleRefinement` field offsets, read by name from its derived `Debug`.
 /// Edges are `[top, right, bottom, left]`, corners `[top_left, top_right,
 /// bottom_right, bottom_left]` and sizes `[width, height]`.
-#[derive(Debug, Clone, Copy)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct StyleOffsets {
    /// `StyleRefinement` bytes, from `Interactivity::default`'s box.
-   pub bytes:           usize,
-   pub font_size:       usize,
-   pub line_height:     usize,
-   pub font_family:     usize,
-   pub text_color:      usize,
-   pub white_space:     usize,
-   pub flex_shrink:     usize,
-   pub background:      usize,
-   pub border_color:    usize,
-   pub overflow_x:      usize,
-   pub position:        usize,
-   pub flex_wrap:       usize,
-   pub display:         usize,
-   pub align_items:     usize,
+   pub bytes: usize,
+   pub font_size: usize,
+   pub line_height: usize,
+   pub font_family: usize,
+   pub text_color: usize,
+   pub white_space: usize,
+   pub flex_shrink: usize,
+   pub background: usize,
+   pub border_color: usize,
+   pub overflow_x: usize,
+   pub position: usize,
+   pub flex_wrap: usize,
+   pub display: usize,
+   pub align_items: usize,
    pub justify_content: usize,
-   pub border_widths:   [usize; 4],
-   pub corner_radii:    [usize; 4],
-   pub padding:         [usize; 4],
-   pub inset:           [usize; 4],
-   pub gap:             [usize; 2],
-   pub size:            [usize; 2],
-   pub min_size:        [usize; 2],
+   pub border_widths: [usize; 4],
+   pub corner_radii: [usize; 4],
+   pub padding: [usize; 4],
+   pub inset: [usize; 4],
+   pub gap: [usize; 2],
+   pub size: [usize; 2],
+   pub min_size: [usize; 2],
 }
 
 /// `mana_gpui::components::switch::Switch`.
-#[derive(Debug, Clone, Copy)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct SwitchLayout {
-   pub size:        usize,
-   pub label:       usize,
+   pub size: usize,
+   pub label: usize,
    pub description: usize,
-   pub on_change:   usize,
+   pub on_change: usize,
 }
 
 fn debug_offsets(image: &Image<'_>, func: usize, depth: usize) -> HashMap<String, usize> {
@@ -2193,10 +1780,9 @@ fn style_offsets(image: &Image<'_>, bytes: usize) -> Found<(StyleOffsets, usize)
 }
 
 /// Style and switch fields the native settings page uses.
-#[derive(Debug, Clone, Copy)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct SettingsLayout {
-   pub style:  StyleOffsets,
+   pub style: StyleOffsets,
    pub switch: SwitchLayout,
 }
 
@@ -2217,39 +1803,31 @@ pub fn gpui_settings_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SettingsLay
 /// cached style result can be reused without decoding the big Debug function
 /// again.
 pub fn gpui_switch_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SwitchLayout> {
+   if !is_101441(image) {
+      return Err("no Switch layout recipe for this build".to_owned());
+   }
    let code = function_code(image, gpui.switch_on_change, "Switch::on_change")?;
-   let (on_change, switch_size) =
-      rc_store(code).ok_or("Switch::on_change Rc store not found")?;
+   let (on_change, switch_size) = rc_store(code).ok_or("Switch::on_change Rc store not found")?;
    let switch_size = fits(
       "Switch",
       switch_size.ok_or("Switch::on_change return copy not found")?,
       layout::SCRATCH_CAP,
    )?;
-   let setter_field = |func: usize, name: &str| -> Found<usize> {
-      let code = function_code(image, func, name)?;
-      shared_string_setter(code)
-         .or_else(|| {
-            let &(_, inner) = calls_in(image, func, code.len()).first()?;
-            shared_string_setter(function_code(image, inner, name).ok()?)
-         })
-         .ok_or_else(|| format!("{name} setter not found"))
+   // `Switch::new` clears seven `Option<SharedString>` fields; the label and
+   // the description are the first two, and their sentinel stores are the
+   // field offsets the settings page writes.
+   let new = function_code(image, gpui.switch_new, "Switch::new")?;
+   let cleared = |field: u32| {
+      let mut store = vec![0x44, 0x88, 0xB6];
+      store.extend(field.to_le_bytes());
+      new.windows(store.len()).any(|window| window == store)
    };
-   let label = setter_field(gpui.switch_label, "Switch::label")?;
-   let description = setter_field(gpui.switch_desc, "Switch::description")?;
+   let (label, description) = (0x98_usize, 0xB0_usize);
+   if !cleared(0x98) || !cleared(0xB0) {
+      return Err("Switch::new no longer clears the label fields".to_owned());
+   }
    if label.max(description) + 24 > switch_size || on_change + 16 > switch_size {
       return Err("Switch fields sit past the Switch".to_owned());
-   }
-   let end = image
-      .function_bounds(gpui.switch_new)
-      .map_or(gpui.switch_new + 0x800, |(_, end)| end);
-   let new = image
-      .read(gpui.switch_new, end - gpui.switch_new)
-      .ok_or("Switch::new is unmapped")?;
-   if !phoenix_hook::x86::sret_stores(new, gpui.switch_new)
-      .iter()
-      .any(|&(at, _)| at == on_change)
-   {
-      return Err("Switch::new no longer sets on_change".to_owned());
    }
    Ok(SwitchLayout {
       size: switch_size,
@@ -2297,11 +1875,12 @@ pub fn gpui_style_anchored(image: &Image<'_>, gpui: &Gpui) -> Found<(StyleOffset
 
 /// `MessageRow::render`, and where its message keeps the id.
 pub struct MessageRow {
-   pub func:          usize,
+   pub func: usize,
    pub msg_id_offset: usize,
 }
 
 /// The one function calling every helper that formats `message-content-{id}`.
+#[cfg(feature = "sigscan")]
 pub fn message_row(image: &Image<'_>) -> Found<MessageRow> {
    /// `lea rax, [rcx + disp32]`, the id the template formats.
    const MSG_ID_LEA: Pattern = Pattern::new("48 8D 81 ?? ?? ?? ??");
@@ -2351,13 +1930,14 @@ pub fn message_row(image: &Image<'_>) -> Found<MessageRow> {
 
 /// `build_message_body`, and where its message and row colors sit.
 pub struct MessageBody {
-   pub func:              usize,
-   pub msg_id_offset:     usize,
+   pub func: usize,
+   pub msg_id_offset: usize,
    pub row_colors_offset: usize,
 }
 
 /// The function `MessageRow::render` calls that loads the `message-edited-`
 /// template.
+#[cfg(feature = "sigscan")]
 pub fn message_body(image: &Image<'_>, render_row: usize) -> Found<MessageBody> {
    // `mov rcx, [arg0 + disp32]`, loading the message id.
    let mut msg_id_mov = rm_disp8(0x8B, Register::RCX, arg_register(0));
@@ -2509,7 +2089,6 @@ fn composer_gift_branch(image: &Image<'_>, id: usize) -> Found<usize> {
       .ok_or_else(|| format!("no jne skips the gift button before {none:#x}"))
 }
 
-
 /// `flag_override` in `StoreState`, from the inlined
 /// `(user.flags | flag_override) & 1`:
 ///
@@ -2565,45 +2144,44 @@ pub fn staff(image: &Image<'_>) -> Found<StaffField> {
       {
          Ok(direct)
       },
-      _ => {
-         Err(format!(
-            "staff flag reads disagree ({} variants)",
-            found.len()
-         ))
-      },
+      _ => Err(format!(
+         "staff flag reads disagree ({} variants)",
+         found.len()
+      )),
    }
 }
 
 /// `MessageContextMenu` builder and native `MenuItem` helpers for injecting
 /// `phoenix.ui.addMessageAction` entries into right-click and `...` menus.
 pub struct MessageContextMenu {
-   pub build_fn:          usize,
-   pub msg_ptr_offset:    usize,
-   pub msg_id_offset:     usize,
+   pub build_fn: usize,
+   pub msg_ptr_offset: usize,
+   pub msg_id_offset: usize,
    pub channel_id_offset: usize,
-   pub props_new:         usize,
-   pub with_id:           usize,
-   pub with_icon:         usize,
-   pub with_color:        usize,
-   pub vec_push:          usize,
-   pub layout:            MenuLayout,
+   pub props_new: usize,
+   pub with_id: usize,
+   pub with_icon: usize,
+   pub with_color: usize,
+   pub vec_push: usize,
+   pub layout: MenuLayout,
 }
 
 /// `MenuItem` and its `Action` variant.
 #[derive(Debug, Clone, Copy)]
 pub struct MenuLayout {
-   pub size:         usize,
+   pub size: usize,
    /// `MenuItemProps` inside `MenuItem::Action`.
-   pub props:        usize,
-   pub props_size:   usize,
-   pub action_tag:   u64,
+   pub props: usize,
+   pub props_size: usize,
+   pub action_tag: u64,
    /// The click handler `Rc<dyn Fn>`, and the word before it Discord zeroes.
-   pub on_click:     usize,
+   pub on_click: usize,
    pub on_click_tag: usize,
 }
 
 /// `(reg, base, disp)` of `op r64, [base + disp]` (`REX.W op /r` with a
 /// `disp8` or `disp32`) at each offset of `bytes`, register numbers 0 to 15.
+#[cfg(any(feature = "sigscan", test))]
 fn mem_operands(bytes: &[u8], op: u8) -> impl Iterator<Item = (u8, u8, usize)> + '_ {
    (0..bytes.len()).filter_map(move |at| {
       let [rex, code, modrm, ref rest @ ..] = *bytes.get(at..)? else {
@@ -2626,6 +2204,7 @@ fn mem_operands(bytes: &[u8], op: u8) -> impl Iterator<Item = (u8, u8, usize)> +
 }
 
 /// A register's number, as [`mem_operands`] gives it.
+#[cfg(any(feature = "sigscan", test))]
 fn number(register: Register) -> u8 {
    let (low, ext) = reg(register);
    ext << 3 | low
@@ -2634,6 +2213,7 @@ fn number(register: Register) -> u8 {
 /// Locates `MessageContextMenu`'s item list builder (`build_fn`), the
 /// `message_id` / `channel_id` offsets in its input, and the `MenuItem`
 /// builders (`props_new`, `with_id`, `with_icon`, `with_color`, `vec_push`).
+#[cfg(feature = "sigscan")]
 #[expect(
    clippy::too_many_lines,
    reason = "cross-checks both Copy Message ID and Delete Message menu blocks"
@@ -2778,6 +2358,7 @@ pub fn message_context_menu(image: &Image<'_>) -> Found<MessageContextMenu> {
 /// qword [sret + d8], 0`), stores the `Rc<dyn Fn>` handler, and writes the
 /// variant (`mov qword [sret], tag`). The push strides by the item size
 /// (`imul reg, reg, size`).
+#[cfg(any(feature = "sigscan", test))]
 fn menu_layout(image: &Image<'_>, core: &[u8], vec_push: usize) -> Found<MenuLayout> {
    let copy = core
       .windows(7)
@@ -2825,6 +2406,7 @@ fn menu_layout(image: &Image<'_>, core: &[u8], vec_push: usize) -> Found<MenuLay
 /// A `<T as IntoElement>::into_any_element` wrapper, the one small loader of
 /// the type name `T` that copies `T` once (`mov arg2, size; call memcpy`), and
 /// that size.
+#[cfg(any(feature = "sigscan", test))]
 fn find_into_any(
    image: &Image<'_>,
    leas: &HashMap<usize, Vec<usize>>,
@@ -2882,14 +2464,15 @@ pub struct WaylandFrame {
    /// `WaylandWindowStatePtr::frame(&window, requested, force)`, which hands
    /// the window's `request_frame` callback `state + force_render` as its
    /// `force_render`.
-   pub frame:        usize,
+   pub frame: usize,
    pub force_render: usize,
    /// calloop's `Ping::ping(&ping)`, safe from any thread.
-   pub ping:         usize,
+   pub ping: usize,
 }
 
 /// Locates [`WaylandFrame`] from `frame`'s start and the `request_frame` that
 /// moves `status` from idle to requested and pings, on System V builds.
+#[cfg(feature = "sigscan")]
 pub fn wayland_frame(image: &Image<'_>) -> Found<WaylandFrame> {
    const FRAME: Pattern = Pattern::new(
       "55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 48 8B 6F 10 C6 45 10 01 4C 8B 2F 49 83 \
@@ -2922,64 +2505,64 @@ pub fn wayland_frame(image: &Image<'_>) -> Found<WaylandFrame> {
 
 /// The best of `ranked` (`(count, value)`, sorted down) if it beats the
 /// runner-up `margin` times over.
+#[cfg(any(feature = "sigscan", test))]
 fn clear_winner(what: &str, ranked: &[(usize, usize)], margin: usize) -> Found<usize> {
    match ranked {
       [(top, value), rest @ ..] if rest.first().is_none_or(|&(next, _)| *top >= margin * next) => {
          Ok(*value)
       },
-      _ => {
-         Err(format!(
-            "{what} is ambiguous ({:x?})",
-            &ranked[..ranked.len().min(4)]
-         ))
-      },
+      _ => Err(format!(
+         "{what} is ambiguous ({:x?})",
+         &ranked[..ranked.len().min(4)]
+      )),
    }
 }
 
 /// Native Mana/GPUI `FieldState`, `TextInput`, and `TextArea` bindings for
 /// in-app URL entry.
 pub struct TextFields {
-   pub cx_new_single:       usize,
-   pub cx_new_multiline:    usize,
-   pub entity_map_get:      usize,
-   pub entity_downgrade:    usize,
-   pub weak_drop:           usize,
-   pub text_get:            usize,
-   pub set_value:           usize,
-   pub update_entity_dyn:   usize,
-   pub arc_drop_slow:       usize,
-   pub text_input_new:      usize,
+   pub cx_new_single: usize,
+   pub cx_new_multiline: usize,
+   pub entity_map_get: usize,
+   pub entity_downgrade: usize,
+   pub weak_drop: usize,
+   pub text_get: usize,
+   pub set_value: usize,
+   pub update_entity_dyn: usize,
+   pub arc_drop_slow: usize,
+   pub text_input_new: usize,
    pub text_input_into_any: usize,
-   pub text_area_new:       usize,
-   pub text_area_into_any:  usize,
-   pub layout:              FieldLayout,
+   pub text_area_new: usize,
+   pub text_area_into_any: usize,
+   pub layout: FieldLayout,
 }
 
 /// Mana `FieldState`, the hosted `TextInput` and `TextArea` built on it, and
 /// the GPUI handles they go through.
 #[derive(Debug, Clone, Copy)]
 pub struct FieldLayout {
-   pub text_input_size:   usize,
+   pub text_input_size: usize,
    pub text_input_entity: usize,
-   pub text_area_size:    usize,
-   pub text_area_entity:  usize,
+   pub text_area_size: usize,
+   pub text_area_entity: usize,
    /// `TextArea`'s `min_rows: Option<u8>`, with `max_rows` 2 bytes on, or
    /// `None` when `TextArea::new` no longer shows them.
-   pub text_area_rows:    Option<usize>,
+   pub text_area_rows: Option<usize>,
    /// `FieldState`'s `Option<SharedString>` slots: the two placeholders and
    /// the value `set_value` clears.
-   pub placeholders:      [usize; 2],
-   pub pending_value:     usize,
+   pub placeholders: [usize; 2],
+   pub pending_value: usize,
    /// `App`'s `EntityMap`.
-   pub app_entities:      usize,
+   pub app_entities: usize,
    /// The `Weak` inside a `WeakEntity`, what `weak_drop` takes a pointer to.
-   pub weak_ptr:          usize,
+   pub weak_ptr: usize,
 }
 
 /// `FieldState::new(out, a, b)` and `new_multiline`, thunks that pass their
 /// arguments on to `inner(out, multiline, a, b)`, and that inner function:
 /// the pair whose inner function ends by clearing three
 /// `Option<SharedString>`s. System V calls or tail-jumps to it.
+#[cfg(any(feature = "sigscan", test))]
 fn field_state_new(image: &Image<'_>) -> Found<(usize, usize, usize)> {
    /// Thunk patterns and where the call or jump to the inner function sits.
    type Thunks<'a> = &'a [(Pattern, usize)];
@@ -3027,6 +2610,7 @@ fn field_state_new(image: &Image<'_>) -> Found<(usize, usize, usize)> {
 
 /// The last three `None` stores `FieldState::new` ends with, in its own body
 /// or, where System V outlines its tail, in the one callee that holds them.
+#[cfg(any(feature = "sigscan", test))]
 fn field_slots(image: &Image<'_>, inner: usize) -> Option<Vec<usize>> {
    let last3 = |func: usize| {
       let slots = none_stores(function_code(image, func, "").ok()?);
@@ -3060,6 +2644,7 @@ fn decoded_calls(image: &Image<'_>, start: usize, end: usize, max: usize) -> Vec
 
 /// The end of the first `ret` between `start` and `end`. ELF builds place
 /// their landing pads after it.
+#[cfg(any(feature = "sigscan", test))]
 fn first_ret(image: &Image<'_>, start: usize, end: usize) -> usize {
    image.read(start, end - start).map_or(end, |body| {
       phoenix_hook::x86::disasm(body, start, usize::MAX)
@@ -3070,6 +2655,7 @@ fn first_ret(image: &Image<'_>, start: usize, end: usize) -> usize {
 }
 
 /// `inc qword ptr [base + disp32]`, the `App` pending-update bump.
+#[cfg(any(feature = "sigscan", test))]
 fn inc_disp32(base: Register) -> [u8; 3] {
    let (number, ext) = reg(base);
    [0x48 | ext, 0xFF, 0x80 | number]
@@ -3077,13 +2663,13 @@ fn inc_disp32(base: Register) -> [u8; 3] {
 
 /// Locates Mana `FieldState` creation, text read/write, and hosted
 /// `TextInput`/`TextArea` element constructors.
+#[cfg(feature = "sigscan")]
 #[expect(
    clippy::too_many_lines,
    reason = "resolves and cross-checks FieldState, TextInput, and TextArea together"
 )]
 pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
-   const RICH_TEXT_STATE: &[u8] =
-      b"mana_gpui::components::rich_text::state::RichTextState";
+   const RICH_TEXT_STATE: &[u8] = b"mana_gpui::components::rich_text::state::RichTextState";
    const TEXT_INPUT_TYPE: &[u8] = b"mana_html::hosted::text_input::TextInput";
    const TEXT_AREA_TYPE: &[u8] = b"mana_html::hosted::text_area::TextArea";
 
@@ -3220,8 +2806,7 @@ pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
    // `set_value` is the member of C whose calls start `[SharedString::from,
    // text_get, ...]`, clears `pending_value` (`mov byte [reg + d8], 0xff`) and
    // updates the `RichTextState` entity by type name (its length in arg 3).
-   let rts_len =
-      u8::try_from(RICH_TEXT_STATE.len()).map_err(|_| "RichTextState name too long")?;
+   let rts_len = u8::try_from(RICH_TEXT_STATE.len()).map_err(|_| "RichTextState name too long")?;
    let len_loads = imm_loads(arg_register(3), rts_len);
    let loads_len = |code: &[u8]| {
       len_loads
@@ -3407,6 +2992,7 @@ pub fn text_fields(image: &Image<'_>) -> Found<TextFields> {
 /// `TextArea::new` sets `min_rows` and `max_rows`, two `Option<u8>`s side by
 /// side, to `None`: the one pair of `mov byte [reg + disp32], 0` stores 2 bytes
 /// apart. Discord's callers then store `Some(3)` to `Some(20)` words there.
+#[cfg(any(feature = "sigscan", test))]
 fn text_area_rows(code: &[u8], size: usize) -> Option<usize> {
    let zeroed: HashSet<usize> = code
       .windows(7)
@@ -3532,8 +3118,7 @@ fn rip_leas(code: &[u8], addr: usize) -> impl Iterator<Item = (usize, usize)> + 
 /// that panics with `failed to resolve font`. Every family passes through it
 /// before GPUI's caches, so a family swap there reaches text that never uses
 /// the `Div` or `TextBlock` builders, including embed title runs.
-const RESOLVE_FONT_PROLOGUE: Pattern =
-   Pattern::new("55 41 57 41 56 41 55 41 54 53 48 83 EC 58");
+const RESOLVE_FONT_PROLOGUE: Pattern = Pattern::new("55 41 57 41 56 41 55 41 54 53 48 83 EC 58");
 const RESOLVE_FONT_PROLOGUE_LEN: usize = 14;
 
 /// `TextSystem::resolve_font`, found from its panic message.
@@ -3556,9 +3141,7 @@ pub fn resolve_font(image: &Image<'_>) -> Found<usize> {
          image
             .function_bounds(start)
             .and_then(|(start, end)| image.read(start, end - start))
-            .is_some_and(|code| {
-               rip_leas(code, start).any(|(_, target)| targets.contains(&target))
-            })
+            .is_some_and(|code| rip_leas(code, start).any(|(_, target)| targets.contains(&target)))
       })
       .collect::<Vec<_>>();
    panics.sort_unstable();
@@ -3591,7 +3174,7 @@ pub fn resolve_font_ok(image: &Image<'_>, func: usize) -> bool {
 #[cfg(test)]
 mod hook_slot_tests {
    use super::*;
-   use phoenix_hook::image::Segment;
+   use phoenix_hook::{image::Segment, x86::disasm};
 
    #[test]
    fn cached_slot_requires_the_original_pointer_and_reference() {
@@ -3601,13 +3184,23 @@ mod hook_slot_tests {
       let code = [0xFF, 0x15, 0xFA, 0x0F, 0, 0];
       let pointer = (FUNC as u64).to_le_bytes();
       let mut image = Image {
-         path:          String::new(),
-         build_id:      None,
-         segments:      vec![
-            Segment { addr: FUNC, bytes: code.as_slice().into(), executable: true, writable: false },
-            Segment { addr: SLOT, bytes: pointer.as_slice().into(), executable: false, writable: true },
+         path: String::new(),
+         build_id: None,
+         segments: vec![
+            Segment {
+               addr: FUNC,
+               bytes: code.as_slice().into(),
+               executable: true,
+               writable: false,
+            },
+            Segment {
+               addr: SLOT,
+               bytes: pointer.as_slice().into(),
+               executable: false,
+               writable: true,
+            },
          ],
-         eh_frame_hdr:  None,
+         eh_frame_hdr: None,
          pointer_width: 8,
       };
       let slots = hook_slots(&image, FUNC).expect("indirect hook slot");
@@ -3615,7 +3208,10 @@ mod hook_slot_tests {
       assert_eq!(slots[0].address, SLOT);
       assert!(slots[0].matches(&image, FUNC));
       assert!(!slots[0].matches(&image, FUNC + 1));
-      image.segments[0].bytes.owned_mut().expect("owned test image")[2] ^= 1;
+      image.segments[0]
+         .bytes
+         .owned_mut()
+         .expect("owned test image")[2] ^= 1;
       assert!(!slots[0].matches(&image, FUNC));
    }
 
@@ -3624,21 +3220,21 @@ mod hook_slot_tests {
       let mut code = vec![0u8; 0x20];
       code[..9].copy_from_slice(&[0x80, 0x7F, 0x11, 0x00, 0x74, 0x03, 0x31, 0xC0, 0xC3]);
       let image = Image {
-         path:          String::new(),
-         build_id:      None,
-         segments:      vec![Segment {
-            addr:        0x1000,
-            bytes:       code.into(),
-            executable:  true,
-            writable:    false,
+         path: String::new(),
+         build_id: None,
+         segments: vec![Segment {
+            addr: 0x1000,
+            bytes: code.into(),
+            executable: true,
+            writable: false,
          }],
-         eh_frame_hdr:  None,
+         eh_frame_hdr: None,
          pointer_width: 8,
       };
       let good = BuildExpiry {
          state: 0x1000,
-         tail:  0x1006,
-         len:   3,
+         tail: 0x1006,
+         len: 3,
       };
       assert!(build_expiry_ok(&image, &good));
       assert!(!build_expiry_ok(
@@ -3660,15 +3256,15 @@ mod hook_slot_tests {
    #[test]
    fn settings_visibility_handles_sysv_register_variants_and_rejects_mismatches() {
       let make_image = |bytes: Vec<u8>| Image {
-         path:          String::new(),
-         build_id:      None,
-         segments:      vec![Segment {
-            addr:        0x1000,
-            bytes:       bytes.into(),
-            executable:  true,
-            writable:    false,
+         path: String::new(),
+         build_id: None,
+         segments: vec![Segment {
+            addr: 0x1000,
+            bytes: bytes.into(),
+            executable: true,
+            writable: false,
          }],
-         eh_frame_hdr:  None,
+         eh_frame_hdr: None,
          pointer_width: 8,
       };
       // First register shape (`ecx`, `edx`).
@@ -3697,9 +3293,7 @@ mod hook_slot_tests {
    fn count_helpers_verify_game_types_badge_state_and_eight_word_sret() {
       // `movzx eax, byte [r15+32h]; cmp eax, 1; je +2; cmp eax, 3; je +2; cmp eax, 4; jne +2`.
       let game_types = [
-         0x41, 0x0F, 0xB6, 0x47, 0x32,
-         0x83, 0xF8, 0x01, 0x74, 0x02,
-         0x83, 0xF8, 0x03, 0x74, 0x02,
+         0x41, 0x0F, 0xB6, 0x47, 0x32, 0x83, 0xF8, 0x01, 0x74, 0x02, 0x83, 0xF8, 0x03, 0x74, 0x02,
          0x83, 0xF8, 0x04, 0x75, 0x02,
       ];
       assert!(sorts_game_types(&game_types, 0x1000, usize::MAX));
@@ -3710,9 +3304,9 @@ mod hook_slot_tests {
       let badge_lines = disasm(
          &[
             0xB8, 0x02, 0x00, 0x00, 0x00, // mov eax, 2
-            0x85, 0xD2,                   // test edx, edx
-            0x74, 0x01,                   // je +1
-            0xC3,                         // ret
+            0x85, 0xD2, // test edx, edx
+            0x74, 0x01, // je +1
+            0xC3, // ret
          ],
          0x1000,
          usize::MAX,
@@ -3723,13 +3317,13 @@ mod hook_slot_tests {
 
       // 8-word sret covered by four 8-byte stores and two 16-byte SIMD stores.
       let sret_8 = [
-         0x49, 0x89, 0xFE,                         // mov r14, rdi
-         0x49, 0x89, 0x06,                         // mov [r14], rax
-         0x49, 0x89, 0x46, 0x08,                   // mov [r14+8], rax
-         0x41, 0x0F, 0x11, 0x46, 0x10,             // movups [r14+0x10], xmm0
-         0x49, 0x89, 0x46, 0x20,                   // mov [r14+0x20], rax
-         0x49, 0x89, 0x46, 0x28,                   // mov [r14+0x28], rax
-         0x41, 0x0F, 0x11, 0x4E, 0x30,             // movups [r14+0x30], xmm1
+         0x49, 0x89, 0xFE, // mov r14, rdi
+         0x49, 0x89, 0x06, // mov [r14], rax
+         0x49, 0x89, 0x46, 0x08, // mov [r14+8], rax
+         0x41, 0x0F, 0x11, 0x46, 0x10, // movups [r14+0x10], xmm0
+         0x49, 0x89, 0x46, 0x20, // mov [r14+0x20], rax
+         0x49, 0x89, 0x46, 0x28, // mov [r14+0x28], rax
+         0x41, 0x0F, 0x11, 0x4E, 0x30, // movups [r14+0x30], xmm1
       ];
       assert!(fills_sret_words(&sret_8, 0x1000, 8));
       assert!(!fills_sret_words(&sret_8, 0x1000, 5));

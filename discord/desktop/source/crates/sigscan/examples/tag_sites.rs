@@ -6,6 +6,12 @@ fn main() {
    let image = parsed.image();
    let base = image.segments.iter().map(|s| s.addr).min().expect("base");
    for skip in desktop::server_tag_badges(image).expect("locate") {
-      println!("{} rva={:#x} live={:#x} patch={:02x?}", skip.surface, skip.at, base + skip.at, skip.patch);
+      println!(
+         "{} rva={:#x} live={:#x} patch={:02x?}",
+         skip.surface,
+         skip.at,
+         base + skip.at,
+         skip.patch
+      );
    }
 }

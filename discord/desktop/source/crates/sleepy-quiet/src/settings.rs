@@ -1,6 +1,6 @@
 //! A native **Sleepy** tab in Desktop Phoenix's User Settings.
 //!
-//! The page relabels page 24 (`Phoenix`), widens its visibility guard and
+//! The page relabels page 25 (`Phoenix Dev`), widens its visibility guard and
 //! hooks `host::section`, so the page renders a small set of native Mana
 //! switches. Each switch writes its key to `quiet.json`; the filters reload it
 //! while Discord runs.
@@ -24,15 +24,17 @@ use phoenix_sigs::desktop::{self, SettingsLayout, layout};
 use self::gpui::RawAnyElement;
 use crate::config;
 
-/// The settings page this build uses: 25 on 101368.
+/// The settings page this build uses: 25 on 101441.
 static PAGE: AtomicUsize = AtomicUsize::new(25);
 /// The preview switch is a developer aid; read it once instead of on every
 /// section render.
 static PREVIEW: OnceLock<bool> = OnceLock::new();
-/// `Phoenix` is seven bytes; the settings label is patched in place.
+/// The label is patched in place. The 101441 page is `Phoenix Dev`; the
+/// seven-byte overwrite leaves the original ` Dev`, and the length store is
+/// shortened to six so both the sidebar and the pane read `Sleepy`.
 const NEW_LABEL: &[u8] = b"Sleepy ";
 
-/// The 101368 section renderer takes `(sret, id, ctx)` and reads the page
+/// The 101441 section renderer takes `(sret, id, ctx)` and reads the page
 /// from `*ctx`.
 type SectionFnNew = unsafe extern "C" fn(
    sret: *mut RawAnyElement,
@@ -77,9 +79,25 @@ fn patch_label(image: &Image<'static>) {
          return;
       },
    }
+   // The original label length (11 for `Phoenix Dev`) tells the page title
+   // how many bytes to read. Shorten it with the name so the trailing ` Dev`
+   // does not paint, and fall back to the spaced label if the store moved.
+   let length = label
+      .length
+      .filter(|&at| image.read(at, 4) == Some(&11u32.to_le_bytes()));
    // SAFETY: exact-length `.rodata` string patch before Discord's threads run.
    match unsafe { image.write_code(label.name, NEW_LABEL) } {
-      Ok(()) => log::info!("settings: relabeled the Phoenix page to Sleepy"),
+      Ok(()) => {
+         if let Some(at) = length {
+            // SAFETY: the 4-byte label length beside the name load, checked
+            // above and written from the constructor.
+            match unsafe { image.write_code(at, &6u32.to_le_bytes()) } {
+               Ok(()) => log::info!("settings: label length shortened to 6"),
+               Err(err) => log::warn!("settings: label length patch failed: {err}"),
+            }
+         }
+         log::info!("settings: relabeled the Phoenix page to Sleepy");
+      },
       Err(err) => log::warn!("settings: relabel failed: {err}"),
    }
 }
@@ -93,7 +111,7 @@ fn patch_visibility(image: &Image<'static>) {
       },
    };
    // Lowering the guard limit excludes the Sleepy page from the gated switch,
-   // so `is_page_visible` returns true: 0x10 -> 0x0f on 101368.
+   // so `is_page_visible` returns true: 0x10 -> 0x0f on 101441.
    let (stock, patch) = (0x10_u8, 0x0F_u8);
    if image.read(limit, 1) != Some(&[stock][..]) {
       log::warn!("settings: the visibility guard at {limit:#x} moved; skipping");
@@ -117,7 +135,7 @@ fn hook_section(image: &Image<'static>) {
    PAGE_OFFSET.store(section.page_offset, Ordering::Release);
    let pro = desktop::FRAME_PROLOGUE;
    // SAFETY: runs from the constructor before Discord's threads; the detour
-   // matches the 101368 sret ABI. The trampoline is published before the
+   // matches the 101441 sret ABI. The trampoline is published before the
    // entry is patched.
    let hooked = unsafe {
       image.hook_entry_with(
@@ -164,13 +182,12 @@ unsafe extern "C" fn section_detour_new(
    }))
    .unwrap_or(u8::MAX);
    let preview = *PREVIEW.get_or_init(|| std::env::var_os("SLEEPY_SETTINGS_PREVIEW").is_some());
-   let rendered = if !sret.is_null()
-      && (usize::from(page) == PAGE.load(Ordering::Acquire) || preview)
-   {
-      catch_unwind(AssertUnwindSafe(|| gpui::render_page(sret))).unwrap_or(false)
-   } else {
-      false
-   };
+   let rendered =
+      if !sret.is_null() && (usize::from(page) == PAGE.load(Ordering::Acquire) || preview) {
+         catch_unwind(AssertUnwindSafe(|| gpui::render_page(sret))).unwrap_or(false)
+      } else {
+         false
+      };
    if rendered {
       return sret;
    }
@@ -423,10 +440,7 @@ mod gpui {
       fn alloc_action(&self, index: usize) -> *mut RcInner {
          // SAFETY: Discord's `alloc_or_oom`; its `Rc::drop` frees this layout.
          unsafe {
-            let raw = (self.sym.alloc_or_oom)(
-               size_of::<RcInner>(),
-               align_of::<RcInner>(),
-            );
+            let raw = (self.sym.alloc_or_oom)(size_of::<RcInner>(), align_of::<RcInner>());
             if raw.is_null() {
                log::warn!("settings: alloc_or_oom returned null");
                std::process::abort();

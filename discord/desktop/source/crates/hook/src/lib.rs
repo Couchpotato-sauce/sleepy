@@ -15,12 +15,12 @@ pub enum Error {
       addr: usize,
    },
    Restore {
-      addr:  usize,
+      addr: usize,
       state: &'static str,
       source: std::io::Error,
    },
    Protect {
-      addr:   usize,
+      addr: usize,
       source: std::io::Error,
    },
 }

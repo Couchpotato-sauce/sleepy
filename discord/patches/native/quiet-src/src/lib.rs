@@ -3098,6 +3098,24 @@ impl UiTree {
         self.set_children(parent_id, &new_list);
     }
 
+    /// A revive restores the whole subtree, including descendants hidden by
+    /// `collect_descendants_hidden`. The visited set terminates a malformed
+    /// cyclic child list.
+    fn revive(&mut self, id: i32) {
+        let mut seen = HashSet::new();
+        let mut stack = vec![id];
+        while let Some(node) = stack.pop() {
+            if !seen.insert(node) {
+                continue;
+            }
+            self.hidden.remove(&node);
+            self.detached_parents.remove(&node);
+            if let Some(info) = self.nodes.get(&node) {
+                stack.extend(info.children.iter().copied());
+            }
+        }
+    }
+
     fn remove(&mut self, id: i32) {
         self.hidden.remove(&id);
         self.detached_parents.remove(&id);
@@ -4080,22 +4098,7 @@ fn filter_segment(
                 }
             }
             Op::NodeOp11 { id } => {
-                // A revive restores the whole subtree: descendants hidden by
-                // collect_descendants_hidden must not stay hidden after the
-                // container is revived. The visited set makes a malformed
-                // cyclic child list terminate instead of looping forever.
-                let mut seen = HashSet::new();
-                let mut stack = vec![*id];
-                while let Some(node) = stack.pop() {
-                    if !seen.insert(node) {
-                        continue;
-                    }
-                    tree.hidden.remove(&node);
-                    tree.detached_parents.remove(&node);
-                    if let Some(info) = tree.nodes.get(&node) {
-                        stack.extend(info.children.iter().copied());
-                    }
-                }
+                tree.revive(*id);
             }
             _ => {}
         }
@@ -4330,6 +4333,53 @@ fn touches_call_surface(batch: &[u8]) -> bool {
         .any(|marker| has_ignore_ascii_case(batch, marker))
 }
 
+/// Records a forwarded call batch in the mirror without changing its bytes.
+/// The next marker-less partial update then still knows which nodes belong to
+/// a live call, so it cannot hide or detach their video surface.
+fn mirror_call_batch(batch: &[u8]) {
+    let Ok(ops) = decode_ops(batch) else {
+        return;
+    };
+    let mut tree = UI_TREE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if ops.len() > MAX_FILTER_OPS
+        || tree.nodes.len().saturating_add(ops.len()) > MAX_TRACKED_NODES
+        || tree.hidden.len() > MAX_HIDDEN
+    {
+        UI_FILTER_OFF.store(true, Ordering::Release);
+        reset_sleepy_row();
+        tree.clear();
+        return;
+    }
+    for op in &ops {
+        match op {
+            Op::Create { id, kind, props } => {
+                let pressable = pressable(props);
+                tree.upsert_props(*id, Some(NodeKind::from_wire(kind)), props, pressable);
+            },
+            Op::Update { id, props } => {
+                let pressable = pressable(props);
+                tree.upsert_props(*id, None, props, pressable);
+            },
+            Op::Children { id, ids } => tree.set_children(*id, ids),
+            Op::ChildEdits { id, edits } => tree.apply_child_edits(*id, edits),
+            Op::Delete { ids } => {
+                for id in ids {
+                    tree.remove(*id);
+                }
+            },
+            Op::Root { .. } => {
+                tree.clear();
+                reset_sleepy_row();
+            },
+            Op::NodeOp11 { id } => tree.revive(*id),
+            _ => {},
+        }
+    }
+    tree.prune_if_needed();
+}
+
 fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
     if UI_FILTER_OFF.load(Ordering::Acquire) {
         return Action::Pass;
@@ -4339,6 +4389,7 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
         return Action::Pass;
     }
     if touches_call_surface(batch) {
+        mirror_call_batch(batch);
         return Action::Pass;
     }
     let sleepy_row = SLEEPY_ROW.load(Ordering::Acquire);
@@ -5284,6 +5335,41 @@ mod tests {
         ] {
             let data = batch(&[create(1, aid)]);
             assert!(matches!(filter_ops(&data), Action::Pass), "{aid}");
+        }
+    }
+
+    #[test]
+    fn forwarded_call_batch_feeds_the_mirror() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        let call = batch(&[Op::Create {
+            id: 7,
+            kind: "video".to_owned(),
+            props: vec![
+                (
+                    ACCESSIBILITY_ID,
+                    Value::Str("VoicePipSnapshot".to_owned()),
+                ),
+                (STREAM_ID, Value::Str("stream-1".to_owned())),
+            ],
+        }]);
+        assert!(matches!(super::filter_ops(&call), Action::Pass));
+        let follow = batch(&[Op::Update {
+            id: 7,
+            props: vec![
+                (
+                    ACCESSIBILITY_ID,
+                    Value::Str("avatar-decoration".to_owned()),
+                ),
+                (HEIGHT, Value::F64(40.0)),
+            ],
+        }]);
+        if let Action::Replace(out) = super::filter_ops(&follow) {
+            let ops = decode_ops(&out).unwrap();
+            assert!(
+                !is_node_hidden(&ops, 7),
+                "a call surface must stay visible after a marker-less update"
+            );
         }
     }
 

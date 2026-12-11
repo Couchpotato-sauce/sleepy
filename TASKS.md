@@ -10,7 +10,7 @@ Updated: 2026-12-11
       normal `onPipModeChanged(false)` cleanup instead of leaving the opaque
       cover. The sink also protects call/PiP ids and forwards the missing
       marker compounds. The suite applies 67 targets; the APK is
-      `94e2501f…` (249,415,452 bytes). No device was attached, so the phone
+      `c414d170…` (249,356,192 bytes). No device was attached, so the phone
       install check remains. See the [359209
       note](discord/reference/android-359209-2026-12-11.md).
 
@@ -22,7 +22,7 @@ Updated: 2026-12-11
       `libapp.so` access evaluator at `0x217b834` returns `Some(true)` after
       its prologue and `2026-11-phoenix-app-access` reference check.
       `02-patch.sh` reports 67 applied and 0 failed; the sink template is
-      `f918e733…` and the unsigned APK `94e2501f…` (249,415,452 bytes) is
+      `90383243…` and the unsigned APK `c414d170…` (249,356,192 bytes) is
       staged in `dist/`. The phone was not connected, so signing and install
       remain. See the [rebase note](discord/reference/android-359209-2026-12-11.md).
 - [x] **Run the 359209 audits.** OWASP ASVS, CWE, Google developer style,

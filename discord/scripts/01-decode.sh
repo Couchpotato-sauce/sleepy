@@ -37,7 +37,7 @@ else
   shopt -u nullglob
 
   echo "[decode] merging splits into base"
-  python3 "$TOOLS/merge_splits.py" "$DC/base" "$DC"
+  python3 -I "$TOOLS/merge_splits.py" "$DC/base" "$DC"
 fi
 
 echo "[decode] result:"

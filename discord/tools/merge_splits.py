@@ -19,6 +19,16 @@ import os
 import re
 import shutil
 import sys
+from xml.sax.saxutils import quoteattr
+
+
+def refuse_symlinks(path):
+    """Refuse a decoded split tree that could read through a hostile link."""
+    for root, dirs, files in os.walk(path, followlinks=False):
+        for name in dirs + files:
+            child = os.path.join(root, name)
+            if os.path.islink(child):
+                raise SystemExit(f"[merge] refusing symlink {child}")
 
 
 def read_public(path):
@@ -48,21 +58,34 @@ def main() -> int:
 
     # 1. native libs
     abi = os.path.join(dc, "config.arm64_v8a", "lib")
+    if os.path.islink(abi):
+        raise SystemExit(f"[merge] refusing symlinked split directory {abi}")
     if os.path.isdir(abi):
-        shutil.copytree(abi, os.path.join(base, "lib"), dirs_exist_ok=True)
+        refuse_symlinks(abi)
+        destination = os.path.join(base, "lib")
+        if os.path.islink(destination):
+            raise SystemExit(f"[merge] refusing symlinked output {destination}")
+        shutil.copytree(abi, destination, dirs_exist_ok=True)
         abi_dir = os.path.join(base, "lib", "arm64-v8a")
         print(f"[merge] libs copied: {len(os.listdir(abi_dir))}")
 
     # 2. res files (skip split's default values/ dir)
     for s in splits:
         sres = os.path.join(dc, s, "res")
+        if os.path.islink(sres):
+            raise SystemExit(f"[merge] refusing symlinked split directory {sres}")
         if not os.path.isdir(sres):
             continue
+        refuse_symlinks(sres)
         for entry in os.listdir(sres):
             if entry == "values":  # split default values dir must not win
                 continue
             src = os.path.join(sres, entry)
             dst = os.path.join(base, "res", entry)
+            if os.path.islink(src):
+                raise SystemExit(f"[merge] refusing symlink {src}")
+            if os.path.islink(dst):
+                raise SystemExit(f"[merge] refusing symlinked output {dst}")
             if os.path.isdir(src):
                 shutil.copytree(src, dst, dirs_exist_ok=True)
             else:
@@ -145,7 +168,8 @@ def main() -> int:
     lines = ['<?xml version="1.0" encoding="utf-8"?>', "<resources>"]
     for typ, name in sorted(base_pub):
         lines.append(
-            f'    <public type="{typ}" name="{name}" id="{base_pub[(typ, name)]}" />'
+            f'    <public type={quoteattr(typ)} name={quoteattr(name)} '
+            f'id={quoteattr(base_pub[(typ, name)])} />'
         )
     lines.append("</resources>")
     with open(

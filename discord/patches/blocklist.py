@@ -7,7 +7,7 @@ lives), the media download client, the bundle updater and Fresco. Requests whose
 URL matches a tracking / monetisation entry are answered with a synthetic HTTP
 204 instead of being sent.
 
-The recorder's obfuscated interceptor is `le/e` on 359207.
+The recorder's obfuscated interceptor is `le/e` on 359209.
 Its argument is the Chain interface; the replacement casts it to the concrete
 RealInterceptorChain before reading its request field. All four clients must
 register it as an application interceptor before it can return a synthetic 204.
@@ -37,6 +37,8 @@ HOST_BLOCKLIST = [
     # The host library's own copy of this host is patched by phoenix.py; this
     # entry covers any Java/OkHttp request to the same endpoint.
     "phoenix-external-reports.vibeyard.tools",
+    "phoenix-errmon.vibeyard.tools",
+    "dc-telemetry",
     "api.spotify.com",
     "dealer.spotify.com",
     # video QoE analytics beacon (Mux/Litix) hit by the media player
@@ -135,6 +137,11 @@ API_BLOCKLIST = [
     # .CLIENT_TELEMETRY). This one was live: it is a plain HTTP.post outside
     # the /science queue and was not blocked at all.
     "/beaker",
+    # Contact sync and crash-screen debug-log upload. Contacts are already
+    # non-functional without READ_CONTACTS; the debug upload is user-started.
+    "/connections/contacts",
+    "/debug-logs",
+    "/error-reporting-proxy",
     # Discord-side Spotify content inventory (MY_SPOTIFY_CONTENT_INVENTORY) —
     # the one Spotify endpoint that is not on a Spotify host.
     "/content-inventory/users/@me/spotify",
@@ -249,8 +256,8 @@ DEFAULT_BASE = os.path.join(
 )
 
 
-# Obfuscated descriptors verified against the 359207 tree before writing.
-OKHTTP_359207 = {
+# Obfuscated descriptors verified against the 359209 tree before writing.
+OKHTTP_359209 = {
     "response": "m90/n0",
     "response_ctor": (
         "(Lm90/h0;Lm90/g0;Ljava/lang/String;ILm90/v;Lm90/w;Lm90/p0;"
@@ -265,7 +272,7 @@ OKHTTP_359207 = {
     "headers": "m90/w",
     "chain": "r90/e",
     "chain_field": "w",             # Lm90/h0; (Request)
-    "chain_proceed": "w0",          # r90/e->w0(Lm90/h0;)Lm90/n0;
+    "chain_proceed": "y0",          # r90/e->y0(Lm90/h0;)Lm90/n0;
     "interceptor": "le/e",
     "interceptor_method": "a",
     "interceptor_modifiers": "public final",
@@ -279,7 +286,7 @@ OKHTTP_359207 = {
     "interfaces": ("m90/z",),
     "registration_interface": "m90/z",
     "builder": "m90/e0",
-    "registrations": ("q9/o", "df/m", "rb/c", "jh/c"),
+    "registrations": ("q9/o", "df/m", "rb/c", "jg/p"),
 }
 
 
@@ -316,9 +323,9 @@ def discover_okhttp(base):
     alternative to checking is writing a descriptor that assembles to a
     NoClassDefFoundError on every request, which is how 347.5 shipped once.
     """
-    if build_version(base) != "359207":
+    if build_version(base) != "359209":
         return None
-    profile = OKHTTP_359207
+    profile = OKHTTP_359209
     need = [
         profile["response"],
         profile["protocol"],
@@ -420,7 +427,7 @@ def application_registrations(base, profile):
 
 
 def build_interceptor(profile):
-    """The 359.7 blocklist body.
+    """The 359.9 blocklist body.
 
     Structure: read the request URL (never Request.toString(), which renders
     every header including X-Super-Properties), apply the host/API rules, then

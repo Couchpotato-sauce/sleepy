@@ -60,7 +60,12 @@ def find_android_jar() -> str:
 
 
 def run(args: list[str], env: dict[str, str]) -> None:
-    result = subprocess.run(args, env=env, text=True, capture_output=True)
+    try:
+        result = subprocess.run(
+            args, env=env, text=True, capture_output=True, timeout=300
+        )
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"[settings] {' '.join(args)} timed out")
     if result.returncode != 0:
         raise SystemExit(
             f"[settings] {' '.join(args)} failed:\n{result.stdout}{result.stderr}"
@@ -170,8 +175,17 @@ def main() -> int:
     if "</application>" not in text:
         raise SystemExit("[settings] no </application> in the manifest")
     text = text.replace("</application>", ACTIVITY + "    </application>", 1)
-    with open(manifest, "w", encoding="utf-8") as target:
-        target.write(text)
+    fd, tmp = tempfile.mkstemp(prefix=".sleepy-", dir=os.path.dirname(manifest))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as target:
+            target.write(text)
+        os.replace(tmp, manifest)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     if replaced:
         print("[settings] activity declaration replaced")
     else:

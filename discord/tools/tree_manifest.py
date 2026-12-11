@@ -34,6 +34,12 @@ def main() -> int:
                 # still decides whether the staging tree is valid.
                 digest.update(b"present\0")
                 continue
+            if os.path.islink(path):
+                # A decoded tree must not make the cache key read through a
+                # link planted beside it. Hash the link target text instead.
+                digest.update(b"link\0")
+                digest.update(os.readlink(path).encode("utf-8", "surrogateescape"))
+                continue
             with open(path, "rb") as source:
                 for block in iter(lambda: source.read(1 << 20), b""):
                     digest.update(block)

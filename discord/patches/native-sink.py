@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Replace Phoenix's QuickJS host with the native UI/host-call sink.
 
-The 359.7 host library names libjnigraphics.so in DT_NEEDED. Rename that
+The 359.9 host library names libjnigraphics.so in DT_NEEDED. Rename that
 entry, in place, to libplg.so and install the small native library;
 libplg.js.so must not exist. The sink links the renamed dependency so the
 host's imports still resolve.
@@ -13,6 +13,8 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
+
 
 LIBS = {
     "arm64-v8a": "libplg-arm64.so",
@@ -20,6 +22,26 @@ LIBS = {
 
 MAGIC = b"PHXPLUG-CONFIG2\0"
 VERSION = 2
+
+
+def write_atomic(path: str, data: bytes) -> None:
+    """Replace a decoded file without following a planted symlink."""
+    directory = os.path.dirname(os.path.abspath(path))
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", dir=directory)
+        try:
+            os.fchmod(fd, 0o644)
+            os.write(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except (OSError, UnboundLocalError):
+            pass
+        raise
 
 
 def configure(lib: str, host: str, abi: str) -> None:
@@ -42,11 +64,17 @@ def configure(lib: str, host: str, abi: str) -> None:
         os.path.dirname(os.path.abspath(__file__)), "..", "tools", "registry-anchor.mjs"
     )
     result = subprocess.run(
-        [node, script, host], capture_output=True, text=True, check=False
+        [node, script, host], capture_output=True, text=True, check=False,
+        timeout=120,
     )
     if result.returncode != 0:
         raise SystemExit(f"[native] registry scan failed: {result.stderr.strip()}")
-    found = json.loads(result.stdout)
+    try:
+        found = json.loads(result.stdout)
+        build_id = bytes.fromhex(found["buildId"])
+        anchor = int(found["anchor"])
+    except (ValueError, KeyError, TypeError) as err:
+        raise SystemExit(f"[native] registry scan output is invalid: {err}")
     event = found.get("event")
     if event and event != "MESSAGE_CREATE":
         print(
@@ -55,14 +83,16 @@ def configure(lib: str, host: str, abi: str) -> None:
         )
     elif not event:
         print(f"  [WARN] {abi}: no gateway anchor; gateway filters are off")
-    build_id = bytes.fromhex(found["buildId"])
     if len(build_id) != 20:
         raise SystemExit(f"[native] unexpected build ID length {len(build_id)}")
+    if not 0 <= anchor < 1 << 64:
+        raise SystemExit(f"[native] gateway anchor {anchor} is out of range")
+    if at + 56 > len(blob):
+        raise SystemExit(f"[native] {lib} config block runs past the file")
     struct.pack_into("<II", blob, at + 16, VERSION, 0)
     blob[at + 24 : at + 44] = build_id
-    struct.pack_into("<Q", blob, at + 48, int(found["anchor"]))
-    with open(lib, "wb") as target:
-        target.write(blob)
+    struct.pack_into("<Q", blob, at + 48, anchor)
+    write_atomic(lib, bytes(blob))
     print(
         f"  [OK] {abi}: gateway anchor {found['anchor']:#x}, "
         f"build {found['buildId'][:12]}"
@@ -75,7 +105,7 @@ NEEDED_CANDIDATES = (b"libjnigraphics.so\x00",)
 def find_needed(blob: bytes) -> tuple[int, bytes] | None:
     """Return the offset and original name of a replaceable DT_NEEDED entry.
 
-    359207 links libjnigraphics, and libplg depends on it, so renaming that
+    359209 links libjnigraphics, and libplg depends on it, so renaming that
     entry keeps the host's AndroidBitmap imports resolvable.
     """
     if b"libplg.so\x00" in blob:
@@ -116,14 +146,13 @@ def main() -> int:
             end = at + len(original)
             if end > tail:
                 blob[tail:end] = b"\x00" * (end - tail)
-            with open(host, "wb") as target:
-                target.write(blob)
+            write_atomic(host, bytes(blob))
         target = os.path.join(base, "lib", abi, "libplg.so")
         source = os.path.join(here, "native", library)
         if not os.path.exists(source):
             raise SystemExit(f"[native] missing {source}")
-        with open(source, "rb") as src, open(target, "wb") as dst:
-            dst.write(src.read())
+        with open(source, "rb") as src:
+            write_atomic(target, src.read())
         configure(target, host, abi)
         js = os.path.join(base, "lib", abi, "libplg.js.so")
         if os.path.exists(js):

@@ -142,7 +142,7 @@ else
 
   # The settings activity is compiled outside apktool (patches/settings.py) and
   # stored uncompressed so ART can map it without unpacking. settings.py names
-  # it after the tree's highest dex folder (classes5.dex on 359.7).
+  # it after the tree's highest dex folder (classes5.dex on 359.9).
   for SETTINGS_DEX in "$VDIR"/out/classes*.dex; do
     [ -f "$SETTINGS_DEX" ] || continue
     DEX_NAME="$(basename "$SETTINGS_DEX")"

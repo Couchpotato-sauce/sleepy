@@ -18,10 +18,11 @@ Write entries for the reader, not for the author:
 
 ### Changed
 
-- **Older Android build material is gone.** The 358207 and 359204 working trees, archived APKs, older tracker downloads and `reference/legacy` tree are removed; the patch suite accepts 359207 only and the current tracker source stays in `downloads/tracker-359207/`.
-- **You can build for Discord 359.7 Alpha (`359207`) on arm64.** The tracker base and splits verify, the blocklist profile follows the `m90` OkHttp package, the suite applies 63 targets with no failures, and the unsigned APK is `e57ddaea…` (241,763,465 bytes). See the [359207 note](reference/android-359207-2026-12-10.md).
-- **The 359.7 Phoenix access gate opens at `libapp.so:0x219a8d8`.** The patch writes `Some(true)` after checking the evaluator prologue and its `2026-11-phoenix-app-access` reference. The phone still runs the signed 359.4 build until Sleepy Signer installs 359207.
-- **Only Discord 359.7 (`359207`) is supported now.** The 359.4 and older patch profiles and version gates are gone; the older dated notes stay as history.
+- Your Android client no longer turns black when you switch calls: the manifest's PiP-off build now skips the native PiP entry and rejects the React PiP request after cleaning its cover, and call/PiP UI ids are protected from cosmetic hides.
+- **You can build for Discord 359.9 Alpha (`359209`) on arm64.** The tracker base and splits verify, the blocklist profile follows the `m90` OkHttp package with the `y0` chain proceed and the `jg/p` stats registration, the suite applies 67 targets with no failures, and the unsigned APK is `94e2501f…` (249,415,452 bytes). See the [359209 note](reference/android-359209-2026-12-11.md).
+- **The 359.9 Phoenix access gate opens at `libapp.so:0x217b834`.** The patch writes `Some(true)` after checking the evaluator prologue and its `2026-11-phoenix-app-access` reference. No phone was attached, so signing and install remain.
+- **Older Android build material is gone.** The 359207 working tree, archived APKs, older tracker downloads and `reference/legacy` tree are removed; the patch suite accepts 359209 only and the current tracker source stays in `downloads/tracker-359209/`.
+- **Only Discord 359.9 (`359209`) is supported now.** The 359.7 and older patch profiles and version gates are gone; the older dated notes stay as history.
 - **Your patch suite writes each decoded file atomically and the network blocklist cannot be skipped.** A crash keeps the old smali file, a pre-created symlink is replaced instead of followed, and a missing blocklist fails the build instead of reporting success. The gate patch uses an exclusive random temp file.
 - **Your sink builds against patched serde crates.** serde_json 1.0.157 and serde 1.0.230 replace the vulnerable 1.0.154 and yanked 1.0.229 pair, and `cargo audit` is clean.
 - **Your 359204 profile tags now hide their text and padding too.** The sink recognises the unlabelled tag chip around a server-tag badge and a short tag text, so the chip's text and padding go together, while usernames, role tags, bot tags, pickers and settings stay visible.

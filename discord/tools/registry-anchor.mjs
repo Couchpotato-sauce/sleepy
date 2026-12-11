@@ -22,7 +22,7 @@ const view = new DataView(u8.buffer, u8.byteOffset + note.off);
 const [nameSize, descSize] = [view.getUint32(0, true), view.getUint32(4, true)];
 const at = note.off + 12 + ((nameSize + 3) & ~3);
 const build = u8.slice(at, at + descSize);
-// 359207 drops the MESSAGE_CREATE handler but keeps the same registry table
+// 359209 drops the MESSAGE_CREATE handler but keeps the same registry table
 // for cosmetic events. Any entry's handler field anchors the whole table, so
 // fall back to READY_SUPPLEMENTAL and let the sink report the missing message
 // slots.

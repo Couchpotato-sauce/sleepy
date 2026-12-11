@@ -1,14 +1,41 @@
 # Android — task board
 
-Updated: 2026-12-10
+Updated: 2026-12-11
 
 ## Current requests
 
+- [x] **Fix the in-call tap black screen.**
+      The manifest keeps PiP off, so `fb.h` is now a no-op and the React
+      `ExternalPipModule.enterPipMode` rejects its callback and runs the
+      normal `onPipModeChanged(false)` cleanup instead of leaving the opaque
+      cover. The sink also protects call/PiP ids and forwards the missing
+      marker compounds. The suite applies 67 targets; the APK is
+      `94e2501f…` (249,415,452 bytes). No device was attached, so the phone
+      install check remains. See the [359209
+      note](discord/reference/android-359209-2026-12-11.md).
+
+- [x] **Rebase to Discord 359209 and drop 359207.**
+      The Vendetta tracker base and splits verify under
+      `downloads/tracker-359209/`; `01-decode.sh` reports `versionCode=359209`
+      and `versionName=359.9 - Alpha`. The OkHttp package stays `m90`; the
+      chain proceed is `y0` and the fourth stats registration is `jg/p`. The
+      `libapp.so` access evaluator at `0x217b834` returns `Some(true)` after
+      its prologue and `2026-11-phoenix-app-access` reference check.
+      `02-patch.sh` reports 67 applied and 0 failed; the sink template is
+      `f918e733…` and the unsigned APK `94e2501f…` (249,415,452 bytes) is
+      staged in `dist/`. The phone was not connected, so signing and install
+      remain. See the [rebase note](discord/reference/android-359209-2026-12-11.md).
+- [x] **Run the 359209 audits.** OWASP ASVS, CWE, Google developer style,
+      dead-code removal, unsafe review and Kimi 3.1 Pro/claude-codex second
+      opinions ran. The fixes pin split sums, refuse split symlinks, require
+      a pinned APK digest and signing key, write patched files atomically,
+      bound the sink scan and skip the unchanged-batch clone. Accepted
+      boundaries are in the desktop audit note.
 - [x] **Remove the old Android build trees and artifacts.**
       Deleted `discord/build/358207`, `discord/build/359204`, the archived
       APKs, every older tracker download and `reference/legacy`. Only the
-      359207 tree, tracker source, staged unsigned APK and signed current
-      artifact remain; the patch suite still gates 359207 only.
+      359209 tree, tracker source, staged unsigned APK and signed current
+      artifact remain; the patch suite gates 359209 only.
 - [x] **Rebase to Discord 359207 and drop older targets.**
       The Vendetta tracker base and splits verify under
       `downloads/tracker-359207/`. The OkHttp profile follows the `m90`

@@ -69,7 +69,7 @@ fi
 git -C "$DEST" reset --hard --quiet "$COMMIT"
 git -C "$DEST" clean -fdq
 
-# The pinned upstream patcher no longer finds the host access anchors. 359207
+# The pinned upstream patcher no longer finds the host access anchors. 359209
 # keeps the gate in libapp.so's `2026-11-phoenix-app-access` evaluator, which
 # libapp-gate.py opens after this stage; it also has no MESSAGE_CREATE registry
 # slot. Apply the tracked patches so the host patcher skips absent anchors and
@@ -110,6 +110,6 @@ ARGS=()
 mkdir -p "$(dirname "$OUT")"
 echo "[phoenix-unlock] upstream $COMMIT, ABI $ABI"
 node "$DEST/web/tools/node-build.mjs" \
-  "${ARGS[@]}" "$@" "$OUT" \
+  "${ARGS[@]}" "$OUT" \
   "$APK/base.apk" "$APK/config.$ABI.apk" "${CONFIGS[@]}"
 ls -la "$OUT"

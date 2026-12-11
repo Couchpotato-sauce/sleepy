@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Core patch set for Discord 359.7 Alpha (versionCode 359207).
+"""Core patch set for Discord 359.9 Alpha (versionCode 359209).
 
-359.7 ships the Phoenix native client behind an access gate. The unlock stage
+359.9 ships the Phoenix native client behind an access gate. The unlock stage
 (``scripts/00-unlock.sh``) forces Phoenix on before this suite runs, so the
 Java and native patches here apply to the app that hosts both clients. The
 React Native JavaScript patches still apply to the bundled RN fallback, but
@@ -17,7 +17,7 @@ keep theirs). Two consequences:
     rather than failing the build.
 
 The only Hermes edit left is the length-preserving Sentry DSN replacement;
-there are no function-body stubs on 359.7.
+there are no function-body stubs on 359.9.
 
 Usage: core.py <decompiled-base-dir>
 """
@@ -297,6 +297,22 @@ def wr(p, s):
         raise
 
 
+def wb(p, b):
+    """Replace a decoded binary file atomically, without following a symlink."""
+    directory = os.path.dirname(p) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".sleepy-", dir=directory)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(b)
+        os.replace(tmp, p)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def method_replace(path, marker, new_body, label):
     global ok, fail
     if not os.path.exists(path):
@@ -467,8 +483,7 @@ def patch_js_sentry_dsn(base):
     # 20 bytes; an in-place edit invalidates it and makes HBC tooling refuse the
     # file, so recompute it.
     data = data[:-20] + hashlib.sha1(data[:-20], usedforsecurity=False).digest()
-    with open(path, "wb") as f:
-        f.write(data)
+    wb(path, data)
     ok += 1
     print(
         f"  [OK] JS Sentry DSN nulled in place ({len(orig)} bytes, offsets preserved, footer rehashed)"
@@ -1035,10 +1050,10 @@ def main():
         re.M,
     )
     version_code = version.group(1) if version else None
-    if version_code != "359207":
+    if version_code != "359209":
         print(
             f"  [FAIL] unsupported Discord build {version_code or 'unknown'}; "
-            "only 359207 is supported"
+            "only 359209 is supported"
         )
         return 1
 
@@ -1079,6 +1094,40 @@ def main():
         print("  [OK] Android PiP disabled")
     else:
         print("  [SKIP] Android PiP already disabled")
+    # With the manifest flag off, Activity.enterPictureInPictureMode throws.
+    # fb.h still builds the black VoicePipCover and calls it from
+    # onUserLeaveHint, so a pause during the failure fallback can leave the
+    # cover visible. Skip the PiP entry entirely while the manifest forbids it.
+    if 'android:supportsPictureInPicture="false"' in s:
+        noop(
+            sfile(base, "com/discord/nativeapp/voice/fb.smali"),
+            ".method public static h(Lcom/discord/nativeapp/MainActivity;)V",
+            "voice PiP entry disabled with the manifest",
+        )
+        # The React call path adds an opaque fullscreen cover before it tries
+        # PiP. With the manifest flag off the attempt fails and the setActive
+        # callback only rejects its promise, so the cover stayed on top and
+        # blanked the call. Reject the callback and run the normal cleanup.
+        method_replace(
+            sfile(base, "com/discord/external_pip/ExternalPipModule.smali"),
+            ".method private final enterPipMode(ZLkotlin/jvm/functions/Function1;)V",
+            """.method private final enterPipMode(ZLkotlin/jvm/functions/Function1;)V
+    .locals 2
+    # Patch: PiP is disabled by the manifest; settle the caller and clean up.
+    new-instance v0, Ljava/lang/Exception;
+    const-string v1, "PiP disabled."
+    invoke-direct {v0, v1}, Ljava/lang/Exception;-><init>(Ljava/lang/String;)V
+    invoke-static {v0}, Lu1/e;->l(Ljava/lang/Throwable;)Lw40/m;
+    move-result-object v0
+    new-instance v1, Lw40/n;
+    invoke-direct {v1, v0}, Lw40/n;-><init>(Ljava/lang/Object;)V
+    invoke-interface {p2, v1}, Lkotlin/jvm/functions/Function1;->invoke(Ljava/lang/Object;)Ljava/lang/Object;
+    const/4 v0, 0x0
+    invoke-direct {p0, v0}, Lcom/discord/external_pip/ExternalPipModule;->onPipModeChanged(Z)V
+    return-void
+.end method""",
+            "ExternalPip entry disabled with the manifest",
+        )
     # Permissions the app no longer has any live use for. Each was verified
     # against the patched tree before being listed - a permission is only
     # removed when nothing reachable references it, because stripping one that
@@ -1427,7 +1476,7 @@ def main():
             print("  [SKIP] JSWatchdogManager guard (pattern changed)")
     else:
         print("  [SKIP] JSWatchdogManager (not present)")
-    # The 359.7 release keeps the ring in u and its init config in a0.
+    # The 359.9 release keeps the ring in u and its init config in a0.
     ring_class, ring_config = "u", "a0"
     ring = sfile(base, f"com/discord/crash_reporting/{ring_class}.smali")
     noop_sig(
@@ -1473,7 +1522,7 @@ def main():
         # MonitoringAgent is gone from the dex: the metric-monitor package now
         # ships only its React module, whose listener methods are stubbed below.
         # The JS-side `MonitoringAgent.increment` path has no native target left
-        # on 359.7, so the collection path stays dead.
+        # on 359.9, so the collection path stays dead.
         (
             "smali/com/discord/jank_stats/JankSessionModule.smali",
             ".method public hydrateLaunchId(Ljava/lang/String;)V",
@@ -1680,7 +1729,7 @@ def main():
     patch_js_sentry_dsn(base)
 
     print("=== JS TELEMETRY / LOGGING (Hermes bytecode) ===")
-    print("  [SKIP] 359.7 uses the native sink; the legacy Hermes stub tables are gone")
+    print("  [SKIP] 359.9 uses the native sink; the legacy Hermes stub tables are gone")
 
     print("=== NATIVE CHAT COSMETICS ===")
     patch_chat_cosmetic_accessors(base)

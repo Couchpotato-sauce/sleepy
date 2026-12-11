@@ -12,6 +12,7 @@ Usage: system-font.py <decompiled-base-dir>
 import os
 import re
 import sys
+import tempfile
 
 NEW_CALL = (
     "invoke-static {p0, p1, p2, p3}, "
@@ -90,8 +91,18 @@ def main() -> int:
     end = locals_match.end()
     patched = text[:end] + "\n" + INJECT + text[end:]
     try:
-        with open(path, "w", encoding="utf-8") as target:
-            target.write(patched)
+        directory = os.path.dirname(path) or "."
+        fd, tmp = tempfile.mkstemp(prefix=".sleepy-", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as target:
+                target.write(patched)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
     except OSError as error:
         print(f"[FAIL] font: {error}")
         return 1

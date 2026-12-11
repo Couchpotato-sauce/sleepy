@@ -1117,6 +1117,7 @@ struct NodeInfo {
     non_cosmetic_anim_id: bool,
     has_row_actions: bool,
     has_stream_id: bool,
+    call_surface: bool,
     has_non_cosmetic_media: bool,
     has_non_cosmetic_anim_props: bool,
     has_widget_anim_props: bool,
@@ -1586,6 +1587,47 @@ fn has_token_seq(tokens: &[String], seq: &[&str], plural_last: bool) -> bool {
                 tail[0] == last
             }
     })
+}
+
+/// Ids for a live call, its participant tiles and its PiP surfaces. These
+/// subtrees are kept out of every cosmetic hide path; a zero-sized video
+/// surface loses its snapshot and the tile stays black while audio runs.
+fn is_call_surface_id(aid: &str) -> bool {
+    let tokens = tokenize_id(aid);
+    let compact: String = aid
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    has_token_seq(&tokens, &["voice", "pip"], false)
+        || has_token_seq(&tokens, &["call", "tile"], false)
+        || has_token_seq(&tokens, &["call", "view"], false)
+        || has_token_seq(&tokens, &["call", "participant"], true)
+        || has_token_seq(&tokens, &["call", "row"], false)
+        || has_token_seq(&tokens, &["call", "header"], false)
+        || has_token_seq(&tokens, &["call", "list"], false)
+        || has_token_seq(&tokens, &["video", "tile"], false)
+        || has_token_seq(&tokens, &["video", "participant"], true)
+        || has_token_seq(&tokens, &["video", "call"], false)
+        || has_token_seq(&tokens, &["participant", "tile"], false)
+        || has_token_seq(&tokens, &["incoming", "call"], false)
+        || [
+            "voicepip",
+            "callrow",
+            "callheader",
+            "calltile",
+            "callview",
+            "participanttile",
+            "videotile",
+            "incomingcall",
+            "pipwindow",
+            "pipparticipant",
+            "pipcover",
+            "pipsnapshot",
+            "screenshare",
+        ]
+        .iter()
+        .any(|needle| compact.contains(needle))
 }
 
 /// Subtree-wide exclusions: user-authored message content, forum/topic tags,
@@ -2785,6 +2827,8 @@ impl UiTree {
             || info.has_row_actions
             || info.excluded_subtree
             || info.has_stream_id
+            || info.call_surface
+            || self.is_in_call_context(parent_id)
         {
             return false;
         }
@@ -2884,6 +2928,7 @@ impl UiTree {
             if id_props(props).any(is_avatar_id) {
                 info.is_avatar = true;
             }
+            info.call_surface |= id_props(props).any(is_call_surface_id);
             info.has_non_cosmetic_id |= id_props(props).any(|a| {
                 ![
                     "tag",
@@ -3209,6 +3254,24 @@ impl UiTree {
         false
     }
 
+    /// Whether this node is, or lives under, a call or PiP surface.
+    fn is_in_call_context(&self, id: i32) -> bool {
+        let mut cur = Some(id);
+        for _ in 0..16 {
+            let Some(node_id) = cur else {
+                break;
+            };
+            let Some(info) = self.nodes.get(&node_id) else {
+                break;
+            };
+            if info.call_surface {
+                return true;
+            }
+            cur = info.parent;
+        }
+        false
+    }
+
     fn is_cosmetic_anim_in_context(&self, id: i32) -> bool {
         let Some(info) = self.nodes.get(&id) else {
             return false;
@@ -3225,6 +3288,7 @@ impl UiTree {
             || info.has_widget_anim_props
             || info.non_cosmetic_anim_id
             || self.is_in_excluded_context(id)
+            || self.is_in_call_context(id)
         {
             return false;
         }
@@ -3657,6 +3721,7 @@ impl UiTree {
             || info.excluded_surface
             || info.non_server_tag_surface
             || self.is_in_excluded_context(id)
+            || self.is_in_call_context(id)
             || self.is_in_non_server_tag_context(id)
             || self.has_non_server_tag_descendant(id, 4)
             || !(1..=4).contains(&info.children.len())
@@ -3696,7 +3761,9 @@ impl UiTree {
                     && !c.is_banner
                     && !c.excluded_subtree
                     && !c.has_stream_id
+                    && !c.call_surface
                     && !c.has_non_cosmetic_media
+                    && !self.is_in_call_context(child_id)
                     && (!c.is_row_name_text
                         || self.is_node_direct_tag(child_id)
                         || self.is_tag_text_leaf(child_id, 0))
@@ -3749,6 +3816,13 @@ impl UiTree {
         let mut newly_hidden = HashSet::new();
         let mark_hidden =
             |tree: &mut UiTree, newly: &mut HashSet<i32>, id: i32, cosmetic: bool| -> bool {
+                if tree
+                    .nodes
+                    .get(&id)
+                    .is_some_and(|n| n.call_surface || n.has_stream_id)
+                {
+                    return false;
+                }
                 if cosmetic {
                     if let Some(n) = tree.nodes.get_mut(&id) {
                         n.cosmetic_hidden = true;
@@ -3763,7 +3837,7 @@ impl UiTree {
             };
 
         for &id in &candidates {
-            let excluded = self.is_in_excluded_context(id);
+            let excluded = self.is_in_excluded_context(id) || self.is_in_call_context(id);
             let anim_ctx = flags.decorations && self.is_cosmetic_anim_in_context(id);
             let Some(info) = self.nodes.get(&id).cloned() else {
                 continue;
@@ -3812,7 +3886,10 @@ impl UiTree {
             }
 
             for &id in &candidates {
-                if self.hidden.contains(&id) || self.is_in_excluded_context(id) {
+                if self.hidden.contains(&id)
+                    || self.is_in_excluded_context(id)
+                    || self.is_in_call_context(id)
+                {
                     continue;
                 }
                 let Some(info) = self.nodes.get(&id).cloned() else {
@@ -3854,7 +3931,10 @@ impl UiTree {
             }
 
             for &id in &candidates {
-                if self.hidden.contains(&id) || self.is_in_excluded_context(id) {
+                if self.hidden.contains(&id)
+                    || self.is_in_excluded_context(id)
+                    || self.is_in_call_context(id)
+                {
                     continue;
                 }
                 let Some(info) = self.nodes.get(&id) else {
@@ -3875,7 +3955,7 @@ impl UiTree {
             }
 
             for &id in &candidates {
-                if self.is_in_excluded_context(id) {
+                if self.is_in_excluded_context(id) || self.is_in_call_context(id) {
                     continue;
                 }
                 let Some(children) = self.nodes.get(&id).map(|n| n.children.clone()) else {
@@ -4028,21 +4108,27 @@ fn filter_segment(
         match op {
             Op::Create { id, props, .. } | Op::Update { id, props } => {
                 if tree.hidden.contains(id) {
-                    let info = tree.nodes.get(id);
-                    // A hidden node that carries real media, a stream id or a
-                    // protected surface keeps its media props and playback:
-                    // zero-sizing it is the hide; stripping the source would
-                    // blank a video tile the host still owns.
-                    let real_media = info.is_some_and(|n| {
-                        n.has_non_cosmetic_media || n.has_stream_id || n.protected
-                    });
-                    let strip_media = !real_media
-                        && info.is_some_and(|n| n.cosmetic_hidden || n.kind.is_anim_or_image());
-                    let stop_anim =
-                        !real_media && info.is_some_and(|n| n.kind.is_anim_or_image());
-                    apply_hide(props, strip_media, stop_anim);
-                    *collapsed += 1;
-                    *changed = true;
+                    if tree.nodes.get(id).is_some_and(|n| n.call_surface) {
+                        // A call surface must never be zero-sized by a stale
+                        // hide decision; the mirror is the only source here.
+                        tree.hidden.remove(id);
+                    } else {
+                        let info = tree.nodes.get(id);
+                        // A hidden node that carries real media, a stream id or a
+                        // protected surface keeps its media props and playback:
+                        // zero-sizing it is the hide; stripping the source would
+                        // blank a video tile the host still owns.
+                        let real_media = info.is_some_and(|n| {
+                            n.has_non_cosmetic_media || n.has_stream_id || n.protected
+                        });
+                        let strip_media = !real_media
+                            && info.is_some_and(|n| n.cosmetic_hidden || n.kind.is_anim_or_image());
+                        let stop_anim =
+                            !real_media && info.is_some_and(|n| n.kind.is_anim_or_image());
+                        apply_hide(props, strip_media, stop_anim);
+                        *collapsed += 1;
+                        *changed = true;
+                    }
                 }
             }
             Op::Children { .. } | Op::ChildEdits { .. } => {
@@ -4181,7 +4267,7 @@ fn process_node_props(
 /// Id and label markers of a call, video or PiP surface. A batch that carries
 /// one is forwarded untouched: a bad hide can blank the call view while the
 /// audio session keeps running, and PiP can lose its surface.
-const CALL_SURFACE_MARKERS: [&[u8]; 20] = [
+const CALL_SURFACE_MARKERS: [&[u8]; 37] = [
     b"picture-in-picture",
     b"pictureinpicture",
     b"call-tile",
@@ -4202,6 +4288,23 @@ const CALL_SURFACE_MARKERS: [&[u8]; 20] = [
     b"pipwindow",
     b"pip-participant",
     b"pipparticipant",
+    b"voicepip",
+    b"pipcover",
+    b"pip-cover",
+    b"pipsnapshot",
+    b"pip-snapshot",
+    b"callrow",
+    b"call-row",
+    b"callheader",
+    b"call-header",
+    b"calllist",
+    b"call-list",
+    b"participanttile",
+    b"participant-tile",
+    b"videotile",
+    b"video-tile",
+    b"incomingcall",
+    b"incoming-call",
 ];
 
 fn touches_call_surface(batch: &[u8]) -> bool {
@@ -4213,6 +4316,12 @@ fn touches_call_surface(batch: &[u8]) -> bool {
         && !has_ignore_ascii_case(batch, b"pip")
         && !has_ignore_ascii_case(batch, b"picture")
         && !has_ignore_ascii_case(batch, b"screen")
+        && !has_ignore_ascii_case(batch, b"voice")
+        && !has_ignore_ascii_case(batch, b"video")
+        && !has_ignore_ascii_case(batch, b"participant")
+        && !has_ignore_ascii_case(batch, b"tile")
+        && !has_ignore_ascii_case(batch, b"stage")
+        && !has_ignore_ascii_case(batch, b"incoming")
     {
         return false;
     }
@@ -4278,7 +4387,13 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
         warn!("quiet: UI batch/tree over cap; UI filtering off until restart");
         return Action::Pass;
     }
-    let mut out_ops = Vec::with_capacity(ops.len());
+    // Record where each op goes without cloning the batch. Most batches end
+    // as `Action::Pass`, so the deep clone is only materialized on change.
+    enum Piece {
+        Slice(usize, usize),
+        Op(Op),
+    }
+    let mut pieces = Vec::with_capacity(ops.len());
     let mut start = 0usize;
 
     while start < ops.len() {
@@ -4295,14 +4410,14 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
                 &mut changed,
                 &mut collapsed,
             );
-            out_ops.extend(ops[start..end].iter().cloned());
-            out_ops.extend(extra);
+            pieces.push(Piece::Slice(start, end));
+            pieces.extend(extra.into_iter().map(Piece::Op));
         }
         if let Some(at) = root_at {
             // A new tree can reuse ids; stale tree and collapse decisions must go.
             tree.clear();
             reset_sleepy_row();
-            out_ops.push(ops[at].clone());
+            pieces.push(Piece::Op(ops[at].clone()));
             start = at + 1;
         } else {
             break;
@@ -4316,6 +4431,13 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
     if !changed {
         Action::Pass
     } else {
+        let mut out_ops = Vec::with_capacity(ops.len());
+        for piece in pieces {
+            match piece {
+                Piece::Slice(from, to) => out_ops.extend(ops[from..to].iter().cloned()),
+                Piece::Op(op) => out_ops.push(op),
+            }
+        }
         if out_ops.iter().any(|op| {
             matches!(
                 op,
@@ -5149,9 +5271,45 @@ mod tests {
             "PictureInPicture",
             "PIPWindow",
             "ScreenShare",
+            "VoicePipSnapshot",
+            "voicePipCover",
+            "callrow",
+            "call-row",
+            "callHeader",
+            "call-list-row",
+            "participant-tile",
+            "ParticipantTile",
+            "videoTile",
+            "incoming-call",
         ] {
             let data = batch(&[create(1, aid)]);
             assert!(matches!(filter_ops(&data), Action::Pass), "{aid}");
+        }
+    }
+
+    #[test]
+    fn call_surface_id_detector_covers_unseparated_and_camel_case() {
+        for aid in [
+            "VoicePipSnapshot",
+            "voicePipCover",
+            "callrow",
+            "callRow",
+            "call-header",
+            "ParticipantTile",
+            "voice-pip:33",
+            "incomingCall",
+            "videoTile",
+        ] {
+            assert!(super::is_call_surface_id(aid), "{aid}");
+        }
+        for aid in [
+            "callback-settings",
+            "participant-settings",
+            "voice-channel",
+            "voice-participant:33",
+            "stage-section",
+        ] {
+            assert!(!super::is_call_surface_id(aid), "{aid}");
         }
     }
 

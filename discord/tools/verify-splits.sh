@@ -3,9 +3,9 @@
 #
 # Usage: verify-splits.sh <version-dir>
 #
-# The sums file is read from the extracted directory or from
-# downloads/tracker-<version>/SHA256SUMS in the repository root. A missing or
-# mismatched file fails closed.
+# The sums file is read only from the repository's downloads directory. The
+# extracted tree is hostile input, so a sums file placed there must never
+# decide whether the splits are trusted.
 set -eu
 if [ "$#" -ne 1 ]; then
   echo "usage: verify-splits.sh <version-dir>" >&2
@@ -18,16 +18,13 @@ APK="$VDIR/apk/extracted"
   exit 1
 }
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-SUMS=""
-for candidate in "$APK/SHA256SUMS" \
-  "$ROOT/downloads/tracker-$(basename "$VDIR")/SHA256SUMS"; do
-  if [ -f "$candidate" ]; then
-    SUMS=$candidate
-    break
-  fi
-done
-if [ -z "$SUMS" ]; then
-  echo "[verify] no SHA256SUMS for $(basename "$VDIR"); refusing unverified splits" >&2
+SUMS="$ROOT/downloads/tracker-$(basename "$VDIR")/SHA256SUMS"
+if [ ! -f "$SUMS" ]; then
+  echo "[verify] no pinned SHA256SUMS for $(basename "$VDIR"); refusing unverified splits" >&2
+  exit 1
+fi
+if awk '{print $2}' "$SUMS" | grep -Eq '(^/|(^|/)\.\.($|/))'; then
+  echo "[verify] $SUMS names a path outside the split directory; refusing" >&2
   exit 1
 fi
 if ! (cd "$APK" && sha256sum --check --quiet --strict "$SUMS"); then

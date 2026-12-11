@@ -21,6 +21,7 @@ secure-value encryption) are untouched.
 import os
 import re
 import sys
+import tempfile
 
 UNWRAP = re.compile(
     r"    invoke-static \{v6, v1\}, Lcom/discord/nativeapp/modules/\w+;->\w"
@@ -34,7 +35,7 @@ WRAP = re.compile(
     r"(?:\s*\.line \d+\n)*"
     r"    move-result-object v0\n"
 )
-# The accessor is `c()` on 359.7; R8 may rename it again.
+# The accessor is `c()` on 359.9; R8 may rename it again.
 METHOD = re.compile(
     r"\.method public (?:final )?\w+\(\)"
     r"Ljavax/crypto/spec/SecretKeySpec;"
@@ -100,8 +101,18 @@ def main() -> int:
     )
     body = WRAP.sub("    move-object v0, v1\n", body, count=1)
     s = s[:start] + body + s[end:]
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(s)
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".sleepy-", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(s)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     print(f"  [OK] {os.path.relpath(path, base)} c() keeps the data key stable")
     return 0
 

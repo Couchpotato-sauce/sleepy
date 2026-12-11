@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Patch the Discord 359.7 (359207) native privacy sites.
+"""Patch the Discord 359.9 (359209) native privacy sites.
 
-359.7 keeps only the external-reports host as the native egress; the Java,
+359.9 keeps only the external-reports host as the native egress; the Java,
 dex and network rules cover the rest.
 
 Usage: phoenix.py <decompiled-base-dir>
@@ -10,8 +10,25 @@ Usage: phoenix.py <decompiled-base-dir>
 import os
 import re
 import sys
+import tempfile
 
 HOST = "lib/arm64-v8a/liblibdiscord_wasm_host.so"
+
+
+def write_atomic(path, data):
+    """Replace a decoded file without writing through a planted symlink."""
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".sleepy-", dir=directory)
+    try:
+        with os.fdopen(fd, "wb") as target:
+            target.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 REPORTS = (
     b"https://phoenix-external-reports.vibeyard.tools",
@@ -36,10 +53,10 @@ def main():
     base = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
     print("=== PHOENIX NATIVE TELEMETRY / LOGS ===")
     version = build_version(base)
-    if version != "359207":
+    if version != "359209":
         print(
             f"  [FAIL] unsupported Discord build {version or 'unknown'}; "
-            "only 359207 is supported"
+            "only 359209 is supported"
         )
         return 1
     path = os.path.join(base, HOST)
@@ -73,8 +90,7 @@ def main():
     for at in found:
         data[at : at + len(replacement)] = replacement
     print(f"  [OK] {label} ({', '.join(f'{at:#x}' for at in found)})")
-    with open(path, "wb") as target:
-        target.write(data)
+    write_atomic(path, data)
     return 0
 
 

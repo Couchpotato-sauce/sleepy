@@ -119,7 +119,7 @@ cd "$PLUGIN"
 export CC_aarch64_linux_android="$BIN/aarch64-linux-android28-clang"
 export AR_aarch64_linux_android="$BIN/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/clang"
-# 359207 no longer links liblog. The sink is injected by renaming the host's
+# 359209 no longer links liblog. The sink is injected by renaming the host's
 # libjnigraphics DT_NEEDED entry, so keep that dependency for the host's
 # AndroidBitmap imports.
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-Clink-arg=--target=aarch64-linux-android28 -Clink-arg=-Wl,-z,max-page-size=16384 -Clink-arg=-Wl,--gc-sections -Clink-arg=-Wl,--icf=safe -Clink-arg=-Wl,-O2 -Clink-arg=-Wl,--no-as-needed -Clink-arg=-ljnigraphics"

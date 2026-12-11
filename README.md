@@ -37,7 +37,7 @@ hashes and measurements.
 
 | Workload | Result |
 | --- | ---: |
-| Stripped 101441 loader size (`c567ae9d…`) | 1,196,288 bytes |
+| Stripped 101441 loader size (`f1cf32cc…`) | 1,196,560 bytes |
 | Warm loader prepare, 101441 with the packaged seed | 3.4 ms (19 reused) |
 | Cold loader prepare, 101441 sandbox | 769.7 ms |
 | Store persist write bench, 120 s synthetic replay | 24.4 MB → 3.86 MB (-84.2%) |

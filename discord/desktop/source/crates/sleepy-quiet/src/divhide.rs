@@ -77,6 +77,15 @@ const UPSELL_PREFIXES: &[u8] = packed!(
    "server-tag-upsell",
    "profile-upsell",
    "profile-checkpoint-",
+   "checkpoint-",
+   "acct-checkpoint",
+   "checkpoint_2026",
+   "settings-nitro",
+   "settings-shop",
+   "settings-gift",
+   "settings-subscription",
+   "settings-premium",
+   "settings-family",
    "guild-profile-cta",
    "collectibles-shop",
    "storefront-",
@@ -175,6 +184,7 @@ const PROFILE_DIVIDER_PREFIXES: &[u8] = packed!(
 
 fn is_profile_divider(id: &[u8]) -> bool {
    starts_with_any(id, PROFILE_DIVIDER_PREFIXES)
+      || (id.starts_with(b"profile-") && contains_ignore_ascii_case(id, b"divider"))
 }
 
 fn starts_with_any(id: &[u8], prefixes: &[u8]) -> bool {
@@ -312,6 +322,9 @@ const BOOST_PREFIXES: &[u8] = packed!(
    "boost-banner",
    "boost-progress",
    "guild-boost",
+   "guild-header-boost",
+   "guild-header-popout-boost",
+   "server-boost",
    "premium-guild-",
    "guild.action:premium_progress_bar",
    "guild-premium-progress-bar",
@@ -1201,11 +1214,36 @@ mod tests {
 
    #[test]
    fn hides_the_checkpoint_profile_promo() {
-      assert!(is_row(b"profile-checkpoint-123"));
-      assert!(is_row(b"profile-checkpoint-card"));
-      assert!(!is_row(b"checkpoint-intro-popover-card"));
-      assert!(!is_row(b"checkpoint-share-card-1"));
-      assert!(!is_row(b"checkpoint-music"));
+      for id in [
+         &b"profile-checkpoint-123"[..],
+         &b"profile-checkpoint-card"[..],
+         &b"checkpoint-intro-popover-card"[..],
+         &b"checkpoint-share-card-1"[..],
+         &b"checkpoint-music"[..],
+         &b"checkpoint-spinner"[..],
+         &b"acct-checkpoint"[..],
+      ] {
+         assert!(is_row(id), "{:?} was kept", String::from_utf8_lossy(id));
+      }
+      assert!(!is_row(b"checkpointed"));
+      assert!(!is_row(b"Reset Checkpoint"));
+   }
+
+   #[test]
+   fn hides_settings_nitro_and_shop_rows() {
+      for id in [
+         &b"settings-nitro"[..],
+         &b"settings-nitro-row"[..],
+         &b"settings-shop"[..],
+         &b"settings-gift"[..],
+         &b"settings-subscription"[..],
+         &b"settings-premium"[..],
+         &b"settings-family-center"[..],
+      ] {
+         assert!(is_row(id), "{:?} was kept", String::from_utf8_lossy(id));
+      }
+      assert!(!is_row(b"settings-appearance"));
+      assert!(!is_row(b"settings-voice"));
    }
 
    #[test]
@@ -1219,8 +1257,8 @@ mod tests {
       assert!(classify(b"bp-levels", flags).hidden());
       assert!(classify(b"bp-boost-info", flags).hidden());
       assert!(classify(b"profile-checkpoint-card", flags).hidden());
+      assert!(classify(b"checkpoint-share-card-1", flags).hidden());
       assert!(classify(b"profile-voice-divider", flags).hidden());
-      assert!(!classify(b"checkpoint-share-card-1", flags).hidden());
       assert!(!classify(b"component-divider-1", flags).hidden());
       let off = config::Flags::default();
       assert!(!classify(b"bp-levels", off).hidden());
@@ -1235,6 +1273,9 @@ mod tests {
          &b"profile-live-divider-1-2-3"[..],
          &b"profile-voice-divider"[..],
          &b"profile-stream-divider"[..],
+         &b"profile-stream-previewdivider"[..],
+         &b"profile-online-divider"[..],
+         &b"profile-role-divider"[..],
       ] {
          assert!(
             super::is_profile_divider(id),
@@ -1269,6 +1310,8 @@ mod tests {
       assert!(is_boost(b"gb-recommended-card"));
       assert!(is_boost(b"gb-video-card"));
       assert!(is_boost(b"guild-header-coachmark"));
+      assert!(is_boost(b"server-boost"));
+      assert!(is_boost(b"guild-header-boost-count"));
       assert!(is_shop(b"guild-shop-tab"));
       assert!(is_shop(b"Shop"));
       assert!(is_shop(b"store-row"));

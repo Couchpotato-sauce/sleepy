@@ -20,9 +20,9 @@ Updated: 2026-12-11
       the GPUI builders are a verified exact-address recipe; the nine tag
       branches, store-persist sites and boost-header branch are re-derived.
       The channel-list marker, seek, reveal and layout-animation patches are
-      removed at the owner's request. Loader `c567ae9d…` (1,196,288 bytes),
+      removed at the owner's request. Loader `f1cf32cc…` (1,196,560 bytes),
       seed `fa9720ca…` (32,487 bytes, 19 entries) and package
-      `0.1.0.101441-1` (`53f2aaa2…`) are built; the rootless install carries
+      `0.1.0.101441-1` (`f39d7577…`) are built; the rootless install carries
       them. See the [101441 note](discord/reference/desktop-101441-2026-12-11.md).
 - [x] **Run the final 101441 audits.**
       OWASP ASVS, CWE, the Google developer style checks, dead-code removal,

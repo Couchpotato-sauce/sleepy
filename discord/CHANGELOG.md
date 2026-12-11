@@ -18,8 +18,9 @@ Write entries for the reader, not for the author:
 
 ### Changed
 
+- Your Android access gate opens on 359209: the boolean evaluator at `0xcdc344` is patched alongside the older Option evaluator, so both access experiments resolve true.
 - Your Android client no longer turns black when you switch calls: the manifest's PiP-off build now skips the native PiP entry and rejects the React PiP request after cleaning its cover, call/PiP UI ids are protected from cosmetic hides, and forwarded call batches still update the UI mirror so later marker-less updates cannot blank a tile.
-- **You can build for Discord 359.9 Alpha (`359209`) on arm64.** The tracker base and splits verify, the blocklist profile follows the `m90` OkHttp package with the `y0` chain proceed and the `jg/p` stats registration, the suite applies 67 targets with no failures, and the unsigned APK is `c414d170…` (249,356,192 bytes). See the [359209 note](reference/android-359209-2026-12-11.md).
+- **You can build for Discord 359.9 Alpha (`359209`) on arm64.** The tracker base and splits verify, the blocklist profile follows the `m90` OkHttp package with the `y0` chain proceed and the `jg/p` stats registration, the suite applies 67 targets with no failures, and the unsigned APK is `4bfcf24a…` (249,431,836 bytes). See the [359209 note](reference/android-359209-2026-12-11.md).
 - **The 359.9 Phoenix access gate opens at `libapp.so:0x217b834`.** The patch writes `Some(true)` after checking the evaluator prologue and its `2026-11-phoenix-app-access` reference. No phone was attached, so signing and install remain.
 - **Older Android build material is gone.** The 359207 working tree, archived APKs, older tracker downloads and `reference/legacy` tree are removed; the patch suite accepts 359209 only and the current tracker source stays in `downloads/tracker-359209/`.
 - **Only Discord 359.9 (`359209`) is supported now.** The 359.7 and older patch profiles and version gates are gone; the older dated notes stay as history.

@@ -321,6 +321,7 @@ impl RefIndex {
 /// `mov [base + d], ptr; lea vt, [rip + vtable]; mov [base + d + 8], vt`,
 /// storing an `Rc<dyn Fn>`, and the `mov ecx, size` of the return copy that
 /// may follow within 16 bytes.
+#[cfg(any(feature = "sigscan", test))]
 fn rc_store(code: &[u8]) -> Option<(usize, Option<usize>)> {
    // `mov [base + disp], src` as `(base, src, disp, len)`.
    let mem = |at: usize| -> Option<(u8, u8, usize, usize)> {
@@ -1407,8 +1408,6 @@ pub struct Gpui {
    pub switch_new: usize,
    pub switch_into_div: usize,
    pub alloc_or_oom: usize,
-   /// `Switch::on_change`; its `Rc` store locates the field and the size.
-   pub switch_on_change: usize,
 }
 
 /// The GPUI and Mana builders on the verified 2.0.101441 image.
@@ -1432,8 +1431,6 @@ fn gpui_101441(image: &Image<'_>) -> Found<Gpui> {
    const SWITCH_INTO_DIV: Pattern =
       Pattern::new("41 57 41 56 53 48 81 EC E0 02 00 00 48 89 F3 49 89 FE");
    const ALLOC_OR_OOM: Pattern = Pattern::new("41 56 53 50 49 89 F6 48 89 FB 48 8B 35");
-   const SWITCH_ON_CHANGE: Pattern =
-      Pattern::new("41 57 41 56 41 55 41 54 53 49 89 CC 49 89 D5 48 89 F3 49 89 FE");
 
    /// `mov byte ptr [rax + display], 1`: the style field `Div::flex` sets.
    const DISPLAY_FLEX: [u8; 7] = [0xC6, 0x80, 0x8F, 0x02, 0x00, 0x00, 0x01];
@@ -1486,7 +1483,6 @@ fn gpui_101441(image: &Image<'_>) -> Found<Gpui> {
    let switch_new = find("Switch::new", 0x1122_3e8a, 390, SWITCH_NEW)?;
    let switch_into_div = find("Switch::into_div", 0x0a50_55be, 202, SWITCH_INTO_DIV)?;
    let alloc_or_oom = find("alloc_or_oom", 0xfef_684a, 92, ALLOC_OR_OOM)?;
-   let switch_on_change = find("Switch::on_change", 0x0a46_f5ea, 221, SWITCH_ON_CHANGE)?;
 
    // The nearest `Location` load before the first row's `Div::new`, used to
    // recheck a cached `div_new` edge.
@@ -1521,7 +1517,6 @@ fn gpui_101441(image: &Image<'_>) -> Found<Gpui> {
       switch_new,
       switch_into_div,
       alloc_or_oom,
-      switch_on_change,
    })
 }
 
@@ -1803,16 +1798,15 @@ pub fn gpui_settings_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SettingsLay
 /// cached style result can be reused without decoding the big Debug function
 /// again.
 pub fn gpui_switch_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SwitchLayout> {
+   // `Switch::new` builds a 0x258-byte Mana `Switch` and clears the action
+   // `Option<Rc>` at 0x240. The 0x3c0 store belongs to a different component
+   // and is never copied by `Switch::into_div`.
+   const SWITCH_SIZE: usize = 0x258;
+   const ON_CHANGE: usize = 0x240;
    if !is_101441(image) {
       return Err("no Switch layout recipe for this build".to_owned());
    }
-   let code = function_code(image, gpui.switch_on_change, "Switch::on_change")?;
-   let (on_change, switch_size) = rc_store(code).ok_or("Switch::on_change Rc store not found")?;
-   let switch_size = fits(
-      "Switch",
-      switch_size.ok_or("Switch::on_change return copy not found")?,
-      layout::SCRATCH_CAP,
-   )?;
+   let switch_size = fits("Switch", SWITCH_SIZE, layout::SCRATCH_CAP)?;
    // `Switch::new` clears seven `Option<SharedString>` fields; the label and
    // the description are the first two, and their sentinel stores are the
    // field offsets the settings page writes.
@@ -1823,17 +1817,23 @@ pub fn gpui_switch_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SwitchLayout>
       new.windows(store.len()).any(|window| window == store)
    };
    let (label, description) = (0x98_usize, 0xB0_usize);
-   if !cleared(0x98) || !cleared(0xB0) {
-      return Err("Switch::new no longer clears the label fields".to_owned());
+   let clears_action = [
+      0x48_u8, 0xC7, 0x83, 0x40, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+   ];
+   if !cleared(0x98)
+      || !cleared(0xB0)
+      || !new.windows(clears_action.len()).any(|w| w == clears_action)
+   {
+      return Err("Switch::new no longer clears its label and action fields".to_owned());
    }
-   if label.max(description) + 24 > switch_size || on_change + 16 > switch_size {
+   if label.max(description) + 24 > switch_size || ON_CHANGE + 16 > switch_size {
       return Err("Switch fields sit past the Switch".to_owned());
    }
    Ok(SwitchLayout {
       size: switch_size,
       label,
       description,
-      on_change,
+      on_change: ON_CHANGE,
    })
 }
 

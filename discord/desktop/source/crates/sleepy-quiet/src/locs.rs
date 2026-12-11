@@ -423,7 +423,6 @@ fn gpui_ok(image: &Image<'_>, gpui: &Gpui) -> bool {
       gpui.switch_new,
       gpui.switch_into_div,
       gpui.alloc_or_oom,
-      gpui.switch_on_change,
    ];
    code.into_iter().all(|addr| image.is_function(addr))
       && image.read(gpui.caller_loc, 1).is_some()

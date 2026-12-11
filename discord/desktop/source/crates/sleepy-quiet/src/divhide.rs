@@ -79,6 +79,9 @@ const UPSELL_PREFIXES: &[u8] = packed!(
    "profile-checkpoint-",
    "checkpoint-",
    "acct-checkpoint",
+   "account-checkpoint",
+   "checkpoint-menu",
+   "checkpoint-list-item",
    "checkpoint_2026",
    "settings-nitro",
    "settings-shop",
@@ -184,7 +187,29 @@ const PROFILE_DIVIDER_PREFIXES: &[u8] = packed!(
 
 fn is_profile_divider(id: &[u8]) -> bool {
    starts_with_any(id, PROFILE_DIVIDER_PREFIXES)
-      || (id.starts_with(b"profile-") && contains_ignore_ascii_case(id, b"divider"))
+      || (contains_ignore_ascii_case(id, b"profile")
+         && contains_ignore_ascii_case(id, b"divider"))
+      || (contains_ignore_ascii_case(id, b"hosted")
+         && contains_ignore_ascii_case(id, b"divider"))
+}
+
+/// The checkpoint surfaces use both `checkpoint-*` ids and CamelCase hosted
+/// component names such as `CheckpointProfileEntrypoint`. Match those
+/// compounds without hiding unrelated text like `checkpointed`.
+fn is_checkpoint_id(id: &[u8]) -> bool {
+   const NEEDLES: &[&[u8]] = &[
+      b"checkpointprofile",
+      b"checkpoint-profile",
+      b"checkpointcard",
+      b"checkpoint-card",
+      b"checkpointuser",
+      b"checkpoint-user",
+      b"checkpoint2026",
+      b"acctcheckpoint",
+   ];
+   NEEDLES
+      .iter()
+      .any(|needle| contains_ignore_ascii_case(id, needle))
 }
 
 fn starts_with_any(id: &[u8], prefixes: &[u8]) -> bool {
@@ -212,7 +237,7 @@ fn is_decoration(id: &[u8]) -> bool {
 }
 
 pub(crate) fn is_row(id: &[u8]) -> bool {
-   starts_with_any(id, UPSELL_PREFIXES) || is_orb(id)
+   starts_with_any(id, UPSELL_PREFIXES) || is_orb(id) || is_checkpoint_id(id)
 }
 
 fn is_orb(id: &[u8]) -> bool {
@@ -428,6 +453,60 @@ pub fn install(image: &Image<'static>) {
    install_element_id(image);
    install_named_integer(image);
    install_message_badge(image);
+   install_profile_divider_patch(image);
+}
+
+/// The profile section divider is a Mana component: it hashes its
+/// `divider-hold` id, so the GPUI id hooks never see it. Its callers treat the
+/// `2` return tag as "no element" and skip adding the divider. Take that exit
+/// after the component has initialised its context, before it builds the
+/// element. Only this build's profile view calls the component.
+fn install_profile_divider_patch(image: &Image<'static>) {
+   const START: usize = 0x0b41_c1d7;
+   const SITE: usize = 0x0b41_c281;
+   const EXIT: usize = 0x0b41_c3ae;
+   const START_BYTES: [u8; 16] = [
+      0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00,
+      0x00,
+   ];
+   const SITE_BYTES: [u8; 7] = [0x49, 0x81, 0xC5, 0xD8, 0x07, 0x00, 0x00];
+   const EXIT_BYTES: [u8; 4] = [0xC6, 0x43, 0x10, 0x02];
+   if !phoenix_sigs::desktop::is_101441(image) || !config::flags().profile_dividers {
+      return;
+   }
+   let Some(base) = image.segments.first().map(|segment| segment.addr) else {
+      return;
+   };
+   let start = base + START;
+   let site = base + SITE;
+   let exit = base + EXIT;
+   if image.read(start, START_BYTES.len()) != Some(&START_BYTES)
+      || image.read(site, SITE_BYTES.len()) != Some(&SITE_BYTES)
+      || image.read(exit, EXIT_BYTES.len()) != Some(&EXIT_BYTES)
+   {
+      log::warn!("div rows: profile divider component changed; leaving it stock");
+      return;
+   }
+   let (Ok(exit_i), Ok(next_i)) = (i64::try_from(exit), i64::try_from(site + 5)) else {
+      return;
+   };
+   let Ok(rel) = i32::try_from(exit_i - next_i) else {
+      return;
+   };
+   let patch = divider_jump(rel);
+   // SAFETY: the exact 101441 divider component and its "no element" exit were
+   // checked above; the five-byte jump replaces a complete instruction.
+   match unsafe { image.write_code(site, &patch) } {
+      Ok(()) => log::info!("div rows: profile dividers return empty"),
+      Err(err) => log::warn!("div rows: profile divider patch failed: {err}"),
+   }
+}
+
+fn divider_jump(rel: i32) -> [u8; 5] {
+   let mut patch = [0u8; 5];
+   patch[0] = 0xE9;
+   patch[1..].copy_from_slice(&rel.to_le_bytes());
+   patch
 }
 
 /// The `Div::id(ElementId)` monomorphizations take the id struct by pointer,
@@ -990,8 +1069,8 @@ unsafe fn detour_elem(
 #[cfg(test)]
 mod tests {
    use super::{
-      Image, classify, element_name, is_boost, is_decoration, is_orb, is_row, is_server_tag,
-      is_shop, is_staff,
+      Image, classify, divider_jump, element_name, is_boost, is_decoration, is_orb,
+      is_profile_divider, is_row, is_server_tag, is_shop, is_staff,
    };
    use crate::config;
 
@@ -1222,11 +1301,49 @@ mod tests {
          &b"checkpoint-music"[..],
          &b"checkpoint-spinner"[..],
          &b"acct-checkpoint"[..],
+         &b"account-checkpoint-menu"[..],
+         &b"account-checkpoint-list-item"[..],
+         &b"CheckpointProfileEntrypoint"[..],
+         &b"CheckpointUserProfilePopoutCard"[..],
+         &b"hosted-checkpoint-profile-entrypoint-1"[..],
+         &b"Checkpoint2026ForwardPreview"[..],
       ] {
          assert!(is_row(id), "{:?} was kept", String::from_utf8_lossy(id));
       }
       assert!(!is_row(b"checkpointed"));
       assert!(!is_row(b"Reset Checkpoint"));
+   }
+
+   #[test]
+   fn profile_divider_patch_jumps_to_the_empty_exit() {
+      assert_eq!(divider_jump(0x128), [0xE9, 0x28, 0x01, 0x00, 0x00]);
+   }
+
+   #[test]
+   fn matches_case_insensitive_profile_dividers_without_other_dividers() {      for id in [
+         &b"profile-voice-divider"[..],
+         &b"ProfileVoiceDivider"[..],
+         &b"hosted-profile-live-divider-1-2"[..],
+         &b"hosted-divider-1"[..],
+         &b"profile-stream-previewdivider"[..],
+      ] {
+         assert!(
+            is_profile_divider(id),
+            "{:?} was kept",
+            String::from_utf8_lossy(id)
+         );
+      }
+      for id in [
+         &b"component-divider-1"[..],
+         &b"divider-hold"[..],
+         &b"profile-card-header"[..],
+      ] {
+         assert!(
+            !is_profile_divider(id),
+            "{:?} was hidden",
+            String::from_utf8_lossy(id)
+         );
+      }
    }
 
    #[test]

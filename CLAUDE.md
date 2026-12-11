@@ -54,10 +54,10 @@ sudo pacman -U discord-phoenix-0.1.0.101441-1-x86_64.pkg.tar.zst
   `0.1.0-dev.20261211105704.gb577eb2`, build ID `274a0a7a…`, 437,555,808
   bytes, binary SHA-256 `9e0aa062…`). The loader refuses any other build;
   the 101368, 101081, 2498 and 100825 recipes and build trees are removed.
-  The installed loader is `f1cf32cc…` (1,196,560 bytes) with seed `fa9720ca…`
+  The installed loader is `ad380c67…` (1,196,384 bytes) with seed `fa9720ca…`
   (32,487 bytes, 19 entries, key
   `30:multi:30991798a9e825d3:437555808:771677294657513441`); package
-  `0.1.0.101441-1` (`f39d7577…`, 371,419,317 bytes) is built. The rootless
+  `0.1.0.101441-1` (`6d302538…`, 371,418,586 bytes) is built. The rootless
   install carries the new loader and seed; installing the system package over
   101368 needs the owner's sudo password. See the
   [101441 note](discord/reference/desktop-101441-2026-12-11.md). The access
@@ -198,7 +198,7 @@ sudo pacman -U discord-phoenix-0.1.0.101441-1-x86_64.pkg.tar.zst
   `sleepy-quiet` at `s`. A full `z` build saved about 56 KB but raised the
   2383 warm prepare to 17 ms; `s` kept it around 4.9 ms. `build.sh` links
   with lld's `--icf=all` when `ld.lld` exists, which folded about 7.4 KB. The
-  stripped loader is 1,196,560 bytes; a small custom instruction formatter
+  stripped loader is 1,196,384 bytes; a small custom instruction formatter
   replaced the iced Intel formatter and its `intel` feature. The final seeded
   sandbox reused 19 locators and prepared in 3.4 ms after a 769.7 ms cold
   scan. These are not desktop measurements.

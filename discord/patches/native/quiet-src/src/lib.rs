@@ -1280,6 +1280,9 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
         "collectibles-tab",
         "promo-card",
         "promo-banner",
+        "checkpoint",
+        "checkpoint-card",
+        "profile-checkpoint-card",
         "upsell-banner",
         "nitro-home",
         "nitro-upsell",
@@ -1424,6 +1427,11 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
         "plan-select",
         "orbs-",
         "quest-home",
+        "checkpoint-",
+        "checkpoint_",
+        "profile-checkpoint-",
+        "acct-checkpoint",
+        "checkpoint2026",
         "dm-header-staff-tag",
         "member-group-staff-tag",
         "staff-tag",
@@ -5723,10 +5731,16 @@ mod tests {
             "guild-shop-settings-xyz",
             "game-shop-row",
             "server-boost-page-xyz",
+            "checkpoint-card",
+            "profile-checkpoint-123",
+            "checkpoint-intro-popover-card",
+            "checkpoint-share-card-1",
+            "checkpoint-spinner",
+            "acct-checkpoint",
         ] {
             assert!(matches_promo(&with_id(id), false), "{id} was kept");
         }
-        for id in ["channel-shop-123", "channel-boosters"] {
+        for id in ["channel-shop-123", "channel-boosters", "checkpointed"] {
             assert!(!matches_promo(&with_id(id), false), "{id} was hidden");
         }
         for id in ["Shop", "Quests", "Nitro", "Boosts", "My Subscriptions"] {

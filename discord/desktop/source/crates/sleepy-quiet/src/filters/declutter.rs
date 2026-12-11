@@ -20,7 +20,7 @@ fn boost_off(key: &str) -> Option<Value> {
    match key {
       "premium_tier" | "premium_subscription_count" => Some(Value::from(0)),
       "premium_progress_bar_enabled" => Some(Value::from(false)),
-      "premium_guild_since" => Some(Value::Null),
+      "premium_guild_since" | "premium_since" => Some(Value::Null),
       _ => None,
    }
 }
@@ -116,7 +116,10 @@ fn is_cosmetic_key(key: &str, config: &Declutter) -> bool {
             key,
             "profile_frame" | "profile_frame_id" | "profile_frame_sku_id"
          ) && config.profile_frames)
-         || matches!(key, "banner" | "banner_color" | "banner_url"))
+         || matches!(
+            key,
+            "banner" | "banner_color" | "banner_url" | "accent_color"
+         ))
 }
 
 fn should_delete_non_cosmetic(key: &str, config: &Declutter) -> bool {
@@ -507,6 +510,7 @@ mod tests {
          "banner": "hash",
          "banner_color": "#000000",
          "banner_url": "https://example.invalid/banner.png",
+         "accent_color": "#000000",
          "primary_guild": {"tag": "x"},
          "guild_tag": "x",
          "clan_tag": "x"
@@ -528,6 +532,7 @@ mod tests {
          "banner",
          "banner_color",
          "banner_url",
+         "accent_color",
       ] {
          assert_eq!(value.get(key), Some(&Value::Null), "{key} was kept");
       }

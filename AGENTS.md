@@ -62,7 +62,7 @@ The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 The package is `0.1.0.101441-1`. Phoenix 2.0.101441 is the only supported
 build; the app tree is `discord/build/desktop-current -> desktop-101441`
 (version `0.1.0-dev.20261211105704.gb577eb2`, build ID `274a0a7a…`), and the
-loader is `cf653385…` (1,196,064 bytes) with seed `fa9720ca…` (32,487 bytes,
+loader is `c567ae9d…` (1,196,288 bytes) with seed `fa9720ca…` (32,487 bytes,
 19 entries). Older 101368, 101081, 2498 and 100825 recipes and trees are
 removed, and the loader refuses any other build. The gate, HTTP/allocator,
 persist, counts, settings, server-tag branches and builder recipe are derived
@@ -72,7 +72,7 @@ needs the owner's sudo password. See the
 [101441 note](discord/reference/desktop-101441-2026-12-11.md).
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. The stripped loader is 1,196,064 bytes; lld
+`sleepy-quiet` at `s`. The stripped loader is 1,196,288 bytes; lld
 `--icf=all` folded about 7.4 KB; a small custom instruction formatter replaced
 the iced Intel formatter and its `intel` feature. The final sandbox measured a
 3.4 ms warm prepare after a 769.7 ms cold scan; the write reduction is

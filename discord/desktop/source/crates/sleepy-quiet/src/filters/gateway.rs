@@ -416,6 +416,7 @@ const DECLUTTER_MARKERS: &[u8] = packed!(
    "collectibles",
    "nameplate",
    "banner",
+   "accent_color",
    "display_name_styles",
    "display_name_style",
    "profile_effect",

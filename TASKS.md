@@ -10,7 +10,7 @@ Updated: 2026-12-11
       normal `onPipModeChanged(false)` cleanup instead of leaving the opaque
       cover. The sink also protects call/PiP ids and forwards the missing
       marker compounds. The suite applies 67 targets; the APK is
-      `4bfcf24a…` (249,431,836 bytes). The phone install and launch are
+      `0052a075…` (249,431,836 bytes). The phone install and launch are
       verified; the real call-switch check remains. See the [359209
       note](discord/reference/android-359209-2026-12-11.md).
 
@@ -22,9 +22,9 @@ Updated: 2026-12-11
       `libapp.so` access evaluator at `0x217b834` returns `Some(true)` after
       its prologue and `2026-11-phoenix-app-access` reference check.
       `02-patch.sh` reports 67 applied and 0 failed; the sink template is
-      `90383243…` and the unsigned APK `4bfcf24a…` (249,431,836 bytes) is
+      `90383243…` and the unsigned APK `0052a075…` (249,431,836 bytes) is
       staged in `dist/`. The phone was connected on 2026-12-11: Sleepy Signer
-      signed `cd565f44…` and installed it over `com.discord`;
+      signed `c15e131a…` and installed it over `com.discord`;
       `versionCode=359209` and a clean launch were verified. The manual
       call-switch and settings checks remain. See the
       [rebase note](discord/reference/android-359209-2026-12-11.md).

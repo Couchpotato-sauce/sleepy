@@ -1283,6 +1283,7 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
         "checkpoint",
         "checkpoint-card",
         "profile-checkpoint-card",
+        "checkpointprofileentrypoint",
         "upsell-banner",
         "nitro-home",
         "nitro-upsell",
@@ -1432,6 +1433,7 @@ fn matches_promo(props: &[(u16, Value)], is_pressable: bool) -> bool {
         "profile-checkpoint-",
         "acct-checkpoint",
         "checkpoint2026",
+        "checkpointprofile",
         "dm-header-staff-tag",
         "member-group-staff-tag",
         "staff-tag",
@@ -5737,6 +5739,8 @@ mod tests {
             "checkpoint-share-card-1",
             "checkpoint-spinner",
             "acct-checkpoint",
+            "CheckpointProfileEntrypoint",
+            "checkpointProfileCard",
         ] {
             assert!(matches_promo(&with_id(id), false), "{id} was kept");
         }

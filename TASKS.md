@@ -10,21 +10,29 @@ Updated: 2026-12-11
       normal `onPipModeChanged(false)` cleanup instead of leaving the opaque
       cover. The sink also protects call/PiP ids and forwards the missing
       marker compounds. The suite applies 67 targets; the APK is
-      `6b6d39ea…` (249,356,576 bytes). The phone install and launch are
+      `6b1f6a9d…` (249,356,736 bytes). The phone install and launch are
       verified; the real call-switch check remains. See the [359209
       note](discord/reference/android-359209-2026-12-11.md).
+
+- [x] **Hide the Android Checkpoint 2026 entry.**
+      The live accessibility id is `CheckpointProfileEntrypoint`, which has
+      no separator after `checkpoint`. The promo matcher now carries the
+      exact id and a `checkpointprofile` prefix. The sink template is
+      `ac6f6405…`; the installed `75d61a20…` build shows no Checkpoint node
+      while `Badge Directory` and `Edit Profile` remain.
 
 - [x] **Rebase to Discord 359209 and drop 359207.**
       The Vendetta tracker base and splits verify under
       `downloads/tracker-359209/`; `01-decode.sh` reports `versionCode=359209`
       and `versionName=359.9 - Alpha`. The OkHttp package stays `m90`; the
       chain proceed is `y0` and the fourth stats registration is `jg/p`. The
-      `libapp.so` access evaluator at `0x217b834` returns `Some(true)` after
-      its prologue and `2026-11-phoenix-app-access` reference check.
+      `libapp.so` access evaluator at `0xcdc364` returns true after the
+      Vendicated resolver check; the older Option site at `0x217b834` is
+      restored to stock.
       `02-patch.sh` reports 67 applied and 0 failed; the sink template is
-      `809f352e…` and the unsigned APK `6b6d39ea…` (249,356,576 bytes) is
+      `ac6f6405…` and the unsigned APK `6b1f6a9d…` (249,356,736 bytes) is
       staged in `dist/`. The phone was connected on 2026-12-11: Sleepy Signer
-      signed `49aa4c70…` and installed it over `com.discord`;
+      signed `75d61a20…` and installed it over `com.discord`;
       `versionCode=359209` and a clean launch were verified. The manual
       call-switch and settings checks remain. See the
       [rebase note](discord/reference/android-359209-2026-12-11.md).

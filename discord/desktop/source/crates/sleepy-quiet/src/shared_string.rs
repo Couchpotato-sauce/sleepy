@@ -3,7 +3,7 @@
 //! The representation is a 24-byte value: a tag byte, then either inline
 //! characters (tags `0..=0x17`, length is the tag, bytes at `+1`), a static
 //! `[ptr, len]` pair at `+8`/`+16` (tag `0x18`), or an `ArcInner<str>` pointer
-//! at `+8` with the payload at `+16` (tag `0x19`).
+//! at `+8` with the length at `+16` and the payload at `base+16` (tag `0x19`).
 
 /// The string's bytes, or `None` when the value is empty, unreadable or an
 /// unexpected variant.
@@ -70,10 +70,11 @@ pub unsafe fn bytes<'a>(value: *const u8) -> Option<&'a [u8]> {
    .then_some(bytes)
 }
 
-/// Replaces a live `SharedString` with the static variant.
+/// Replaces a live inline or static `SharedString` with the static variant.
 ///
-/// A previous heap string keeps its allocation; font families are short
-/// inline values, so this runs once per font value rather than per glyph.
+/// Heap variants (`0x19`) are skipped: the loader cannot safely decrement the
+/// host's `Arc`, and the matching Discord families are short inline values.
+/// Skipping the heap form also avoids leaking its allocation.
 ///
 /// # Safety
 ///
@@ -82,7 +83,7 @@ pub unsafe fn bytes<'a>(value: *const u8) -> Option<&'a [u8]> {
 pub unsafe fn replace_with_static(value: *mut u8, text: &'static str) {
    // SAFETY: the caller guarantees a live 24-byte value, whose first byte is
    // initialized for every variant.
-   if !matches!(unsafe { value.read() }, 0..=0x19) {
+   if !matches!(unsafe { value.read() }, 0..=0x18) {
       return;
    }
    // SAFETY: the caller guarantees 24 writable bytes. The static variant
@@ -166,22 +167,45 @@ mod tests {
    }
 
    #[test]
-   fn replaces_every_variant_with_a_static_family() {
-      for tag in [4, 0x18, 0x19, 0x20] {
+   fn replaces_inline_and_static_values_with_a_static_family() {
+      for tag in [4, 0x18] {
          let mut value = [0u8; 24];
          value[0] = tag;
          value[1..5].copy_from_slice(b"rain");
          // SAFETY: the test builds a live 24-byte value.
          unsafe { replace_with_static(value.as_mut_ptr(), "Noto Sans") };
-         if tag <= 0x19 {
-            // SAFETY: the static replacement is live in `value`.
-            let replaced = unsafe { bytes(value.as_ptr()) };
-            assert_eq!(replaced, Some(b"Noto Sans".as_slice()));
-         } else {
-            // An unknown tag is not a SharedString and must stay untouched.
-            assert_eq!(value[0], tag);
-            assert_eq!(&value[1..5], b"rain");
-         }
+         // SAFETY: the static replacement is live in `value`.
+         let replaced = unsafe { bytes(value.as_ptr()) };
+         assert_eq!(replaced, Some(b"Noto Sans".as_slice()));
       }
+   }
+
+   #[test]
+   fn leaves_heap_and_unknown_values_untouched() {
+      for tag in [0x19, 0x20] {
+         let mut value = [0u8; 24];
+         value[0] = tag;
+         value[1..5].copy_from_slice(b"rain");
+         let before = value;
+         // SAFETY: the test builds a live 24-byte value.
+         unsafe { replace_with_static(value.as_mut_ptr(), "Noto Sans") };
+         // A heap Arc belongs to the host; the loader must not overwrite it
+         // without decrementing the Arc, so it stays byte-identical.
+         assert_eq!(value, before, "tag {tag:#x} must stay untouched");
+      }
+   }
+
+   #[test]
+   fn reads_the_heap_variant() {
+      let mut inner = [0u8; 20];
+      inner[0..8].copy_from_slice(&1usize.to_le_bytes());
+      inner[8..16].copy_from_slice(&1usize.to_le_bytes());
+      inner[16..20].copy_from_slice(b"rain");
+      let mut value = [0u8; 24];
+      value[0] = 0x19;
+      value[8..16].copy_from_slice(&(inner.as_ptr() as usize).to_le_bytes());
+      value[16..24].copy_from_slice(&4usize.to_le_bytes());
+      // SAFETY: the test builds a live heap-shaped value with a real payload.
+      assert_eq!(unsafe { bytes(value.as_ptr()) }, Some(&b"rain"[..]));
    }
 }

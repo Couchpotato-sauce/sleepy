@@ -5,9 +5,16 @@ They are not user guides; the changelog and the top-level README are.
 
 ## Current build
 
-- [Phoenix 2.0.101441 port](desktop-101441-2026-12-11.md) — canary build,
-  access gate, settings builder recipe, tag branches, HTTP/persist/count
-  recipes, artifacts and gates.
+- [101605 voice rows and menu scrolling](desktop-voice-ui-101605-2026-12-14.md) — current
+  loader, branch targets, offline replay, and remaining live checks.
+- [Phoenix 2.0.101605 port](desktop-101605-2026-12-14.md) — canary build,
+  access gate, settings/GPUI recipes, tag branches, HTTP/persist/count
+  recipes, original channel sites, artifacts, and gates.
+- [Upstream review, December 14](desktop-upstream-2026-12-14.md) — recent
+  changes in sunbird, astral, phencord, DiscordPhoenixPatcher and the other
+  checkouts, checked against 101605 and 360200.
+- [Phoenix 2.0.101441 port](desktop-101441-2026-12-11.md) — the previous
+  canary build; kept for its measurements.
 - [101441 audits](desktop-101441-audits-2026-12-11.md) — ASVS/CWE/style,
   unsafe and memory reviews; applied fixes, rejected ideas and accepted
   boundaries for desktop and Android.
@@ -46,6 +53,8 @@ They are not user guides; the changelog and the top-level README are.
 ## Historical
 
 Older dated notes stay in place for their measurements. The
+[101441 port](desktop-101441-2026-12-11.md), the
 [101081 port](desktop-101081-port-2026-12-09.md) and the notes that describe
 the 2498 or 100825 trees, and the [101368 port](desktop-101368-2026-12-10.md),
-are porting history only; the loader accepts 101441 and nothing else.
+are porting history only; the loader accepts 101605 and nothing else. The
+older extracted trees are removed.

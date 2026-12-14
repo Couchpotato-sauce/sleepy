@@ -26,8 +26,8 @@
 //! gateway handlers for the native filters in [`filters`]. It does not embed
 //! a JavaScript engine.
 
-#[cfg(not(feature = "phoenix-101441"))]
-compile_error!("sleepy-quiet is built for Phoenix 2.0.101441; enable `phoenix-101441`");
+#[cfg(not(feature = "phoenix-101605"))]
+compile_error!("sleepy-quiet is built for Phoenix 2.0.101605; enable `phoenix-101605`");
 
 /// Joins string literals into one newline-delimited blob. A packed list ships
 /// one separator byte per entry instead of a 16-byte slice header; the
@@ -39,6 +39,7 @@ macro_rules! packed {
 }
 
 mod boost_header;
+mod channel_fix;
 mod composer;
 mod config;
 mod counts;
@@ -51,6 +52,7 @@ mod gateway_hook;
 mod http;
 mod locs;
 mod logfile;
+mod mute_scroll;
 mod net;
 mod settings;
 mod shared_string;
@@ -58,6 +60,7 @@ mod store_persist;
 mod stream;
 mod tag_badges;
 mod textblock;
+mod ui_patch;
 
 use std::{
    ffi::OsStr,
@@ -394,13 +397,15 @@ fn prepare(path: String) -> Result<(), String> {
    let image = &*Box::leak(Box::new(image));
    // The locator recipes are verified per build. A wrong-build mix would
    // corrupt the client, so any other image stays untouched.
-   if !phoenix_sigs::desktop::is_101441(image) {
-      log::warn!("quiet: unsupported Phoenix build; the loader patches 2.0.101441");
+   if !phoenix_sigs::desktop::is_101605(image) {
+      log::warn!("quiet: unsupported Phoenix build; the loader patches 2.0.101605");
       return Ok(());
    }
-   log::info!("quiet: Phoenix 2.0.101441");
+   log::info!("quiet: Phoenix 2.0.101605");
    timed!("locators", locs::load(image));
    timed!("build expiry", expiry::install(image));
+   timed!("channel list", channel_fix::SIDEBAR.install(image));
+   timed!("mute scroll", mute_scroll::MENU.install(image));
    timed!("store persist", store_persist::install(image));
    timed!("boost header", boost_header::install(image));
    timed!("server tags", tag_badges::install(image));

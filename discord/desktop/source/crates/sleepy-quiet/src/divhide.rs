@@ -53,7 +53,7 @@ const ELEM_PROLOGUE: [u8; 20] = [
    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x49, 0x89, 0xD7, 0x48, 0x89,
    0xF3, 0x49, 0x89, 0xFE,
 ];
-const ELEM_OFFSET: [u8; 7] = [0x49, 0x81, 0xC4, 0x90, 0x03, 0x00, 0x00];
+const ELEM_OFFSET: [u8; 7] = [0x49, 0x81, 0xC4, 0xC8, 0x03, 0x00, 0x00];
 
 /// Other marketing and upsell surfaces that are siblings of the sidebar
 /// rows: premium rows, Orbs, wishlists and full-page offers.
@@ -462,16 +462,16 @@ pub fn install(image: &Image<'static>) {
 /// after the component has initialised its context, before it builds the
 /// element. Only this build's profile view calls the component.
 fn install_profile_divider_patch(image: &Image<'static>) {
-   const START: usize = 0x0b41_c1d7;
-   const SITE: usize = 0x0b41_c281;
-   const EXIT: usize = 0x0b41_c3ae;
+   const START: usize = 0x0b98_f177;
+   const SITE: usize = 0x0b98_f221;
+   const EXIT: usize = 0x0b98_f34e;
    const START_BYTES: [u8; 16] = [
       0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00,
       0x00,
    ];
-   const SITE_BYTES: [u8; 7] = [0x49, 0x81, 0xC5, 0xD8, 0x07, 0x00, 0x00];
+   const SITE_BYTES: [u8; 7] = [0x49, 0x81, 0xC5, 0x08, 0x08, 0x00, 0x00];
    const EXIT_BYTES: [u8; 4] = [0xC6, 0x43, 0x10, 0x02];
-   if !phoenix_sigs::desktop::is_101441(image) || !config::flags().profile_dividers {
+   if !phoenix_sigs::desktop::is_101605(image) || !config::flags().profile_dividers {
       return;
    }
    let Some(base) = image.segments.first().map(|segment| segment.addr) else {
@@ -494,7 +494,7 @@ fn install_profile_divider_patch(image: &Image<'static>) {
       return;
    };
    let patch = divider_jump(rel);
-   // SAFETY: the exact 101441 divider component and its "no element" exit were
+   // SAFETY: the exact 101605 divider component and its "no element" exit were
    // checked above; the five-byte jump replaces a complete instruction.
    match unsafe { image.write_code(site, &patch) } {
       Ok(()) => log::info!("div rows: profile dividers return empty"),
@@ -564,7 +564,7 @@ fn install_element_id(image: &Image<'static>) {
 }
 
 /// The `Div::id((&str, u64))` variant appears as one to three identical
-/// monomorphizations on the supported builds; each has the `+0x390` sentinel
+/// monomorphizations on the supported build; each has the `+0x3c8` sentinel
 /// check and the same tuple ABI.
 fn install_named_integer(image: &Image<'static>) {
    let hits = crate::locs::find_bytes(image, "scan:divhide-named-integer", &NAMED_PREFIX);
@@ -575,10 +575,10 @@ fn install_named_integer(image: &Image<'static>) {
          image.read(func, 0x80).is_some_and(|code| {
             code
                .windows(8)
-               .any(|w| w == [0x80, 0xb8, 0x90, 0x03, 0x00, 0x00, 0xff, 0x74])
+               .any(|w| w == [0x80, 0xb8, 0xc8, 0x03, 0x00, 0x00, 0xff, 0x74])
                && code
                   .windows(7)
-                  .any(|w| w == [0x49, 0x81, 0xc7, 0x90, 0x03, 0x00, 0x00])
+                  .any(|w| w == [0x49, 0x81, 0xc7, 0xc8, 0x03, 0x00, 0x00])
          })
       })
       .collect::<Vec<_>>();
@@ -623,11 +623,11 @@ fn install_named_integer(image: &Image<'static>) {
 }
 
 /// The generic `ElementId::Name` builder builds the message author badge
-/// inline. Its Div core lands at `out+0x188`; hide it for the exact
+/// inline. Its Div core lands at `out+0x1d0`; hide it for the exact
 /// `gp-guild-badge` name.
 fn install_message_badge(image: &Image<'static>) {
-   // The generic `ElementId::Name` builder copies its Div core to `out+0x188`.
-   // Its 15-byte entry plus that copy identifies it on both build targets.
+   // The generic `ElementId::Name` builder copies its Div core to `out+0x1d0`.
+   // Its 15-byte entry plus that copy identifies it on the supported build.
    const PREFIX: [u8; 15] = [
       0x41, 0x57, 0x41, 0x56, 0x53, 0x48, 0x81, 0xEC, 0x70, 0x01, 0x00, 0x00, 0x48, 0x89, 0xCB,
    ];
@@ -638,7 +638,7 @@ fn install_message_badge(image: &Image<'static>) {
          image.read(func, 0x240).is_some_and(|code| {
             code
                .windows(7)
-               .any(|w| w == [0x49, 0x8d, 0xbe, 0x88, 0x01, 0x00, 0x00])
+               .any(|w| w == [0x49, 0x8d, 0xbe, 0xd0, 0x01, 0x00, 0x00])
          })
       })
       .collect::<Vec<_>>();
@@ -700,9 +700,9 @@ unsafe extern "C" fn detour_message_badge(
    let ret = unsafe { ORIGINAL_MESSAGE_BADGE.wait()(out, name_ptr, name_len, props) };
    if tag && !ret.is_null() {
       let _ = catch_unwind(AssertUnwindSafe(|| {
-         // SAFETY: the builder copies its Div core to `out+0x188`; the
+         // SAFETY: the builder copies its Div core to `out+0x1d0`; the
          // offset is checked at install time and the sum cannot wrap.
-         if let Some(div) = (ret as usize).checked_add(0x188) {
+         if let Some(div) = (ret as usize).checked_add(0x1d0) {
             apply_style(
                div as *mut u8,
                IdFlags {
@@ -876,7 +876,51 @@ impl IdFlags {
    }
 }
 
+/// Voice & Video settings surfaces. They are never promo rows, and a future
+/// prefix widening must not hide them.
+const VOICE_SETTINGS_IDS: &[&[u8]] = &[
+   b"input-devices",
+   b"input-profiles",
+   b"output-devices",
+   b"call-input-volume",
+   b"input-meter",
+   b"call-output-volume",
+   b"input-mode",
+   b"spatial-audio",
+   b"voice-settings",
+   b"noise-suppression",
+   b"echo-cancellation",
+   b"input-profile",
+   b"input-sensitivity",
+   b"push-to-talk",
+   b"voice-activity",
+   b"select-input",
+   b"select-output",
+   b"select-camera",
+   b"device-none",
+];
+
+fn is_voice_settings_id(id: &[u8]) -> bool {
+   VOICE_SETTINGS_IDS
+      .iter()
+      .any(|needle| id.starts_with(needle))
+}
+
+/// The Voice & Video page wraps each settings category in a 23-byte
+/// `voice-category-anchor-0`..`-6` Div. The channel list's Active Now anchor
+/// carries a longer channel id, so only those seven single-digit settings
+/// anchors stay visible under `voiceSummary`.
+fn is_voice_settings_anchor(id: &[u8]) -> bool {
+   const PREFIX: &[u8] = b"voice-category-anchor-";
+   id.strip_prefix(PREFIX)
+      .is_some_and(|rest| matches!(rest, [b'0'..=b'6']))
+}
+
 fn classify(id: &[u8], settings: config::Flags) -> IdFlags {
+   if is_voice_settings_id(id) {
+      log_ui(id, false);
+      return IdFlags::default();
+   }
    let result = IdFlags {
       row: settings.promo_rows && is_row(id),
       composer: settings.composer_buttons && starts_with_any(id, COMPOSER_PREFIXES),
@@ -887,7 +931,8 @@ fn classify(id: &[u8], settings: config::Flags) -> IdFlags {
       cosmetic: settings.profile_decorations && is_decoration(id),
       orbs: settings.orbs && is_orb(id),
       voice: settings.voice_summary
-         && (id.starts_with(b"voice-summary") || id.starts_with(b"voice-category-anchor")),
+         && (id.starts_with(b"voice-summary")
+            || (id.starts_with(b"voice-category-anchor") && !is_voice_settings_anchor(id))),
       divider: settings.profile_dividers && is_profile_divider(id),
    };
    log_ui(id, result.hidden());
@@ -1000,7 +1045,7 @@ unsafe fn element_name<'a>(id: *const u8, image: &'a Image<'_>) -> Option<&'a [u
       // The caller owns this heap `Arc<str>` for the Div::id call, so the
       // bytes stay live through the classification. Reject anything outside
       // the canonical user range instead of trusting a wild pointer.
-      if end >= 0x0000_8000_0000_0000 {
+      if ptr < 0x10000 || ptr >> 47 != 0 || end >= 0x0000_8000_0000_0000 {
          return None;
       }
       // SAFETY: a live heap SmolStr for this call; the string is immutable.
@@ -1211,7 +1256,47 @@ mod tests {
    }
 
    #[test]
-   fn hides_voice_summary_and_category_anchors_only_when_enabled() {
+   fn voice_settings_ids_are_never_hidden() {
+      let all = config::Flags {
+         promo_rows: true,
+         composer_buttons: true,
+         server_boost: true,
+         server_shop: true,
+         staff_tag: true,
+         server_tags: true,
+         profile_decorations: true,
+         orbs: true,
+         voice_summary: true,
+         profile_dividers: true,
+         ..config::Flags::default()
+      };
+      for id in [
+         &b"input-devices"[..],
+         &b"input-profiles"[..],
+         &b"output-devices"[..],
+         &b"call-input-volume"[..],
+         &b"input-meter"[..],
+         &b"call-output-volume"[..],
+         &b"input-mode"[..],
+         &b"spatial-audio"[..],
+         &b"voice-settings"[..],
+         &b"noise-suppression"[..],
+         &b"echo-cancellation"[..],
+         &b"input-sensitivity-auto"[..],
+         &b"push-to-talk"[..],
+         &b"select-output-device"[..],
+         &b"device-none"[..],
+      ] {
+         assert!(
+            !classify(id, all).hidden(),
+            "{:?} was hidden",
+            String::from_utf8_lossy(id)
+         );
+      }
+   }
+
+   #[test]
+   fn hides_voice_summary_and_channel_anchors_but_keeps_settings_anchors() {
       let on = config::Flags {
          voice_summary: true,
          ..config::Flags::default()
@@ -1226,6 +1311,16 @@ mod tests {
             classify(id, on).hidden(),
             "{:?} was kept",
             String::from_utf8_lossy(id)
+         );
+      }
+      // The Voice & Video settings category wrappers are not channel-list
+      // rows; hiding them blanked the settings sections.
+      for digit in b'0'..=b'6' {
+         let id = [&b"voice-category-anchor-"[..], &[digit][..]].concat();
+         assert!(
+            !classify(&id, on).hidden(),
+            "{:?} was hidden",
+            String::from_utf8_lossy(&id)
          );
       }
       for id in [
@@ -1511,5 +1606,13 @@ mod tests {
          unsafe { element_name(id.as_ptr(), &image) }.unwrap(),
          heap.as_bytes()
       );
+
+      // A malformed heap name must be rejected before the dereference. The
+      // static-tag value 0x18 is a low non-null pointer, not a live string.
+      id[0x10..0x18].copy_from_slice(&0x18_usize.to_ne_bytes());
+      id[0x18..0x20].copy_from_slice(&4_usize.to_ne_bytes());
+      // SAFETY: the same live 0x28-byte ElementId; the loader must not read
+      // the low pointer.
+      assert!(unsafe { element_name(id.as_ptr(), &image) }.is_none());
    }
 }

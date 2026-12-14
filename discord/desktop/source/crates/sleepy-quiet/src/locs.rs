@@ -29,7 +29,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 30;
+const VERSION: u32 = 32;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -424,8 +424,13 @@ fn gpui_ok(image: &Image<'_>, gpui: &Gpui) -> bool {
       gpui.switch_into_div,
       gpui.alloc_or_oom,
    ];
+   let base = image.segments.iter().map(|segment| segment.addr).min();
    code.into_iter().all(|addr| image.is_function(addr))
       && image.read(gpui.caller_loc, 1).is_some()
+      && base
+         .and_then(|base| base.checked_add(0x1abc_68e8))
+         .and_then(|slot| image.read_usize(slot))
+         .is_some_and(|target| target == gpui.text_block)
       && desktop::gpui_site_ok(
          image,
          gpui.div_new_call,
@@ -765,7 +770,7 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
                   .unwrap_or(u32::MAX)
                   .to_le_bytes();
                // `mov bl, [r15 + disp32]` and `cmp byte ptr [r15 + disp32],
-               // imm8` are the older forms; 101441 loads the page through
+               // imm8` are the older forms; 101605 loads the page through
                // `movzx r32, byte ptr [r12 + disp32]`.
                head
                   .windows(7)

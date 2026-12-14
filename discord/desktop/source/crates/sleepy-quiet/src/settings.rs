@@ -5,8 +5,9 @@
 //! switches. Each switch writes its key to `quiet.json`; the filters reload it
 //! while Discord runs.
 //!
-//! The GPUI bindings resolve only `Div`, `TextBlock` and `Switch`; toggling a
-//! switch calls [`config::set_bool`].
+//! The GPUI bindings resolve `Div`, the two-string label helper and `Switch`;
+//! the label helper must return a real `Div` for `Div::child` to box. Toggling
+//! a switch calls [`config::set_bool`].
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{
@@ -24,17 +25,19 @@ use phoenix_sigs::desktop::{self, SettingsLayout, layout};
 use self::gpui::RawAnyElement;
 use crate::config;
 
-/// The settings page this build uses: 25 on 101441.
+/// The settings page this build uses: 25 on 101605.
 static PAGE: AtomicUsize = AtomicUsize::new(25);
 /// The preview switch is a developer aid; read it once instead of on every
 /// section render.
 static PREVIEW: OnceLock<bool> = OnceLock::new();
-/// The label is patched in place. The 101441 page is `Phoenix Dev`; the
-/// seven-byte overwrite leaves the original ` Dev`, and the length store is
-/// shortened to six so both the sidebar and the pane read `Sleepy`.
-const NEW_LABEL: &[u8] = b"Sleepy ";
+/// The label is patched in place. The 101605 page is `Phoenix Dev` (11
+/// bytes); overwrite the whole value with `Sleepy` plus padding so the
+/// original length store stays valid. Never patch the length: the store is
+/// shared with other settings labels, and shortening it blanked the voice
+/// settings rows.
+const NEW_LABEL: &[u8] = b"Sleepy     ";
 
-/// The 101441 section renderer takes `(sret, id, ctx)` and reads the page
+/// The 101605 section renderer takes `(sret, id, ctx)` and reads the page
 /// from `*ctx`.
 type SectionFnNew = unsafe extern "C" fn(
    sret: *mut RawAnyElement,
@@ -63,10 +66,10 @@ fn patch_label(image: &Image<'static>) {
       },
    };
    match image.read(label.name, NEW_LABEL.len()) {
-      Some(head) if head == b"Phoenix" => {},
+      Some(head) if head == b"Phoenix Dev" => {},
       Some(_) => {
          log::warn!(
-            "settings: the label at {:#x} is not Phoenix; skipping",
+            "settings: the label at {:#x} is not Phoenix Dev; skipping",
             label.name
          );
          return;
@@ -79,25 +82,11 @@ fn patch_label(image: &Image<'static>) {
          return;
       },
    }
-   // The original label length (11 for `Phoenix Dev`) tells the page title
-   // how many bytes to read. Shorten it with the name so the trailing ` Dev`
-   // does not paint, and fall back to the spaced label if the store moved.
-   let length = label
-      .length
-      .filter(|&at| image.read(at, 4) == Some(&11u32.to_le_bytes()));
+   // The label keeps its original 11-byte length; the padded value ends in
+   // spaces, so the sidebar and page title still read `Sleepy`.
    // SAFETY: exact-length `.rodata` string patch before Discord's threads run.
    match unsafe { image.write_code(label.name, NEW_LABEL) } {
-      Ok(()) => {
-         if let Some(at) = length {
-            // SAFETY: the 4-byte label length beside the name load, checked
-            // above and written from the constructor.
-            match unsafe { image.write_code(at, &6u32.to_le_bytes()) } {
-               Ok(()) => log::info!("settings: label length shortened to 6"),
-               Err(err) => log::warn!("settings: label length patch failed: {err}"),
-            }
-         }
-         log::info!("settings: relabeled the Phoenix page to Sleepy");
-      },
+      Ok(()) => log::info!("settings: relabeled the Phoenix page to Sleepy"),
       Err(err) => log::warn!("settings: relabel failed: {err}"),
    }
 }
@@ -111,7 +100,7 @@ fn patch_visibility(image: &Image<'static>) {
       },
    };
    // Lowering the guard limit excludes the Sleepy page from the gated switch,
-   // so `is_page_visible` returns true: 0x10 -> 0x0f on 101441.
+   // so `is_page_visible` returns true: 0x10 -> 0x0f on 101605.
    let (stock, patch) = (0x10_u8, 0x0F_u8);
    if image.read(limit, 1) != Some(&[stock][..]) {
       log::warn!("settings: the visibility guard at {limit:#x} moved; skipping");
@@ -135,7 +124,7 @@ fn hook_section(image: &Image<'static>) {
    PAGE_OFFSET.store(section.page_offset, Ordering::Release);
    let pro = desktop::FRAME_PROLOGUE;
    // SAFETY: runs from the constructor before Discord's threads; the detour
-   // matches the 101441 sret ABI. The trampoline is published before the
+   // matches the 101605 sret ABI. The trampoline is published before the
    // entry is patched.
    let hooked = unsafe {
       image.hook_entry_with(
@@ -400,7 +389,8 @@ mod gpui {
          let title = SharedString::from_static(title);
          let subtitle = SharedString::from_static(subtitle);
          let mut out = RawDiv::zeroed();
-         // SAFETY: Mana's `TextBlock::new` takes both strings.
+         // SAFETY: the located forms helper takes both strings and returns a
+         // `Div` in the caller's buffer.
          unsafe { (self.sym.text_block)(&raw mut out, &raw const title, &raw const subtitle) };
          out
       }

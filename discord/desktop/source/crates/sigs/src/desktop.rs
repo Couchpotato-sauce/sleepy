@@ -31,16 +31,16 @@ pub use store_persist::{
 };
 pub use tag_badges::{TagBadgeSkip, server_tag_badges};
 
-/// The canary channel's Phoenix 2.0.101441 build.
-const LINUX_101441_BUILD_ID: [u8; 20] = [
-   0x27, 0x4a, 0x0a, 0x7a, 0xbc, 0x97, 0x40, 0x0d, 0x46, 0x33, 0x73, 0xf1, 0x84, 0xea, 0x92, 0x94,
-   0x6c, 0x79, 0x56, 0x97,
+/// The canary channel's Phoenix 2.0.101605 build.
+const LINUX_101605_BUILD_ID: [u8; 20] = [
+   0x6a, 0x35, 0x6f, 0x29, 0x08, 0x4e, 0xd7, 0x9f, 0xc5, 0x9e, 0x8d, 0xe9, 0xbb, 0x04, 0xc2, 0x11,
+   0x43, 0xe7, 0xbe, 0x72,
 ];
 
-/// Whether the image is the verified Linux 2.0.101441 canary build.
+/// Whether the image is the verified Linux 2.0.101605 canary build.
 #[must_use]
-pub fn is_101441(image: &Image<'_>) -> bool {
-   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_101441_BUILD_ID)
+pub fn is_101605(image: &Image<'_>) -> bool {
+   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_101605_BUILD_ID)
 }
 
 /// The shared System V prologue of the hooked render functions.
@@ -54,10 +54,11 @@ pub const FRAME_PROLOGUE: Prologue = Prologue {
    len: 17,
 };
 
-/// `TextBlock::new` on 2.0.101441: six pushes, `sub rsp, 0x790` and the three
-/// argument saves the staff-label hook displaces.
+/// The 2.0.101605 two-string label helper (the forms builder the stock
+/// settings page uses): six pushes, `sub rsp, 0x790` and the three argument
+/// saves the staff-label hook displaces.
 pub const TEXT_BLOCK_PROLOGUE: Prologue = Prologue {
-   pattern: Pattern::new("55 41 57 41 56 41 54 53 48 81 EC 90 07 00 00 49 89 D6 48 89 F3 49 89 FF"),
+   pattern: Pattern::new("55 41 57 41 56 41 54 53 48 81 EC 70 07 00 00 49 89 D6 48 89 F3 49 89 FF"),
    len: 24,
 };
 
@@ -369,7 +370,7 @@ fn rc_store(code: &[u8]) -> Option<(usize, Option<usize>)> {
          .filter(|_| tail.windows(2).any(|w| w == [0xF3, 0xA4]))
          .map(|w| u32::from_le_bytes([w[1], w[2], w[3], w[4]]) as usize)
          .or_else(|| {
-            // 101441 outlines the return copy: `mov edx, size; call memcpy`.
+            // 101605 outlines the return copy: `mov edx, size; call memcpy`.
             tail
                .windows(5)
                .find(|w| w[0] == 0xBA)
@@ -653,11 +654,11 @@ const SYSV_GATE_OUTLINED: Pattern =
    Pattern::new("83 BF ?? ?? ?? ?? 03 75 ?? 50 E8 ?? ?? ?? ?? 3C 02 0F 95 C0 48 83 C4 08 C3");
 const GATE_HEAD: usize = 25;
 
-/// The 101441 gate check reads the state at `+0x118`, calls the shared gate
+/// The 101605 gate check reads the state at `+0x158`, calls the shared gate
 /// evaluator and branches on `al == 2`. Require every decoded call to agree
 /// on one evaluator, and validate its entry shape before returning it.
-fn access_gate_site_101441(image: &Image<'_>) -> Found<(usize, usize)> {
-   const CHECK: Pattern = Pattern::new("83 BE 18 01 00 00 03 75");
+fn access_gate_site_101605(image: &Image<'_>) -> Found<(usize, usize)> {
+   const CHECK: Pattern = Pattern::new("83 BE 58 01 00 00 03 75");
    const TARGET_HEAD: [u8; 7] = [0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x38];
    let mut calls = Vec::new();
    for at in image.scan(CHECK) {
@@ -703,8 +704,8 @@ fn access_gate_site_101441(image: &Image<'_>) -> Found<(usize, usize)> {
 /// The function `ClientAccessGate` reads through, which the runtime makes
 /// answer "no gate", and the caller that reads it.
 pub fn access_gate_site(image: &Image<'_>) -> Found<(usize, usize)> {
-   if is_101441(image) {
-      return access_gate_site_101441(image);
+   if is_101605(image) {
+      return access_gate_site_101605(image);
    }
    // Both shapes describe the same caller. Accept exactly one match
    // across them; two matches are ambiguous and fail closed.
@@ -742,7 +743,7 @@ pub fn access_gate_site_ok(image: &Image<'_>, caller: usize, target: usize) -> b
    if !image.is_code(caller) || !image.is_code(target) {
       return false;
    }
-   if is_101441(image) {
+   if is_101605(image) {
       const TARGET_HEAD: [u8; 7] = [0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x38];
       return image.read(caller, 5).is_some_and(|head| head[0] == 0xE8)
          && rel32_target(image, caller + 1) == Some(target)
@@ -844,28 +845,12 @@ pub fn settings_label_parts(image: &Image<'_>) -> Found<SettingsLabel> {
 /// The `cmp <arg2>, 0xf` immediate in `is_page_visible`, which the runtime
 /// lowers so the last gated page (25) is always shown.
 pub fn settings_visibility(image: &Image<'_>) -> Found<usize> {
-   if is_101441(image) {
-      // `movzx edi, dil; lea edx, [rdi-9]; cmp edx, 0x10; ja ...`
-      const GUARD: Pattern = Pattern::new("40 0F B6 FF 8D 57 F7 83 FA 10 77");
-      return Ok(one("settings visibility guard", &image.scan(GUARD))? + 9);
+   // `movzx edi, dil; lea edx, [rdi-9]; cmp edx, 0x10; ja ...`
+   const GUARD: Pattern = Pattern::new("40 0F B6 FF 8D 57 F7 83 FA 10 77");
+   if !is_101605(image) {
+      return Err("no settings visibility recipe for this build".to_owned());
    }
-   // `movzx r1, <page>; mov al, 1; lea r2, [r1-9]; cmp r2, 0xf; ja ...`
-   let guard = Pattern::new("40 0F B6 ?? B0 01 8D ?? F7 83 ?? 0F 77");
-   let hits: Vec<usize> = image
-      .scan(guard)
-      .into_iter()
-      .filter(|&at| {
-         let Some(bytes) = image.read(at, 13) else {
-            return false;
-         };
-         // `movzx r1, dil` -> `lea r2, [r1 - 9]` -> `cmp r2, 0xf`.
-         let (zx, lea, cmp) = (bytes[3], bytes[7], bytes[10]);
-         let r1 = (zx >> 3) & 7;
-         let r2 = (lea >> 3) & 7;
-         zx & 0xC7 == 0xC7 && lea & 0xC7 == 0x40 | r1 && r1 != 4 && cmp == 0xF8 | r2
-      })
-      .collect();
-   Ok(one("settings visibility guard", &hits)? + 11)
+   Ok(one("settings visibility guard", &image.scan(GUARD))? + 9)
 }
 
 /// `host::section`, which renders a settings page, and where its state keeps
@@ -877,13 +862,10 @@ pub struct Section {
 }
 
 pub fn settings_section(image: &Image<'_>) -> Found<Section> {
-   // `privacy-loading` and `notifications-loading` are loaded by one function:
+   // `privacy-loading` and `system-loading` are loaded by one function:
    // the renderer that switches on the active page and builds every page body.
    let mut funcs = Vec::new();
-   for literal in [
-      b"privacy-loading".as_slice(),
-      b"notifications-loading".as_slice(),
-   ] {
+   for literal in [b"privacy-loading".as_slice(), b"system-loading".as_slice()] {
       let anchor = one("settings loading id", &image.find_bytes(literal))?;
       let lea = one("settings loading id load", &lea_refs(image, anchor))?;
       let (func, _) = image
@@ -900,8 +882,8 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
    if !FRAME_PROLOGUE.at(image, func) {
       return Err("settings section prologue changed".to_owned());
    }
-   // 101441 reads the active page byte from the state at +0x614, past the
-   // first 0x100 bytes.
+   // 101605 reads the active page byte from the state past the first 0x100
+   // bytes.
    let head = image
       .read(func, 0x300)
       .ok_or("settings section is unmapped")?;
@@ -965,18 +947,18 @@ pub struct PendingCounts {
 }
 
 /// The friends count comes from the call whose `eax` the count argument was
-/// copied from. 101441 drops both DM badge ids, so only the count is hooked.
+/// copied from. 101605 drops both DM badge ids, so only the count is hooked.
 pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
    Ok(PendingCounts {
-      friend_requests: friend_requests_101441(image)?,
+      friend_requests: friend_requests_101605(image)?,
    })
 }
 
-/// The count source's entry on 101441.
+/// The count source's entry on 101605.
 const SPLIT_COUNT_ENTRY: Pattern = Pattern::new("53 48 81 EC ?? ?? ?? ?? 48 89 FB");
 
-/// The 101441 friend-request count, from its `u32::MAX` clamp.
-fn friend_requests_101441(image: &Image<'_>) -> Found<usize> {
+/// The 101605 friend-request count, from its `u32::MAX` clamp.
+fn friend_requests_101605(image: &Image<'_>) -> Found<usize> {
    const CLAMP: Pattern =
       Pattern::new("48 8B 44 24 08 48 03 44 24 48 B9 FF FF FF FF 48 39 C8 48 0F 43 C1");
    let hit = one("friend requests count", &image.scan(CLAMP))?;
@@ -1073,23 +1055,22 @@ fn home_split(
    one(name, &found)
 }
 
-/// The Friends page's Pending tab label, packed with the other labels without
-/// a NUL.
-const PENDING_TAB: &[u8] = b"FRIENDS_SECTION_PENDING";
-
 /// `fn(out: &mut [u64; N], &RelationshipStore) -> out`, where `N` is 8.
 ///
 /// The Friends page badges its Pending tab with the incoming requests in
 /// `out[1]`, and shows the tab while `out[1..=4]` adds up to more than 0. The
-/// tally is the callee of the page which sorts relationships by type.
+/// tally is the single function that sorts relationships by type and fills
+/// all eight output words.
 pub fn relationship_counts(image: &Image<'_>) -> Found<usize> {
+   const ENTRY: Pattern =
+      Pattern::new("55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 49 89 F6 48 89 FB");
+   if !is_101605(image) {
+      return Err("no relationship counts recipe for this build".to_owned());
+   }
    let mut counts = image
-      .find_bytes(PENDING_TAB)
+      .scan(ENTRY)
       .into_iter()
-      .flat_map(|at| lea_refs(image, at))
-      .filter_map(|lea| image.function_bounds(lea))
-      .flat_map(|(start, end)| decoded_calls(image, start, end, usize::MAX))
-      .map(|(_, callee)| callee)
+      .filter(|&func| image.function_bounds(func).is_some_and(|(start, _)| start == func))
       .collect::<Vec<_>>();
    counts.sort_unstable();
    counts.dedup();
@@ -1103,8 +1084,8 @@ pub fn relationship_counts_ok(image: &Image<'_>, func: usize) -> bool {
    if !image.is_function(func) {
       return false;
    }
-   if is_101441(image) {
-      return tally_101441(image, func);
+   if is_101605(image) {
+      return tally_101605(image, func);
    }
    false
 }
@@ -1140,9 +1121,9 @@ fn sorts_game_types(code: &[u8], func: usize, limit: usize) -> bool {
       })
 }
 
-/// The 101441 tally shares the shape but saves its arguments in different
+/// The 101605 tally shares the shape but saves its arguments in different
 /// registers.
-fn tally_101441(image: &Image<'_>, func: usize) -> bool {
+fn tally_101605(image: &Image<'_>, func: usize) -> bool {
    const ENTRY: Pattern =
       Pattern::new("55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 49 89 F6 48 89 FB");
    if image.pointer_width != 8 {
@@ -1410,32 +1391,32 @@ pub struct Gpui {
    pub alloc_or_oom: usize,
 }
 
-/// The GPUI and Mana builders on the verified 2.0.101441 image.
+/// The GPUI and Mana builders on the verified 2.0.101605 image.
 ///
-/// The 101441 settings page splits the builders away from the Developer Mode
+/// The 101605 settings page splits the builders away from the Developer Mode
 /// row, so the old call-order recipe no longer describes one function. Each
 /// entry below is instead checked against its exact function bounds and entry
 /// bytes, and the two flex setters are checked against the style field they
 /// write. A changed shape fails closed instead of calling the wrong function.
-fn gpui_101441(image: &Image<'_>) -> Found<Gpui> {
-   const DIV_NEW: Pattern = Pattern::new("41 56 53 48 81 EC 08 05 00 00 48 89 FB");
+fn gpui_101605(image: &Image<'_>) -> Found<Gpui> {
+   const DIV_NEW: Pattern = Pattern::new("41 56 53 48 81 EC 18 05 00 00 48 89 FB");
    const DIV_FLEX: Pattern =
       Pattern::new("41 56 53 50 48 89 F3 49 89 FE 48 8B 06 48 85 C0 74 06 80 78 10 00");
    const DIV_FLEX_COL: Pattern = DIV_FLEX;
    const DIV_STYLE_MUT: Pattern =
-      Pattern::new("48 8B 07 48 85 C0 74 06 80 78 10 00 74 0C 48 8B 47 08 48 8B 80 10 04 00 00 C3");
+      Pattern::new("48 8B 07 48 85 C0 74 06 80 78 10 00 74 0C 48 8B 47 08 48 8B 80 48 04 00 00 C3");
    const DIV_CHILD_DIV: Pattern =
       Pattern::new("41 56 53 48 83 EC 48 48 89 F3 49 89 FE 48 8D 7C 24 28");
    const DIV_INTO_ANY: Pattern = Pattern::new("FF 25");
-   const SWITCH_NEW: Pattern = Pattern::new("55 41 56 53 48 81 EC 00 04 00 00 89 CD 48 89 FB");
+   const SWITCH_NEW: Pattern = Pattern::new("55 41 56 53 48 81 EC 10 04 00 00 89 CD 48 89 FB");
    const SWITCH_INTO_DIV: Pattern =
-      Pattern::new("41 57 41 56 53 48 81 EC E0 02 00 00 48 89 F3 49 89 FE");
+      Pattern::new("41 57 41 56 53 48 81 EC F0 02 00 00 48 89 F3 49 89 FE");
    const ALLOC_OR_OOM: Pattern = Pattern::new("41 56 53 50 49 89 F6 48 89 FB 48 8B 35");
 
    /// `mov byte ptr [rax + display], 1`: the style field `Div::flex` sets.
-   const DISPLAY_FLEX: [u8; 7] = [0xC6, 0x80, 0x8F, 0x02, 0x00, 0x00, 0x01];
+   const DISPLAY_FLEX: [u8; 7] = [0xC6, 0x80, 0x77, 0x02, 0x00, 0x00, 0x01];
    /// `mov byte ptr [rax + direction], 1`: the style field `Div::flex_col` sets.
-   const DIRECTION_COLUMN: [u8; 7] = [0xC6, 0x80, 0x90, 0x02, 0x00, 0x00, 0x01];
+   const DIRECTION_COLUMN: [u8; 7] = [0xC6, 0x80, 0x78, 0x02, 0x00, 0x00, 0x01];
 
    let base = image
       .segments
@@ -1469,34 +1450,46 @@ fn gpui_101441(image: &Image<'_>) -> Found<Gpui> {
          .ok_or_else(|| format!("{name} no longer writes its style field"))
    };
 
-   let div_new = find("Div::new", 0x1515_3c90, 364, DIV_NEW)?;
-   let div_flex = find("Div::flex", 0x1519_8bd0, 122, DIV_FLEX)?;
+   let div_new = find("Div::new", 0x15e6_7ba0, 364, DIV_NEW)?;
+   let div_flex = find("Div::flex", 0x15ea_cbf0, 122, DIV_FLEX)?;
    contains("Div::flex", div_flex, &DISPLAY_FLEX)?;
-   let div_flex_col = find("Div::flex_col", 0x1519_8ef0, 122, DIV_FLEX_COL)?;
+   let div_flex_col = find("Div::flex_col", 0x15ea_cf10, 122, DIV_FLEX_COL)?;
    contains("Div::flex_col", div_flex_col, &DIRECTION_COLUMN)?;
+   // The old `0xa4a073c` helper takes a title and a child `Div`, not two
+   // strings. The stock settings page builds its labels with this forms
+   // helper, which takes two `SharedString`s and returns a `Div`.
    let text_block = find(
       "TextBlock::new",
-      0xa4a_073c,
-      390,
+      0x0aa8_d547,
+      452,
       TEXT_BLOCK_PROLOGUE.pattern,
    )?;
-   let switch_new = find("Switch::new", 0x1122_3e8a, 390, SWITCH_NEW)?;
-   let switch_into_div = find("Switch::into_div", 0x0a50_55be, 202, SWITCH_INTO_DIV)?;
-   let alloc_or_oom = find("alloc_or_oom", 0xfef_684a, 92, ALLOC_OR_OOM)?;
+   // The stock settings page loads this helper from one GOT slot and pushes
+   // its result through `Div::child`. Tie the recipe to that call edge so a
+   // function with the same prologue cannot be accepted by accident.
+   let text_block_slot = base
+      .checked_add(0x1abc_68e8)
+      .ok_or("TextBlock caller slot address overflowed")?;
+   if image.read_usize(text_block_slot) != Some(text_block) {
+      return Err("TextBlock caller edge changed".to_owned());
+   }
+   let switch_new = find("Switch::new", 0x11f9_7e98, 400, SWITCH_NEW)?;
+   let switch_into_div = find("Switch::into_div", 0x0aa9_043a, 210, SWITCH_INTO_DIV)?;
+   let alloc_or_oom = find("alloc_or_oom", 0x0ffc_636c, 92, ALLOC_OR_OOM)?;
 
    // The nearest `Location` load before the first row's `Div::new`, used to
    // recheck a cached `div_new` edge.
    let caller_loc_lea = base
-      .checked_add(0xa4f_eabf)
+      .checked_add(0x0aa8_b096)
       .ok_or("caller Location address overflowed")?;
    let caller_loc = base
-      .checked_add(0x193d_b300)
+      .checked_add(0x1a1c_c050)
       .ok_or("caller Location address overflowed")?;
    if caller_location(image, caller_loc).is_none() {
       return Err("Div::new caller Location changed".to_owned());
    }
    let div_new_call = base
-      .checked_add(0xa4f_eacb)
+      .checked_add(0x0aa8_b0a2)
       .ok_or("Div::new call address overflowed")?;
 
    Ok(Gpui {
@@ -1506,9 +1499,9 @@ fn gpui_101441(image: &Image<'_>) -> Found<Gpui> {
       div_new,
       div_flex,
       div_flex_col,
-      div_style_mut: find("Div::style_mut", 0x1517_9b60, 52, DIV_STYLE_MUT)?,
-      div_child_div: find("Div::child", 0x1501_2ab0, 112, DIV_CHILD_DIV)?,
-      div_into_any: find("Div::into_any_element", 0x1519_9080, 6, DIV_INTO_ANY)?,
+      div_style_mut: find("Div::style_mut", 0x15e8_d6d0, 52, DIV_STYLE_MUT)?,
+      div_child_div: find("Div::child", 0x15d2_7010, 112, DIV_CHILD_DIV)?,
+      div_into_any: find("Div::into_any_element", 0x15ea_d0a0, 6, DIV_INTO_ANY)?,
       #[cfg(feature = "sigscan")]
       div_push_any: None,
       #[cfg(feature = "sigscan")]
@@ -1520,10 +1513,10 @@ fn gpui_101441(image: &Image<'_>) -> Found<Gpui> {
    })
 }
 
-/// The builders, from the verified 2.0.101441 recipe.
+/// The builders, from the verified 2.0.101605 recipe.
 pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
-   if is_101441(image) {
-      return gpui_101441(image);
+   if is_101605(image) {
+      return gpui_101605(image);
    }
    Err("no GPUI builder recipe for this build".to_owned())
 }
@@ -1798,12 +1791,12 @@ pub fn gpui_settings_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SettingsLay
 /// cached style result can be reused without decoding the big Debug function
 /// again.
 pub fn gpui_switch_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SwitchLayout> {
-   // `Switch::new` builds a 0x258-byte Mana `Switch` and clears the action
-   // `Option<Rc>` at 0x240. The 0x3c0 store belongs to a different component
+   // `Switch::new` builds a 0x260-byte Mana `Switch` and clears the action
+   // `Option<Rc>` at 0x248. The 0x3c0 store belongs to a different component
    // and is never copied by `Switch::into_div`.
-   const SWITCH_SIZE: usize = 0x258;
-   const ON_CHANGE: usize = 0x240;
-   if !is_101441(image) {
+   const SWITCH_SIZE: usize = 0x260;
+   const ON_CHANGE: usize = 0x248;
+   if !is_101605(image) {
       return Err("no Switch layout recipe for this build".to_owned());
    }
    let switch_size = fits("Switch", SWITCH_SIZE, layout::SCRATCH_CAP)?;
@@ -1818,7 +1811,7 @@ pub fn gpui_switch_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SwitchLayout>
    };
    let (label, description) = (0x98_usize, 0xB0_usize);
    let clears_action = [
-      0x48_u8, 0xC7, 0x83, 0x40, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x48_u8, 0xC7, 0x83, 0x48, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
    ];
    if !cleared(0x98)
       || !cleared(0xB0)
@@ -1909,16 +1902,22 @@ pub fn message_row(image: &Image<'_>) -> Found<MessageRow> {
       .iter()
       .filter_map(|&lea| Some(image.function_bounds(lea)?.0))
       .collect::<HashSet<_>>();
-   let common = helpers
-      .iter()
-      .map(|&helper| callers(image, helper))
-      .filter(|parents| !parents.is_empty())
-      .reduce(|common, parents| common.intersection(&parents).copied().collect())
-      .unwrap_or_default();
-   let func = one(
-      "MessageRow::render",
-      &common.into_iter().collect::<Vec<_>>(),
-   )?;
+   let mut support: HashMap<usize, usize> = HashMap::new();
+   for &helper in &helpers {
+      for parent in callers(image, helper) {
+         *support.entry(parent).or_default() += 1;
+      }
+   }
+   let needed = helpers.len().min(2);
+   let mut candidates = support
+      .into_iter()
+      .filter(|&(_, count)| count >= needed)
+      .map(|(func, _)| func)
+      .filter(|&func| FRAME_PROLOGUE.at(image, func))
+      .collect::<Vec<_>>();
+   candidates.sort_unstable();
+   candidates.dedup();
+   let func = one("MessageRow::render", &candidates)?;
    if !FRAME_PROLOGUE.at(image, func) {
       return Err("MessageRow::render prologue changed".to_owned());
    }
@@ -3254,10 +3253,10 @@ mod hook_slot_tests {
    }
 
    #[test]
-   fn settings_visibility_handles_sysv_register_variants_and_rejects_mismatches() {
-      let make_image = |bytes: Vec<u8>| Image {
+   fn settings_visibility_checks_the_exact_build_and_guard_shape() {
+      let make_image = |build_id: Option<BuildId>, bytes: Vec<u8>| Image {
          path: String::new(),
-         build_id: None,
+         build_id,
          segments: vec![Segment {
             addr: 0x1000,
             bytes: bytes.into(),
@@ -3267,26 +3266,19 @@ mod hook_slot_tests {
          eh_frame_hdr: None,
          pointer_width: 8,
       };
-      // First register shape (`ecx`, `edx`).
-      let img_old = make_image(vec![
-         0x40, 0x0F, 0xB6, 0xCF, 0xB0, 0x01, 0x8D, 0x51, 0xF7, 0x83, 0xFA, 0x0F, 0x77,
-      ]);
-      assert_eq!(settings_visibility(&img_old), Ok(0x100B));
-      // Second register shape (`edx`, `edi`).
-      let img_new = make_image(vec![
-         0x40, 0x0F, 0xB6, 0xD7, 0xB0, 0x01, 0x8D, 0x7A, 0xF7, 0x83, 0xFF, 0x0F, 0x77,
-      ]);
-      assert_eq!(settings_visibility(&img_new), Ok(0x100B));
-      // Mismatched `movzx ecx, dil` vs `lea edx, [edx - 9]`.
-      let mismatched_lea = make_image(vec![
-         0x40, 0x0F, 0xB6, 0xCF, 0xB0, 0x01, 0x8D, 0x52, 0xF7, 0x83, 0xFA, 0x0F, 0x77,
-      ]);
-      assert!(settings_visibility(&mismatched_lea).is_err());
-      // Disallowed `rsp` (`r1 == 4`) encoding.
-      let rsp_encoding = make_image(vec![
-         0x40, 0x0F, 0xB6, 0xE7, 0xB0, 0x01, 0x8D, 0x54, 0xF7, 0x83, 0xFA, 0x0F, 0x77,
-      ]);
-      assert!(settings_visibility(&rsp_encoding).is_err());
+      let build = BuildId::from_bytes(&LINUX_101605_BUILD_ID);
+      let good = make_image(
+         build,
+         vec![0x40, 0x0F, 0xB6, 0xFF, 0x8D, 0x57, 0xF7, 0x83, 0xFA, 0x10, 0x77],
+      );
+      assert_eq!(settings_visibility(&good), Ok(0x1009));
+      let other = make_image(None, vec![0x40, 0x0F, 0xB6, 0xFF, 0x8D, 0x57, 0xF7]);
+      assert!(settings_visibility(&other).is_err());
+      let mismatched = make_image(
+         build,
+         vec![0x40, 0x0F, 0xB6, 0xCF, 0x8D, 0x52, 0xF7, 0x83, 0xFA, 0x10, 0x77],
+      );
+      assert!(settings_visibility(&mismatched).is_err());
    }
 
    #[test]

@@ -4,7 +4,7 @@ Sleepy is a patched Discord Phoenix client for Linux x86_64. It runs the
 native Phoenix tree with a small `LD_PRELOAD` loader and no JavaScript
 runtime: no QuickJS, no `.js` plugins, no webview, and no daemon.
 
-- App: Discord Phoenix 2.0.101441 (Canary); older desktop builds are not supported
+- App: Discord Phoenix 2.0.101605 (Canary); older desktop builds are not supported
 - Loader: `discord/desktop/native/libphoenix.so`
 - Install: `discord/desktop/arch/PKGBUILD` (pacman) or
   `discord/desktop/install-user.sh` (rootless)
@@ -30,26 +30,26 @@ runtime: no QuickJS, no `.js` plugins, no webview, and no daemon.
 
 ## Performance
 
-The loader and launcher rows are current. See the
-[101441 note](discord/reference/desktop-101441-2026-12-11.md) and the
-[memory note](discord/reference/desktop-memory-2026-12-10.md) for artifact
-hashes and measurements.
+See the [voice UI checks](discord/reference/desktop-voice-ui-101605-2026-12-14.md) for the current loader.
+The timing measurements below predate these changes. See the
+[initial 101605 port](discord/reference/desktop-101605-2026-12-14.md) and
+[memory note](discord/reference/desktop-memory-2026-12-10.md).
 
 | Workload | Result |
 | --- | ---: |
-| Stripped 101441 loader size (`f1cf32cc…`) | 1,196,560 bytes |
-| Warm loader prepare, 101441 with the packaged seed | 3.4 ms (19 reused) |
-| Cold loader prepare, 101441 sandbox | 769.7 ms |
+| Stripped 101605 loader size (`62be5b04…`) | 1,201,072 bytes |
+| Warm loader prepare, 101605 with the packaged seed | 8.6 ms (19 reused) |
+| Cold loader prepare, 101605 sandbox | 1.40 s |
 | Store persist write bench, 120 s synthetic replay | 24.4 MB → 3.86 MB (-84.2%) |
 | Dock launch overhead, optimized launcher warm path | 40.9 ms median (49.5 ms before) |
 | Launcher prepare skip vs forced prepare, stub harness | 15.42 ms vs 63.88 ms median (48.46 ms saved) |
 | Dock launch overhead, migration pending | 5.0 s |
 | First seeded start, cold font cache | 182 ms |
-| Cold locator scan, no seed or cache | 1.14 s |
+| Cold locator scan, no seed or cache | 1.40 s |
 
 
 The cold scan runs only after a Discord update or a seed miss. A normal start
-reads the packed seed and does not scan the 436 MB binary. The loader locates
+reads the packed seed and does not scan the 452 MB binary. The loader locates
 the host allocator, so HTTP response filters can replace fetched bodies, including streamed responses;
 server and clan tags are removed from gateway data, messages, profiles and
 each profile cache, and the Friends, DM, and tag builders take their own
@@ -67,7 +67,7 @@ unless `SLEEPY_LOG_PATH` names a file.
 ## Memory and VRAM
 
 The last measured Phoenix 2.0.101368 client used 708,612 kB RSS / 586,441 kB
-PSS with 223,040 kB anonymous and 362,208 kB file-backed PSS. The 101441
+PSS with 223,040 kB anonymous and 362,208 kB file-backed PSS. The 101605
 client is not measured until the next restart. By mapping:
 154.5 MB app binary, 124.0 MB heap, 86.2 MB shared libraries, 59.9 MB one
 unnamed anonymous region, 35.6 MB app data and 10.5 MB fonts/caches. The

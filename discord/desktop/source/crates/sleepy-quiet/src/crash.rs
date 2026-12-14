@@ -75,6 +75,14 @@ fn is_handler_name(name: &[u8]) -> bool {
    name == HANDLER
 }
 
+/// Logs the first blocked handler spawn. The name is static; no argv, paths
+/// or crash payload are read.
+fn log_blocked_handler() {
+   use std::sync::OnceLock;
+   static ONCE: OnceLock<()> = OnceLock::new();
+   ONCE.get_or_init(|| log::info!("crash handler: spawn blocked"));
+}
+
 fn is_handler(argv: *const *mut c_char) -> bool {
    if argv.is_null() {
       return false;
@@ -112,6 +120,7 @@ pub unsafe extern "C" fn posix_spawnp(
    envp: *const *mut c_char,
 ) -> c_int {
    if crate::active() && is_handler(argv) {
+      log_blocked_handler();
       return libc::ENOENT;
    }
    let Some(next) = next_spawn() else {
@@ -130,6 +139,7 @@ pub unsafe extern "C" fn posix_spawnp(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn execvp(file: *const c_char, argv: *const *mut c_char) -> c_int {
    if crate::active() && is_handler(argv) {
+      log_blocked_handler();
       // SAFETY: errno is thread-local and writable.
       unsafe { *libc::__errno_location() = libc::ENOENT };
       return -1;

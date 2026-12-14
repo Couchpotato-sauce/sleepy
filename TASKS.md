@@ -1,8 +1,144 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-12-11
+Updated: 2026-12-14
 
 ## Current requests
+
+- [x] **Stabilize your stacked voice rows on 101605.** Use the voice
+      adapter's inactive paths at `0xe9d9133` and `0xe9d9eb3` and the
+      immediate visibility path at `0xdab0a37`. Restore the shared scrollbar
+      and list callbacks. The offline replay verified full participant height.
+- [x] **Keep your menu in place when you click Mute.** Guard pointer
+      reveals on check items at `0x14757b48`. The offline replay preserved
+      the action and keyboard reveal for both checked states.
+- [ ] **Confirm both changes on a future launch.** Check a busy voice
+      sidebar with and without focus, then toggle **Mute** in a scrolled
+      profile menu and check keyboard navigation. The repository loader is
+      `62be5b04…`; the rootless install under `~/.local` now carries it, and
+      package `0.1.0.101605-1` (`6b4ad376…`, 377,211,639 bytes) is rebuilt.
+      A live launch is still pending. See the [voice UI checks](discord/reference/desktop-voice-ui-101605-2026-12-14.md).
+
+- [x] **Update desktop to Phoenix 2.0.101605 and review upstream.**
+      The live canary manifest serves `2.0.101605` (349,038,330 bytes,
+      SHA-256 `c7dc5dcf…`); the binary is 452,569,872 bytes (SHA-256
+      `65bd4a54…`, build ID `6a356f29…`, version
+      `0.1.0-dev.20261214063354.g5ce1ff3`). The loader accepts 101605 only;
+      the gate evaluator is at `0xffdb67a` with four `[state+0x158] == 3`
+      checks, the settings section moved to `0xaa8ac1f` (page `+0x3d0`),
+      the visibility immediate to `0x137928bc`, and the GPUI builders and
+      label helper to the verified 101605 recipe. The seed key is
+      `32:multi:b86ed2cd10953b1f:452569872:13299331460953377833` (`7528bf3c…`,
+      31,947 bytes, 19 entries), initial port loader `efd9dda7…` (1,200,152 bytes), package
+      `0.1.0.101605-1` (`1674608f…`, 377,213,365 bytes). `build.sh`, `cargo
+      audit`, `check-fixture.sh` (five known misses) and `sigscan check`
+      pass; sandbox cold prepare 1.40 s, warm 8.6 ms with 19 reused. Rootless
+      install updated; system package built, `sudo pacman -U` pending a
+      password. The 101441/101368 trees are removed. Reviewed the upstream
+      repos through December 14; no portable change beyond what is already
+      covered. See the [101605 note](discord/reference/desktop-101605-2026-12-14.md)
+      and [upstream note](discord/reference/desktop-upstream-2026-12-14.md).
+      Muse Ember 1.1 and the glyph-cluster free audit found stale Unreleased
+      changelog claims, stale source/skill comments and an unconsumed
+      `.log-app-stderr` launcher marker; all were fixed and package
+      `0.1.0.101605-1` (`1674608f…`, 377,213,365 bytes) was rebuilt.
+      The later voice-row and menu fixes rebuilt the loader to `62be5b04…`
+      (1,201,072 bytes) and package `0.1.0.101605-1` (`6b4ad376…`,
+      377,211,639 bytes); the rootless install carries them, and the system
+      package install still needs `sudo pacman -U`. The later Sunbird Gerrit
+      check of #2750 and #2543 found nothing to port; see the upstream note.
+
+- [x] **Review the upstream Phoenix mods and port what applies.**
+      Checked astral-app/astral, sunbird-tools/sunbird,
+      ProtonDev-sys/protonncord-phoenix, phencord, vibecord,
+      phoenix-tracker, DiscordPhoenixPatcher and gpui-pre-windows on
+      2026-12-12, excluding the Windows GPUI material. Ported astral #1073's
+      inline access-gate fallback to the Android gate patcher
+      (`discord/patches/libapp-gate.mjs` in `sleepy-android`): it finds the
+      experiment-string `ADRP+ADD`, the `B.EQ`, the `mov w8,#2` grant and its
+      store, and NOPs the single branch, failing closed on zero or multiple
+      matches. A scan finds one real branch at `0x217b86c` in both stock and
+      patched 359209 `libapp.so`. vibecord `e83fb3f`'s one-pass lea index is
+      already the `RefIndex` in `crates/sigs/src/desktop.rs` (memchr build,
+      target-sorted refs, `partition_point` lookup, release after locators),
+      so no change was needed. Sunbird #644 stays a documented locator
+      pattern: Sleepy has no avatar/media viewer and the desktop target is
+      Linux only. See the [upstream note](discord/reference/desktop-upstream-2026-12-12.md).
+
+- [ ] **Profile the high RAM and VRAM use and check the Wumpus-Central
+      datamining tree.**
+      Muse Wonder, two Muse Ember 1.1 agents and the Command Code free
+      models (glyph-cluster, crux-alpha, subq-savant and beam-contributor)
+      are measuring `/proc/34617` and mining the newer-build JSON maps in
+      `/tmp/wumpus-datamine/repo`. The first live snapshot is RSS 742,032
+      KiB, PSS 601,281 KiB, anonymous 263,692 KiB, private-clean 315,368
+      KiB and per-process VRAM 345,056 KiB on a 30 GiB / 17 GB VRAM host.
+      Wonder's pass found no loader leak: loader steady cost is ≤ 8 MiB, the
+      SQLite cache uplift ≤ 6 MiB and the stream buffer transient. VRAM
+      sawtoothed 342,692 → 241,828 KiB with video-thread churn, RAM stayed
+      flat-to-falling and swap stayed 0. The RAM floor is touched code
+      (~250 MiB binary PSS plus the 32 MiB `cache.sqlite` mapping) and
+      242 MiB heap/anon; the 359 MiB media cache is unmapped disk. Next is
+      an idle vs voice vs video baseline and the binary's own
+      `perf::mem`/`perf::image`/`media::decode` counters after the call,
+      before any video-cap or image-budget patch. Both Ember passes,
+      glyph-cluster, beam-contributor, subq-savant and crux-alpha agree;
+      crux adds the upstream `memory_release`, `hidden_purge` and
+      `ops::memory` targets as measurement names and rejects
+      `desktop-oop-media` because it needs a second process. The measured
+      client was PID 34617 (in a call); only `/proc` was read. See the
+      [memory note](discord/reference/desktop-memory-2026-12-12.md).
+
+- [ ] **Finish the Voice settings blanks and right-click crash checks.**
+      The Voice blanks came from the `voiceSummary` hide rule matching the
+      seven `voice-category-anchor-0`..`-6` settings wrappers, not the nine
+      user-named ids; the loader now leaves those wrappers visible and keeps
+      hiding `voice-summary` rows and longer channel anchors. The current
+      sidebar work is tracked separately above. Right-clicking a
+      user during a call exited with status 1: the floating-host menu's
+      `xdg_popup` was offered as a portal parent through
+      `zxdg_exporter_v2.export_toplevel`, and COSMIC rejects a non-toplevel
+      role, dropping the Wayland connection. The launcher now passes
+      `--in-window-popups`, so menus draw in the main window; the next
+      launch tests it. Clips was correlation, not the exporter. The first
+      restart on the new loader (15:05:38) exited
+      status 1 four seconds after rejoining voice with a COSMIC
+      `zxdg_exporter_v2` surface error and a wrong-device dmabuf import;
+      the 15:06:15 relaunch is stable, so that exit looks compositor-side.
+      The Muse/Command Code swarm found no loader memory leak; see the
+      memory note. A one-shot sanitized Div-id log and a local app-stderr
+      backtrace are armed for the next launch; the running client is in a
+      call and is left untouched.
+
+- [x] **Fix the Sleepy settings crash, blank voice labels and channel-list
+      jitter.**
+      The 101441 two-string label helper is the forms builder at `0xa50180e`
+      (446 bytes), tied to the stock ActionRow GOT edge at `0x19d90a38`; the
+      old `0xa4a073c` address is a title-plus-child-`Div` helper in
+      `custom_theme_editor.rs`, and passing a subtitle `SharedString` there
+      installed a `0x18` tag as a Div child and crashed the arena. The page
+      label is now an 11-byte padded `Sleepy`, so the shared length store
+      stays valid and the Voice settings labels paint. The channel list
+      takes twenty-one writes at their 101441 sites: the `+0xcb` marker, the
+      call after the `channel-list-scroll` id, the
+      `channel-list-layout-until` frame request, the retained-list height
+      frame request at `0xd68da6a`, the placeholder pulse call at
+      `0xd687bf4`, the unread after-layout frame request at `0xd63c51f`, the
+      placeholder row spec at `0xd687ef7`, the second-reveal request at
+      `0xd69aa93`, the live-list active check at `0xd68f1ec`, the
+      voice-waveform active check at `0xd68c423`, the placeholder active
+      flags at `0xd687e7b` and `0xd6882df`, eight scrollbar spring requests
+      in `0x1150c39a..0x1150df59`, and the scrollbar snap gate at
+      `0x1150d7a8` (`SLEEPY_NO_CHANNEL_FIX=1` opts out). The font swap also leaves
+      heap-backed `SharedString` families untouched so it cannot leak the
+      host Arc. The second reveal at
+      `0xd69aa12` stays stock because its forced null path skipped the
+      unread-overlay cache update and sustained idle redraws. The
+      `voice-category-anchor-0`..`-6` settings wrappers are no longer hidden
+      by `voiceSummary`. Loader `b4c0f4f1…` (1,202,672
+      bytes), seed `87dc12c5…` (32,453 bytes, 19 entries, key
+      `31:multi:bb6f5b7e…`) and package `0.1.0.101441-1` (`576c4566…`) are
+      installed under `~/.local` and `/usr`. Restart outside a voice call to
+      apply; the live settings, label and jitter checks are pending.
 
 - [x] **Widen the upstream declutter and anti-telemetry coverage.**
       Added the `dc-telemetry` and Dads hosts, the Discord-hosted
@@ -17,13 +153,15 @@ Updated: 2026-12-11
       `35f2d0fe…`); the binary is 437,555,808 bytes (SHA-256 `9e0aa062…`,
       build ID `274a0a7a…`). The access gate moves to `0xff104a4`; the
       settings body renderer to `0xa4fe711` with the active page at `+0x614`;
-      the GPUI builders are a verified exact-address recipe; the nine tag
-      branches, store-persist sites and boost-header branch are re-derived.
-      The channel-list marker, seek, reveal and layout-animation patches are
-      removed at the owner's request. Loader `f1cf32cc…` (1,196,560 bytes),
-      seed `fa9720ca…` (32,487 bytes, 19 entries) and package
-      `0.1.0.101441-1` (`f39d7577…`) are built; the rootless install carries
-      them. See the [101441 note](discord/reference/desktop-101441-2026-12-11.md).
+      the GPUI builders are a verified exact-address recipe and the label
+      helper is tied to its stock ActionRow GOT edge; the nine tag branches,
+      store-persist sites and boost-header branch are re-derived. The
+      channel-list patches were first removed at the owner's request; the
+      later jitter request re-applied them at their 101441 sites. Loader
+      `b4c0f4f1…` (1,202,672 bytes), seed `87dc12c5…` (32,453 bytes, 19
+      entries) and package `0.1.0.101441-1` (`576c4566…`) are installed in
+      both prefixes. See the
+      [101441 note](discord/reference/desktop-101441-2026-12-11.md).
 - [x] **Run the final 101441 audits.**
       OWASP ASVS, CWE, the Google developer style checks, dead-code removal,
       `cargo audit`, unsafe review and Kimi 3.1 Pro/claude-codex second

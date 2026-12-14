@@ -147,6 +147,7 @@ fi
 # account or channel ids.
 if [ -e "$base/.log-div-ids" ]; then
   export SLEEPY_LOG_UI=1
+  export SLEEPY_LOG_DIV_IDS=1
   SLEEPY_LOG_PATH="${SLEEPY_LOG_PATH:-$base/div.log}"
   rm -f -- "$base/.log-div-ids"
 fi
@@ -376,7 +377,20 @@ default_log="${default_log}libdiscord_voice=error"
 export RUST_LOG="${RUST_LOG:-$default_log}"
 export LD_PRELOAD="$libdir/libphoenix.so${LD_PRELOAD:+:$LD_PRELOAD}"
 
-if [ "${QUIET_STDERR:-}" = 1 ]; then
-  exec "$root/usr/bin/discord-phoenix" --secrets file "$@"
+# One-shot local panic capture. This never starts or uploads the crash
+# handler; it only keeps the app's own stderr and Rust backtrace.
+if [ -e "$base/.log-app-stderr" ]; then
+  app_stderr="$base/app-stderr.log"
+  if : >>"$app_stderr" 2>/dev/null; then
+    chmod 600 "$app_stderr" 2>/dev/null || true
+    rm -f -- "$base/.log-app-stderr"
+    export RUST_BACKTRACE=full
+    export SLEEPY_LOG_PATH="${SLEEPY_LOG_PATH:-$base/quiet.log}"
+    exec "$root/usr/bin/discord-phoenix" --secrets file --in-window-popups "$@" >/dev/null 2>>"$app_stderr"
+  fi
 fi
-exec "$root/usr/bin/discord-phoenix" --secrets file "$@" >/dev/null 2>&1
+
+if [ "${QUIET_STDERR:-}" = 1 ]; then
+  exec "$root/usr/bin/discord-phoenix" --secrets file --in-window-popups "$@"
+fi
+exec "$root/usr/bin/discord-phoenix" --secrets file --in-window-popups "$@" >/dev/null 2>&1

@@ -8,7 +8,7 @@ use phoenix_hook::image::Image;
 
 use crate::Found;
 
-mod linux_101441;
+mod linux_101605;
 
 /// The verified in-place write that makes a tag row take its no-badge path.
 #[derive(Clone, Copy, Debug)]
@@ -56,8 +56,8 @@ pub fn server_tag_badges(image: &Image<'_>) -> Found<Vec<TagBadgeSkip>> {
          .min()
          .ok_or("no image base")
    };
-   if super::is_101441(image) {
-      return locate_recipe_flat(image, base()?, &linux_101441::RECIPE).map(Vec::from);
+   if super::is_101605(image) {
+      return locate_recipe_flat(image, base()?, &linux_101605::RECIPE).map(Vec::from);
    }
    Err(UNSUPPORTED.to_owned())
 }
@@ -171,6 +171,6 @@ mod tests {
 
    #[test]
    fn canary_recipe_forces_every_branch_to_its_own_empty_path() {
-      check_flat_recipe(&linux_101441::RECIPE);
+      check_flat_recipe(&linux_101605::RECIPE);
    }
 }

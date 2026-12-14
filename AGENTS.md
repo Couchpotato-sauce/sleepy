@@ -52,31 +52,29 @@ discord/desktop/install-user.sh
 # System package
 cd discord/desktop/arch
 makepkg -f
-sudo pacman -U discord-phoenix-0.1.0.101441-1-x86_64.pkg.tar.zst
+sudo pacman -U discord-phoenix-0.1.0.101605-1-x86_64.pkg.tar.zst
 ```
 
 The package installs the app tree at `/opt/discord-phoenix`, the launcher at
 `/usr/bin/discord-phoenix`, and the loader and seed at
 `/usr/lib/discord-phoenix`.
 
-The package is `0.1.0.101441-1`. Phoenix 2.0.101441 is the only supported
-build; the app tree is `discord/build/desktop-current -> desktop-101441`
-(version `0.1.0-dev.20261211105704.gb577eb2`, build ID `274a0a7a…`), and the
-loader is `f1cf32cc…` (1,196,560 bytes) with seed `fa9720ca…` (32,487 bytes,
-19 entries). Older 101368, 101081, 2498 and 100825 recipes and trees are
+The package is `0.1.0.101605-1`. Phoenix 2.0.101605 is the only supported
+build; the app tree is `discord/build/desktop-current -> desktop-101605`
+(version `0.1.0-dev.20261214063354.g5ce1ff3`, build ID `6a356f29…`), and the
+loader is `62be5b04…` (1,201,072 bytes) with seed `7528bf3c…` (31,947 bytes,
+19 entries, key `32:multi:b86ed2cd10953b1f:452569872:13299331460953377833`).
+Older 101441, 101368, 101081, 2498 and 100825 recipes and trees are
 removed, and the loader refuses any other build. The gate, HTTP/allocator,
 persist, counts, settings, server-tag branches and builder recipe are derived
-for 101441; `sigscan` reports five known stock misses. The rootless install
-carries the new loader and seed; installing the system package over 101368
-needs the owner's sudo password. See the
-[101441 note](discord/reference/desktop-101441-2026-12-11.md).
+for 101605; the label helper is tied to its stock GOT edge at `0x1abc68e8`,
+and `sigscan` reports five known stock misses. The repository loader
+includes the [voice UI changes](discord/reference/desktop-voice-ui-101605-2026-12-14.md).
+The offline build leaves installed copies and the running client untouched.
 
 The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. The stripped loader is 1,196,560 bytes; lld
-`--icf=all` folded about 7.4 KB; a small custom instruction formatter replaced
-the iced Intel formatter and its `intel` feature. The final sandbox measured a
-3.4 ms warm prepare after a 769.7 ms cold scan; the write reduction is
-described in CLAUDE.md.
+`sleepy-quiet` at `s`. The stripped loader is 1,201,072 bytes. See CLAUDE.md
+for the build commands and the earlier performance measurements.
 
 `discord/desktop/source/` is the canonical workspace: it builds the shipped
 loader and `sigscan` without the `.research` checkout. `.research/sunbird` is
@@ -87,11 +85,13 @@ an optional upstream checkout for research only.
 | Hook | Effect |
 | --- | --- |
 | `Div::id` | `display: none` for promo rows and boost/shop families, including the `ElementId` variant and the Guild Powerups **Boost Goal** card |
-| `TextBlock::new` | Hides the "Not Staff" tag and exact boost labels |
+| Two-string label helper (`0xaa8d547`) | Hides the "Not Staff" tag and exact boost labels; tied to its stock GOT edge at `0x1abc68e8` |
 | `TextSystem::resolve_font` | Swaps `gg sans` and `ABC Ginto` families for the desktop family before GPUI caches or shapes text, so every run of an embed title shares one family; `gg sans mono` stays stock so code blocks stay monospaced |
 | pending-count builders | Hides friend and message request badges |
 | gateway | Declutter (including server tags), ClearURLs, SilenceUsers, StickerBlocker, opt-in channel-array position sort (default off) |
-| voice order | Forces `channel_hoisting` off and removes the visual experiment assignment; the channel-list marker, seek, reveal and animation patches are removed |
+| voice order | Forces `channel_hoisting` off and removes the visual experiment assignment |
+| voice rows | Settles participant and visibility heights locally (`SLEEPY_NO_CHANNEL_FIX=1` opts out) |
+| menu checkboxes | Skips pointer reveals for check items such as **Mute** and keeps keyboard reveals (`SLEEPY_NO_MUTE_SCROLL_FIX=1` opts out) |
 | HTTP | NoTrack, promo and billing paths, embed and URL rewrite, silent typing, and tag stripping, including streamed response bodies |
 | server tag badges | Takes the client's own no-badge or empty path in the Friends, DM, tag-list, clan-tag, and row-tag builders, including the DM row's whole-pill absent path and the shared user record's absent tag field |
 | build expiry | Copies the Alpha state function's own "not expiring" return over its entry; `SLEEPY_NO_EXPIRY=1` leaves it |
@@ -106,13 +106,14 @@ off: the rewrite made the channel list jump to the bottom. The gateway also forc
 `USER_GUILD_SETTINGS_UPDATE` and the `GET /users/@me/guilds/settings`
 response, and removes the `2025-12_voice_channel_hoisting` assignment; that
 experiment only styles the row. The store does not carry the
-`channel_hoisting` key. The loader no longer patches the channel-list
-marker, seek, reveal or layout-animation routes; the retained-list clamp
-stays stock.
+`channel_hoisting` key. The loader checks the voice adapter, visibility helper,
+and menu renderer against the 101605 image on every start. The sidebar and
+menu patches have independent guards. Shared scrollbar and layout callbacks
+stay stock.
 
 The server tag badge patch covers the rows whose streamed user objects the
 HTTP filter never sees. It is gated by `serverTags`, checks the exact Phoenix
-2.0.101441 build, the branch bytes, and the destination, and runs once at
+2.0.101605 build, the branch bytes, and the destination, and runs once at
 startup. Turning the setting off takes effect on the next start, not in the
 running client.
 
@@ -155,4 +156,5 @@ crash queue and `perf-run.json` opens to `/dev/null`.
 - [Desktop OWASP audit](discord/reference/desktop-owasp-2026-11-29.md)
 - [Phoenix 2334 notes](discord/reference/phoenix-2334-2026-11-29.md)
 - [GPUI offsets and hooks](.claude/skills/desktop-equicord-update/references/desktop-internals.md)
-- [101441 canary port](discord/reference/desktop-101441-2026-12-11.md)
+- [101605 canary port](discord/reference/desktop-101605-2026-12-14.md)
+- [Upstream review, December 14](discord/reference/desktop-upstream-2026-12-14.md)

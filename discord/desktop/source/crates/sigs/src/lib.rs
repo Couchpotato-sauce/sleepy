@@ -8,8 +8,8 @@
 //!
 //! This crate targets Linux `x86_64` Desktop Phoenix only.
 
-#[cfg(not(feature = "phoenix-101441"))]
-compile_error!("phoenix-sigs is built for Phoenix 2.0.101441; enable `phoenix-101441`");
+#[cfg(not(feature = "phoenix-101605"))]
+compile_error!("phoenix-sigs is built for Phoenix 2.0.101605; enable `phoenix-101605`");
 
 pub mod desktop;
 #[cfg(feature = "file")]

@@ -1,10 +1,10 @@
 # Desktop loader internals
 
-> Current reference. The shipped target is Phoenix 2.0.101441 (Canary) only;
+> Current reference. The shipped target is Phoenix 2.0.101605 (Canary) only;
 > older desktop builds are not supported. See the
-> [101441 port note](../../../../discord/reference/desktop-101441-2026-12-11.md)
-> for current offsets, the `30:multi:47b5e018…` seed key and
-> `locs::VERSION` 29. The 2498 and 2383 sections stay as porting history.
+> [101605 port note](../../../../discord/reference/desktop-101605-2026-12-14.md)
+> for current offsets, the `32:multi:b86ed2cd10953b1f…` seed key and
+> `locs::VERSION` 32. The 2498 and 2383 sections stay as porting history.
 
 ## GPUI layout and builders (2498)
 
@@ -21,9 +21,9 @@ display           0x277
 
 - **`Div::id`**: two `&str` monomorphizations share the 20-byte prologue (`41 57 41 56 53 48 83 EC 30 48 89 F3 49 89 FE C6 44 24 08 02`) plus the `ElementId` monomorphization used by the Guild Powerups **Boost Goal** card. Reads id before moving and sets `display = 3` (`Display::None`) on `Div::style_mut()`; it never promotes to the ancestor.
 - **`SharedString`**: 24 bytes (`tag: u8, pad: [u8; 7], ptr: *const u8, len: usize`). Only write `tag 0x18` (`Static`, leaked once at startup). Never construct `tag 0x19` (`Arc<str>`) from the loader.
-- **`TextBlock::new`**: 22-byte prologue checked before hooking. Hides "Not Staff" and exact boost labels.
+- **Two-string label helper**: `0xaa8d547` on 101605 (452 bytes, `TextBlock::new`), tied to its stock GOT edge at `0x1abc68e8`. The older `0xa4a073c` address is a title-plus-child-`Div` helper and must not be hooked or called as a text block. Hides "Not Staff" and exact boost labels.
 - **`TextSystem::resolve_font`**: found from the `failed to resolve font` literal, whose one code reference is the cold panic shim; the shim's callers are `resolve_font`. The entry is found from the same literal and prologue on each build. The entry hook rewrites `Font.family` when it starts with `gg sans` (except `gg sans mono`) or `ABC Ginto`, before GPUI's caches, so every run of an embed title shares one family. The `Div` and `TextBlock` styles stay stock.
-- **GPUI builders**: `gpui()` returns the verified 101441 addresses after checking each function bounds and entry bytes. The style and `Switch` layouts are read from `Div::new`, `Switch::new` and `Switch::on_change`. `div_push_any` and `str_into_any` are diagnostic-only and left empty.
+- **GPUI builders**: `gpui()` returns the verified 101605 addresses after checking each function bounds and entry bytes. `Div::new` is `0x15e67ba0`, `Switch::new` `0x11f97e98`, `Switch::into_div` `0xaa9043a` and the label helper `0xaa8d547`; the style and `Switch` layouts are read from `Div::new`, `Switch::new` and `Switch::into_div`. `div_push_any` and `str_into_any` are diagnostic-only and left empty.
   - `div_push_any`: matches the direct `call rel32` whose last write to `arg0` is `lea arg0, [parent + disp]` with positive signed `disp8` (2498 opens `div_child_div` with `memcpy`).
   - `str_into_any`: sibling search around `div_child_div` sorted by distance (seed-independent), skipping unreachable sites and clamped to the containing segment.
 - **Validation bounds**: the `settings_section` cache validator uses the 2498 in-place `cmp byte ptr [r15 + disp32], imm8`. `gpui_style` rejects `Div::new` stores past the 0x100-byte runtime buffer. `style_ok` and `gpui_ok` validate only runtime-read fields; HTTP locator does not require `send_slots`.
@@ -37,8 +37,8 @@ display           0x277
 
 ## Hardening, startup and memory
 
-- **No dead scrollbar patch**: the old Electron-era selectors are absent; removing the patch eliminated cold-start full-image scans.
-- **Seed & prepare**: the current seed is `30:multi:30991798a9e825d3:437555808:771677294657513441` (`locs::VERSION` 30) and reuses all 19 entries in 3.1–3.5 ms. `seed_path` uses `dladdr` (checks return, non-null `dli_fname`, `CStr::to_str`). `Pattern::matches_at` checks prologues without allocating.
+- **Voice UI patches**: `channel_fix.rs` settles participant row heights through the inactive snapshot and immediate visibility paths (`0xe9d9133`, `0xe9d9eb3`, `0xdab0a37`) and restores shared scrollbars/layout callbacks; `mute_scroll.rs` guards pointer reveals at `0x14757b48` for check items such as **Mute**; both check exact 101605 FDE bounds, anchors, relocated pointers and stock bytes in `ui_patch.rs` on every start.
+- **Seed & prepare**: the current seed is `32:multi:b86ed2cd10953b1f:452569872:13299331460953377833` (`locs::VERSION` 32) and reuses all 19 entries in 8.6 ms after a 1.40 s cold scan. `seed_path` uses `dladdr` (checks return, non-null `dli_fname`, `CStr::to_str`). `Pattern::matches_at` checks prologues without allocating.
 - **Memory & cleanup**: `release_call_index`, a post-READY trim and a rate-limited periodic trim; no trim thread, no `MADV_PAGEOUT`, no `MADV_DONTNEED` over live file mappings. `SegmentBytes` stores live addresses only; trampolines map RW, seal RX, and free on failure.
 - **HTTP & filter safety**:
   - `clean_path` lowercases percent-decoded paths (`/Track`, `/%54rack` -> `/track`), folds empty segments and trailing host dots; `track`/`science` are anchored (routes like `/invites/soundtrack` pass); `/powerups` blocked even under `/channels/`.

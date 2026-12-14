@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Patch the Discord 359.9 (359209) native privacy sites.
+"""Patch the Discord 360.0 (360200) native privacy sites.
 
-359.9 keeps only the external-reports host as the native egress; the Java,
+360.0 keeps only the external-reports host as the native egress; the Java,
 dex and network rules cover the rest.
 
 Usage: phoenix.py <decompiled-base-dir>
@@ -53,10 +53,10 @@ def main():
     base = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
     print("=== PHOENIX NATIVE TELEMETRY / LOGS ===")
     version = build_version(base)
-    if version != "359209":
+    if version != "360200":
         print(
             f"  [FAIL] unsupported Discord build {version or 'unknown'}; "
-            "only 359209 is supported"
+            "only 360200 is supported"
         )
         return 1
     path = os.path.join(base, HOST)

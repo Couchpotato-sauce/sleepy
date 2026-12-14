@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Replace Phoenix's QuickJS host with the native UI/host-call sink.
 
-The 359.9 host library names libjnigraphics.so in DT_NEEDED. Rename that
+The 360.0 host library names libjnigraphics.so in DT_NEEDED. Rename that
 entry, in place, to libplg.so and install the small native library;
 libplg.js.so must not exist. The sink links the renamed dependency so the
 host's imports still resolve.
@@ -105,7 +105,7 @@ NEEDED_CANDIDATES = (b"libjnigraphics.so\x00",)
 def find_needed(blob: bytes) -> tuple[int, bytes] | None:
     """Return the offset and original name of a replaceable DT_NEEDED entry.
 
-    359209 links libjnigraphics, and libplg depends on it, so renaming that
+    360200 links libjnigraphics, and libplg depends on it, so renaming that
     entry keeps the host's AndroidBitmap imports resolvable.
     """
     if b"libplg.so\x00" in blob:

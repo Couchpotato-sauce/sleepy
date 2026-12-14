@@ -7,17 +7,19 @@ jar. The Phoenix unlock stage needs `node`, because
 [phoenix-unlock](https://github.com/mantikafasi/phoenix-unlock)'s patcher is
 JavaScript.
 
-Current build target: **Discord 359.9 Alpha (359209)**, arm64. The unsigned
-359.9 APK is staged in `dist/`; the phone keeps the signed 359.4 build until
-Sleepy Signer installs the new one. See the
-[rebase note](reference/android-359209-2026-12-11.md),
+Current build target: **Discord 360.0 Alpha (360200)**, arm64. The unsigned
+360.0 APK (`ce6b1e96…`) is staged in `dist/`; phone signing with Sleepy
+Signer is pending. ADB listed no device when install was attempted on
+2026-12-14. See the
+[rebase note](reference/android-360200-2026-12-14.md),
+[call-switch note](reference/android-call-switch-drawer-2026-12-14.md),
 [changelog](CHANGELOG.md), and [build options](OPTIONS.md).
 
 Phoenix is a native Rust client; the React Native client is still bundled. The
 privacy, network and call patches edit the Android host app and its shared
 OkHttp clients, so they apply to both. React Native UI patches apply to the RN
 fallback only; they do not draw Phoenix's screens. Older version notes remain
-as historical evidence only; the patch suite accepts 359209 only.
+as historical evidence only; the patch suite accepts 360200 only.
 
 ## Layout
 
@@ -25,7 +27,7 @@ as historical evidence only; the patch suite accepts 359209 only.
 discord/
   dist/                  staged unsigned and phone-signed APKs
   build/
-    359209/              per-version working tree (apk, decompiled, out)
+    360200/              per-version working tree (apk, decompiled, out)
   patches/               the patch suite — the source of truth
     manifest.json        patch metadata and option defaults
     native/              prebuilt native UI/host-call sink (libplg.so)
@@ -74,7 +76,7 @@ tools/telemetry_audit.py <apk>          # what still reaches a telemetry sink
 only after a device pass: the host-library anchors are the part that fails when
 Discord changes.
 
-The patch suite has no Hermes function stubs on 359.9; the native sink and the
+The patch suite has no Hermes function stubs on 360.0; the native sink and the
 length-preserving Sentry DSN edit are the only JS-adjacent changes.
 
 ## Choosing options
@@ -162,17 +164,17 @@ Stage `build/<ver>/out/*-unsigned.apk` in `dist/` for handoff. With the phone
 connected, run [`tools/install-phone.sh`](tools/install-phone.sh) with the
 unsigned APK path and a matching `NAME` for the phone-signed copy. It checks
 `CN=sleepy` and installs over `com.discord`. The build itself never signs or
-invokes `adb`; see the [359209 signing command](reference/android-359209-2026-12-11.md).
+invokes `adb`; see the [360200 signing command](reference/android-360200-2026-12-14.md).
 
 ## Sizes and tests
 
-These figures are from the current 359.9 tree:
+These figures are from the current 360.0 tree:
 
 | Artifact | Result |
 | --- | ---: |
-| Staged APK | 241,763,465 bytes (230.6 MiB) |
-| Native sink `libplg.so` | 565,352 bytes |
-| Sink host tests | 58 passed |
+| Staged APK | 241,471,398 bytes (230.3 MiB) |
+| Native sink `libplg.so` | 584,240 bytes |
+| Sink host tests | 69 quiet + 6 hook tests pass |
 
 The cache is keyed to the decoded tree by `tools/tree_manifest.py`; `libplg.so`
 and `build/` are outside the key.
@@ -185,7 +187,7 @@ and `build/` are outside the key.
 | `blocklist.py` | rebuilds the shared OkHttp interceptor: host and API-path request blocklist |
 | `phoenix.py` | points the Phoenix host library's external-reports host at an unreachable name |
 | `keychain.py` | keeps the secure-storage data key stable across AndroidKeyStore resets |
-| `libapp-gate.py` | opens the 359209 Phoenix access gate in `libapp.so`; the staff check stays stock |
+| `libapp-gate.py` | skips the 360200 inline Phoenix access grant in `libapp.so`; the staff check stays stock |
 | `native-sink.py` | renames the host's `DT_NEEDED` entry and installs `libplg.so`; no `libplg.js.so` |
 | `settings.py` | compiles the Sleepy settings activity into the next free `classesN.dex` and the manifest |
 | `system-font.py` | routes Phoenix's native `Typeface` lookup through the Sleepy system-font helper |
@@ -196,15 +198,15 @@ The only option is opening links in the system browser. See
 ## Verifying a build
 
 ```bash
-tools/check-no-js.sh dist/discord-alpha-359.9-patched-unsigned.apk
+tools/check-no-js.sh dist/discord-alpha-360.0-patched-unsigned.apk
 ```
 
-Check `com.discord`, `versionCode=359209`, and `arm64-v8a` with `aapt2 dump badging`. The staged unsigned APK has no certificate. Use `apksigner verify --print-certs` on the phone-signed copy after Sleepy Signer runs; expect `CN=sleepy`. For the upstream, unmodified base and splits, expect `CN=Jason Citron, O=Hammer and Chisel`.
+Check `com.discord`, `versionCode=360200`, and `arm64-v8a` with `aapt2 dump badging`. The staged unsigned APK has no certificate. Use `apksigner verify --print-certs` on the phone-signed copy after Sleepy Signer runs; expect `CN=sleepy`. For the upstream, unmodified base and splits, expect `CN=Jason Citron, O=Hammer and Chisel`.
 
 
 ## Known limits
 
-- JavaScript bundle edits are skipped on 359.9; the native sink covers the
+- JavaScript bundle edits are skipped on 360.0; the native sink covers the
   visible promo, shop, quest, Orb, wishlist and pending-badge surfaces. If
   Phoenix falls back to its bundled React Native UI, those edits are absent.
 - The native UI filter is a heuristic. It matches accessibility ids, labels,
@@ -239,7 +241,8 @@ Check `com.discord`, `versionCode=359209`, and `arm64-v8a` with `aapt2 dump badg
   with Discord. Voice rejoin, scheduled messages, voice transcription and
   embed fixes have no Phoenix equivalent.
 - The pending-badge, clan-tag, username-style, Library/Family Center and
-  adopt-tag matchers use accessibility ids captured from 359.9; a matcher that
+  adopt-tag matchers use accessibility ids captured on earlier builds and
+  checked against 360.0; a matcher that
   does not fire is inert, not a crash. The profile-tag check passed on device;
   the remaining visual and tap checks are pending.
 - Phoenix Toolkit was removed with the QuickJS host. Valenced and Revenge

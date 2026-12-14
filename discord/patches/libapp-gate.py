@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Open the 359209 Phoenix access gate in libapp.so.
+"""Open the 360200 Phoenix access gate in libapp.so.
 
 The gate moved from liblibdiscord_wasm_host.so to libapp.so. Reuse the
-phoenix-unlock arm64 locator and patch only the access evaluator; the staff
-check is left stock.
+phoenix-unlock arm64 locator to find the inlined access grant branch and skip
+it; the staff check is left stock.
 """
 
 import os

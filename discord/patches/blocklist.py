@@ -7,7 +7,7 @@ lives), the media download client, the bundle updater and Fresco. Requests whose
 URL matches a tracking / monetisation entry are answered with a synthetic HTTP
 204 instead of being sent.
 
-The recorder's obfuscated interceptor is `le/e` on 359209.
+The recorder's obfuscated interceptor is `ne/e` on 360200.
 Its argument is the Chain interface; the replacement casts it to the concrete
 RealInterceptorChain before reading its request field. All four clients must
 register it as an application interceptor before it can return a synthetic 204.
@@ -256,12 +256,12 @@ DEFAULT_BASE = os.path.join(
 )
 
 
-# Obfuscated descriptors verified against the 359209 tree before writing.
-OKHTTP_359209 = {
+# Obfuscated descriptors verified against the 360200 tree before writing.
+OKHTTP_360200 = {
     "response": "m90/n0",
     "response_ctor": (
         "(Lm90/h0;Lm90/g0;Ljava/lang/String;ILm90/v;Lm90/w;Lm90/p0;"
-        "Lm90/n0;Lm90/n0;Lm90/n0;JJLcom/discord/nativeapp/leyline/j4;)V"
+        "Lm90/n0;Lm90/n0;Lm90/n0;JJLcom/discord/nativeapp/leyline/l4;)V"
     ),
     "protocol": "m90/g0",
     "protocol_field": "i",          # HTTP_1_1
@@ -272,8 +272,8 @@ OKHTTP_359209 = {
     "headers": "m90/w",
     "chain": "r90/e",
     "chain_field": "w",             # Lm90/h0; (Request)
-    "chain_proceed": "y0",          # r90/e->y0(Lm90/h0;)Lm90/n0;
-    "interceptor": "le/e",
+    "chain_proceed": "f",           # r90/e->f(Lm90/h0;)Lm90/n0;
+    "interceptor": "ne/e",
     "interceptor_method": "a",
     "interceptor_modifiers": "public final",
     "interceptor_desc": "(Lm90/y;)Lm90/n0;",
@@ -286,7 +286,7 @@ OKHTTP_359209 = {
     "interfaces": ("m90/z",),
     "registration_interface": "m90/z",
     "builder": "m90/e0",
-    "registrations": ("q9/o", "df/m", "rb/c", "jg/p"),
+    "registrations": ("s9/o", "ff/m", "li/u", "x1/b"),
 }
 
 
@@ -323,9 +323,9 @@ def discover_okhttp(base):
     alternative to checking is writing a descriptor that assembles to a
     NoClassDefFoundError on every request, which is how 347.5 shipped once.
     """
-    if build_version(base) != "359209":
+    if build_version(base) != "360200":
         return None
-    profile = OKHTTP_359209
+    profile = OKHTTP_360200
     need = [
         profile["response"],
         profile["protocol"],
@@ -427,7 +427,7 @@ def application_registrations(base, profile):
 
 
 def build_interceptor(profile):
-    """The 359.9 blocklist body.
+    """The 360.0 blocklist body.
 
     Structure: read the request URL (never Request.toString(), which renders
     every header including X-Super-Properties), apply the host/API rules, then

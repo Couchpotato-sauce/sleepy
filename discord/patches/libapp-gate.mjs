@@ -1,27 +1,115 @@
-// Open the Phoenix access gate in 359209's libapp.so.
+// Open the Phoenix access gate in 360200's libapp.so.
 //
-// 359209 carries both 2026-11-phoenix-app-access and the desktop rollout
-// experiment. Vendicated's patcher resolves the function every experiment
-// pointer reaches: 0xcdc364. Patching its entry to `mov w0,#1; ret` opens the
-// gate; the older fixed Option-returning site at 0x217b834 is left stock.
+// 360200 carries both 2026-11-phoenix-app-access and the desktop rollout
+// experiment, and inlines the grant branch: an ADRP+ADD loads the experiment
+// string, a B.EQ jumps to it, then `mov w8,#2` and a nearby `strb w8,[xN]`
+// grant access. The branch at 0x2793a10 is replaced with NOP. When the
+// prologue or experiment check changes, the same shape finder matches exactly
+// one branch or fails closed. Earlier evaluator-based patches are removed:
+// older versions are not supported.
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-// `mov w0, #1; ret` for the boolean access evaluator.
-const RETURN_TRUE = [0x52800020, 0xd65f03c0];
-const ACCESS_RVA = 0xcdc364;
-const ACCESS_HEAD = [0xd10303ff, 0xa9087bfd];
-// Undo the two experimental patches from the failed 359209 attempt.
-const OLD_OPEN_RVA = 0x217b834;
-const OLD_OPEN = [0x52800029, 0x39000109, 0xf900051f, 0xf900091f, 0xd65f03c0];
-const OLD_OPEN_STOCK = [0xd10203ff, 0xa9047bfd, 0xf9002bf7, 0xa90657f6, 0xa9074ff4];
-const OLD_BOOL_RVA = 0xcdc344;
-const OLD_BOOL = [0x52800020, 0xd65f03c0];
-const OLD_BOOL_STOCK = [0xa9bf7bfd, 0x910003fd];
+// The inline gate branch in stock 360200 libapp.so and the NOP written over it.
+const INLINE_GATE_RVA = 0x2793a10;
+const INLINE_GATE_STOCK = 0x54000140;
+const NOP = 0xd503201f;
 const EXPERIMENT = '2026-11-phoenix-app-access';
 const ROLLOUT = '2026-12-phoenix-app-access-desktop';
+// The inline grant: `mov w8,#2` followed by `strb w8,[xN,#imm]`.
+const GRANT_MOVE = 0x52800048;
+const GRANT_STORE_MASK = 0xffc0001f;
+const GRANT_STORE = 0x39000008;
+
+/** The page and register an ADRP names, or null. */
+function adrpTarget(word, address) {
+  if ((word & 0x9f000000) >>> 0 !== 0x90000000) return null;
+  const immlo = (word >>> 29) & 3;
+  const immhi = (word >>> 5) & 0x7ffff;
+  let raw = (immhi << 2) | immlo;
+  if (raw & 0x100000) raw -= 0x200000;
+  const page = Math.floor(address / 4096) * 4096 + raw * 4096;
+  return [word & 0x1f, page];
+}
+
+/** The address an ADD-immediate forms from `base` in `reg`, or null. */
+function addImmediate(word, reg, base) {
+  if ((word & 0xffc00000) >>> 0 !== 0x91000000) return null;
+  if ((word & 0x1f) !== reg || ((word >>> 5) & 0x1f) !== reg) return null;
+  return base + ((word >>> 10) & 0xfff);
+}
+
+/** The target of a B.EQ, or null. */
+function branchEqTarget(word, address) {
+  if ((word & 0xff000010) >>> 0 !== 0x54000000 || (word & 0xf) !== 0) return null;
+  let raw = (word >>> 5) & 0x7ffff;
+  if (raw & 0x40000) raw -= 0x80000;
+  return address + raw * 4;
+}
+
+/** Inline grant branches in `code` at `addr` whose target is `targets`. */
+function findInlineGrant(code, addr, targets) {
+  const words = code.length >> 2;
+  const word = (i) => {
+    const o = i * 4;
+    return (code[o] | (code[o + 1] << 8) | (code[o + 2] << 16) | (code[o + 3] << 24)) >>> 0;
+  };
+  const va = (i) => addr + i * 4;
+  const wanted = new Set(targets);
+  const refs = new Set();
+  for (let i = 0; i + 1 < words; i++) {
+    const adrp = adrpTarget(word(i), va(i));
+    if (!adrp) continue;
+    const full = addImmediate(word(i + 1), adrp[0], adrp[1]);
+    if (full !== null && wanted.has(full)) refs.add(va(i));
+  }
+  if (refs.size === 0) return [];
+  const branches = new Set();
+  for (let i = 0; i + 1 < words; i++) {
+    const dest = branchEqTarget(word(i), va(i));
+    if (dest === null || !refs.has(dest)) continue;
+    if (word(i + 1) !== GRANT_MOVE) continue;
+    let stored = false;
+    for (let ahead = 2; ahead <= 5 && i + ahead < words; ahead++) {
+      if ((word(i + ahead) & GRANT_STORE_MASK) >>> 0 === GRANT_STORE) stored = true;
+    }
+    if (stored) branches.add(va(i));
+  }
+  return [...branches].sort((a, b) => a - b);
+}
+
+function selfTest() {
+  const check = (actual, expected, what) => {
+    if (actual !== expected) throw new Error(`${what}: ${actual} != ${expected}`);
+  };
+  const adrp = adrpTarget(0x90ff05a1, 0x2194f40);
+  check(adrp && adrp[0], 1, 'adrp register');
+  check(adrp && adrp[1], 0x248000, 'adrp page');
+  check(addImmediate(0x9104b021, 1, 0x248000), 0x24812c, 'add immediate');
+  check(addImmediate(0x9104b021, 2, 0x248000), null, 'add wrong register');
+  check(branchEqTarget(0x54000140, 0x2194f18), 0x2194f40, 'b.eq target');
+  check(branchEqTarget(0x54000141, 0x2194f18), null, 'b.ne rejected');
+  const addr = 0x2194f18;
+  const words = new Array(12).fill(0xd503201f);
+  words[0] = 0x54000140;
+  words[1] = GRANT_MOVE;
+  words[2] = 0xf900067f;
+  words[3] = 0x39000268;
+  words[10] = 0x90ff05a1;
+  words[11] = 0x9104b021;
+  const code = new Uint8Array(words.flatMap((w) => [w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, w >>> 24]));
+  const found = findInlineGrant(code, addr, [0x24812c]);
+  check(found.length, 1, 'inline grant count');
+  check(found[0], addr, 'inline grant site');
+  check(findInlineGrant(code, addr, [0x999000]).length, 0, 'no false grant');
+  console.log('[OK] inline gate self-test');
+}
 
 async function main() {
+  if (process.argv[2] === '--self-test') {
+    selfTest();
+    return;
+  }
   const [libPath, modulePath] = process.argv.slice(2);
   if (!libPath || !modulePath) {
     console.error('[FAIL] usage: libapp-gate.mjs <libapp.so> <arm64.js>');
@@ -36,30 +124,49 @@ async function main() {
     process.exit(1);
   }
 
-  one(elf.findStr(EXPERIMENT), 'access experiment');
-  one(elf.findStr(ROLLOUT), 'desktop access experiment');
-  let changed = false;
-  if (OLD_OPEN.every((word, index) => elf.u32(OLD_OPEN_RVA + index * 4) === word)) {
-    elf.write(OLD_OPEN_RVA, OLD_OPEN_STOCK);
-    changed = true;
-    console.log('[OK] restored the old Option evaluator');
-  }
-  if (OLD_BOOL.every((word, index) => elf.u32(OLD_BOOL_RVA + index * 4) === word)) {
-    elf.write(OLD_BOOL_RVA, OLD_BOOL_STOCK);
-    changed = true;
-    console.log('[OK] restored the old wrapper');
-  }
-  if (elf.u32(ACCESS_RVA) !== RETURN_TRUE[0]) {
-    if (elf.u32(ACCESS_RVA) !== ACCESS_HEAD[0] || elf.u32(ACCESS_RVA + 4) !== ACCESS_HEAD[1]) {
-      console.error('[FAIL] boolean access evaluator prologue changed');
+  const accessAt = one(elf.findStr(EXPERIMENT), 'access experiment');
+  const rolloutAt = one(elf.findStr(ROLLOUT), 'desktop access experiment');
+  if (process.env.SLEEPY_GATE_SCAN === '1') {
+    const text = elf.sec['.text'];
+    if (!text) {
+      console.error('[FAIL] libapp.so has no .text');
       process.exit(1);
     }
-    elf.write(ACCESS_RVA, RETURN_TRUE);
-    changed = true;
-    console.log(`[OK] access gate open @ 0x${ACCESS_RVA.toString(16)}`);
-  } else {
-    console.log('[OK] access gate already open');
+    const code = u8.subarray(text.off, text.off + text.size);
+    const found = findInlineGrant(code, text.addr, [accessAt, rolloutAt]);
+    console.log(`[SCAN] inline grant branches: ${found.length}`);
+    for (const site of found) console.log(`[SCAN] branch @ 0x${site.toString(16)}`);
+    return;
   }
+  let changed = false;
+  const text = elf.sec['.text'];
+  if (!text) {
+    console.error('[FAIL] libapp.so has no .text');
+    process.exit(1);
+  }
+  if (elf.u32(INLINE_GATE_RVA) === NOP) {
+    console.log(`[OK] inline access grant already skipped @ 0x${INLINE_GATE_RVA.toString(16)}`);
+    return;
+  }
+  const code = u8.subarray(text.off, text.off + text.size);
+  const branches = findInlineGrant(code, text.addr, [accessAt, rolloutAt]);
+  if (branches.length !== 1) {
+    if (branches.length === 0) {
+      console.error('[FAIL] inline access grant branch not found');
+    } else {
+      console.error(`[FAIL] inline access gate matched ${branches.length} branches`);
+    }
+    process.exit(1);
+  }
+  if (branches[0] !== INLINE_GATE_RVA || elf.u32(INLINE_GATE_RVA) !== INLINE_GATE_STOCK) {
+    console.error(
+      `[FAIL] inline access grant moved to 0x${branches[0].toString(16)}; expected 0x${INLINE_GATE_RVA.toString(16)}`,
+    );
+    process.exit(1);
+  }
+  elf.write(INLINE_GATE_RVA, [NOP]);
+  changed = true;
+  console.log(`[OK] inline access grant skipped @ 0x${INLINE_GATE_RVA.toString(16)}`);
   if (!changed) {
     return;
   }

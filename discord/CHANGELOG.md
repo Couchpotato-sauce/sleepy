@@ -16,14 +16,23 @@ Write entries for the reader, not for the author:
 
 ## [Unreleased]
 
+### Fixed
+
+- Your Android call switch and voice settings drawer stay drawn: the sink treats the native `voice-panel-*`, `voice-dock-*`, `voice-drawer-*`, `voice-pip-*`, `prejoin-*` and `activity-panel-*` ids as call surfaces and forwards their batches untouched, so tapping another call or opening the drawer cannot detach or grey its fill. The unsigned APK is `ce6b1e96…` (241,471,398 bytes). See the [call-switch note](reference/android-call-switch-drawer-2026-12-14.md).
+- Your Android standalone prejoin, activity panel and drawer batches stay drawn: the sink scans those batches for call markers, flags `voice-sheet`, `voice-overlay`, `panel-drawer`, `drawer-settings` and `voice-tile` in its tree, and drops a stale hide when a reused id becomes a call surface.
+- Your Android native PiP works again: both activities enable `supportsPictureInPicture` and the stock native PiP transition stays untouched, so the in-call PiP button and the ongoing call notification use Discord's own PiP path.
+- Your Android call stage stays drawn when you switch calls: the sink treats the `stage-call-*`, `voice-stage*` and `call_stage` ids as call surfaces, so their batches are forwarded and their children are never detached while the video surface is live.
+- Your Android access gate falls back to the inlined grant branch when the evaluator prologue changes: the patcher finds the experiment-string `ADRP+ADD`, the `B.EQ`, the `mov w8,#2` grant and its store, and fails closed on zero or multiple matches.
+- Your Android call screen no longer resets when a call panel opens: the sink clears its UI mirror only on root `0`, because the host resets its view map and child cache only for that root and keeps both for a non-zero overlay root.
+- Switching calls no longer throws `childEdits past view` and leaves a black screen: a call batch's edit to a child list the filter shortened is now sent as the full children op the host would build itself.
+- The sink stops UI filtering when it cannot mirror a batch, instead of rewriting a later child list against a stale mirror.
+
 ### Changed
 
+- Your Android client runs Discord 360.0 Alpha (`360200`) on arm64: the inline `libapp.so` access grant at `0x2793a10` is skipped, the OkHttp profile follows `m90`/`r90`/`ne`, the suite applies 64 targets with no failures, and the unsigned APK is `ce6b1e96…` (241,471,398 bytes). See the [360200 note](reference/android-360200-2026-12-14.md) and [call-switch note](reference/android-call-switch-drawer-2026-12-14.md).
+- **Only Discord 360.0 (`360200`) is supported now.** The 359209 working tree, tracker downloads and dist artifacts are removed; the patch suite accepts 360200 only and older dated notes stay as history.
 - Your Android profile no longer shows the Checkpoint 2026 entry, card, share card, tabs or spinner: the promo matcher covers `CheckpointProfileEntrypoint` and the wider checkpoint id family, and keeps unrelated names like `checkpointed` visible.
-- Your Android access gate opens on 359209: the boolean evaluator at `0xcdc364` is patched to return true for both access experiments, and the older experimental Option patch is restored to stock.
 - Your Android client no longer turns black when you switch calls: the manifest's PiP-off build now skips the native PiP entry and rejects the React PiP request after cleaning its cover, call/PiP UI ids are protected from cosmetic hides, and forwarded call batches still update the UI mirror so later marker-less updates cannot blank a tile.
-- **You can build for Discord 359.9 Alpha (`359209`) on arm64.** The tracker base and splits verify, the blocklist profile follows the `m90` OkHttp package with the `y0` chain proceed and the `jg/p` stats registration, the suite applies 67 targets with no failures, and the unsigned APK is `6b1f6a9d…` (249,356,736 bytes). See the [359209 note](reference/android-359209-2026-12-11.md).
-- **Older Android build material is gone.** The 359207 working tree, archived APKs, older tracker downloads and `reference/legacy` tree are removed; the patch suite accepts 359209 only and the current tracker source stays in `downloads/tracker-359209/`.
-- **Only Discord 359.9 (`359209`) is supported now.** The 359.7 and older patch profiles and version gates are gone; the older dated notes stay as history.
 - **Your patch suite writes each decoded file atomically and the network blocklist cannot be skipped.** A crash keeps the old smali file, a pre-created symlink is replaced instead of followed, and a missing blocklist fails the build instead of reporting success. The gate patch uses an exclusive random temp file.
 - **Your sink builds against patched serde crates.** serde_json 1.0.157 and serde 1.0.230 replace the vulnerable 1.0.154 and yanked 1.0.229 pair, and `cargo audit` is clean.
 - **Your 359204 profile tags now hide their text and padding too.** The sink recognises the unlabelled tag chip around a server-tag badge and a short tag text, so the chip's text and padding go together, while usernames, role tags, bot tags, pickers and settings stay visible.

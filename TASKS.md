@@ -1,8 +1,104 @@
 # Android — task board
 
-Updated: 2026-12-11
+Updated: 2026-12-14
 
 ## Current requests
+
+- [x] **Fix the unresponsive call switch and gray voice drawer on 360200.**
+      Fresh string extraction from `libapp.so` shows the live call UI uses
+      `voice-panel-*`, `voice-dock-*`, `voice-drawer-*`, `voice-pip-*`,
+      `prejoin-*` and `activity-panel-*` ids, none of which were call
+      surfaces in the sink, so call-switch, dock and drawer batches took
+      the cosmetic filter and could be detached, zeroed or stalled. The
+      sink now forwards those families untouched (84 markers) and keeps
+      `voice-channel` list rows filterable. The audit follow-up names
+      `prejoin`, `activity` and `drawer` in the marker root guard, flags
+      `voice-sheet`, `voice-overlay`, `panel-drawer`, `drawer-settings`
+      and singular `voice-tile` in the tree, and clears a stale hide when
+      a reused id becomes a call surface; `MainActivity` `configChanges`
+      stays stock because a call switch is not a configuration change.
+      69 quiet and 6 hook tests pass
+      with strict Clippy; the unsigned APK is `ce6b1e96…` (241,471,398
+      bytes, packaged sink `b9bbcd60…`, 584,240 bytes), `zipalign` and
+      `check-no-js.sh` pass. ADB listed no device when install was attempted
+      on 2026-12-14; sign with Sleepy Signer and check the call switch, voice
+      drawer, PiP button and notification on the phone once connected. See
+      the [call-switch note](discord/reference/android-call-switch-drawer-2026-12-14.md).
+
+- [x] **Update Android to Discord 360.0 Alpha (360200) and review upstream.**
+      The Vendetta tracker base and splits verify under
+      `downloads/tracker-360200/`; `01-decode.sh` reports `versionCode=360200`
+      and `versionName=360.0 - Alpha`. The host build ID is
+      `16d03aa86305…`; the OkHttp profile follows `m90`/`r90`/`ne`; the
+      `libapp.so` inline access grant at `0x2793a10` is skipped (stock
+      `0x54000140` -> NOP `0xd503201f`); the telemetry ring is `t`/`z` and
+      `getDisplayNameStyles` returns `Lia/c;`. `02-patch.sh` reports 64
+      applied, 27 skipped, 0 failed; the gateway anchor falls back to
+      `READY_SUPPLEMENTAL` at `0x80fb68` because `MESSAGE_CREATE` and
+      `MESSAGE_UPDATE` are absent. The call-switch fix rebuilt the sink
+      template to `bc615695…` (584,240 bytes, packaged `b9bbcd60…`) and the
+      APK to `ce6b1e96…` (241,471,398 bytes); `build-quiet.sh` passes 69
+      quiet and 6 hook tests with strict Clippy, and `zipalign -c -P 16 4`
+      and `check-no-js.sh` pass on the staged `discord/dist/` APK. The
+      359209 tree, tracker download and old dist artifacts are removed. The
+      upstream review found no portable Android change; the narrow
+      glyph-cluster free audit found only stale task-board references, now
+      fixed. Phone signing and device checks remain because ADB listed no
+      device on 2026-12-14. See the
+      [360200 note](discord/reference/android-360200-2026-12-14.md).
+
+- [x] **Check Sunbird Gerrit changes 2750 and 2543.**
+      #2750 (`desktop: draw account-row buttons in Discord's node tree`,
+      open at patchset 2) handles account rows built in the `Rc<Node>` tree
+      since 101321 and adds an account-actions locator. Sleepy adds no
+      account-row buttons, so it is locator reference only. #2543 (`sigs:
+      find the access evaluator a patched apk already rewrote`, merged) reads
+      dispatcher call steps because a patched evaluator's `mov w0,#1; ret`
+      is dropped as an outlined stub. Sleepy writes the inline 360200 grant
+      directly and has no rescan path, so no port was needed.
+
+- [x] **Protect the call stage from the UI filter.**
+      `libapp.so` names the call stage with `stage-call-*`, `voice-stage*`,
+      `call_stage` and `callstage` ids, but none were in the sink's call
+      markers. A stage batch could therefore be filtered and its child list
+      rewritten while the shell released the video surface, which is the
+      black call screen with working taps. Added nine markers and the
+      stage/voice token and compact sequences; 62 quiet + 6 hook tests pass.
+      Sink template `db93eab5…`, unsigned APK `235eba99…` (249,360,672
+      bytes); install waits for the current voice call to end. See the
+      [call-stage note](discord/reference/android-call-stage-2026-12-12.md).
+
+- [x] **Restore stock PiP.**
+      Clicking the native PiP button or the call notification action went
+      black because PiP was disabled in the manifest while the call UI still
+      built its snapshot/cover and requested params. The stock `fb` transition
+      and `ExternalPipModule` are restored and both activities set
+      `supportsPictureInPicture="true"`. Unsigned APK `2e3d489c…`
+      (249,431,836 bytes), sink unchanged `b226582e…`. Install and test the
+      PiP button, the notification action, and call switching. See the
+      [call-stage note](discord/reference/android-call-stage-2026-12-12.md).
+
+- [x] **Add an inline access-gate fallback.**
+      Ported astral-app/astral #1073 to `patches/libapp-gate.mjs`. When the
+      `0xcdc364` evaluator prologue changes, the patcher now finds the
+      experiment-string `ADRP+ADD`, the `B.EQ`, the `mov w8,#2` grant and its
+      `strb w8,[xN]` store, and NOPs the single branch; zero or multiple
+      matches fail closed. `--self-test` covers the decoders and a synthetic
+      grant. The scan finds one real branch at `0x217b86c` in both the stock
+      and patched 359209 `libapp.so`; the evaluator patch still runs first.
+
+- [x] **Fix the call-join freeze and the call-switch black screen.**
+      The view-wire mirror cleared on every root op, but the host resets its
+      view map and child cache only on root `0`; a non-zero root re-parents the
+      overlay node and keeps both. A call batch also bypassed the childEdits
+      translation, so an edit against a parent the filter had shortened threw
+      `childEdits past view` and reset the UI. The sink now clears only on root
+      `0`, mirrors near-cap batches, stops filtering when it cannot mirror a
+      batch, and rewrites only the detached-parent childEdits in a call batch.
+      62 quiet and 6 hook tests pass with strict Clippy; the sink template is
+      `7dda4e70…` and the unsigned APK is `77b92413…` (249,431,836 bytes). The
+      build still needs Sleepy Signer and the device checks. See the [359209
+      note](discord/reference/android-359209-2026-12-11.md).
 
 - [x] **Fix the in-call tap black screen.**
       The manifest keeps PiP off, so `fb.h` is now a no-op and the React
@@ -89,7 +185,7 @@ Updated: 2026-12-11
 - [x] **Keep the reference and dist trees navigable.**
       Added `discord/reference/README.md` with the current rebase and audit
       notes. The old-build cleanup later removed `discord/dist/archive/` and
-      left `dist/` with the current 359207 unsigned artifact.
+      left `dist/` with the 359207 unsigned artifact.
 - [x] **Run the 359204 security and performance audit.**
       The patch suite applies 0 failures, the sink is 563,248 bytes with 53
       quiet and 6 hook tests, and the signed APK is installed. ASVS, CWE,
@@ -98,12 +194,12 @@ Updated: 2026-12-11
 - [x] **Rebase to Discord 359204.**
       The Vendetta tracker base and splits verify; the OkHttp profile follows the
       `l90` package, the gate is open at `libapp.so:0x1c30894`, and the suite
-      applies 65 targets initially and 0 failures on reapply. The current unsigned
+      applies 65 targets initially and 0 failures on reapply. The 359204 unsigned
       APK is `7b414b81…` (267,152,880 bytes). See the
       [rebase note](discord/reference/android-359204-2026-12-09.md).
 - [x] **Sign and install the 359204 APK on the phone.**
       Sleepy Signer signed the staged copy with `CN=sleepy`; it is installed as
-      `com.discord`, `versionCode=359204`, and starts. The current signed APK
+      `com.discord`, `versionCode=359204`, and starts. The 359204 signed APK
       is `a2496fff…` (268,330,626 bytes); unsigned is `7b414b81…`. The phone
       had only a separate `com.discord.phoenix` 358207 package, which was left
       untouched. The profile tag check passed; the remaining visual, tap, call
@@ -395,11 +491,12 @@ Updated: 2026-12-11
 
 ## Delivery
 
-- **358203 unsigned (JNI-hardening pass):** [`discord/dist/discord-alpha-358.3-patched-unsigned.apk`](discord/dist/discord-alpha-358.3-patched-unsigned.apk)
-  (263,901,105 bytes, SHA-256 `90c16cdc7d485d22160f30a51f882871eb37db0f011d7a72d651ca68beba903e`).
-  It is `com.discord`, `versionCode=358203`, arm64. This pass hardens the hook
-  JNI boundaries only; filters and behavior are unchanged. Use the phone-only
-  signing command in the [rebase note](discord/reference/android-358203-2026-12-03.md).
+- **358203 unsigned (JNI-hardening pass, historical):** the removed
+  `discord/dist/discord-alpha-358.3-patched-unsigned.apk` was 263,901,105
+  bytes, SHA-256 `90c16cdc7d485d22160f30a51f882871eb37db0f011d7a72d651ca68beba903e`.
+  It was `com.discord`, `versionCode=358203`, arm64. This pass hardened the hook
+  JNI boundaries only; filters and behavior were unchanged. See the
+  [rebase note](discord/reference/android-358203-2026-12-03.md).
 - **358200 historical:** the December 2 unsigned APK was `352b9aee…`
   (277,594,264 bytes); the phone-signed copy `f23ed727…` (279,088,560 bytes)
   was installed over `com.discord` at 23:34. No 358203 install replaces it.

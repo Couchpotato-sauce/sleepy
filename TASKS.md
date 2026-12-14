@@ -8,15 +8,21 @@ Updated: 2026-12-14
       adapter's inactive paths at `0xe9d9133` and `0xe9d9eb3` and the
       immediate visibility path at `0xdab0a37`. Restore the shared scrollbar
       and list callbacks. The offline replay verified full participant height.
-- [x] **Keep your menu in place when you click Mute.** Guard pointer
-      reveals on check items at `0x14757b48`. The offline replay preserved
-      the action and keyboard reveal for both checked states.
+- [x] **Keep your menu in place when you click Mute.** The first check-item
+      gate fixed the sidebar-only replay but left live **Mute**/**Unmute**
+      scrolling. The follow-up replaces only the 28-byte flag test at
+      `0x14757b48..0x14757b64`: keyboard mode and hover without a held press
+      still reveal, while the view-only flag and a held press take Phoenix's
+      stock no-target arm. The offline replay covers all 1,440 flag, tag,
+      kind, checked and index combinations per gate.
 - [ ] **Confirm both changes on a future launch.** Check a busy voice
-      sidebar with and without focus, then toggle **Mute** in a scrolled
-      profile menu and check keyboard navigation. The repository loader is
-      `62be5b04…`; the rootless install under `~/.local` now carries it, and
-      package `0.1.0.101605-1` (`6b4ad376…`, 377,211,639 bytes) is rebuilt.
-      A live launch is still pending. See the [voice UI checks](discord/reference/desktop-voice-ui-101605-2026-12-14.md).
+      sidebar with and without focus, then toggle **Mute** and **Unmute** in
+      a scrolled profile menu and check keyboard navigation and hover. The
+      repository loader is `fdb79bd8…` (1,201,072 bytes); the rootless install
+      under `~/.local` carries it, and package `0.1.0.101605-1` (`3f441c01…`,
+      377,211,451 bytes) is rebuilt. An isolated temporary-profile start
+      confirmed both hooks install; a live launch is still pending. See the
+      [voice UI checks](discord/reference/desktop-voice-ui-101605-2026-12-14.md).
 
 - [x] **Update desktop to Phoenix 2.0.101605 and review upstream.**
       The live canary manifest serves `2.0.101605` (349,038,330 bytes,
@@ -41,9 +47,9 @@ Updated: 2026-12-14
       changelog claims, stale source/skill comments and an unconsumed
       `.log-app-stderr` launcher marker; all were fixed and package
       `0.1.0.101605-1` (`1674608f…`, 377,213,365 bytes) was rebuilt.
-      The later voice-row and menu fixes rebuilt the loader to `62be5b04…`
-      (1,201,072 bytes) and package `0.1.0.101605-1` (`6b4ad376…`,
-      377,211,639 bytes); the rootless install carries them, and the system
+      The later voice-row and menu fixes rebuilt the loader to `fdb79bd8…`
+      (1,201,072 bytes) and package `0.1.0.101605-1` (`3f441c01…`,
+      377,211,451 bytes); the rootless install carries them, and the system
       package install still needs `sudo pacman -U`. The later Sunbird Gerrit
       check of #2750 and #2543 found nothing to port; see the upstream note.
 

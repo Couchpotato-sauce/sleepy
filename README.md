@@ -37,7 +37,7 @@ The timing measurements below predate these changes. See the
 
 | Workload | Result |
 | --- | ---: |
-| Stripped 101605 loader size (`62be5b04…`) | 1,201,072 bytes |
+| Stripped 101605 loader size (`fdb79bd8…`) | 1,201,072 bytes |
 | Warm loader prepare, 101605 with the packaged seed | 8.6 ms (19 reused) |
 | Cold loader prepare, 101605 sandbox | 1.40 s |
 | Store persist write bench, 120 s synthetic replay | 24.4 MB → 3.86 MB (-84.2%) |

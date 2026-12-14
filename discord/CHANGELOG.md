@@ -11,13 +11,13 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - Your Voice settings labels paint again: the loader writes an 11-byte padded `Sleepy` over `Phoenix Dev` and leaves the shared label length store stock.
 - Your Voice & Video settings sections paint again: the loader no longer hides the `voice-category-anchor-0`..`-6` settings wrappers. Only the channel-list `voice-summary` rows and the longer `voice-category-anchor-<channel id>` ids stay hidden.
 - Your stacked voice rows use their final height as people join or leave, and your scrollbars keep their normal motion.
-- You can click **Mute** in a scrolled profile menu without requesting a scroll to the checkbox. Keyboard navigation still brings the selected row into view. See the [voice UI checks](reference/desktop-voice-ui-101605-2026-12-14.md).
+- You can click **Mute** or **Unmute** in a scrolled profile menu without the menu moving: the reveal ignores the view-only flag and a held pointer press, while keyboard navigation and pointer hover without a press still bring the target row into view. See the [voice UI checks](reference/desktop-voice-ui-101605-2026-12-14.md).
 - The font swap no longer touches a heap-backed `SharedString` family: overwriting one would leak the host Arc, and the `gg sans`/`ABC Ginto` families are short inline values.
 - Right-clicking a user no longer kills the client on COSMIC: the launcher passes `--in-window-popups`, so menus draw inside the main window instead of as separate `xdg_popup` surfaces that the portal-parent export rejects.
 
 ### Changed
 
-- Your desktop loader targets Phoenix 2.0.101605 (Canary) on Linux x86_64. The repository build is `62be5b04…` (1,201,072 bytes) with seed `7528bf3c…` (31,947 bytes, 19 entries). See the [original 101605 port](reference/desktop-101605-2026-12-14.md).
+- Your desktop loader targets Phoenix 2.0.101605 (Canary) on Linux x86_64. The repository build is `fdb79bd8…` (1,201,072 bytes) with seed `7528bf3c…` (31,947 bytes, 19 entries). See the [original 101605 port](reference/desktop-101605-2026-12-14.md).
 - **Your Android client runs Discord 360.0 Alpha (`360200`) only.** The inline `libapp.so` access grant at `0x2793a10` is skipped, the OkHttp profile follows `m90`/`r90`/`ne`, the suite applies 64 targets with no failures, and the unsigned APK is `ce6b1e96…` (241,471,398 bytes). The 359209 tree, tracker download and dist artifacts are removed. See the Android note and call-switch note in that branch.
 - Your desktop profile no longer draws its section divider lines: the loader takes the profile view's own empty-divider return, and the patch applies again with **Profile dividers** on the next launch.
 - Your Sleepy settings page writes each switch action at the host's real `0x248` field inside the `0x260`-byte Switch, so its toggles remain inside the value the host copies.

@@ -1,12 +1,13 @@
 //! In 101605, Mute is a localized check item. The action and the selected-row
 //! reveal are separate. A pointer press sets menu+0x15c, pointer tracking can
 //! request a reveal at +0x15f, and keyboard navigation sets +0x154. Even after
-//! the click clears +0x15f, the view flag at rsp+0x1d can still cause a reveal.
+//! the click clears +0x15f, the view flag at rsp+0x1d can still cause a reveal,
+//! and a held pointer press can reveal through +0x15f again.
 //!
-//! Guard the decision before either the indexed or grouped scroll target is
-//! built. Use the same rule for all check items, independent of language or
-//! checked state. Leave event handling, the selected index and scrolling by
-//! wheel or keyboard alone.
+//! Guard the reveal decision before either the indexed or grouped scroll target
+//! is built. Only keyboard mode or a pointer hover without a held press may
+//! reveal. The view flag alone and a held press no longer scroll the menu.
+//! Leave event handling, the selected index and wheel scrolling alone.
 
 use crate::ui_patch::{Recipe, Site};
 
@@ -23,26 +24,26 @@ const STOCK: &[u8; 86] = &[
    0x83, 0x7c, 5, 0, 3, 0x0f, 0x8f, 0xda, 0, 0, 0,
 ];
 
-// R12 = menu, R13 = rows. RAX/RCX/RDX and BL are dead at entry. Reuse
-// Phoenix's no-target arm at 0x14757c78 with BL = 0xfe. On success leave the
-// original index at rsp+0x1130 and fall through to the scan at 0x14757b9e.
+// R12 = menu. The first 28 bytes replace the stock flag test; the rest is
+// Phoenix's own reveal path. Allow only the keyboard flag or a hover without
+// a held press. All other paths fall into the stock no-target arm at
+// 0x14757b64. The reveal path keeps the stock index, length and row checks.
 #[rustfmt::skip]
 const POINTER_GATE: &[u8; STOCK.len()] = &[
-   0xb3,0xfe,                            // mov bl, 0xfe
-   0x49,0x8d,0x8c,0x24,0x54,1,0,0,      // lea rcx, [r12+0x154]
-   0x8a,1, 0x0a,0x44,0x24,0x1d,          // al = keyboard | view flag
-   0x0a,0x41,0x0b, 0x74,0x33,            // or al, [rcx+11] / jz absent
-   0x48,0x8b,0x44,0x24,8,                // mov rax, [rsp+8]
-   0x48,0x3b,0x44,0x24,0x58, 0x73,0x27, // cmp rax, [rsp+0x58] / jae absent
-   0x48,0x69,0xd0,0xb0,4,0,0,            // imul rdx, rax, 0x4b0
-   0x4c,1,0xea,                          // add rdx, r13
-   0x83,0x3a,3, 0x7f,0x18,               // cmp dword [rdx], 3 / jg absent
-   0x83,0x3a,0xff, 0x75,0x19,            // normal action (-1)? otherwise allow
-   0x80,0xba,0x9c,4,0,0,1, 0x75,0x10,   // check item (+0x49c == 1)? else allow
-   0x8a,0x51,8, 0x0a,0x51,0x0b,          // dl = pointer press | pointer reveal
-   0x38,0x11, 0x73,6,                    // keyboard >= dl? allow (boolean bytes)
-   0xe9,0xe3,0,0,0, 0x90,                // absent: jmp 0x14757c78 / padding
-   0x48,0x89,0x84,0x24,0x30,0x11,0,0,   // allow: mov [rsp+0x1130], rax
+   0x49,0x8d,0x8c,0x24,0x54,0x01,0x00,0x00, // lea rcx, [r12+0x154]
+   0xf6,0x01,0x01,                         // test byte [rcx], 1
+   0x75,0x1c,                              // jne 0x14757b71 (keyboard reveal)
+   0x80,0x79,0x0b,0x00,                    // cmp byte [rcx+11], 0 (hover)
+   0x74,0x09,                              // je 0x14757b64 (no target)
+   0x80,0x79,0x08,0x00,                    // cmp byte [rcx+8], 0 (press)
+   0x75,0x03,                              // jne 0x14757b64 (no target)
+   0xeb,0x0e,                              // jmp 0x14757b71 (hover reveal)
+   0x90,                                   // nop
+   0xc6,0x84,0x24,0x30,0x11,0x00,0x00,0xfe, // stock no-target arm
+   0xe9,0x3a,0x01,0x00,0x00,
+   0x48,0x8b,0x44,0x24,0x08,0x48,0x89,0x84,0x24,0x30,0x11,0x00,0x00,0xb3,0xfe,
+   0x48,0x3b,0x44,0x24,0x58,0x0f,0x83,0xed,0x00,0x00,0x00,0x48,0x69,0xc0,0xb0,0x04,0x00,0x00,
+   0x41,0x83,0x7c,0x05,0x00,0x03,0x0f,0x8f,0xda,0x00,0x00,0x00,
 ];
 
 pub(super) const MENU: Recipe = Recipe {
@@ -169,10 +170,12 @@ mod tests {
                for checked in [0, 1] {
                   rows[0x4b0 + 0x49d] = checked;
                   for index in [1, 2, usize::MAX] {
-                     let stock = (view | keyboard | hover) != 0 && index < 2 && tag <= 3;
-                     let pointer_check =
-                        keyboard == 0 && (press | hover) != 0 && tag == -1 && kind == 1;
-                     let expected = if stock && !(patched && pointer_check) {
+                     let reveal = if patched {
+                        keyboard != 0 || (hover != 0 && press == 0)
+                     } else {
+                        (view | keyboard | hover) != 0
+                     };
+                     let expected = if reveal && index < 2 && tag <= 3 {
                         1
                      } else {
                         0xfe
@@ -194,7 +197,7 @@ mod tests {
    }
 
    #[test]
-   fn only_pointer_checks_lose_the_reveal() {
+   fn view_only_and_held_press_reveals_are_suppressed() {
       exercise(STOCK, false);
       exercise(POINTER_GATE, true);
    }

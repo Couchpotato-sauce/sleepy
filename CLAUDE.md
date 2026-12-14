@@ -54,7 +54,7 @@ sudo pacman -U discord-phoenix-0.1.0.101605-1-x86_64.pkg.tar.zst
   `0.1.0-dev.20261214063354.g5ce1ff3`, build ID `6a356f29…`, 452,569,872
   bytes, binary SHA-256 `65bd4a54…`). The loader refuses any other build;
   the 101441, 101368, 101081, 2498 and 100825 recipes and build trees are
-  removed. The loader is `62be5b04…` (1,201,072 bytes) with seed `7528bf3c…`
+  removed. The loader is `fdb79bd8…` (1,201,072 bytes) with seed `7528bf3c…`
   (31,947 bytes, 19 entries, key
   `32:multi:b86ed2cd10953b1f:452569872:13299331460953377833`).
   See the [voice UI checks](discord/reference/desktop-voice-ui-101605-2026-12-14.md) for the current offline

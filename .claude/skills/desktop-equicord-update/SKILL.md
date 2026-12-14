@@ -59,10 +59,10 @@ discord/desktop/source/build.sh
 ```
 
 Current 101605 baseline outputs:
-- Stripped `discord/desktop/native/libphoenix.so`: **1,201,072 bytes** (SHA-256 `62be5b04…`).
+- Stripped `discord/desktop/native/libphoenix.so`: **1,201,072 bytes** (SHA-256 `fdb79bd8…`).
 - Packaged seed `discord/desktop/native/quiet-locators.json`: **31,947 bytes** (`7528bf3c…`), **19 results**, key `32:multi:b86ed2cd10953b1f…`.
 - Warm seeded prepare: **8.6 ms** with 19 reused locators; a cold scan took about 1.40 s. Release profile builds deps at `opt-level = "z"` and `sleepy-quiet` at `s` (full `z` raised prepare to 17 ms).
-- Size/speed baseline: custom x86 formatter (`crates/hook/src/x86.rs`) replaced iced's Intel formatter and `intel` feature; the `resolve_font` family swap replaced the `Div`/`TextBlock` style writes; `channel_fix.rs` settles voice row heights through the inactive participant and immediate visibility paths and restores shared scrollbars/layout callbacks, while `mute_scroll.rs` guards pointer reveals on check items such as **Mute**. See the [voice UI checks](../../../discord/reference/desktop-voice-ui-101605-2026-12-14.md).
+- Size/speed baseline: custom x86 formatter (`crates/hook/src/x86.rs`) replaced iced's Intel formatter and `intel` feature; the `resolve_font` family swap replaced the `Div`/`TextBlock` style writes; `channel_fix.rs` settles voice row heights through the inactive participant and immediate visibility paths and restores shared scrollbars/layout callbacks, while `mute_scroll.rs` drops view-only and held-press menu reveals while keeping keyboard and plain hover reveals for **Mute**. See the [voice UI checks](../../../discord/reference/desktop-voice-ui-101605-2026-12-14.md).
 
 Regenerate `native/quiet-locators.json` whenever `phoenix-sigs` or a loader-local scan changes:
 1. Bump `locs::VERSION`.

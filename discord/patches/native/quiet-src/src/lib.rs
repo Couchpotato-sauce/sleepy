@@ -21,7 +21,7 @@ use std::{
 
 use hook::{info, registry::Action, warn};
 
-// UI-op prop ids from plugin/ui/uiops.js (855-entry table).
+// UI-op prop ids checked against sh/p2.smali on 360200 (1,038 entries).
 const ACCESSIBILITY_HIDDEN: u16 = 7;
 const ACCESSIBILITY_HINT: u16 = 8;
 const ACCESSIBILITY_ID: u16 = 9;
@@ -98,7 +98,7 @@ const ROW_ACTIONS_TARGET: u16 = 726;
 const LEADING_ICON: u16 = 748;
 const ACCESSIBILITY_GRID: u16 = 823;
 
-// Haptic props from the 855-entry UI table. They may appear on a press or a
+// Haptic props from the same UI table. They may appear on a press or a
 // scroll, so removing them before the host sees the batch is what makes the
 // "Disable haptics" switch real.
 const HAPTIC: [u16; 6] = [232, 233, 283, 475, 480, 581];
@@ -564,8 +564,7 @@ enum Op {
         id: i32,
         edits: Vec<(i32, i32, Vec<i32>)>,
     },
-    // Leyline gc.b reads one little-endian i32 for opcode 11.
-    // The filter does not interpret it, but must keep it in modified batches.
+    // 360200 modules/wp.smali revives an exiting view and its subtree.
     NodeOp11 { id: i32 },
 }
 
@@ -874,7 +873,7 @@ fn decode_ops(batch: &[u8]) -> Result<Vec<Op>, &'static str> {
             3 => {
                 let id = r.i32()?;
                 let n = r.i32()?;
-                if !(0..=1 << 20).contains(&n) {
+                if !(0..=MAX_TRACKED_NODES as i32).contains(&n) {
                     return Err("bad children count");
                 }
                 let mut ids = Vec::with_capacity((n as usize).min(r.remaining() / 4));
@@ -929,7 +928,7 @@ fn decode_ops(batch: &[u8]) -> Result<Vec<Op>, &'static str> {
                     let keep = r.i32()?;
                     let del = r.i32()?;
                     let m = r.i32()?;
-                    if !(0..=1 << 16).contains(&m) {
+                    if !(0..=MAX_TRACKED_NODES as i32).contains(&m) {
                         return Err("bad insert count");
                     }
                     let mut ins = Vec::with_capacity((m as usize).min(r.remaining() / 4));
@@ -1117,7 +1116,6 @@ struct NodeInfo {
     non_cosmetic_anim_id: bool,
     has_row_actions: bool,
     has_stream_id: bool,
-    call_surface: bool,
     has_non_cosmetic_media: bool,
     has_non_cosmetic_anim_props: bool,
     has_widget_anim_props: bool,
@@ -1159,12 +1157,13 @@ impl NodeInfo {
 
 /// Process-wide mirror of the active UI-op tree and collapsed node set. A promo
 /// or cosmetic node can be created in one batch and updated or parented in a
-/// later one, so decisions persist until Delete or Root.
+/// later one. Only root 0 clears the whole tree.
 #[derive(Default)]
 struct UiTree {
     nodes: HashMap<i32, NodeInfo>,
     hidden: HashSet<i32>,
     detached_parents: HashSet<i32>,
+    call_surfaces: HashSet<i32>,
 }
 
 static UI_TREE: LazyLock<Mutex<UiTree>> = LazyLock::new(Mutex::default);
@@ -1599,90 +1598,99 @@ fn has_token_seq(tokens: &[String], seq: &[&str], plural_last: bool) -> bool {
     })
 }
 
-/// Ids for a live call, its participant tiles and its PiP surfaces. These
-/// subtrees are kept out of every cosmetic hide path; a zero-sized video
-/// surface loses its snapshot and the tile stays black while audio runs.
+/// Match complete ID components, including compact and camel-case forms.
+/// Both the batch decision and the persistent tree use this same matcher.
+/// Splitting before joining keeps unrelated IDs like "invoice-card" and
+/// "callListener" out of the call path.
 fn is_call_surface_id(aid: &str) -> bool {
     let tokens = tokenize_id(aid);
-    let compact: String = aid
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(|c| c.to_lowercase())
-        .collect();
-    has_token_seq(&tokens, &["voice", "pip"], false)
-        || has_token_seq(&tokens, &["call", "tile"], false)
-        || has_token_seq(&tokens, &["call", "view"], false)
-        || has_token_seq(&tokens, &["call", "participant"], true)
-        || has_token_seq(&tokens, &["call", "row"], false)
-        || has_token_seq(&tokens, &["call", "header"], false)
-        || has_token_seq(&tokens, &["call", "list"], false)
-        || has_token_seq(&tokens, &["video", "tile"], false)
-        || has_token_seq(&tokens, &["video", "participant"], true)
-        || has_token_seq(&tokens, &["video", "call"], false)
-        || has_token_seq(&tokens, &["participant", "tile"], false)
-        || has_token_seq(&tokens, &["incoming", "call"], false)
-        || has_token_seq(&tokens, &["stage", "call"], false)
-        || has_token_seq(&tokens, &["call", "stage"], false)
-        || has_token_seq(&tokens, &["voice", "stage"], false)
-        || has_token_seq(&tokens, &["voice", "call"], false)
-        // The 360200 native call UI is built from the voice panel, dock,
-        // drawer, prejoin and activity-panel families, not only tiles.
-        // A batch for another call tap, the in-call dock or the voice
-        // settings drawer carries these ids and no tile/PiP marker.
-        || has_token_seq(&tokens, &["voice", "panel"], false)
-        || has_token_seq(&tokens, &["voice", "dock"], false)
-        || has_token_seq(&tokens, &["voice", "drawer"], false)
-        || has_token_seq(&tokens, &["voice", "sheet"], false)
-        || has_token_seq(&tokens, &["voice", "overlay"], false)
-        || has_token_seq(&tokens, &["voice", "tile"], false)
-        || has_token_seq(&tokens, &["voice", "tiles"], false)
-        || has_token_seq(&tokens, &["panel", "drawer"], false)
-        || has_token_seq(&tokens, &["drawer", "settings"], false)
-        || has_token_seq(&tokens, &["voice", "grid"], false)
-        || has_token_seq(&tokens, &["voice", "header"], false)
-        || has_token_seq(&tokens, &["voice", "overview"], false)
-        || has_token_seq(&tokens, &["voice", "launcher"], false)
-        || has_token_seq(&tokens, &["voice", "card"], false)
-        || has_token_seq(&tokens, &["voice", "scrim"], false)
-        || has_token_seq(&tokens, &["activity", "panel"], false)
-        || has_token_seq(&tokens, &["dock", "pip"], false)
-        || has_token_seq(&tokens, &["pip", "card"], false)
-        || tokens.iter().any(|t| t == "prejoin")
-        || [
-            "voicepip",
-            "callrow",
-            "callheader",
-            "calltile",
-            "callview",
-            "participanttile",
-            "videotile",
-            "incomingcall",
-            "pipwindow",
-            "pipparticipant",
-            "pipcover",
-            "pipsnapshot",
-            "screenshare",
-            "stagecall",
-            "callstage",
-            "voicestage",
-            "voicecall",
-            "voicepanel",
-            "voicedock",
-            "voicedrawer",
-            "voicesheet",
-            "voiceoverlay",
-            "voicetile",
-            "paneldrawer",
-            "drawersettings",
-            "voicetiles",
-            "voicegrid",
-            "activitypanel",
-            "pipcard",
-            "dockpip",
-            "prejoin",
-        ]
-        .iter()
-        .any(|needle| compact.contains(needle))
+    let mut name = String::new();
+    for start in 0..tokens.len() {
+        name.clear();
+        // Up to three components for picture-in-picture and VoicePiP.
+        for part in tokens[start..].iter().take(3) {
+            name.push_str(part);
+            if matches!(
+                name.as_str(),
+                "pictureinpicture"
+                    | "screenshare"
+                    | "pipwindow"
+                    | "pipparticipant"
+                    | "pipcover"
+                    | "pipsnapshot"
+                    | "pipcard"
+                    | "dockpip"
+                    | "conjurepip"
+                    | "calltile"
+                    | "callview"
+                    | "callparticipant"
+                    | "callparticipants"
+                    | "callrow"
+                    | "callheader"
+                    | "calllist"
+                    | "callstage"
+                    | "stagecall"
+                    | "incomingcall"
+                    | "participanttile"
+                    | "videotile"
+                    | "videoparticipant"
+                    | "videoparticipants"
+                    | "videocall"
+                    | "voicecall"
+                    | "voicestage"
+                    | "voicepip"
+                    | "voicepipcover"
+                    | "voicepipsnapshot"
+                    | "voicepipcard"
+                    | "voicepanel"
+                    | "voicepaneldrawer"
+                    | "voicedock"
+                    | "voicedrawer"
+                    | "voicedrawersettings"
+                    | "voicesheet"
+                    | "voiceoverlay"
+                    | "voicetile"
+                    | "voicetiles"
+                    | "voicegrid"
+                    | "voiceheader"
+                    | "voiceoverview"
+                    | "voicelauncher"
+                    | "voicecard"
+                    | "voicescrim"
+                    | "paneldrawer"
+                    | "drawersettings"
+                    | "activitypanel"
+                    | "prejoin"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn has_call_surface(props: &[(u16, Value)]) -> bool {
+    id_props(props).any(is_call_surface_id)
+        || prop_str(props, ACCESSIBILITY_LABEL).is_some_and(|label| {
+            // Some controls use the identifier as their label. Do not scan
+            // prose, message text, URLs or arbitrary bytes for substrings.
+            !label.is_empty()
+                && label.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c))
+                && is_call_surface_id(label)
+                && !id_props(props).any(|id| {
+                    in_message(id, "")
+                        || starts_with_ignore_ascii_case(id, "voice-channel")
+                        || starts_with_ignore_ascii_case(id, "channel-row")
+                        || is_voice_row_tokens(&tokenize_id(id))
+                })
+        })
+}
+
+fn touches_call_surface(ops: &[Op]) -> bool {
+    ops.iter().any(|op| match op {
+        Op::Create { props, .. } | Op::Update { props, .. } => has_call_surface(props),
+        _ => false,
+    })
 }
 
 /// Subtree-wide exclusions: user-authored message content, forum/topic tags,
@@ -2750,37 +2758,35 @@ fn rename_sleepy_text(props: &mut [(u16, Value)]) -> bool {
     changed
 }
 
-fn hide_props() -> Vec<(u16, Value)> {
-    vec![
-        (HIDDEN, Value::Bool(true)),
-        (VISIBLE, Value::Bool(false)),
-        (GONE, Value::Bool(true)),
-        (ACCESSIBILITY_HIDDEN, Value::Bool(true)),
-        (ACTIVE_HIDDEN, Value::Bool(true)),
-        (WIDTH, Value::F64(0.0)),
-        (HEIGHT, Value::F64(0.0)),
-        (ACTIVE_WIDTH, Value::F64(0.0)),
-        (ACTIVE_HEIGHT, Value::F64(0.0)),
-        (FLEX, Value::F64(0.0)),
-        (FLEX_BASIS, Value::F64(0.0)),
-        (MIN_WIDTH, Value::F64(0.0)),
-        (MIN_HEIGHT, Value::F64(0.0)),
-        (MAX_WIDTH, Value::F64(0.0)),
-        (MAX_HEIGHT, Value::F64(0.0)),
-        (GAP, Value::F64(0.0)),
-        (GAP_X, Value::F64(0.0)),
-        (GAP_Y, Value::F64(0.0)),
-        (ACTIVE_GAP, Value::F64(0.0)),
-        (ACTIVE_GAP_X, Value::F64(0.0)),
-        (ACTIVE_GAP_Y, Value::F64(0.0)),
-        (BORDER_WIDTH, Value::F64(0.0)),
-        (MARGIN, Value::Rect([0.0; 4])),
-        (PADDING, Value::Rect([0.0; 4])),
-        (ACTIVE_MARGIN, Value::Rect([0.0; 4])),
-        (ACTIVE_PADDING, Value::Rect([0.0; 4])),
-        (ON, Value::Arr(Vec::new())),
-    ]
-}
+const HIDE_PROPS: [(u16, Value); 27] = [
+    (HIDDEN, Value::Bool(true)),
+    (VISIBLE, Value::Bool(false)),
+    (GONE, Value::Bool(true)),
+    (ACCESSIBILITY_HIDDEN, Value::Bool(true)),
+    (ACTIVE_HIDDEN, Value::Bool(true)),
+    (WIDTH, Value::F64(0.0)),
+    (HEIGHT, Value::F64(0.0)),
+    (ACTIVE_WIDTH, Value::F64(0.0)),
+    (ACTIVE_HEIGHT, Value::F64(0.0)),
+    (FLEX, Value::F64(0.0)),
+    (FLEX_BASIS, Value::F64(0.0)),
+    (MIN_WIDTH, Value::F64(0.0)),
+    (MIN_HEIGHT, Value::F64(0.0)),
+    (MAX_WIDTH, Value::F64(0.0)),
+    (MAX_HEIGHT, Value::F64(0.0)),
+    (GAP, Value::F64(0.0)),
+    (GAP_X, Value::F64(0.0)),
+    (GAP_Y, Value::F64(0.0)),
+    (ACTIVE_GAP, Value::F64(0.0)),
+    (ACTIVE_GAP_X, Value::F64(0.0)),
+    (ACTIVE_GAP_Y, Value::F64(0.0)),
+    (BORDER_WIDTH, Value::F64(0.0)),
+    (MARGIN, Value::Rect([0.0; 4])),
+    (PADDING, Value::Rect([0.0; 4])),
+    (ACTIVE_MARGIN, Value::Rect([0.0; 4])),
+    (ACTIVE_PADDING, Value::Rect([0.0; 4])),
+    (ON, Value::Arr(Vec::new())),
+];
 
 const ANIM_STOP_PROPS: [(u16, bool); 9] = [
     (AUTOPLAY, false),
@@ -2824,7 +2830,7 @@ fn set_prop(props: &mut Vec<(u16, Value)>, key: u16, value: Value) {
 }
 
 fn hide_props_for_node(info: Option<&NodeInfo>) -> Vec<(u16, Value)> {
-    let mut props = hide_props();
+    let mut props = Vec::from(HIDE_PROPS);
     if info.is_some_and(|n| n.kind.is_anim_or_image()) {
         for (k, v) in ANIM_STOP_PROPS {
             props.push((k, Value::Bool(v)));
@@ -2843,7 +2849,7 @@ fn apply_hide(props: &mut Vec<(u16, Value)>, strip_media: bool, stop_anim: bool)
     if strip_media {
         props.retain(|(k, _)| !STRIP_MEDIA_PROPS.contains(k));
     }
-    for (key, value) in hide_props() {
+    for (key, value) in HIDE_PROPS {
         set_prop(props, key, value);
     }
     if stop_anim || had_anim_prop {
@@ -2858,16 +2864,7 @@ impl UiTree {
         self.nodes.clear();
         self.hidden.clear();
         self.detached_parents.clear();
-    }
-
-    fn prune_if_needed(&mut self) {
-        if self.nodes.len() <= MAX_TRACKED_NODES && self.hidden.len() <= MAX_HIDDEN {
-            return;
-        }
-        UI_FILTER_OFF.store(true, Ordering::Release);
-        reset_sleepy_row();
-        self.clear();
-        warn!("quiet: UI tree over cap; UI filtering off until restart");
+        self.call_surfaces.clear();
     }
 
     fn can_detach_children(&self, parent_id: i32) -> bool {
@@ -2882,7 +2879,6 @@ impl UiTree {
             || info.has_row_actions
             || info.excluded_subtree
             || info.has_stream_id
-            || info.call_surface
             || self.is_in_call_context(parent_id)
         {
             return false;
@@ -2898,19 +2894,31 @@ impl UiTree {
         props: &[(u16, Value)],
         is_pressable: bool,
     ) {
-        if let Some(node_kind) = kind {
-            let prev_parent = self.nodes.get(&id).and_then(|n| n.parent);
-            let mut info = NodeInfo {
-                kind: node_kind,
-                parent: prev_parent,
+        let info = self.nodes.entry(id).or_default();
+        if let Some(kind) = kind {
+            // Create replaces the view's properties. Leyline's child cache
+            // survives Create, so keep both links and any outstanding edit
+            // translation until a list, Delete or root 0 replaces it.
+            self.hidden.remove(&id);
+            self.call_surfaces.remove(&id);
+            *info = NodeInfo {
+                kind,
+                parent: info.parent,
+                children: std::mem::take(&mut info.children),
+                non_cosmetic_leaf: kind == NodeKind::Other,
                 ..NodeInfo::default()
             };
-            if node_kind == NodeKind::Other {
-                info.non_cosmetic_leaf = true;
-            }
-            self.nodes.insert(id, info);
         }
-        let info = self.nodes.entry(id).or_default();
+        if self.call_surfaces.contains(&id) {
+            return;
+        }
+        if has_call_surface(props) {
+            self.call_surfaces.insert(id);
+            if !self.hidden.is_empty() {
+                self.revive(id);
+            }
+            return;
+        }
         if matches_promo(props, is_pressable) {
             info.is_promo = true;
         }
@@ -2983,7 +2991,6 @@ impl UiTree {
             if id_props(props).any(is_avatar_id) {
                 info.is_avatar = true;
             }
-            info.call_surface |= id_props(props).any(is_call_surface_id);
             info.has_non_cosmetic_id |= id_props(props).any(|a| {
                 ![
                     "tag",
@@ -3008,15 +3015,6 @@ impl UiTree {
                 info.hint_deco = false;
                 info.hint_tag = false;
             }
-        }
-        if info.call_surface {
-            // A Create can reuse this id for a call surface with no
-            // Delete or Root 0 in between. Drop the stale hide and
-            // detached-parent entries now, in the mirror itself, so a
-            // forwarded call batch and any later child list keep the
-            // node instead of detaching or zeroing a live surface.
-            self.hidden.remove(&id);
-            self.detached_parents.remove(&id);
         }
         if props.iter().any(|(k, _)| ASSET_KEYS.contains(k)) {
             if props_match_asset(props, is_avatar_media_uri) {
@@ -3125,41 +3123,51 @@ impl UiTree {
         }
     }
 
-    fn set_children(&mut self, parent_id: i32, ids: &[i32]) {
-        if let Some(old) = self.nodes.get(&parent_id).map(|n| n.children.clone()) {
-            for child in old {
-                if let Some(node) = self.nodes.get_mut(&child) {
-                    if node.parent == Some(parent_id) {
-                        node.parent = None;
-                    }
+    fn set_children(&mut self, parent_id: i32, ids: Vec<i32>) {
+        let old = std::mem::take(&mut self.nodes.entry(parent_id).or_default().children);
+        for child in old {
+            if let Some(node) = self.nodes.get_mut(&child) {
+                if node.parent == Some(parent_id) {
+                    node.parent = None;
                 }
             }
         }
-        for &child in ids {
+        for &child in &ids {
             self.nodes.entry(child).or_default().parent = Some(parent_id);
         }
-        self.nodes.entry(parent_id).or_default().children = ids.to_vec();
+        self.nodes.entry(parent_id).or_default().children = ids;
+        if !self.hidden.is_empty() && self.is_in_call_context(parent_id) {
+            self.revive(parent_id);
+        }
     }
 
-    fn apply_child_edits(&mut self, parent_id: i32, edits: &[(i32, i32, Vec<i32>)]) {
-        let old = self
-            .nodes
-            .get(&parent_id)
-            .map(|n| n.children.clone())
-            .unwrap_or_default();
+    fn apply_child_edits(
+        &mut self,
+        parent_id: i32,
+        edits: &[(i32, i32, Vec<i32>)],
+    ) -> Result<(), &'static str> {
+        let old = self.nodes.get(&parent_id).map_or(&[][..], |n| &n.children);
         let mut new_list = Vec::with_capacity(old.len());
         let mut cur = 0usize;
-        for (keep, del, ins) in edits {
-            let keep = ((*keep).max(0) as usize).min(old.len().saturating_sub(cur));
-            new_list.extend_from_slice(&old[cur..cur + keep]);
-            let del = ((*del).max(0) as usize).min(old.len().saturating_sub(cur + keep));
-            cur += keep + del;
+        for &(keep, del, ref ins) in edits {
+            // gd.c rejects a keep/drop past the source list. Clamping it
+            // would fabricate a different, apparently valid Children op.
+            if keep < 0 || del < 0 || keep as usize + del as usize > old.len() - cur {
+                return Err("quiet: invalid child edit; UI filtering off");
+            }
+            if new_list.len() + keep as usize + ins.len() > MAX_TRACKED_NODES {
+                return Err("quiet: child list over cap; UI filtering off");
+            }
+            new_list.extend_from_slice(&old[cur..cur + keep as usize]);
+            cur += keep as usize + del as usize;
             new_list.extend_from_slice(ins);
         }
-        if cur < old.len() {
-            new_list.extend_from_slice(&old[cur..]);
+        if new_list.len() + old.len() - cur > MAX_TRACKED_NODES {
+            return Err("quiet: child list over cap; UI filtering off");
         }
-        self.set_children(parent_id, &new_list);
+        new_list.extend_from_slice(&old[cur..]);
+        self.set_children(parent_id, new_list);
+        Ok(())
     }
 
     /// A revive restores the whole subtree, including descendants hidden by
@@ -3173,8 +3181,9 @@ impl UiTree {
                 continue;
             }
             self.hidden.remove(&node);
-            self.detached_parents.remove(&node);
-            if let Some(info) = self.nodes.get(&node) {
+            // Reviving views does not restore Java's cached child lists.
+            if let Some(info) = self.nodes.get_mut(&node) {
+                info.cosmetic_hidden = false;
                 stack.extend(info.children.iter().copied());
             }
         }
@@ -3182,9 +3191,9 @@ impl UiTree {
 
     fn remove(&mut self, id: i32) {
         self.hidden.remove(&id);
-        self.detached_parents.remove(&id);
-        // Do not mutate parent.children on Delete: Java's delete op does not
-        // alter q3[parent], and subsequent ChildEdits indices rely on the raw list.
+        self.call_surfaces.remove(&id);
+        // Delete clears only this node's list. The second pass retires
+        // its detached flag in wire order, after translating earlier edits.
         if let Some(removed) = self.nodes.remove(&id) {
             for child in removed.children {
                 if let Some(node) = self.nodes.get_mut(&child) {
@@ -3338,20 +3347,50 @@ impl UiTree {
 
     /// Whether this node is, or lives under, a call or PiP surface.
     fn is_in_call_context(&self, id: i32) -> bool {
+        if self.call_surfaces.is_empty() {
+            return false;
+        }
         let mut cur = Some(id);
-        for _ in 0..16 {
+        let mut seen = None;
+        for depth in 0.. {
             let Some(node_id) = cur else {
                 break;
             };
-            let Some(info) = self.nodes.get(&node_id) else {
+            // Only deep layouts need a visited set. Stop cycles without
+            // exposing a live call just because it has an extra wrapper.
+            if depth >= 16 && !seen.get_or_insert_with(HashSet::new).insert(node_id) {
                 break;
-            };
-            if info.call_surface {
+            }
+            if self.call_surfaces.contains(&node_id) {
                 return true;
             }
-            cur = info.parent;
+            cur = self.nodes.get(&node_id).and_then(|n| n.parent);
         }
         false
+    }
+
+    /// A previously collapsed wrapper can acquire a live call child. Keep
+    /// the path to the window visible without exempting its other branches.
+    fn unhide_call_paths(&mut self, newly_hidden: &mut HashSet<i32>) {
+        if self.hidden.is_empty() {
+            return;
+        }
+        let mut seen = HashSet::new();
+        for &root in &self.call_surfaces {
+            let mut cur = Some(root);
+            while let Some(id) = cur {
+                if !seen.insert(id) {
+                    break;
+                }
+                let Some(info) = self.nodes.get_mut(&id) else {
+                    break;
+                };
+                self.hidden.remove(&id);
+                newly_hidden.remove(&id);
+                info.cosmetic_hidden = false;
+                cur = info.parent;
+            }
+        }
     }
 
     fn is_cosmetic_anim_in_context(&self, id: i32) -> bool {
@@ -3508,6 +3547,7 @@ impl UiTree {
                 return false;
             };
             if info.protected
+                || tree.call_surfaces.contains(&id)
                 || info.is_avatar
                 || info.is_banner
                 || info.excluded_subtree
@@ -3843,7 +3883,6 @@ impl UiTree {
                     && !c.is_banner
                     && !c.excluded_subtree
                     && !c.has_stream_id
-                    && !c.call_surface
                     && !c.has_non_cosmetic_media
                     && !self.is_in_call_context(child_id)
                     && (!c.is_row_name_text
@@ -3867,6 +3906,10 @@ impl UiTree {
         let mut candidates = Vec::new();
         let mut seen = HashSet::new();
         for &id in touched {
+            // A markerless call update needs no cosmetic subtree walk.
+            if self.is_in_call_context(id) {
+                continue;
+            }
             let mut cur = Some(id);
             for _ in 0..8 {
                 let Some(node_id) = cur else {
@@ -3884,8 +3927,8 @@ impl UiTree {
                 if depth >= 6 {
                     continue;
                 }
-                if let Some(children) = self.nodes.get(&node_id).map(|n| n.children.clone()) {
-                    for c in children {
+                if let Some(info) = self.nodes.get(&node_id) {
+                    for &c in &info.children {
                         if seen.insert(c) {
                             candidates.push(c);
                             stack.push((c, depth + 1));
@@ -3898,10 +3941,8 @@ impl UiTree {
         let mut newly_hidden = HashSet::new();
         let mark_hidden =
             |tree: &mut UiTree, newly: &mut HashSet<i32>, id: i32, cosmetic: bool| -> bool {
-                if tree
-                    .nodes
-                    .get(&id)
-                    .is_some_and(|n| n.call_surface || n.has_stream_id)
+                if tree.call_surfaces.contains(&id)
+                    || tree.nodes.get(&id).is_some_and(|n| n.has_stream_id)
                 {
                     return false;
                 }
@@ -3919,7 +3960,12 @@ impl UiTree {
             };
 
         for &id in &candidates {
-            let excluded = self.is_in_excluded_context(id) || self.is_in_call_context(id);
+            // Promo and pending badges use separate rules from cosmetics.
+            // None may zero a live call's descendants on a partial update.
+            if self.is_in_call_context(id) {
+                continue;
+            }
+            let excluded = self.is_in_excluded_context(id);
             let anim_ctx = flags.decorations && self.is_cosmetic_anim_in_context(id);
             let Some(info) = self.nodes.get(&id).cloned() else {
                 continue;
@@ -3937,9 +3983,8 @@ impl UiTree {
             // Keep a mixed container; its independently matched overlay can go.
             let real_media = info.is_avatar || info.is_banner || info.has_stream_id
                 || info.has_non_cosmetic_media;
-            let real_children = !info.children.is_empty()
-                && self.subtree_has_protected_or_real_content(id, false);
-            let deco_hit = !excluded && flags.decorations && allow_deco && !real_media && !real_children;
+            let deco_hit = !excluded && flags.decorations && allow_deco && !real_media
+                && (info.children.is_empty() || !self.subtree_has_protected_or_real_content(id, false));
             let tag_hit = !excluded && flags.server_tags && allow_tag
                 && !info.non_server_tag_surface
                 && !self.is_in_non_server_tag_context(id)
@@ -4100,137 +4145,165 @@ struct FilterFlags {
     server_tags: bool,
 }
 
+/// Mirror guest lists first, then replay changes to the host cache in wire
+/// order. With no flags (call or near-limit batch), the only allowed rewrite
+/// is an edit against a list we previously shortened.
 fn filter_segment(
     segment: &mut [Op],
     tree: &mut UiTree,
-    flags: FilterFlags,
+    flags: Option<FilterFlags>,
     changed: &mut bool,
     collapsed: &mut usize,
-) -> Vec<Op> {
+    edit_budget: &mut usize,
+) -> Result<Vec<Op>, &'static str> {
     let mut created_or_updated = HashSet::new();
     let mut deleted = HashSet::new();
     let mut touched = Vec::new();
-    let mut op_snaps: Vec<Option<(i32, Vec<i32>)>> = vec![None; segment.len()];
+    let mut edit_lists = vec![None; segment.len()];
 
-    for (idx, op) in segment.iter_mut().enumerate() {
+    for (idx, op) in segment.iter().enumerate() {
         match op {
-            Op::Create { id, kind, props } => {
-                created_or_updated.insert(*id);
-                deleted.remove(id);
-                let is_pressable = pressable(props);
-                tree.upsert_props(*id, Some(NodeKind::from_wire(kind)), props, is_pressable);
-                touched.push(*id);
-                process_node_props(*id, props, is_pressable, flags.haptics, changed, true);
-            }
-            Op::Update { id, props } => {
-                created_or_updated.insert(*id);
-                deleted.remove(id);
-                let is_pressable = pressable(props);
-                tree.upsert_props(*id, None, props, is_pressable);
-                touched.push(*id);
-                process_node_props(*id, props, is_pressable, flags.haptics, changed, false);
+            Op::Create { id, props, .. } | Op::Update { id, props } => {
+                let kind = match op {
+                    Op::Create { kind, .. } => Some(NodeKind::from_wire(kind)),
+                    _ => None,
+                };
+                tree.upsert_props(*id, kind, props, pressable(props));
+                if flags.is_some() {
+                    created_or_updated.insert(*id);
+                    deleted.remove(id);
+                    touched.push(*id);
+                }
             }
             Op::Children { id, ids } => {
-                tree.set_children(*id, ids);
-                op_snaps[idx] = Some((*id, ids.clone()));
-                touched.push(*id);
-                touched.extend(ids.iter().copied());
+                tree.set_children(*id, ids.clone());
+                if flags.is_some() {
+                    touched.push(*id);
+                    touched.extend_from_slice(ids);
+                }
             }
             Op::ChildEdits { id, edits } => {
-                tree.apply_child_edits(*id, edits);
-                let snap = tree
-                    .nodes
-                    .get(id)
-                    .map(|n| n.children.clone())
-                    .unwrap_or_default();
-                op_snaps[idx] = Some((*id, snap));
-                touched.push(*id);
-                for (_, _, ins) in edits {
-                    touched.extend(ins.iter().copied());
+                tree.apply_child_edits(*id, edits)?;
+                let children = &tree.nodes[id].children;
+                // A tiny edit can expand to a large list repeatedly.
+                *edit_budget = edit_budget.checked_sub(children.len())
+                    .ok_or("quiet: expanded child lists over cap; UI filtering off")?;
+                if flags.is_some() || tree.detached_parents.contains(id) {
+                    edit_lists[idx] = Some(children.clone());
+                }
+                if flags.is_some() {
+                    touched.push(*id);
+                    for (_, _, ins) in edits {
+                        touched.extend_from_slice(ins);
+                    }
                 }
             }
             Op::Delete { ids } => {
-                for id in ids {
-                    if SLEEPY_ROW
-                        .compare_exchange(*id, -1, Ordering::AcqRel, Ordering::Acquire)
-                        .is_ok()
-                    {
-                        hook::jni::listen(hook::jni::DISPATCH, -1);
+                for &id in ids {
+                    tree.remove(id);
+                    if flags.is_some() {
+                        deleted.insert(id);
                     }
-                    tree.remove(*id);
-                    deleted.insert(*id);
                 }
             }
-            Op::NodeOp11 { id } => {
-                tree.revive(*id);
+            Op::NodeOp11 { id } => tree.revive(*id),
+            _ => {}
+        }
+        // Count actual new IDs, including children with no Create. An
+        // update-only batch or a root reset need not grow the tree at all.
+        if tree.nodes.len() > MAX_TRACKED_NODES {
+            return Err("quiet: UI tree over cap; UI filtering off");
+        }
+    }
+
+    let mut newly_hidden = flags.map(|f| tree.resolve_hidden(&touched, f)).unwrap_or_default();
+    if !newly_hidden.is_empty() || flags.is_none()
+        || segment.iter().any(|op| matches!(op, Op::Children { .. } | Op::ChildEdits { .. }))
+    {
+        tree.unhide_call_paths(&mut newly_hidden);
+    }
+    if tree.hidden.len() > MAX_HIDDEN {
+        return Err("quiet: hidden nodes over cap; UI filtering off");
+    }
+    let mut rewritten_parents = HashSet::new();
+
+    for (idx, op) in segment.iter_mut().enumerate() {
+        let is_create = matches!(op, Op::Create { .. });
+        match op {
+            Op::Create { id, props, .. } | Op::Update { id, props } => {
+                let is_row = SLEEPY_ROW.load(Ordering::Acquire) == *id;
+                if flags.is_none() && !is_row {
+                    continue;
+                }
+                let in_call = tree.is_in_call_context(*id);
+                if is_row && (is_create || in_call) {
+                    reset_sleepy_row();
+                }
+                let Some(flags) = flags.filter(|_| !in_call) else {
+                    continue;
+                };
+                process_node_props(*id, props, flags.haptics, changed);
+                if tree.hidden.contains(id) {
+                    let info = tree.nodes.get(id);
+                    // Real media keeps its source and playback even on a
+                    // collapsed node. The host may still own its video tile.
+                    let real_media = info.is_some_and(|n| {
+                        n.has_non_cosmetic_media || n.has_stream_id || n.protected
+                    });
+                    let strip_media = !real_media
+                        && info.is_some_and(|n| n.cosmetic_hidden || n.kind.is_anim_or_image());
+                    let stop_anim = !real_media && info.is_some_and(|n| n.kind.is_anim_or_image());
+                    apply_hide(props, strip_media, stop_anim);
+                    *collapsed += 1;
+                    *changed = true;
+                }
+            }
+            Op::Children { id, .. } if flags.is_none() => {
+                // Java now has the entire guest list, even if it includes
+                // nodes with hidden props. Its next edit can pass through.
+                tree.detached_parents.remove(id);
+            }
+            Op::Children { id, .. } | Op::ChildEdits { id, .. } => {
+                let id = *id;
+                let was_detached = tree.detached_parents.contains(&id);
+                if flags.is_none() && !was_detached {
+                    continue;
+                }
+                let list = match op {
+                    Op::Children { ids, .. } => ids,
+                    _ => edit_lists[idx].as_mut().ok_or("quiet: missing child list; UI filtering off")?,
+                };
+                let original_len = list.len();
+                if tree.can_detach_children(id) {
+                    list.retain(|c| !tree.hidden.contains(c));
+                }
+                if list.len() < original_len {
+                    tree.detached_parents.insert(id);
+                } else if was_detached {
+                    tree.detached_parents.remove(&id);
+                } else {
+                    continue;
+                }
+                if let Some(ids) = edit_lists[idx].take() {
+                    *op = Op::Children { id, ids };
+                }
+                rewritten_parents.insert(id);
+                *changed = true;
+            }
+            Op::Delete { ids } => {
+                for id in ids {
+                    tree.detached_parents.remove(id);
+                    if SLEEPY_ROW.load(Ordering::Acquire) == *id {
+                        reset_sleepy_row();
+                    }
+                }
             }
             _ => {}
         }
     }
 
-    let newly_hidden = tree.resolve_hidden(&touched, flags);
-    let mut rewritten_parents = HashSet::new();
-
-    for (idx, op) in segment.iter_mut().enumerate() {
-        match op {
-            Op::Create { id, props, .. } | Op::Update { id, props } => {
-                if tree.hidden.contains(id) {
-                    if tree.nodes.get(id).is_some_and(|n| n.call_surface) {
-                        // A call surface must never be zero-sized by a stale
-                        // hide decision; the mirror is the only source here.
-                        tree.hidden.remove(id);
-                    } else {
-                        let info = tree.nodes.get(id);
-                        // A hidden node that carries real media, a stream id or a
-                        // protected surface keeps its media props and playback:
-                        // zero-sizing it is the hide; stripping the source would
-                        // blank a video tile the host still owns.
-                        let real_media = info.is_some_and(|n| {
-                            n.has_non_cosmetic_media || n.has_stream_id || n.protected
-                        });
-                        let strip_media = !real_media
-                            && info.is_some_and(|n| n.cosmetic_hidden || n.kind.is_anim_or_image());
-                        let stop_anim =
-                            !real_media && info.is_some_and(|n| n.kind.is_anim_or_image());
-                        apply_hide(props, strip_media, stop_anim);
-                        *collapsed += 1;
-                        *changed = true;
-                    }
-                }
-            }
-            Op::Children { .. } | Op::ChildEdits { .. } => {
-                if let Some((parent_id, snap)) = op_snaps[idx].take() {
-                    let can_detach = tree.can_detach_children(parent_id);
-                    let was_detached = tree.detached_parents.contains(&parent_id);
-                    let has_hidden_child = can_detach && snap.iter().any(|c| tree.hidden.contains(c));
-                    if was_detached || has_hidden_child {
-                        let filtered: Vec<i32> = if can_detach {
-                            snap.iter()
-                                .copied()
-                                .filter(|c| !tree.hidden.contains(c))
-                                .collect()
-                        } else {
-                            snap.clone()
-                        };
-                        let still_detached = filtered.len() < snap.len();
-                        if matches!(op, Op::ChildEdits { .. }) || still_detached || was_detached {
-                            *op = Op::Children {
-                                id: parent_id,
-                                ids: filtered,
-                            };
-                            if still_detached {
-                                tree.detached_parents.insert(parent_id);
-                            } else {
-                                tree.detached_parents.remove(&parent_id);
-                            }
-                            rewritten_parents.insert(parent_id);
-                            *changed = true;
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
+    if flags.is_none() {
+        return Ok(Vec::new());
     }
 
     let mut extra_ops = Vec::new();
@@ -4267,7 +4340,11 @@ fn filter_segment(
     let mut resync_ids: Vec<i32> = parents_to_resync.into_iter().collect();
     resync_ids.sort_unstable();
     for parent_id in resync_ids {
-        if let Some(raw) = tree.nodes.get(&parent_id).map(|n| n.children.clone()) {
+        // Earlier synthetic lists may have filled the detach budget.
+        if !tree.can_detach_children(parent_id) {
+            continue;
+        }
+        if let Some(raw) = tree.nodes.get(&parent_id).map(|n| &n.children) {
             let filtered: Vec<i32> = raw
                 .iter()
                 .copied()
@@ -4286,38 +4363,28 @@ fn filter_segment(
 
     if SLEEPY_ROW.load(Ordering::Acquire) != -1 {
         for op in segment.iter_mut() {
-            if let Op::Create { props, .. } | Op::Update { props, .. } = op {
-                *changed |= rename_sleepy_text(props);
+            if let Op::Create { id, props, .. } | Op::Update { id, props } = op {
+                if !tree.is_in_call_context(*id) {
+                    *changed |= rename_sleepy_text(props);
+                }
             }
         }
     }
 
-    extra_ops
+    Ok(extra_ops)
 }
 
 fn process_node_props(
     id: i32,
     props: &mut Vec<(u16, Value)>,
-    is_pressable: bool,
     haptics: bool,
     changed: &mut bool,
-    is_create: bool,
 ) {
     if haptics {
         *changed |= strip_haptics(props);
     }
-    // A Create starts a fresh node. If its id is the recorded settings row
-    // but its props are not the settings row, the host reused the id; drop
-    // the stale row instead of rewriting an unrelated node. Updates carry
-    // partial props, so only a Create may clear the row this way.
-    if is_create
-        && SLEEPY_ROW.load(Ordering::Acquire) == id
-        && !matches_sleepy_row(props, is_pressable)
-    {
-        reset_sleepy_row();
-    }
     if SLEEPY_ROW.load(Ordering::Acquire) == -1
-        && matches_sleepy_row(props, is_pressable)
+        && matches_sleepy_row(props, pressable(props))
         && SLEEPY_ROW
             .compare_exchange(-1, id, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
@@ -4331,137 +4398,6 @@ fn process_node_props(
     }
 }
 
-/// Id and label markers of a call, video or PiP surface. A batch that carries
-/// one is forwarded untouched: a bad hide can blank the call view while the
-/// audio session keeps running, and PiP can lose its surface.
-const CALL_SURFACE_MARKERS: [&[u8]; 84] = [
-    b"picture-in-picture",
-    b"pictureinpicture",
-    b"call-tile",
-    b"calltile",
-    b"call-view",
-    b"callview",
-    b"call-participant",
-    b"callparticipant",
-    b"video-call",
-    b"videocall",
-    b"video-participant",
-    b"videoparticipant",
-    b"voice-call",
-    b"voicecall",
-    b"screen-share",
-    b"screenshare",
-    b"pip-window",
-    b"pipwindow",
-    b"pip-participant",
-    b"pipparticipant",
-    b"voicepip",
-    b"pipcover",
-    b"pip-cover",
-    b"pipsnapshot",
-    b"pip-snapshot",
-    b"callrow",
-    b"call-row",
-    b"callheader",
-    b"call-header",
-    b"calllist",
-    b"call-list",
-    b"participanttile",
-    b"participant-tile",
-    b"videotile",
-    b"video-tile",
-    b"incomingcall",
-    b"incoming-call",
-    // The call stage ids (`stage-call-title`, `stage-call-grid`,
-    // `voice-stage`, `call_stage`) are a separate family from the tile and
-    // PiP ids. Their batches carry no other marker, so a missing entry let
-    // the filter rewrite a live stage tree and the shell then released the
-    // video surface.
-    b"stage-call",
-    b"stage_call",
-    b"stagecall",
-    b"call-stage",
-    b"call_stage",
-    b"callstage",
-    b"voice-stage",
-    b"voice_stage",
-    b"voicestage",
-    // Native 360200 call families from `libapp.so`: the live panel, the
-    // bottom dock, the voice settings drawer, the prejoin sheet that a
-    // tap on another call opens, and the hyphenated PiP cards. None of
-    // these contain a tile or stage marker, so a call-switch, dock or
-    // drawer batch fell through to the cosmetic filter, which could
-    // detach children, zero a surface and stall on the UI thread.
-    b"voice-panel",
-    b"voice_panel",
-    b"voicepanel",
-    b"voice-dock",
-    b"voice_dock",
-    b"voicedock",
-    b"voice-drawer",
-    b"voice_drawer",
-    b"voicedrawer",
-    b"voice-pip",
-    b"voice_pip",
-    b"voice-tiles",
-    b"voice_tiles",
-    b"voicetiles",
-    b"voice-grid",
-    b"voice_header",
-    b"voice-header",
-    b"voice-overview",
-    b"voice-launcher",
-    b"voice-card",
-    b"voice-scrim",
-    b"prejoin-",
-    b"prejoin_",
-    b"prejoin",
-    b"activity-panel",
-    b"activity_panel",
-    b"activitypanel",
-    b"pip-card",
-    b"pip_card",
-    b"pipcard",
-    b"dock-pip",
-    b"dock_pip",
-    b"dockpip",
-    b"drawer-settings",
-    b"voice-tile",
-    b"panel-drawer",
-    b"voice-sheet",
-    b"voice-overlay",
-];
-
-fn touches_call_surface(batch: &[u8]) -> bool {
-    // Every marker contains one of these cheaper roots; skip the full set on
-    // ordinary chat and channel-list batches. Matching ignores ASCII case:
-    // host ids arrive in mixed case (`CallView`, `PIPWindow`), and a missed
-    // root would let a hide rewrite a live call surface.
-    if !has_ignore_ascii_case(batch, b"call")
-        && !has_ignore_ascii_case(batch, b"pip")
-        && !has_ignore_ascii_case(batch, b"picture")
-        && !has_ignore_ascii_case(batch, b"screen")
-        && !has_ignore_ascii_case(batch, b"voice")
-        && !has_ignore_ascii_case(batch, b"video")
-        && !has_ignore_ascii_case(batch, b"participant")
-        && !has_ignore_ascii_case(batch, b"tile")
-        && !has_ignore_ascii_case(batch, b"stage")
-        && !has_ignore_ascii_case(batch, b"incoming")
-        // Standalone `prejoin`, `activity-panel` and `drawer-settings`
-        // batches carry none of the roots above, so name their roots too
-        // or the marker scan below never runs for them. The scan still
-        // decides, so a plain activity feed or drawer stays filterable.
-        && !has_ignore_ascii_case(batch, b"prejoin")
-        && !has_ignore_ascii_case(batch, b"activity")
-        && !has_ignore_ascii_case(batch, b"drawer")
-    {
-        return false;
-    }
-    CALL_SURFACE_MARKERS
-        .iter()
-        .any(|marker| has_ignore_ascii_case(batch, marker))
-}
-
 /// Stops UI filtering for the process and drops the mirror. A batch the
 /// filter cannot mirror would leave the host's cached child lists ahead of
 /// the mirror, and a later rewrite could then drop live children.
@@ -4470,130 +4406,6 @@ fn stop_ui_filter(tree: &mut UiTree, reason: &str) {
     reset_sleepy_row();
     tree.clear();
     warn!("{reason}");
-}
-
-/// Applies decoded ops to the mirror in wire order. A `childEdits` on a
-/// parent the filter already shortened is translated to the full `children`
-/// op the host would itself build from it, because the host's cached list is
-/// filtered while the guest edits its own unfiltered list. Returns true when
-/// the ops were rewritten and must be re-encoded. A non-zero root only
-/// re-parents that node inside the window and keeps every cached child list,
-/// so the mirror must survive it.
-fn mirror_ops(tree: &mut UiTree, ops: &mut [Op]) -> bool {
-    let mut rewritten = false;
-    for op in ops.iter_mut() {
-        let mut replacement = None;
-        match op {
-            Op::Create { id, kind, props } => {
-                let pressable = pressable(props.as_slice());
-                tree.upsert_props(
-                    *id,
-                    Some(NodeKind::from_wire(kind.as_str())),
-                    props.as_slice(),
-                    pressable,
-                );
-            },
-            Op::Update { id, props } => {
-                let pressable = pressable(props.as_slice());
-                tree.upsert_props(*id, None, props.as_slice(), pressable);
-            },
-            Op::Children { id, ids } => tree.set_children(*id, ids.as_slice()),
-            Op::ChildEdits { id, edits } => {
-                if tree.detached_parents.contains(id) && tree.nodes.contains_key(id) {
-                    // The host's cached list is filtered, but the guest edits
-                    // its own unfiltered list. Apply the edit to the mirror
-                    // and give Java the post-edit list minus hidden ids, as
-                    // filter_segment does for ordinary batches.
-                    tree.apply_child_edits(*id, edits.as_slice());
-                    let full = tree
-                        .nodes
-                        .get(id)
-                        .map(|n| n.children.clone())
-                        .unwrap_or_default();
-                    let filtered: Vec<i32> = full
-                        .iter()
-                        .copied()
-                        .filter(|c| !tree.hidden.contains(c))
-                        .collect();
-                    if filtered.len() < full.len() {
-                        tree.detached_parents.insert(*id);
-                    } else {
-                        tree.detached_parents.remove(id);
-                    }
-                    replacement = Some(Op::Children {
-                        id: *id,
-                        ids: filtered,
-                    });
-                } else {
-                    tree.apply_child_edits(*id, edits.as_slice());
-                }
-            },
-            Op::Delete { ids } => {
-                for id in ids.iter() {
-                    tree.remove(*id);
-                }
-            },
-            Op::Root { id } => {
-                // Only root 0 clears the host's view map and cached child
-                // lists. A non-zero root re-parents that node into the window
-                // and keeps the model intact.
-                if *id == 0 {
-                    tree.clear();
-                    reset_sleepy_row();
-                }
-            },
-            Op::NodeOp11 { id } => tree.revive(*id),
-            _ => {},
-        }
-        if let Some(new_op) = replacement {
-            *op = new_op;
-            rewritten = true;
-        }
-    }
-    rewritten
-}
-
-/// Mirrors a decoded batch when the caller cannot filter it. Returns true when
-/// a child edit forced a rewrite. Callers must have checked the caps.
-fn mirror_decoded(tree: &mut UiTree, ops: &mut [Op]) -> bool {
-    let rewritten = mirror_ops(tree, ops);
-    tree.prune_if_needed();
-    rewritten
-}
-
-/// Records a forwarded call batch in the mirror. Its bytes stay untouched
-/// unless an op would desync the host's child cache (see `mirror_ops`).
-fn mirror_call_batch(batch: &[u8]) -> Option<Vec<u8>> {
-    let mut ops = match decode_ops(batch) {
-        Ok(ops) => ops,
-        Err(err) => {
-            warn!("quiet: {err}");
-            let mut tree = UI_TREE
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            stop_ui_filter(
-                &mut tree,
-                "quiet: UI batch could not be mirrored; UI filtering off",
-            );
-            return None;
-        },
-    };
-    let mut tree = UI_TREE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    if ops.len() > MAX_FILTER_OPS
-        || tree.nodes.len().saturating_add(ops.len()) > MAX_TRACKED_NODES
-        || tree.hidden.len() > MAX_HIDDEN
-    {
-        stop_ui_filter(
-            &mut tree,
-            "quiet: UI batch/tree over cap; UI filtering off until restart",
-        );
-        return None;
-    }
-    let rewritten = mirror_decoded(&mut tree, &mut ops);
-    drop(tree);
-    rewritten.then(|| encode_ops(&ops))
 }
 
 fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
@@ -4611,12 +4423,6 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
             "quiet: UI batch over cap; UI filtering off until restart",
         );
         return Action::Pass;
-    }
-    if touches_call_surface(batch) {
-        return match mirror_call_batch(batch) {
-            Some(out) => Action::Replace(out),
-            None => Action::Pass,
-        };
     }
     let sleepy_row = SLEEPY_ROW.load(Ordering::Acquire);
     if !flags.declutter
@@ -4644,59 +4450,28 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
             return Action::Pass;
         },
     };
-    // The wire count is a u16 and a hide adds at most the hide and anim-stop
-    // props. A near-cap batch must forward unchanged, but it can still be
-    // mirrored exactly as the host applies it, so later batches stay in sync.
-    let prop_headroom = hide_props().len() + ANIM_STOP_PROPS.len();
-    if ops.iter().any(|op| {
+    let mut tree = UI_TREE.lock().unwrap_or_else(PoisonError::into_inner);
+    if ops.len() > MAX_FILTER_OPS {
+        stop_ui_filter(&mut tree, "quiet: UI batch over op cap; UI filtering off");
+        return Action::Pass;
+    }
+
+    // A hide or settings rewrite must fit the u16 prop count. Mirror
+    // near-limit batches just like calls so the child caches stay in sync.
+    let prop_headroom = HIDE_PROPS.len() + ANIM_STOP_PROPS.len() + 2;
+    let mirror_only = touches_call_surface(&ops) || ops.iter().any(|op| {
         matches!(
             op,
             Op::Create { props, .. } | Op::Update { props, .. }
                 if props.len() > u16::MAX as usize - prop_headroom
         )
-    }) {
-        let mut tree = UI_TREE
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if ops.len() > MAX_FILTER_OPS
-            || tree.nodes.len().saturating_add(ops.len()) > MAX_TRACKED_NODES
-            || tree.hidden.len() > MAX_HIDDEN
-        {
-            stop_ui_filter(
-                &mut tree,
-                "quiet: UI batch/tree over cap; UI filtering off until restart",
-            );
-            return Action::Pass;
-        }
-        let rewritten = mirror_decoded(&mut tree, &mut ops);
-        drop(tree);
-        warn!("quiet: too many props in a batch; frame forwarded");
-        return if rewritten {
-            Action::Replace(encode_ops(&ops))
-        } else {
-            Action::Pass
-        };
-    }
+    });
     let mut changed = false;
     let mut collapsed = 0usize;
-    let mut tree = UI_TREE.lock().unwrap_or_else(PoisonError::into_inner);
-    if ops.len() > MAX_FILTER_OPS
-        || tree.nodes.len().saturating_add(ops.len()) > MAX_TRACKED_NODES
-        || tree.hidden.len() > MAX_HIDDEN
-    {
-        UI_FILTER_OFF.store(true, Ordering::Release);
-        reset_sleepy_row();
-        tree.clear();
-        warn!("quiet: UI batch/tree over cap; UI filtering off until restart");
-        return Action::Pass;
-    }
-    // Record where each op goes without cloning the batch. Most batches end
-    // as `Action::Pass`, so the deep clone is only materialized on change.
-    enum Piece {
-        Slice(usize, usize),
-        Op(Op),
-    }
-    let mut pieces = Vec::with_capacity(ops.len());
+    let mut edit_budget = MAX_UI_BATCH / size_of::<i32>();
+    // Synthetic ops belong just before the next root reset. Call batches
+    // never synthesize ops, even when a child edit needs translation.
+    let mut additions = Vec::new();
     let mut start = 0usize;
 
     while start < ops.len() {
@@ -4709,42 +4484,53 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
             .map(|offset| start + offset);
         let end = root_at.unwrap_or(ops.len());
         if end > start {
-            let extra = filter_segment(
+            let extra = match filter_segment(
                 &mut ops[start..end],
                 &mut tree,
-                flags,
+                (!mirror_only).then_some(flags),
                 &mut changed,
                 &mut collapsed,
-            );
-            pieces.push(Piece::Slice(start, end));
-            pieces.extend(extra.into_iter().map(Piece::Op));
+                &mut edit_budget,
+            ) {
+                Ok(extra) => extra,
+                Err(reason) => {
+                    stop_ui_filter(&mut tree, reason);
+                    return Action::Pass;
+                }
+            };
+            if !extra.is_empty() {
+                additions.push((end, extra));
+            }
         }
         if let Some(at) = root_at {
             // A new tree can reuse ids; stale tree and collapse decisions must go.
             tree.clear();
             reset_sleepy_row();
-            pieces.push(Piece::Op(ops[at].clone()));
             start = at + 1;
         } else {
             break;
         }
     }
 
-    tree.prune_if_needed();
     // The mirror is up to date; encoding and logging do not need the lock.
     drop(tree);
 
     if !changed {
         Action::Pass
     } else {
-        let mut out_ops = Vec::with_capacity(ops.len());
-        for piece in pieces {
-            match piece {
-                Piece::Slice(from, to) => out_ops.extend(ops[from..to].iter().cloned()),
-                Piece::Op(op) => out_ops.push(op),
+        if !additions.is_empty() {
+            let mut out = Vec::with_capacity(ops.len());
+            let mut source = ops.into_iter();
+            let mut prev = 0;
+            for (end, extra) in additions {
+                out.extend(source.by_ref().take(end - prev));
+                out.extend(extra);
+                prev = end;
             }
+            out.extend(source);
+            ops = out;
         }
-        if out_ops.iter().any(|op| {
+        if ops.iter().any(|op| {
             matches!(
                 op,
                 Op::Create { props, .. } | Op::Update { props, .. }
@@ -4764,7 +4550,7 @@ fn filter_ops_with_flags(batch: &[u8], flags: FilterFlags) -> Action {
         if collapsed > 0 {
             info!("quiet: collapsed {collapsed} promotion node(s)");
         }
-        Action::Replace(encode_ops(&out_ops))
+        Action::Replace(encode_ops(&ops))
     }
 }
 
@@ -5300,6 +5086,14 @@ mod tests {
         }
     }
 
+    fn view(id: i32, aid: &str) -> Op {
+        Op::Create {
+            id,
+            kind: "view".to_owned(),
+            props: vec![(ACCESSIBILITY_ID, Value::Str(aid.to_owned()))],
+        }
+    }
+
     #[test]
     fn preserves_leyline_op11_while_filtering_the_rest_of_the_batch() {
         // Reducing the new opcode to an unknown op used to discard the whole
@@ -5339,32 +5133,22 @@ mod tests {
         let mut tree = UiTree::default();
         // A grandchild and a cycle exercise the full traversal and the
         // visited set; the test must terminate.
-        tree.set_children(7, &[42]);
-        tree.set_children(42, &[43]);
-        tree.set_children(43, &[7]);
+        tree.set_children(7, vec![42]);
+        tree.set_children(42, vec![43]);
+        tree.set_children(43, vec![7]);
         tree.hidden.insert(7);
         tree.hidden.insert(42);
         tree.hidden.insert(43);
         tree.detached_parents.insert(7);
         tree.detached_parents.insert(42);
         tree.detached_parents.insert(43);
-        let mut ops = [Op::NodeOp11 { id: 7 }];
-        let mut changed = false;
-        let mut collapsed = 0;
-        let flags = FilterFlags {
-            declutter: false,
-            pending: false,
-            haptics: false,
-            decorations: false,
-            server_tags: false,
-        };
-        let _ = filter_segment(&mut ops, &mut tree, flags, &mut changed, &mut collapsed);
+        tree.revive(7);
         assert!(!tree.hidden.contains(&7));
         assert!(!tree.hidden.contains(&42));
         assert!(!tree.hidden.contains(&43));
-        assert!(!tree.detached_parents.contains(&7));
-        assert!(!tree.detached_parents.contains(&42));
-        assert!(!tree.detached_parents.contains(&43));
+        assert!(tree.detached_parents.contains(&7));
+        assert!(tree.detached_parents.contains(&42));
+        assert!(tree.detached_parents.contains(&43));
     }
 
     #[test]
@@ -5575,7 +5359,6 @@ mod tests {
             "CallView",
             "CallTile",
             "VideoCall",
-            "VoiceParticipant",
             "PictureInPicture",
             "PIPWindow",
             "ScreenShare",
@@ -5611,10 +5394,130 @@ mod tests {
             "activity-panel-pip-card",
             "VoicePanel",
             "voicePanelDrawer",
+            "voice-panel-drawer-fill",
+            "prejoin-drawer-fill",
+            "voice-drawer-settings-list",
+            "voice-dock-press-fill",
+            "voice_grid",
+            "VoiceHeader",
+            "voiceoverview",
+            "VoiceLauncher",
+            "VoiceScrim",
+            "VoiceCard",
+            "voice_overlay",
+            "voiceSheet",
+            "drawerSettings",
+            "panelDrawer",
+            "voiceTile",
+            "conjure-pip-layer",
         ] {
-            let data = batch(&[create(1, aid)]);
+            // An unparented promo forces a rewrite on the ordinary path.
+            let data = batch(&[create(1, aid), view(2, "dm-quests")]);
             assert!(matches!(filter_ops(&data), Action::Pass), "{aid}");
+            assert!(is_call_surface_id(aid), "{aid}");
         }
+    }
+
+    #[test]
+    fn ordinary_content_and_similar_ids_do_not_bypass_filtering() {
+        for (key, value) in [
+            (TEXT, "voice-panel"),
+            (URI, "https://example.invalid/prejoin-sheet.png"),
+            (ACCESSIBILITY_LABEL, "Open the voice-panel settings"),
+            (ACCESSIBILITY_ID, "invoice-card"),
+            (ACCESSIBILITY_ID, "recall-list"),
+            (ACCESSIBILITY_ID, "callListener"),
+            (ACCESSIBILITY_ID, "voice-callback"),
+            (ACCESSIBILITY_ID, "prejoiner"),
+            (ACCESSIBILITY_ID, "activity-panelist"),
+            (ACCESSIBILITY_ID, "VoiceParticipant"),
+            (ACCESSIBILITY_ID, "voice-participant:33"),
+            (ACCESSIBILITY_ID, "voice-channel"),
+        ] {
+            let data = batch(&[
+                Op::Create {
+                    id: 1,
+                    kind: "view".to_owned(),
+                    props: vec![(key, Value::Str(value.to_owned()))],
+                },
+                view(2, "dm-quests"),
+                Op::Children { id: 1, ids: vec![2] },
+            ]);
+            let Action::Replace(out) = filter_ops(&data) else {
+                panic!("unexpected call protection for {value}");
+            };
+            assert!(is_node_hidden(&decode_ops(&out).unwrap(), 2), "{value}");
+        }
+        for id in ["voice-channel:1", "voice-participant:2", "message.content:3"] {
+            let props = [
+                (ACCESSIBILITY_ID, Value::Str(id.to_owned())),
+                (ACCESSIBILITY_LABEL, Value::Str("prejoin".to_owned())),
+            ];
+            assert!(!has_call_surface(&props), "{id}");
+        }
+    }
+
+    #[test]
+    fn deep_call_context_ends_on_reuse_or_a_parent_cycle() {
+        let mut tree = UiTree::default();
+        let props = [(ACCESSIBILITY_ID, Value::Str("voice-panel".to_owned()))];
+        tree.upsert_props(1, Some(NodeKind::View), &props, false);
+        for id in 1..20 {
+            tree.set_children(id, vec![id + 1]);
+        }
+        assert!(tree.is_in_call_context(20));
+        tree.upsert_props(1, Some(NodeKind::View), &[], false);
+        assert!(!tree.is_in_call_context(20));
+        tree.upsert_props(21, Some(NodeKind::View), &props, false);
+        tree.set_children(20, vec![1]);
+        assert!(!tree.is_in_call_context(20));
+        tree.remove(21);
+        assert!(tree.call_surfaces.is_empty());
+    }
+
+    #[test]
+    fn markerless_updates_protect_the_whole_call_subtree() {
+        let _g = serial();
+        for key in [ACCESSIBILITY_ID, NATIVE_ID, ID_PROP, ACCESSIBILITY_LABEL] {
+            UI_TREE.lock().unwrap().clear();
+            let first = batch(&[
+                Op::Create {
+                    id: 1,
+                    kind: "view".to_owned(),
+                    props: vec![(key, Value::Str("PictureInPicture".to_owned()))],
+                },
+                view(2, "dm-quests"),
+                view(3, "avatar-decoration"),
+                Op::Children { id: 1, ids: vec![2, 3] },
+            ]);
+            assert!(matches!(super::filter_ops(&first), Action::Pass));
+            let follow = batch(&[Op::Update {
+                id: 2,
+                props: vec![(HEIGHT, Value::F64(40.0))],
+            }]);
+            assert!(matches!(super::filter_ops(&follow), Action::Pass), "{key}");
+            assert!(UI_TREE.lock().unwrap().hidden.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_drawer_is_not_an_empty_spacer_in_a_cosmetic_wrapper() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        let first = batch(&[
+            view(1, "container"),
+            view(2, "voice-panel-drawer-fill"),
+            view(3, "avatar-decoration"),
+            Op::Children { id: 1, ids: vec![2, 3] },
+        ]);
+        assert!(matches!(super::filter_ops(&first), Action::Pass));
+        let follow = batch(&[Op::Update { id: 3, props: vec![] }]);
+        let Action::Replace(out) = super::filter_ops(&follow) else {
+            panic!("the sibling decoration should still collapse");
+        };
+        let ops = decode_ops(&out).unwrap();
+        assert!(!is_node_hidden(&ops, 1));
+        assert_eq!(children_of(&ops, 1), Some(vec![2]));
     }
 
     /// A tap on another call opens the prejoin sheet over the live panel
@@ -5700,22 +5603,17 @@ mod tests {
     }
 
     #[test]
-    fn touches_call_surface_covers_standalone_prejoin_activity_and_drawer_roots() {
-        // These batches carry no call/pip/picture/screen/voice/video/
-        // participant/tile/stage/incoming byte root, so the cheap guard
-        // must name their own roots or the marker scan never runs.
-        for batch in [
-            &b"prejoin"[..],
-            b"prejoin-sheet",
-            b"activity-panel",
-            b"activity_panel",
-            b"drawer-settings",
-            b"panel-drawer",
+    fn standalone_call_ids_match_the_batch_and_the_mirror() {
+        for aid in [
+            "prejoin", "prejoin-sheet", "activity-panel", "activity_panel",
+            "drawer-settings", "panel-drawer", "PictureInPicture", "calllist",
+            "VideoParticipant", "callparticipant", "VoicePiP", "voice_scrim",
         ] {
-            assert!(super::touches_call_surface(batch), "{batch:?}");
+            assert!(touches_call_surface(&[view(1, aid)]), "{aid}");
+            assert!(is_call_surface_id(aid), "{aid}");
         }
-        for batch in [&b"activity-feed"[..], b"drawer", b"channel-list"] {
-            assert!(!super::touches_call_surface(batch), "{batch:?}");
+        for aid in ["activity-feed", "drawer", "channel-list", "voice-channel"] {
+            assert!(!touches_call_surface(&[view(1, aid)]), "{aid}");
         }
     }
 
@@ -5814,7 +5712,6 @@ mod tests {
             false,
         );
         tree.hidden.insert(5);
-        tree.detached_parents.insert(5);
         // The host reuses id 5 for a call surface with no Delete or
         // Root 0 in between: the stale hide must not survive the reuse.
         tree.upsert_props(
@@ -5823,9 +5720,8 @@ mod tests {
             &[(ACCESSIBILITY_ID, Value::Str("voice-panel-main".to_owned()))],
             false,
         );
-        assert!(tree.nodes.get(&5).is_some_and(|n| n.call_surface));
+        assert!(tree.call_surfaces.contains(&5));
         assert!(!tree.hidden.contains(&5));
-        assert!(!tree.detached_parents.contains(&5));
         // The same holds when an Update, not a Create, renames the node.
         tree.upsert_props(
             6,
@@ -5834,7 +5730,6 @@ mod tests {
             false,
         );
         tree.hidden.insert(6);
-        tree.detached_parents.insert(6);
         tree.upsert_props(
             6,
             None,
@@ -5842,7 +5737,6 @@ mod tests {
             false,
         );
         assert!(!tree.hidden.contains(&6));
-        assert!(!tree.detached_parents.contains(&6));
     }
 
     #[test]
@@ -5883,6 +5777,237 @@ mod tests {
         if let Action::Replace(out) = super::filter_ops(&relisted) {
             let ops = decode_ops(&out).unwrap();
             assert_eq!(children_of(&ops, 10), Some(vec![11, 12]));
+        }
+    }
+
+    // Guest list [2, 3], host list [3]. Callers hold the test lock.
+    fn shortened_parent() {
+        UI_TREE.lock().unwrap().clear();
+        reset_sleepy_row();
+        let first = batch(&[
+            view(1, "container"),
+            view(2, "dm-quests"),
+            view(3, "content"),
+            Op::Children { id: 1, ids: vec![2, 3] },
+        ]);
+        let Action::Replace(out) = super::filter_ops(&first) else {
+            panic!("expected a shortened parent");
+        };
+        assert_eq!(children_of(&decode_ops(&out).unwrap(), 1), Some(vec![3]));
+    }
+
+    fn append_after_two() -> Op {
+        Op::ChildEdits { id: 1, edits: vec![(2, 0, vec![4])] }
+    }
+
+    #[test]
+    fn promoting_a_shortened_parent_restores_the_guest_list_on_edit() {
+        let _g = serial();
+        for promote in [
+            view(1, "voice-panel"),
+            Op::Update {
+                id: 1,
+                props: vec![(NATIVE_ID, Value::Str("voice-panel".to_owned()))],
+            },
+            Op::NodeOp11 { id: 1 },
+        ] {
+            shortened_parent();
+            let call = batch(&[promote, view(4, "voice-dock"), append_after_two()]);
+            let Action::Replace(out) = super::filter_ops(&call) else {
+                panic!("Java cannot keep two entries from its one-child list");
+            };
+            let ops = decode_ops(&out).unwrap();
+            assert_eq!(children_of(&ops, 1), Some(vec![2, 3, 4]));
+            assert!(!UI_TREE.lock().unwrap().detached_parents.contains(&1));
+        }
+    }
+
+    #[test]
+    fn forwarded_full_list_ends_translation_before_the_next_edit() {
+        let _g = serial();
+        shortened_parent();
+        let call = batch(&[
+            view(4, "voice-dock"),
+            Op::Children { id: 1, ids: vec![2, 3] },
+            append_after_two(),
+        ]);
+        assert!(matches!(super::filter_ops(&call), Action::Pass));
+        let tree = UI_TREE.lock().unwrap();
+        assert_eq!(tree.nodes[&1].children, [2, 3, 4]);
+        assert!(!tree.detached_parents.contains(&1));
+    }
+
+    #[test]
+    fn repeated_edits_use_each_intermediate_list_and_stop_after_resync() {
+        let _g = serial();
+        for marker in ["voice-panel", "ordinary"] {
+            shortened_parent();
+            let data = batch(&[
+                view(4, marker),
+                append_after_two(),
+                Op::ChildEdits { id: 1, edits: vec![(0, 1, vec![])] },
+                Op::ChildEdits { id: 1, edits: vec![(1, 1, vec![])] },
+            ]);
+            let Action::Replace(out) = super::filter_ops(&data) else {
+                panic!("expected translated edits for {marker}");
+            };
+            let ops = decode_ops(&out).unwrap();
+            assert!(matches!(&ops[1], Op::Children { ids, .. } if ids == &[3, 4]));
+            assert!(matches!(&ops[2], Op::Children { ids, .. } if ids == &[3, 4]));
+            assert!(matches!(&ops[3], Op::ChildEdits { .. }));
+            let tree = UI_TREE.lock().unwrap();
+            assert_eq!(tree.nodes[&1].children, [3]);
+            assert!(!tree.detached_parents.contains(&1));
+        }
+    }
+
+    #[test]
+    fn root_zero_resets_both_lists_between_edits() {
+        let _g = serial();
+        for marker in ["prejoin", "ordinary"] {
+            shortened_parent();
+            let data = batch(&[
+                view(4, marker),
+                append_after_two(),
+                Op::Root { id: 0 },
+                view(1, "container"),
+                view(2, "item"),
+                Op::ChildEdits { id: 1, edits: vec![(0, 0, vec![2])] },
+            ]);
+            let Action::Replace(out) = super::filter_ops(&data) else {
+                panic!("expected translation before the reset");
+            };
+            let ops = decode_ops(&out).unwrap();
+            assert!(matches!(&ops[1], Op::Children { ids, .. } if ids == &[3, 4]));
+            assert!(matches!(&ops[2], Op::Root { id: 0 }));
+            assert!(matches!(&ops[5], Op::ChildEdits { .. }));
+            let tree = UI_TREE.lock().unwrap();
+            assert_eq!(tree.nodes[&1].children, [2]);
+            assert!(tree.detached_parents.is_empty() && tree.hidden.is_empty());
+        }
+    }
+
+    #[test]
+    fn invalid_child_edits_do_not_clamp_or_replace_the_list() {
+        let mut tree = UiTree::default();
+        tree.set_children(1, vec![2, 3]);
+        for edits in [
+            vec![(-1, 0, vec![])],
+            vec![(1, -1, vec![])],
+            vec![(1, 1, vec![4]), (1, 0, vec![])],
+            vec![(0, 0, vec![4; MAX_TRACKED_NODES])],
+        ] {
+            assert!(tree.apply_child_edits(1, &edits).is_err());
+            assert_eq!(tree.nodes[&1].children, [2, 3]);
+        }
+    }
+
+    #[test]
+    fn list_caps_count_new_ids_and_expanded_edits() {
+        let mut tree = UiTree::default();
+        let mut apply = |ops: &mut [Op], mut budget| {
+            filter_segment(ops, &mut tree, None, &mut false, &mut 0, &mut budget)
+        };
+        let ids = (2..=MAX_TRACKED_NODES as i32).collect();
+        assert!(apply(&mut [Op::Children { id: 1, ids }], 0).is_ok());
+        assert!(apply(&mut [Op::Update { id: 2, props: vec![] }], 0).is_ok());
+        assert!(apply(&mut [Op::ChildEdits { id: 1, edits: vec![] }], 2).is_err());
+        let overflow = Op::Children { id: 2, ids: vec![MAX_TRACKED_NODES as i32 + 1] };
+        assert!(apply(&mut [overflow], 0).is_err());
+    }
+
+    #[test]
+    fn near_limit_props_still_translate_an_outstanding_edit() {
+        let _g = serial();
+        shortened_parent();
+        let data = batch(&[
+            Op::Create {
+                id: 4,
+                kind: "view".to_owned(),
+                props: vec![(1, Value::Null); u16::MAX as usize],
+            },
+            append_after_two(),
+        ]);
+        let Action::Replace(out) = super::filter_ops(&data) else {
+            panic!("a near-limit batch must still translate the edit");
+        };
+        let ops = decode_ops(&out).unwrap();
+        assert_eq!(node_props(&ops, 4).unwrap().len(), u16::MAX as usize);
+        assert_eq!(children_of(&ops, 1), Some(vec![3, 4]));
+    }
+
+    #[test]
+    fn an_edit_before_delete_still_uses_the_shortened_host_list() {
+        let _g = serial();
+        shortened_parent();
+        let later = batch(&[
+            view(4, "item"),
+            append_after_two(),
+            Op::Delete { ids: vec![1] },
+        ]);
+        let Action::Replace(out) = super::filter_ops(&later) else {
+            panic!("a later delete must not suppress the earlier translation");
+        };
+        let ops = decode_ops(&out).unwrap();
+        assert_eq!(children_of(&ops, 1), Some(vec![2, 3, 4]));
+        assert!(!UI_TREE.lock().unwrap().detached_parents.contains(&1));
+    }
+
+    #[test]
+    fn reparenting_a_hidden_child_into_a_call_stops_further_hides() {
+        let _g = serial();
+        shortened_parent();
+        let move_child = batch(&[
+            view(4, "voice-drawer-settings"),
+            Op::Children { id: 1, ids: vec![3] },
+            Op::Children { id: 4, ids: vec![2] },
+        ]);
+        assert!(matches!(super::filter_ops(&move_child), Action::Pass));
+        let size = batch(&[Op::Update {
+            id: 2,
+            props: vec![(HEIGHT, Value::F64(40.0))],
+        }]);
+        assert!(matches!(super::filter_ops(&size), Action::Pass));
+        assert!(!UI_TREE.lock().unwrap().hidden.contains(&2));
+    }
+
+    #[test]
+    fn a_reused_drawer_child_releases_its_collapsed_wrapper() {
+        let _g = serial();
+        UI_TREE.lock().unwrap().clear();
+        let first = batch(&[
+            view(1, "container"),
+            view(2, "avatar-decoration"),
+            Op::Children { id: 1, ids: vec![2] },
+        ]);
+        assert!(matches!(super::filter_ops(&first), Action::Replace(_)));
+        assert!(UI_TREE.lock().unwrap().hidden.contains(&1));
+        let call = batch(&[view(2, "prejoin-drawer-fill")]);
+        assert!(matches!(super::filter_ops(&call), Action::Pass));
+        let size = batch(&[Op::Update {
+            id: 1,
+            props: vec![(HEIGHT, Value::F64(40.0))],
+        }]);
+        assert!(matches!(super::filter_ops(&size), Action::Pass));
+        assert!(UI_TREE.lock().unwrap().hidden.is_empty());
+    }
+
+    #[test]
+    fn forwarded_reuse_and_delete_disarm_the_settings_row() {
+        let _g = serial();
+        for replacement in [
+            view(1, "voice-panel"),
+            Op::Delete { ids: vec![1] },
+        ] {
+            UI_TREE.lock().unwrap().clear();
+            reset_sleepy_row();
+            let row = batch(&[create(1, "Phoenix, Early Access")]);
+            assert!(matches!(super::filter_ops(&row), Action::Replace(_)));
+            let call = batch(&[view(2, "prejoin"), replacement]);
+            assert!(matches!(super::filter_ops(&call), Action::Pass));
+            let row = sleepy_row();
+            reset_sleepy_row();
+            assert_eq!(row, None);
         }
     }
 

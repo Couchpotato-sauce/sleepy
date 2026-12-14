@@ -18,7 +18,8 @@ Write entries for the reader, not for the author:
 
 ### Fixed
 
-- Your Android call switch and voice settings drawer stay drawn: the sink treats the native `voice-panel-*`, `voice-dock-*`, `voice-drawer-*`, `voice-pip-*`, `prejoin-*` and `activity-panel-*` ids as call surfaces and forwards their batches untouched, so tapping another call or opening the drawer cannot detach or grey its fill. The unsigned APK is `ce6b1e96…` (241,471,398 bytes). See the [call-switch note](reference/android-call-switch-drawer-2026-12-14.md).
+- Your Android call switch and voice settings drawer stay drawn: the sink treats the native `voice-panel-*`, `voice-dock-*`, `voice-drawer-*`, `voice-pip-*`, `prejoin-*` and `activity-panel-*` ids as call surfaces and forwards their batches untouched, so tapping another call or opening the drawer cannot detach or grey its fill. The unsigned APK is `5f83cae0…` (241,457,798 bytes). See the [call-switch note](reference/android-call-switch-drawer-2026-12-14.md).
+- Your Android call look-alikes stay filterable while live call surfaces stay protected: call ids now match complete components, so unrelated names such as `invoice-card` and `callListener` do not take the call path.
 - Your Android standalone prejoin, activity panel and drawer batches stay drawn: the sink scans those batches for call markers, flags `voice-sheet`, `voice-overlay`, `panel-drawer`, `drawer-settings` and `voice-tile` in its tree, and drops a stale hide when a reused id becomes a call surface.
 - Your Android native PiP works again: both activities enable `supportsPictureInPicture` and the stock native PiP transition stays untouched, so the in-call PiP button and the ongoing call notification use Discord's own PiP path.
 - Your Android call stage stays drawn when you switch calls: the sink treats the `stage-call-*`, `voice-stage*` and `call_stage` ids as call surfaces, so their batches are forwarded and their children are never detached while the video surface is live.
@@ -29,7 +30,8 @@ Write entries for the reader, not for the author:
 
 ### Changed
 
-- Your Android client runs Discord 360.0 Alpha (`360200`) on arm64: the inline `libapp.so` access grant at `0x2793a10` is skipped, the OkHttp profile follows `m90`/`r90`/`ne`, the suite applies 64 targets with no failures, and the unsigned APK is `ce6b1e96…` (241,471,398 bytes). See the [360200 note](reference/android-360200-2026-12-14.md) and [call-switch note](reference/android-call-switch-drawer-2026-12-14.md).
+- Your Android client runs Discord 360.0 Alpha (`360200`) on arm64: the inline `libapp.so` access grant at `0x2793a10` is skipped, the OkHttp profile follows `m90`/`r90`/`ne`, the suite applies 64 targets with no failures, and the unsigned APK is `5f83cae0…` (241,457,798 bytes). See the [360200 note](reference/android-360200-2026-12-14.md) and [call-switch note](reference/android-call-switch-drawer-2026-12-14.md).
+- **Your rebuilt 360200 APK is phone-signed and installed.** Sleepy Signer used `CN=sleepy`; the signed copy is `b7824508…` (242,644,536 bytes), installed over `com.discord` at `versionCode=360200`.
 - **Only Discord 360.0 (`360200`) is supported now.** The 359209 working tree, tracker downloads and dist artifacts are removed; the patch suite accepts 360200 only and older dated notes stay as history.
 - Your Android profile no longer shows the Checkpoint 2026 entry, card, share card, tabs or spinner: the promo matcher covers `CheckpointProfileEntrypoint` and the wider checkpoint id family, and keeps unrelated names like `checkpointed` visible.
 - Your Android client no longer turns black when you switch calls: the manifest's PiP-off build now skips the native PiP entry and rejects the React PiP request after cleaning its cover, call/PiP UI ids are protected from cosmetic hides, and forwarded call batches still update the UI mirror so later marker-less updates cannot blank a tile.

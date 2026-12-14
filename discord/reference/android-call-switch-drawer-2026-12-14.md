@@ -74,6 +74,21 @@ instead of black.
   resources instead of recreating, so change it only with a device
   trace that shows a configuration change at the failure.
 
+## Astra review follow-up
+
+Codex GPT-6.3-Astra at max reasoning reviewed the fix and edited
+`lib.rs`. It replaced compact substring matching with complete token-run
+matching shared by the batch check and the persistent mirror, so names
+such as `invoice-card` and `callListener` stay filterable while the call
+families still match. It added a persistent call-surface set, tightened
+child-edit, node-cap, prop-cap and list-translation handling, cleared
+stale hides on reused surfaces and the Sleepy row on forwarded reuse or
+deletion, and added regression tests for shortened-parent promotion,
+intermediate edits, root resets, invalid edits, caps, near-limit props,
+streaming parents and oversized prop batches. Astra hit its usage limit
+during its own arm64 build step; the host suite and rebuild were completed
+here.
+
 ## Tests and build
 
 - Add `voice_drawer_and_prejoin_batches_keep_their_fill_and_children`:
@@ -87,24 +102,27 @@ instead of black.
   set, marker-less updates under those nodes, stale-hide clearing on
   a reused id, and a recreated call surface staying in its parent's
   child list. Each fails on the unfixed sink.
-- `cargo test -p quiet`: 69 passed. Hook tests: 6 passed. Strict Clippy
-  passes.
+- `cargo test -p quiet`: 84 passed. Hook tests: 6 passed. Strict Clippy
+  passes, including the `--tests` pass.
 - `discord/tools/build-quiet.sh` writes the sink template
-  `bc615695…` (584,240 bytes).
+  `b3af1a28…` (570,640 bytes).
 - `discord/scripts/02-patch.sh discord/build/360200`: 64 applied, 27
   skipped, 0 failed. Gateway anchor `READY_SUPPLEMENTAL` at `0x80fb68`,
   host build `16d03aa86305`.
 - `discord/scripts/03-build.sh discord/build/360200
   discord-alpha-360.0-patched` writes the unsigned APK
-  `ce6b1e96…` (241,471,398 bytes). Its packaged `libplg.so` is
-  `b9bbcd60…` (584,240 bytes) and contains the new markers.
+  `5f83cae0…` (241,457,798 bytes). Its packaged `libplg.so` is
+  `4d48ee62…` (570,640 bytes) and contains the hardened matcher.
   `zipalign -c -P 16 4` and `check-no-js.sh` pass.
+- Sleepy Signer signed the staged APK on the connected Pixel 10 Pro as
+  `b7824508…` (242,644,536 bytes) with `CN=sleepy`; `adb install -r`
+  installed it over `com.discord`, and `dumpsys package` reports
+  `versionCode=360200`.
 
 ## Still unverified
 
-- ADB listed no device when `tools/install-phone.sh` was attempted on
-  2026-12-14. Sign with Sleepy Signer and install over `com.discord` once the
-  phone is connected; do not uninstall.
+- The phone-signed copy `b7824508…` is installed over `com.discord` at
+  `versionCode=360200`; do not uninstall.
 - On the phone, join a call, tap another call, open the voice settings
   drawer, and use the PiP button and the call notification. A black
   screen with no `quiet: collapsed` line in that window points at the

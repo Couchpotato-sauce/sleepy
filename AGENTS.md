@@ -77,9 +77,9 @@ copy lands in `discord/dist/`.
 
 ## Device facts
 
-- Target phone: Pixel 10 Pro, arm64. The last confirmed install was 359209
-  (`com.discord`, `CN=sleepy`, 2026-12-11); the 360200 unsigned APK
-  `ce6b1e96…` is staged for Sleepy Signer. ADB listed no device on
+- Target phone: Pixel 10 Pro, arm64. The last confirmed install is 360200
+  (`com.discord`, `CN=sleepy`, 2026-12-14): signed `b7824508…`
+  (242,644,536 bytes) from unsigned `5f83cae0…`. ADB was connected on
   2026-12-14.
 - ADB: `$HOME/.local/opt/platform-tools/adb` or
   `$HOME/portable-tools/android-sdk/platform-tools/adb`.

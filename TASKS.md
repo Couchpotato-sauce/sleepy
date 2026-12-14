@@ -4,26 +4,40 @@ Updated: 2026-12-14
 
 ## Current requests
 
+- [x] **Review and harden the 360200 call switch and voice drawer with Astra.**
+      Codex GPT-6.3-Astra at max reasoning reviewed the sink and edited
+      `lib.rs`: call ids now match complete token runs shared by the batch
+      and mirror paths, the tree keeps a persistent call-surface set, and
+      shortened-parent edits, caps, stale hides, settings-row reuse and
+      unhide paths have tighter checks and regression tests. Host tests:
+      84 quiet and 6 hook tests, strict Clippy; template `b3af1a28…`
+      (570,640 bytes); `02-patch.sh` 64 applied, 27 skipped, 0 failed; APK
+      `5f83cae0…` (241,457,798 bytes, packaged sink `4d48ee62…`, 570,640
+      bytes); `zipalign` and `check-no-js.sh` pass. The signed install
+      `b7824508…` (242,644,536 bytes) is on the phone at
+      `versionCode=360200`. Astra hit its usage limit during its own arm64
+      build step; the validation and rebuild were completed here. See the
+      [call-switch note](discord/reference/android-call-switch-drawer-2026-12-14.md).
+
 - [x] **Fix the unresponsive call switch and gray voice drawer on 360200.**
       Fresh string extraction from `libapp.so` shows the live call UI uses
       `voice-panel-*`, `voice-dock-*`, `voice-drawer-*`, `voice-pip-*`,
       `prejoin-*` and `activity-panel-*` ids, none of which were call
       surfaces in the sink, so call-switch, dock and drawer batches took
       the cosmetic filter and could be detached, zeroed or stalled. The
-      sink now forwards those families untouched (84 markers) and keeps
-      `voice-channel` list rows filterable. The audit follow-up names
-      `prejoin`, `activity` and `drawer` in the marker root guard, flags
-      `voice-sheet`, `voice-overlay`, `panel-drawer`, `drawer-settings`
-      and singular `voice-tile` in the tree, and clears a stale hide when
-      a reused id becomes a call surface; `MainActivity` `configChanges`
-      stays stock because a call switch is not a configuration change.
-      69 quiet and 6 hook tests pass
-      with strict Clippy; the unsigned APK is `ce6b1e96…` (241,471,398
-      bytes, packaged sink `b9bbcd60…`, 584,240 bytes), `zipalign` and
-      `check-no-js.sh` pass. ADB listed no device when install was attempted
-      on 2026-12-14; sign with Sleepy Signer and check the call switch, voice
-      drawer, PiP button and notification on the phone once connected. See
-      the [call-switch note](discord/reference/android-call-switch-drawer-2026-12-14.md).
+      sink now recognizes those families by complete id tokens (including
+      compact and camel-case forms), forwards their batches untouched, and
+      keeps `voice-channel` list rows filterable. A persistent call-surface
+      set drives marker-less updates, stale-hide clearing, child-list and
+      unhide paths; `MainActivity` `configChanges` stays stock because a
+      call switch is not a configuration change. 84 quiet and 6 hook tests
+      pass with strict Clippy; the unsigned APK is `5f83cae0…`
+      (241,457,798 bytes, packaged sink `4d48ee62…`, 570,640 bytes),
+      `zipalign` and `check-no-js.sh` pass. The phone-signed APK
+      `b7824508…` (242,644,536 bytes) installed over `com.discord` at
+      `versionCode=360200` on 2026-12-14; check the call switch, voice
+      drawer, PiP button and notification on the phone. See the
+      [call-switch note](discord/reference/android-call-switch-drawer-2026-12-14.md).
 
 - [x] **Update Android to Discord 360.0 Alpha (360200) and review upstream.**
       The Vendetta tracker base and splits verify under
@@ -35,16 +49,17 @@ Updated: 2026-12-14
       `getDisplayNameStyles` returns `Lia/c;`. `02-patch.sh` reports 64
       applied, 27 skipped, 0 failed; the gateway anchor falls back to
       `READY_SUPPLEMENTAL` at `0x80fb68` because `MESSAGE_CREATE` and
-      `MESSAGE_UPDATE` are absent. The call-switch fix rebuilt the sink
-      template to `bc615695…` (584,240 bytes, packaged `b9bbcd60…`) and the
-      APK to `ce6b1e96…` (241,471,398 bytes); `build-quiet.sh` passes 69
-      quiet and 6 hook tests with strict Clippy, and `zipalign -c -P 16 4`
-      and `check-no-js.sh` pass on the staged `discord/dist/` APK. The
-      359209 tree, tracker download and old dist artifacts are removed. The
-      upstream review found no portable Android change; the narrow
-      glyph-cluster free audit found only stale task-board references, now
-      fixed. Phone signing and device checks remain because ADB listed no
-      device on 2026-12-14. See the
+      `MESSAGE_UPDATE` are absent. The hardened call-switch fix rebuilt the
+      sink template to `b3af1a28…` (570,640 bytes, packaged `4d48ee62…`)
+      and the APK to `5f83cae0…` (241,457,798 bytes); `build-quiet.sh`
+      passes 84 quiet and 6 hook tests with strict Clippy, and
+      `zipalign -c -P 16 4` and `check-no-js.sh` pass on the staged
+      `discord/dist/` APK. The phone-signed copy `b7824508…`
+      (242,644,536 bytes) is installed over `com.discord` at
+      `versionCode=360200`. The 359209 tree, tracker download and old dist
+      artifacts are removed. The upstream review found no portable Android
+      change; the narrow glyph-cluster free audit found only stale task-board
+      references, now fixed. Device checks remain. See the
       [360200 note](discord/reference/android-360200-2026-12-14.md).
 
 - [x] **Check Sunbird Gerrit changes 2750 and 2543.**

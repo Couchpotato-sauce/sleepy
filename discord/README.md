@@ -8,9 +8,8 @@ jar. The Phoenix unlock stage needs `node`, because
 JavaScript.
 
 Current build target: **Discord 360.0 Alpha (360200)**, arm64. The unsigned
-360.0 APK (`ce6b1e96…`) is staged in `dist/`; phone signing with Sleepy
-Signer is pending. ADB listed no device when install was attempted on
-2026-12-14. See the
+360.0 APK (`5f83cae0…`) is staged in `dist/`; the phone-signed copy
+`b7824508…` is installed over `com.discord` at `versionCode=360200`. See the
 [rebase note](reference/android-360200-2026-12-14.md),
 [call-switch note](reference/android-call-switch-drawer-2026-12-14.md),
 [changelog](CHANGELOG.md), and [build options](OPTIONS.md).
@@ -172,9 +171,9 @@ These figures are from the current 360.0 tree:
 
 | Artifact | Result |
 | --- | ---: |
-| Staged APK | 241,471,398 bytes (230.3 MiB) |
-| Native sink `libplg.so` | 584,240 bytes |
-| Sink host tests | 69 quiet + 6 hook tests pass |
+| Staged APK | 241,457,798 bytes (230.3 MiB) |
+| Native sink `libplg.so` | 570,640 bytes |
+| Sink host tests | 84 quiet + 6 hook tests pass |
 
 The cache is keyed to the decoded tree by `tools/tree_manifest.py`; `libplg.so`
 and `build/` are outside the key.

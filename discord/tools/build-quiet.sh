@@ -8,6 +8,7 @@
 # Usage: tools/build-quiet.sh
 #   ANDROID_NDK=/path/to/ndk   override the bundled NDK
 #   SLEEPY_SKIP_CHECK=1        skip tests and clippy
+#   SLEEPY_CHECK_ONLY=1        run tests and clippy without building the sink
 set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DISCORD="$(cd "$HERE/.." && pwd)"
@@ -145,6 +146,10 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-Clink-arg=--target=aarch64
 if [ "${SLEEPY_SKIP_CHECK:-0}" != "1" ]; then
   cargo test --locked -p quiet -p hook
   cargo clippy --locked -p quiet -p hook --no-deps -- -D warnings
+fi
+if [ "${SLEEPY_CHECK_ONLY:-0}" = "1" ]; then
+  echo "[quiet] check-only mode: sink tests and Clippy passed"
+  exit 0
 fi
 cargo build --locked --release --target aarch64-linux-android -p quiet
 

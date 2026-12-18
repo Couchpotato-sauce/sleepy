@@ -25,7 +25,7 @@ bytes after the hook hardening, path remapping, build ID parser fix,
 call-marker tightening and wishlist/checkpoint ID token rules; its strings
 contain no build-home paths.
 
-`build-quiet.sh` passes 146 quiet + 6 hook tests and strict Clippy.
+`build-quiet.sh` passes 147 quiet + 6 hook tests and strict Clippy.
 `check-upgrade.sh`, `check-no-js.sh`, `verify_dex.py`, `test_telemetry_strings.py`
 and `zipalign -c -P 16 4` pass. A clean no-debug decode with the fixes applies
 79 targets, skips 19 and fails none (idempotent rerun: 68 applied, 27 skipped).

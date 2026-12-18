@@ -8857,6 +8857,37 @@ mod tests {
     }
 
     #[test]
+    fn invoke_config_flags_control_typing_and_analytics() {
+        let defaults = Config::default();
+        assert!(defaults.declutter_ui);
+        assert!(defaults.block_analytics);
+        assert!(!defaults.no_haptics);
+        assert!(defaults.hide_pending_counts);
+        assert!(defaults.silent_typing);
+        assert!(defaults.hide_server_tags);
+        assert!(defaults.hide_profile_decorations);
+        assert!(defaults.server_boost);
+        assert!(defaults.clear_urls);
+        assert!(defaults.silenced.is_empty());
+        assert!(defaults.blocked_stickers.is_empty());
+
+        // The production constructor sets the same defaults on startup.
+        let _ = CONFIG.set(Config::default());
+        assert!(matches!(
+            filter_invoke(b"https://discord.com/api/v9/users/@me/typing"),
+            Action::Drop
+        ));
+        assert!(matches!(
+            filter_invoke(b"https://discord.com/api/v9/science"),
+            Action::Drop
+        ));
+        assert!(matches!(
+            filter_invoke(b"https://firebaseinstallations.googleapis.com/v1/projects/1/installations"),
+            Action::Pass
+        ));
+    }
+
+    #[test]
     fn blocks_analytics_host_calls() {
         assert!(matches!(
             filter_invoke(b"https://discord.com/api/v9/science"),

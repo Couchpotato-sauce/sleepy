@@ -92,12 +92,18 @@ Typeface resolver.
 ## Validation gates
 
 ```sh
+discord/tools/check-all.sh discord/build/android
+# Or run individual stages:
 cargo test -p quiet
 cargo clippy -p quiet --no-deps -- -D warnings
 discord/tools/smali-check.sh <file.smali>
 discord/tools/check-no-js.sh <apk>
 discord/tools/check-upgrade.sh discord/build/android
 ```
+`check-all.sh` runs the sink tests and Clippy in check-only mode, then
+`check-upgrade.sh`. That runs `test_telemetry_strings.py`,
+`test_patch_suite.py` (all manifest patches, scripts, `quiet.json` flags and
+filter features), patch-log assertions, no-JS and DEX checks.
 
 On device: check the target `versionCode`,  allowlisted `PhoenixJS` diagnostics,
 `quiet: system font active`, `quiet: collapsed <N> UI node(s)`, and that

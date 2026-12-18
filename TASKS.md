@@ -4,6 +4,16 @@ Updated: 2026-12-18
 
 ## Current requests
 
+- [x] **Improve the Android patch and plugin test harness for version bumps.**
+      Added `discord/tools/test_patch_suite.py`, which maps every manifest patch id, patch script,
+      `quiet.json` flag and filter feature to concrete log, source or Rust-test checks and reports
+      all failures together. `check-upgrade.sh` now runs it alongside telemetry and APK gates
+      without stopping at the first failure. Added `discord/tools/check-all.sh`, which runs the
+      sink tests and Clippy in `SLEEPY_CHECK_ONLY=1` mode plus `check-upgrade.sh`. Added the
+      `invoke_config_flags_control_typing_and_analytics` test. `check-all.sh` passes with 147 quiet
+      + 6 hook tests and all 12 patches, 9 scripts, 11 flags and 11 features; final artifacts are
+      unchanged (`30bf54af…` unsigned, `fc1cff0a…` phone-signed, template `509c4f7c…`).
+
 - [x] **Hide the remaining Android Wishlist and Checkpoint UI.**
       The 360205 binary carries composite accessibility IDs the old exact/prefix rules missed:
       `profile-wishlist-card`, `profile-wishlist-item`, `profile-wishlist-add-item`,
@@ -12,7 +22,7 @@ Updated: 2026-12-18
       `WishlistItem`, `CheckpointUserStatusMenuItem`, `CheckpointUserProfilePopoutCard` and
       `CheckpointCardTexture`. The promo matcher now treats `wishlist` and `checkpoint` as whole
       ID components (still guarded by the row-prefix check, so `channel-wishlist`,
-      `channel-checkpoint` and `dm-wishlist` stay visible). `build-quiet.sh` passes 146 quiet +
+      `channel-checkpoint` and `dm-wishlist` stay visible). `build-quiet.sh` passes 147 quiet +
       6 hook tests and strict Clippy; `check-upgrade.sh` passes. Final artifacts: unsigned APK
       `30bf54af…` (238,004,519 bytes), phone-signed APK `fc1cff0a…` (239,195,449 bytes), template
       sink `509c4f7c…` (566,448 bytes), packaged sink `b60c11ae…` (566,448 bytes). Sleepy Signer

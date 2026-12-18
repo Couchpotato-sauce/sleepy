@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Fail the Android target validation if a patch or telemetry invariant regressed.
 # Usage: tools/check-upgrade.sh [build/android]
-set -euo pipefail
+set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DISCORD="$(cd "$HERE/.." && pwd)"
 VDIR="$(cd "${1:-$DISCORD/build/android}" && pwd)"
 BASE="$VDIR/decompiled/base"
 
-python3 -I "$HERE/test_telemetry_strings.py" "$BASE"
-
 fail=0
+if ! python3 -I -B "$HERE/test_telemetry_strings.py" "$BASE"; then
+  fail=1
+fi
+if ! python3 -I -B "$HERE/test_patch_suite.py" "$VDIR"; then
+  fail=1
+fi
 require_log() {
   local file="$1" pattern="$2" label="$3"
   if [ ! -f "$file" ]; then

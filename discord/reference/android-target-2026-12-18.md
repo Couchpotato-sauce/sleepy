@@ -176,7 +176,7 @@ and `system-font.py` hooks `q7.smali`.
 | `dist/discord-patched-unsigned.apk` | 238,004,519 | `30bf54af5e2e61f349a3f678e8e46be5e22381e6a356cc8331c0a6da4fd8ce8e` |
 | `dist/discord-patched-phone-signed.apk` | 239,195,449 | `fc1cff0a6fe07dc54be7bbc96da565d02a0e2bf083e7690109450ff652c2b2b4` |
 
-Validation: `build-quiet.sh` passes **146 quiet + 6 hook tests** and strict Clippy;
+Validation: `build-quiet.sh` passes **147 quiet + 6 hook tests** and strict Clippy;
 `check-upgrade.sh`, `check-no-js.sh`, `verify_dex.py` and
 `test_telemetry_strings.py` pass; the fresh patch run reports 0 failures.
 `aapt2 dump badging` reports `com.discord`, `versionCode=360205`,

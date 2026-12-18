@@ -182,7 +182,7 @@ These figures are from the current target tree:
 | Staged unsigned APK | 238,004,407 bytes (227.0 MiB) |
 | Native sink template `libplg.so` | 566,336 bytes |
 | Packaged sink `libplg.so` | 566,336 bytes |
-| Sink host tests | 146 quiet + 6 hook tests pass |
+| Sink host tests | 147 quiet + 6 hook tests pass |
 
 The cache is keyed to the decoded tree by `tools/tree_manifest.py`; `libplg.so`
 and `build/` are outside the key.

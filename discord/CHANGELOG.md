@@ -16,6 +16,10 @@ Write entries for the reader, not for the author:
 
 ## [Unreleased]
 
+### Added
+- Your Android upgrade gate now runs with one command, `discord/tools/check-all.sh`, which covers the native sink tests and Clippy, all 12 manifest patches, all 9 patch scripts, all 11 `quiet.json` flags and 11 filter features, and reports every failure in one pass.
+- Your Android native sink now asserts the `quiet.json` defaults and the silent-typing and analytics invoke flags in `invoke_config_flags_control_typing_and_analytics`.
+
 ### Fixed
 
 - Your Android profile, popouts and home UI no longer show Wishlist or Checkpoint surfaces: the promo matcher now treats `wishlist` and `checkpoint` as whole ID components, covering composite IDs such as `profile-wishlist-card`, `edit-wishlist`, `wishlist-preview`, `CheckpointUserStatusMenuItem` and `CheckpointUserProfilePopoutCard` while channel, DM and other row IDs that contain those words stay visible.

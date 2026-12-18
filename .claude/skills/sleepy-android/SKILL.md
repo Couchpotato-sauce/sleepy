@@ -1,61 +1,127 @@
 ---
 name: sleepy-android
-description: Builds and verifies Sleepy's patched Discord Android target arm64 APK. Use when changing Android patches, native filters, settings, APK resources, phone signing, or device verification.
+description: Builds, patches, signs, and verifies Sleepy's patched Discord Android arm64 APK with the native Rust sink. Use when bumping the target in discord/patches/manifest.json or versionCode, changing an APK patch or patch script, editing quiet-src filters or quiet.json flags, running build-quiet.sh or check-all.sh, or signing and installing on the phone.
 ---
 
-# Sleepy Android build
+# Sleepy Android
 
-Build and verify the current Discord Android target (pinned in `discord/patches/manifest.json`) with Sleepy's native Rust sink. Run commands from the Android repo root.
+Build and verify the Discord Android target pinned in
+`discord/patches/manifest.json` (`target`), patched with Sleepy's native
+Rust sink. Run commands from the repository root. Read `AGENTS.md` for the
+full layout and device facts.
 
 ## Hard rules
 
-- Read `AGENTS.md` and `CLAUDE.md` before editing. Work only on Android.
-- Sign only with Sleepy Signer (`CN=sleepy`) on the phone and install over `com.discord` with `adb install -r`. Never uninstall or reset the app; preserve the login and AndroidKeyStore key.
-- Do not add a JavaScript runtime, QuickJS host, `libplg.js.so`, or a `.js` plugin. Discord's stock Hermes fallback is not a Sleepy plugin.
-- Do not restore dropped device or call workarounds: blank video, EGL, capture, RenderThread, camera, edge-back, incoming-call image, foreground-service, experiment, OTA recovery, or in-app toast changes. Video and PIP use the stock `VideoStreamViewManager`. If Android 17 DP11 aborts in `AutoBackendTextureRelease`, collect a privacy-safe crash trace before changing the renderer.
-- Never log, print, or commit invoke frames, dispatch frames, HTTP headers, tokens, screenshots, or private chat content. Test `phoenix.discord` writes against 404 paths only.
-- Keep `quiet.json` flat and preserve undisplayed keys such as `serverBoost` on save.
+- Work on Android arm64 only. Desktop work stays on the `desktop` branch.
+- Add no JavaScript runtime: no QuickJS, `libplg.js.so`, `.js` plugin
+  bundle, webview, daemon, or second host. Write filters in Rust under
+  `discord/patches/native/quiet-src/`.
+- Sign only with Sleepy Signer on the phone (`CN=sleepy`) and install over
+  `com.discord`. Never uninstall the app or clear its data; that removes
+  the login and the AndroidKeyStore key.
+- Never log, print, or commit invoke frames, dispatch frames, HTTP
+  headers, tokens, screenshots, or private chat content. Test
+  `phoenix.discord` writes against 404 paths only.
+- Keep `quiet.json` flat in the app's private `files/` directory. Add a
+  key only when a filter needs it, and preserve unknown keys (for example
+  `serverBoost`) on save. Add no database, daemon, or webview.
+- Do not restore dropped device or call workarounds: blank video, EGL,
+  capture, RenderThread, camera, edge-back, incoming-call image,
+  foreground-service, experiment, OTA recovery, or in-app toast changes.
+  Video and PIP use the stock `VideoStreamViewManager`. If Android 17
+  DP11 aborts in `AutoBackendTextureRelease`, collect a privacy-safe
+  crash trace before touching the renderer.
+- Take the generic Android target from `discord/patches/manifest.json`
+  and patch the decoded tree at `discord/build/android`. Fail closed on
+  any build ID or anchor mismatch.
 
-## Build and validate
+## Build
 
-1. Start with the arm64 APK and splits for the current target. The [target note](../../../discord/reference/android-target-2026-12-18.md) records the verified input and output hashes and the outstanding device checks. If you already have `build/android/apk/unlocked.apk`, decode it if needed with `discord/scripts/01-decode.sh discord/build/android`.
-2. Build the sink and helper dex. Set `ANDROID_NDK` to the Android NDK r28c directory if the bundled path is absent.
+```sh
+discord/tools/build-quiet.sh
+discord/scripts/02-patch.sh discord/build/android
+discord/scripts/03-build.sh discord/build/android
+```
 
-   ```sh
-   discord/tools/build-quiet.sh
-   (cd discord/tools/phoenix-unlock/plugin && cargo audit)
-   ```
+- `build-quiet.sh` copies the sink source into the phoenix-unlock
+  workspace, applies the tracked workspace and hook patches under
+  `discord/patches/native/`, rebuilds the helper dex, and runs the locked
+  sink tests and strict Clippy unless `SLEEPY_SKIP_CHECK=1`. It builds for
+  `aarch64-linux-android` and writes
+  `discord/patches/native/libplg-arm64.so`. Set `ANDROID_NDK`,
+  `ANDROID_SDK`, or `ANDROID_JAR` to override the bundled paths.
+- `02-patch.sh` runs `core.py`, `blocklist.py`, `phoenix.py`,
+  `keychain.py`, `libapp-gate.py`, `build-expiry.py`, `native-sink.py`,
+  `settings.py`, and `system-font.py`. `native-sink.py` fills
+  `PHXPLUG-CONFIG2` with the host build ID and gateway anchor from the
+  manifest target (falling back to `READY_SUPPLEMENTAL` when
+  `MESSAGE_CREATE` is absent). `settings.py` compiles the settings
+  activity into the next free `classesN.dex`. Run
+  `discord/tools/smali-check.sh <file>` on every changed smali file.
+- `03-build.sh` builds the unsigned APK in `discord/build/android/out/`.
+  Set `ZIPALIGN` if it cannot find a recent Android SDK `zipalign`.
+- Stage the verified unsigned APK in `discord/dist/`. Do not sign
+  locally.
 
-   Expect the native unit tests, strict Clippy, and the AArch64 release build to pass. The build applies the tracked workspace and hook patches, uses the locked dependencies, and writes `discord/patches/native/libplg-arm64.so`.
-3. Run the full patch suite. Require zero failures. Skip the earlier Hermes stub tables; do not set `SLEEPY_JS_ONLY` or reuse numeric IDs from `358200`.
+Install on the phone only when ADB lists it (see the
+[device checklist](references/on-device.md)):
 
-   ```sh
-   discord/scripts/02-patch.sh discord/build/android
-   discord/tools/smali-check.sh path/to/changed.smali
-   ```
+```sh
+PATH="$HOME/.local/opt/platform-tools:$PATH" \
+  NAME=discord-patched-phone-signed.apk \
+  discord/tools/install-phone.sh \
+  discord/dist/discord-patched-unsigned.apk
+```
 
-   Run the smali check on every changed or added file. `native-sink.py` fills `PHXPLUG-CONFIG2` with the host build ID and the gateway registry anchor (anchor and event from `manifest.json` target). `settings.py` generates `classes5.dex`.
-4. Build and verify the **unsigned** APK. Set `ZIPALIGN` to a recent Android SDK `zipalign` if it is not discovered.
+## Validate with check-all.sh
 
-   ```sh
-   discord/scripts/03-build.sh discord/build/android
-   discord/tools/check-no-js.sh \
-     discord/build/android/out/discord-patched-unsigned.apk
-   ```
+Run the full harness after a target bump and before signing:
 
-   Check `com.discord`, the target `versionCode` from `patches/manifest.json`, arm64, `classes.dex` through `classes5.dex`, and `zipalign -c -P 16 4`. Stage the verified unsigned APK in `discord/dist/`. Do not sign locally.
-5. Follow the [device checklist](references/on-device.md) when ADB lists the phone. If the phone is unavailable, stop at the unsigned APK and give the exact signing command.
-6. Update `TASKS.md`, the changelog, and the release evidence in `discord/reference/`. Separate host-side checks from phone validation and report hashes, byte sizes, version code, and remaining checks. Do not publish without a user request.
+```sh
+discord/tools/check-all.sh discord/build/android
+```
+
+- Stage 1 runs `build-quiet.sh` with `SLEEPY_CHECK_ONLY=1`: the locked
+  tests (147 quiet + 6 hook) and strict Clippy, without building the
+  sink.
+- Stage 2 runs `discord/tools/check-upgrade.sh`, which runs
+  `test_telemetry_strings.py` and `test_patch_suite.py`, asserts the
+  patch logs, and checks the built APK for JavaScript
+  (`check-no-js.sh`), DEX invariants (`verify_dex.py`), and fresh
+  `libapp.so`, `liblibdiscord_wasm_host.so`, and `libplg.so` entries.
+- `test_patch_suite.py` covers all 12 manifest patches, the 9 patch
+  scripts, 11 `quiet.json` flags, and 11 filter features, including
+  Python blocklist and target checks, and reports every failure in one
+  pass. Keep it in sync: when you add a manifest patch, a patch script,
+  a `quiet.json` flag, or a filter feature, add its checks and native
+  tests there in the same change.
+- For single checks, use `cargo test -p quiet`,
+  `cargo clippy -p quiet --no-deps -- -D warnings`,
+  `discord/tools/smali-check.sh <file>`, and
+  `discord/tools/check-no-js.sh <apk>`.
 
 ## Where to change what
 
 | Change | File |
 | --- | --- |
-| UI wire, cosmetic and promo matches, and the Sleepy settings row | `discord/patches/native/quiet-src/src/lib.rs` |
+| Manifest target and patch list | `discord/patches/manifest.json`, read through `discord/patches/target.py` |
+| UI wire, cosmetic and promo matches, Sleepy settings row | `discord/patches/native/quiet-src/src/lib.rs` |
 | Gateway, message, and cosmetic delta filters | `discord/patches/native/quiet-src/src/gateway.rs` |
 | Leyline class and native dispatcher | `discord/patches/native/hook-leyline-bridge.patch` |
 | Native chat cosmetic flags and getters | `discord/patches/native/hook-chat-cosmetics.patch`, `discord/patches/core.py` |
 | OkHttp interceptor | `discord/patches/blocklist.py` |
-| Flat config, typeface, and settings activity | `discord/patches/settings/SleepySettingsActivity.java`, `discord/patches/system-font.py` |
+| Settings activity and flat config | `discord/patches/settings/SleepySettingsActivity.java`, `discord/patches/settings.py` |
+| System font routing | `discord/patches/system-font.py` |
+| Harness coverage for patches, flags, and features | `discord/tools/test_patch_suite.py` |
 
-See the [UI wire notes](references/ui-ops.md). Use exact promo IDs, family prefixes, or multi-word labels. Never hide a single-word label such as `Shop`. Bare `Tag*` node names need local server-tag evidence, and an opaque animation without a clear cosmetic marker might be an activity widget.
+See the [UI wire notes](references/ui-ops.md) for opcodes, prop keys,
+press dispatch, and matching rules. Use exact promo ids, family
+prefixes, or multi-word labels. Never hide a single-word label such as
+`Shop`.
+
+## Finish
+
+Update `TASKS.md`, the changelog, and the release evidence in
+`discord/reference/`. Separate host-side checks from phone validation
+and report hashes, byte sizes, version code, and remaining checks. Do
+not publish without a user request.

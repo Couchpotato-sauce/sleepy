@@ -4,7 +4,7 @@
 
 Target: Pixel 10 Pro, arm64, the current Discord Android target. You need Sleepy Signer with `dev.sleepy.app/.SignActivity` and the existing phone key. Do not sign locally or uninstall `com.discord`.
 
-From the repo root, after ADB lists the phone as ready:
+Run `discord/tools/check-all.sh discord/build/android` before signing. From the repo root, after ADB lists the phone as ready:
 
 ```sh
 PATH="$HOME/.local/opt/platform-tools:$PATH" \
@@ -33,7 +33,7 @@ Follow the [target note](../../../../discord/reference/android-target-2026-12-18
 | No gateway filtering | Check the packaged `PHXPLUG-CONFIG2` build ID and registry anchor against the host build ID and anchor in `patches/manifest.json`. |
 | No UI filtering | Check the Leyline bridge startup and verify the build includes support for opcodes 11 and 12 (`ChildSubset`). |
 | Notifications do not arrive | Confirm Firebase Installations and Remote Config are reachable in both the OkHttp interceptor and the sink host table, and the manifest keeps `PhoenixPushService` and `FirebaseMessagingService`. |
-| Settings or font missing | Check `classes5.dex`, then run `settings.py` and `system-font.py` through `02-patch.sh`. |
+| Settings or font missing | Check the next-free `classesN.dex` from `settings.py`, then run `settings.py` and `system-font.py` through `02-patch.sh`. |
 | Server tag text or profile effects stay | Record the affected surface and settings only. Separate Phoenix, the native message binder, and stock React Native fallback before changing matchers. |
 | Video/PIP RenderThread abort | Collect a privacy-safe `AutoBackendTextureRelease` crash trace before changing the stock video surface. |
 | Black screen / freeze on call switch | Apply `discord/reference/android-blackscreen-probe.patch` to a decoded trace build only, collect the fixed `SleepyProbe` markers, and keep payloads/content out of logs. |

@@ -69,6 +69,11 @@ their build IDs, addresses and profiles from the same target object;
 AMOLED settings activity, and `system-font.py` routes the single Typeface
 resolver through `SleepySettingsActivity.systemFontTypeface`.
 
+`discord/tools/check-all.sh discord/build/android` runs the full patch and
+plugin harness: sink tests and Clippy in check-only mode, `check-upgrade.sh`
+and `test_patch_suite.py` (every manifest patch, patch script, `quiet.json`
+flag and filter feature). Run it after a target bump.
+
 `03-build.sh` caches apktool's staging tree against a content manifest
 (`tools/tree_manifest.py`); an unchanged decoded tree reuses it. Unchanged
 inputs reuse the aligned unsigned APK. A sink-only change rewrites
@@ -81,12 +86,13 @@ copy lands in `discord/dist/`.
 
 ## Device facts
 
-- Target phone: Pixel 10 Pro, arm64. `com.discord` runs the phone-signed
-  `discord/dist/discord-patched-phone-signed.apk` (`314a500a…`, 239,195,449
+- Target phone: Pixel 10 Pro, arm64. The phone-signed artifact is
+  `discord/dist/discord-patched-phone-signed.apk` (`fc1cff0a…`, 239,195,449
   bytes, versionCode 360205, `CN=sleepy`, pinned cert `409d4c20…`). The
-  staged unsigned copy is `discord/dist/discord-patched-unsigned.apk` (`4abb3117…`,
-  238,004,407 bytes; template sink `d1804248…`, 566,336 bytes; packaged sink
-  `3a95da3a…`, 566,336 bytes), with 146 quiet and 6 hook tests. Phoenix
+  staged unsigned copy is `discord/dist/discord-patched-unsigned.apk` (`30bf54af…`,
+  238,004,519 bytes; template sink `509c4f7c…`, 566,448 bytes; packaged sink
+  `b60c11ae…`, 566,448 bytes), with 147 quiet and 6 hook tests. Install the
+  phone-signed copy over `com.discord` when ADB reconnects. Phoenix
   launches on `com.discord/.nativeapp.MainActivity` with 91 gateway events
   hooked, system font and Google Sans active, `collapsed 37 UI node(s)` on the
   first home batch, and no `UI filtering off` or `call UI source=marker` lines.

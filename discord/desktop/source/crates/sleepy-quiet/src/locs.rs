@@ -870,6 +870,16 @@ mod bench {
       assert!(super::http_transport(image).is_ok(), "http");
       assert!(super::va_scaler(image).is_ok(), "va scaler");
       assert!(super::gateway_registry(image).is_ok(), "gateway");
+      assert!(super::pending_counts(image).is_ok(), "pending counts");
+      assert!(super::relationship_counts(image).is_ok(), "relationship counts");
+      assert!(super::access_gate(image).is_ok(), "access gate");
+      assert!(super::stream_quality(image).is_ok(), "stream quality");
+      assert!(super::settings_label_parts(image).is_ok(), "settings label");
+      assert!(super::settings_visibility(image).is_ok(), "settings visibility");
+      assert!(super::settings_section(image).is_ok(), "settings section");
+      assert!(super::build_expiry(image).is_ok(), "build expiry");
+      // The composer gift button is a documented known miss on this target.
+      assert!(super::composer_gift(image).is_err(), "composer gift unexpectedly resolved");
 
       let started = Instant::now();
       super::load(image);

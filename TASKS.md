@@ -4,6 +4,17 @@ Updated: 2026-12-18
 
 ## Current requests
 
+- [x] **Improve the desktop and Android test harness for version bumps.**
+      The desktop `discord/desktop/source/check-upgrade.sh` now runs every gate: fixture, all 125 unit
+      tests, all 134 file-bench tests including the new boost-header real-ELF check, strict Clippy,
+      `cargo audit --no-fetch`, 14 launcher tests, 20 settings tests and the new
+      `discord/desktop/tests/test_harness.py` coverage check. `check-fixture.sh` requires every
+      resolved locator on the current target. The Android `discord/tools/check-all.sh` runs the
+      147 quiet + 6 hook tests and Clippy in check-only mode, `check-upgrade.sh` and the new
+      `test_patch_suite.py`, which maps all 12 manifest patches, 9 patch scripts, 11 `quiet.json`
+      flags and 11 filter features to checks and reports every failure in one pass. All gates
+      pass; no loader or APK artifacts changed.
+
 - [x] **Bump desktop to Phoenix 2.0.101984, fix Android junk filters, and push both branches.**
       Ported the desktop target to `2.0.101984` (`0.1.0-dev.20261218090625.g9ff82b1`, Build ID
       `2f27bd7b235400878599857b2c03cef9f2f88177`, binary `c3e0979d…`, 462,960,816 bytes): updated

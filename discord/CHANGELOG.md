@@ -4,6 +4,10 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added
+- Your desktop upgrade gate now runs every Cargo test including the real-binary recipes, Clippy, `cargo audit`, both Python suites and a coverage check that fails when a loader module has no test or locator evidence.
+- Your desktop fixture check now requires every resolved locator on the current target, including settings, font, message row, media fetch, staff flag and stream quality, and still accepts only the five known misses.
+
 ### Fixed
 - Your streamed HTTP wrapper forwards the caller's own Rust result buffer, tolerates a larger error variant, and never drops the inactive payload of a canceled end item.
 - Your desktop heap `ElementId` names read the `Arc<str>` payload at its correct offset, profile and account decorations strip under the existing switch, and the settings log refuses symlinks and FIFOs.

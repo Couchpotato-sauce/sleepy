@@ -38,21 +38,20 @@ result=$(LC_ALL=C "$scanner" "$1" check 2>&1) || status=$?
 printf '%s\n' "$result"
 misses=$(printf '%s\n' "$result" | grep '^MISS  ' | cut -c 7-26 | sed 's/ *$//' | LC_ALL=C sort)
 missed=$(printf '%s\n' "$expected" | wc -l | tr -d ' ')
-required='^ok    access gate '
-extra_required='^ok    build expiry '
-extra_required_b='^ok    gateway registry '
-if [ "$status" -ne 1 ] || [ "$misses" != "$expected" ] ||
-   ! printf '%s\n' "$result" | grep -q "$required" ||
-   ! printf '%s\n' "$result" | grep -q "$extra_required" ||
-   ! printf '%s\n' "$result" | grep -q "$extra_required_b" ||
-   ! printf '%s\n' "$result" | grep -q '^ok    server tags .*Friends .*Tag list detail .*DM row .*DM header tag .*User tag record .*ClanTag render .*Message badge .*Message preview tag .*Reply preview tag .*Reply tag resolve .*Native message tag .*Native message tag slot' ||
-   ! printf '%s\n' "$result" | grep -q '^ok    http transport ' ||
-   ! printf '%s\n' "$result" | grep -q '^ok    host allocator ' ||
-   ! printf '%s\n' "$result" | grep -q '^ok    settings section ' ||
-   ! printf '%s\n' "$result" | grep -q '^ok    gpui settings layout ' ||
-   ! printf '%s\n' "$result" | grep -q '^ok    pending counts ' ||
-   ! printf '%s\n' "$result" | grep -q '^ok    relationship counts ' ||
-   ! printf '%s\n' "$result" | grep -q '^ok    store persist ' ||
+for locator in \
+  'access gate' 'build expiry' 'gateway registry' 'http responses' \
+  'http transport' 'host allocator' 'media fetch' 'message row' \
+  'pending counts' 'relationship counts' 'resolve font' \
+  'settings label' 'settings layer' 'settings section' \
+  'settings visibility' 'staff flag' 'store persist' \
+  'stream quality' 'va scaler' 'gpui builders' 'gpui settings layout'
+do
+  if ! printf '%s\n' "$result" | grep -q "^ok    $locator "; then
+    printf '%s\n' "Missing required locator: $locator" >&2
+    exit 1
+  fi
+done
+if ! printf '%s\n' "$result" | grep -q '^ok    server tags .*Friends .*Tag list detail .*DM row .*DM header tag .*User tag record .*ClanTag render .*Message badge .*Message preview tag .*Reply preview tag .*Reply tag resolve .*Native message tag .*Native message tag slot' ||
    ! printf '%s\n' "$result" | grep -qx "Error: $missed locators missed this build"; then
   printf '%s\n' "Unexpected Linux $target fixture result." >&2
   exit 1

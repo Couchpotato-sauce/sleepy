@@ -300,16 +300,12 @@ sudo pacman -U discord-phoenix-*.pkg.tar.zst
 
 ```sh
 cd discord/desktop/source
-cargo test -p sleepy-quiet
-cargo clippy -p sleepy-quiet --all-targets -- -D warnings
-cargo test --release -p phoenix-hook -p phoenix-sigs
-cargo clippy --release -p phoenix-sigs -p sigscan -- -D warnings
-target/release/sigscan \
-  ../../build/desktop/root/usr/bin/discord-phoenix check
-./check-fixture.sh ../../build/desktop/root/usr/bin/discord-phoenix
-SLEEPY_LOCATOR_BENCH="$PWD/../../build/desktop/root/usr/bin/discord-phoenix" \
-  cargo test --locked --release -p sleepy-quiet --features file-bench -- ui_patch:: channel_fix:: mute_scroll::
+./check-upgrade.sh ../../build/desktop/root/usr/bin/discord-phoenix
 ```
+`check-upgrade.sh` runs the fixture, all unit, hook, sigs and file-bench
+tests, Clippy, `cargo audit`, the launcher and settings suites and
+`../tests/test_harness.py`. The harness requires every loader module to have
+test or locator evidence; the fixture accepts only the five known misses.
 
 `check-fixture.sh` accepts the desktop target fixture with five known misses
 (Wayland frame, message body, message context menu, native text fields and

@@ -12,11 +12,11 @@ Updated: 2026-12-18
       `voice-dock-*` children such as `voice-dock-pip-overlay` and `voice-dock-press-fill`
       remain markers), with regression coverage in `home_activity_panel_and_motion_portal_arrays_do_not_mark_a_call_batch`.
       `build-quiet.sh` passes 146 quiet + 6 hook tests and strict Clippy; `check-upgrade.sh`
-      passes. Final artifacts: unsigned APK `4abb3117…` (238,004,407 bytes), template sink
-      `d1804248…` (566,336 bytes), packaged sink `3a95da3a…` (566,336 bytes). ADB disconnected
-      before the final APK could be signed and installed; stage it with Sleepy Signer when the
-      phone reconnects and verify no `call UI source=marker` on startup plus `collapsed` lines
-      for tags/Orbs/Quests.
+      passes. Final artifacts: unsigned APK `4abb3117…` (238,004,407 bytes), phone-signed APK
+      `314a500a…` (239,195,449 bytes), template sink `d1804248…` (566,336 bytes), packaged sink
+      `3a95da3a…` (566,336 bytes). Sleepy Signer signed and installed the final APK over
+      `com.discord` at `versionCode=360205`; startup on device logged `collapsed 37 UI node(s)`
+      with no `call UI source=marker`, `UI filtering off` or host build ID mismatch lines.
 
 - [x] **Sign and install the Android 360205 build on the connected phone.**
       Sleepy Signer signed `dist/discord-patched-phone-signed.apk`
@@ -37,7 +37,8 @@ Updated: 2026-12-18
       [target note](discord/reference/android-target-2026-12-18.md). The APK is decoded with
       `--no-debug-info` and keeps `extractNativeLibs="false"` with stored 16 KiB-aligned libraries;
       final artifacts are unsigned APK `4abb3117…` (238,004,407 bytes), template sink `d1804248…`
-      (566,336 bytes) and packaged sink `3a95da3a…` (566,336 bytes). `build-quiet.sh` passes 146 quiet + 6 hook tests with strict Clippy;
+      (566,336 bytes), packaged sink `3a95da3a…` (566,336 bytes) and phone-signed APK
+      `314a500a…` (239,195,449 bytes). `build-quiet.sh` passes 146 quiet + 6 hook tests with strict Clippy;
       `check-upgrade.sh`, `check-no-js.sh`, `verify_dex.py`, `zipalign -c -P 16 4` and
       `test_telemetry_strings.py` pass. Phone install and launch are verified; see the target note for
       the remaining manual checks.

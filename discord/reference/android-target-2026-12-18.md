@@ -174,6 +174,7 @@ and `system-font.py` hooks `q7.smali`.
 | `patches/native/libplg-arm64.so` template | 566,336 | `d18042482c478453e348ce24fde43686402e3ee484d75254dbbf15936ce58634` |
 | packaged `lib/arm64-v8a/libplg.so` | 566,336 | `3a95da3a74d6787e1981b9300e39444be768ea0d62e032c635422b878bedbf0c` |
 | `dist/discord-patched-unsigned.apk` | 238,004,407 | `4abb31171089078ff8163cafe03417844378db5f3dec68b434bb3a00d77eba8c` |
+| `dist/discord-patched-phone-signed.apk` | 239,195,449 | `314a500a2a33c593cd3baca75622d18480cd13e42625dfb1930096a058e26fe2` |
 
 Validation: `build-quiet.sh` passes **146 quiet + 6 hook tests** and strict Clippy;
 `check-upgrade.sh`, `check-no-js.sh`, `verify_dex.py` and
@@ -183,18 +184,22 @@ Validation: `build-quiet.sh` passes **146 quiet + 6 hook tests** and strict Clip
 `extractNativeLibs="false"`; `zipalign -c -P 16 4` passes and the APK carries
 stored `classes.dex` through `classes5.dex` (13,324 bytes) plus the
 566,336-byte `libplg.so`. See the [audit note](android-audit-2026-12-18.md).
-An earlier copy was signed with Sleepy Signer and installed on the Pixel 10
-Pro (`CN=sleepy`, `versionCode=360205`) without clearing app data. The final
-filter build is staged unsigned; ADB disconnected before it could be signed
-and installed over the previous phone copy.
+Sleepy Signer signed the final build on the Pixel 10 Pro with `CN=sleepy` and
+`adb install -r` replaced `com.discord` at `versionCode=360205` without
+clearing app data.
 
 ## Device checks
 
-These checks were run on the earlier installed build before the final
-call-marker fix; the final staged unsigned APK still needs a phone install
-once ADB reconnects.
-
-- **Launch and hooks:** the app opens `com.discord/.nativeapp.MainActivity`,
+- **Final build launch and filters:** after installing `4abb3117…` as
+  `314a500a…`, the app reopened `com.discord/.nativeapp.MainActivity` at
+  `versionCode=360205`. Startup logged `bridge: JNI table patched`, `91
+  gateway events hooked`, `quiet: config declutter=true tags=true
+  decorations=true pending=true haptics=false`, `native UI, host-call and
+  gateway filters installed`, `nativeDispatch re-bound`, system font and
+  Google Sans active, and `collapsed 37 UI node(s)` for the first home batch.
+  There were no `call UI source=marker`, `UI filtering off` or host build ID
+  mismatch lines; later batches collapsed 4 and 7 more nodes.
+- **Earlier build launch and hooks:** the app opens `com.discord/.nativeapp.MainActivity`,
   loads `liblibdiscord_wasm_host.so` and `libplg.so`, logs
   `bridge: JNI table patched`, `quiet: 91 gateway events hooked; 0 message
   slots, 1 cosmetic slots filtered`, `quiet: config declutter=true tags=true

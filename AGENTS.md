@@ -81,17 +81,17 @@ copy lands in `discord/dist/`.
 
 ## Device facts
 
-- Target phone: Pixel 10 Pro, arm64. An earlier phone-signed copy was
-  installed at versionCode 360205 (`CN=sleepy`, pinned cert `409d4c20…`). The
+- Target phone: Pixel 10 Pro, arm64. `com.discord` runs the phone-signed
+  `discord/dist/discord-patched-phone-signed.apk` (`314a500a…`, 239,195,449
+  bytes, versionCode 360205, `CN=sleepy`, pinned cert `409d4c20…`). The
   staged unsigned copy is `discord/dist/discord-patched-unsigned.apk` (`4abb3117…`,
   238,004,407 bytes; template sink `d1804248…`, 566,336 bytes; packaged sink
-  `3a95da3a…`, 566,336 bytes), with 146 quiet and 6 hook tests. ADB
-  disconnected before this final call-marker-fix build could be signed and
-  installed. Phoenix launches on `com.discord/.nativeapp.MainActivity` with
-  91 gateway events hooked, system font and Google Sans active, and no
-  `UI filtering off` lines on the earlier build. A real background push, the
-  Sleepy settings row and the visual call-switch/black-screen matrix remain
-  pending on device.
+  `3a95da3a…`, 566,336 bytes), with 146 quiet and 6 hook tests. Phoenix
+  launches on `com.discord/.nativeapp.MainActivity` with 91 gateway events
+  hooked, system font and Google Sans active, `collapsed 37 UI node(s)` on the
+  first home batch, and no `UI filtering off` or `call UI source=marker` lines.
+  A real background push, the Sleepy settings row and the visual
+  call-switch/black-screen matrix remain pending on device.
 - ADB: `$HOME/.local/opt/platform-tools/adb` or
   `$HOME/portable-tools/android-sdk/platform-tools/adb`.
 - Settings: `dev.sleepy.discord.SleepySettingsActivity` (process `:sleepy`, no launcher

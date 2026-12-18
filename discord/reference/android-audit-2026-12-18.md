@@ -12,6 +12,7 @@ live tree and patched APK; the applied fixes and remaining boundaries follow.
 | `patches/native/libplg-arm64.so` template | 566,336 | `d18042482c478453e348ce24fde43686402e3ee484d75254dbbf15936ce58634` |
 | packaged `lib/arm64-v8a/libplg.so` | 566,336 | `3a95da3a74d6787e1981b9300e39444be768ea0d62e032c635422b878bedbf0c` |
 | `dist/discord-patched-unsigned.apk` | 238,004,407 | `4abb31171089078ff8163cafe03417844378db5f3dec68b434bb3a00d77eba8c` |
+| `dist/discord-patched-phone-signed.apk` | 239,195,449 | `314a500a2a33c593cd3baca75622d18480cd13e42625dfb1930096a058e26fe2` |
 
 The APK was decoded with apktool `--no-debug-info`, saving 4.3 MB of DEX
 debug info and removing 61 MB of smali `.line`/`.local` directives. Native
@@ -34,7 +35,10 @@ Sans and showed no `UI filtering off` lines. Notification permission and
 channels are present and the client reported its push token; a real
 background push and the call-switch black-screen matrix remain to be tested.
 The final build fixes false call-surface markers that made the home batch
-mirror-only and is staged unsigned for the next phone connection.
+mirror-only; after Sleepy Signer signed and installed it at `versionCode=360205`,
+startup logged `collapsed 37 UI node(s)` with no `call UI source=marker`,
+`UI filtering off` or host build ID mismatch lines, and batches later collapsed
+4 and 7 more nodes.
 
 ## Applied security and correctness fixes
 
@@ -92,12 +96,11 @@ pinned digest by default.
 
 ## Residual items
 
-- Phone-side verification is partly complete: an earlier APK was signed and
-  installed at `versionCode=360205`, and Phoenix launched with the sink hooks
-  and notification permission/channels active. The final filter build is
-  staged unsigned pending an ADB reconnect. A real background push delivery,
-  the Sleepy settings row and the black-screen probe/call-switch matrix still
-  need manual testing.
+- Phone-side verification is partly complete: the final filter APK was signed
+  and installed at `versionCode=360205`, Phoenix launched with the sink hooks,
+  collapsed 37 home UI nodes and showed notification permission/channels
+  active. A real background push delivery, the Sleepy settings row and the
+  black-screen probe/call-switch matrix still need manual testing.
 - `merge_splits.py`, `patches.py` docs/help and a few low-severity tool paths
   and historical reference notes remain as documented residuals; the plan
   keeps `keychain.py` as an accepted AndroidKeyStore-reset trade-off.

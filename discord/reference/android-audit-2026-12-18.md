@@ -9,10 +9,10 @@ live tree and patched APK; the applied fixes and remaining boundaries follow.
 
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `patches/native/libplg-arm64.so` template | 566,336 | `d18042482c478453e348ce24fde43686402e3ee484d75254dbbf15936ce58634` |
-| packaged `lib/arm64-v8a/libplg.so` | 566,336 | `3a95da3a74d6787e1981b9300e39444be768ea0d62e032c635422b878bedbf0c` |
-| `dist/discord-patched-unsigned.apk` | 238,004,407 | `4abb31171089078ff8163cafe03417844378db5f3dec68b434bb3a00d77eba8c` |
-| `dist/discord-patched-phone-signed.apk` | 239,195,449 | `314a500a2a33c593cd3baca75622d18480cd13e42625dfb1930096a058e26fe2` |
+| `patches/native/libplg-arm64.so` template | 566,448 | `509c4f7c2034bd59f26e5da7fbf02df8c041f9a98f886522d2b990aabc7897e8` |
+| packaged `lib/arm64-v8a/libplg.so` | 566,448 | `b60c11ae1b3405443c7782db5edeb70e44080ecdf93c4bb1b4f6b7c258a7f5a8` |
+| `dist/discord-patched-unsigned.apk` | 238,004,519 | `30bf54af5e2e61f349a3f678e8e46be5e22381e6a356cc8331c0a6da4fd8ce8e` |
+| `dist/discord-patched-phone-signed.apk` | 239,195,449 | `fc1cff0a6fe07dc54be7bbc96da565d02a0e2bf083e7690109450ff652c2b2b4` |
 
 The APK was decoded with apktool `--no-debug-info`, saving 4.3 MB of DEX
 debug info and removing 61 MB of smali `.line`/`.local` directives. Native
@@ -20,9 +20,10 @@ libraries stay stored, 16 KiB aligned and `extractNativeLibs="false"`, which
 keeps the 145.5 MB extracted copy out of `/data/app`; the signed copy was
 installed over `com.discord` on the phone at `versionCode=360205`. DEX files
 stay stored as the honest storage trade-off (compressed DEX shrank the file
-by 14.8 MB but adds ART extraction on the phone). The template is 566,336
-bytes after the hook hardening, path remapping, build ID parser fix and
-call-marker tightening; its strings contain no build-home paths.
+by 14.8 MB but adds ART extraction on the phone). The template is 566,448
+bytes after the hook hardening, path remapping, build ID parser fix,
+call-marker tightening and wishlist/checkpoint ID token rules; its strings
+contain no build-home paths.
 
 `build-quiet.sh` passes 146 quiet + 6 hook tests and strict Clippy.
 `check-upgrade.sh`, `check-no-js.sh`, `verify_dex.py`, `test_telemetry_strings.py`
@@ -35,10 +36,13 @@ Sans and showed no `UI filtering off` lines. Notification permission and
 channels are present and the client reported its push token; a real
 background push and the call-switch black-screen matrix remain to be tested.
 The final build fixes false call-surface markers that made the home batch
-mirror-only; after Sleepy Signer signed and installed it at `versionCode=360205`,
-startup logged `collapsed 37 UI node(s)` with no `call UI source=marker`,
-`UI filtering off` or host build ID mismatch lines, and batches later collapsed
-4 and 7 more nodes.
+mirror-only and adds whole-ID token rules for the remaining `wishlist` and
+`checkpoint` surfaces; after Sleepy Signer signed and installed it at
+`versionCode=360205`, startup logged `collapsed 37 UI node(s)` with no
+`call UI source=marker`, `UI filtering off` or host build ID mismatch lines.
+The phone was locked during the final check, so the composite IDs were
+confirmed from the 360205 binary and unit tests; profile/popout visual
+confirmation remains.
 
 ## Applied security and correctness fixes
 

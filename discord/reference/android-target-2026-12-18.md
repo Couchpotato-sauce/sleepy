@@ -171,10 +171,10 @@ and `system-font.py` hooks `q7.smali`.
 
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `patches/native/libplg-arm64.so` template | 566,336 | `d18042482c478453e348ce24fde43686402e3ee484d75254dbbf15936ce58634` |
-| packaged `lib/arm64-v8a/libplg.so` | 566,336 | `3a95da3a74d6787e1981b9300e39444be768ea0d62e032c635422b878bedbf0c` |
-| `dist/discord-patched-unsigned.apk` | 238,004,407 | `4abb31171089078ff8163cafe03417844378db5f3dec68b434bb3a00d77eba8c` |
-| `dist/discord-patched-phone-signed.apk` | 239,195,449 | `314a500a2a33c593cd3baca75622d18480cd13e42625dfb1930096a058e26fe2` |
+| `patches/native/libplg-arm64.so` template | 566,448 | `509c4f7c2034bd59f26e5da7fbf02df8c041f9a98f886522d2b990aabc7897e8` |
+| packaged `lib/arm64-v8a/libplg.so` | 566,448 | `b60c11ae1b3405443c7782db5edeb70e44080ecdf93c4bb1b4f6b7c258a7f5a8` |
+| `dist/discord-patched-unsigned.apk` | 238,004,519 | `30bf54af5e2e61f349a3f678e8e46be5e22381e6a356cc8331c0a6da4fd8ce8e` |
+| `dist/discord-patched-phone-signed.apk` | 239,195,449 | `fc1cff0a6fe07dc54be7bbc96da565d02a0e2bf083e7690109450ff652c2b2b4` |
 
 Validation: `build-quiet.sh` passes **146 quiet + 6 hook tests** and strict Clippy;
 `check-upgrade.sh`, `check-no-js.sh`, `verify_dex.py` and
@@ -183,22 +183,36 @@ Validation: `build-quiet.sh` passes **146 quiet + 6 hook tests** and strict Clip
 `versionName=360.5 - Alpha`, native code `arm64-v8a`, and
 `extractNativeLibs="false"`; `zipalign -c -P 16 4` passes and the APK carries
 stored `classes.dex` through `classes5.dex` (13,324 bytes) plus the
-566,336-byte `libplg.so`. See the [audit note](android-audit-2026-12-18.md).
+566,448-byte `libplg.so`. See the [audit note](android-audit-2026-12-18.md).
 Sleepy Signer signed the final build on the Pixel 10 Pro with `CN=sleepy` and
 `adb install -r` replaced `com.discord` at `versionCode=360205` without
 clearing app data.
 
 ## Device checks
 
-- **Final build launch and filters:** after installing `4abb3117…` as
-  `314a500a…`, the app reopened `com.discord/.nativeapp.MainActivity` at
+- **Final build launch and filters:** after installing `30bf54af…` as
+  `fc1cff0a…`, the app launched `com.discord/.nativeapp.MainActivity` at
   `versionCode=360205`. Startup logged `bridge: JNI table patched`, `91
   gateway events hooked`, `quiet: config declutter=true tags=true
   decorations=true pending=true haptics=false`, `native UI, host-call and
   gateway filters installed`, `nativeDispatch re-bound`, system font and
-  Google Sans active, and `collapsed 37 UI node(s)` for the first home batch.
-  There were no `call UI source=marker`, `UI filtering off` or host build ID
-  mismatch lines; later batches collapsed 4 and 7 more nodes.
+  Google Sans active, `collapsed 37 UI node(s)` for the first home batch and
+  `blocked /promotion`; there were no `call UI source=marker`, `UI filtering
+  off` or host build ID mismatch lines. The phone locked while ADB was
+  attached, so the remaining Wishlist/Checkpoint IDs were recovered from the
+  360205 `libapp.so` strings (`profile-wishlist-card`, `profile-wishlist-item`,
+  `profile-wishlist-add-item`, `profile-wishlist-remove`,
+  `profile-wishlist-edit`, `edit-wishlist`, `edit-wishlist-scroll`,
+  `wishlist-preview`, `wishlist-public`, `wishlist-suggestions-*`,
+  `wishlist-viewer-coachmark`, `WishlistItem`, `CheckpointUserStatusMenuItem`,
+  `CheckpointUserProfilePopoutCard`, `CheckpointCardTexture`) and covered by
+  unit tests. Unlocking the phone should confirm the profile/popout surfaces
+  are gone.
+- **Earlier 360205 launch and filters:** after installing `4abb3117…` as
+  `314a500a…`, the app reopened `com.discord/.nativeapp.MainActivity` at
+  `versionCode=360205`; startup logged the same hooks and `collapsed 37 UI
+  node(s)` with later batches collapsing 4 and 7 more nodes, and no filter
+  warnings.
 - **Earlier build launch and hooks:** the app opens `com.discord/.nativeapp.MainActivity`,
   loads `liblibdiscord_wasm_host.so` and `libplg.so`, logs
   `bridge: JNI table patched`, `quiet: 91 gateway events hooked; 0 message

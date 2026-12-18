@@ -1736,16 +1736,20 @@ guild-";
     {
         return true;
     }
-    // Mobile builds label Orb wallet/quest surfaces and upsell/promo
-    // badges with CamelCase or underscore ids (`OrbsMenuFrame`,
-    // `orb-wallet-entry`, `orbs_balance`, `GuildProfileCreateTagUpsell`,
-    // `profile-display-name-styles-promo`). Match whole id components so a
-    // channel, user or server named Orbs, Nitro or Upsell stays visible.
+    // Mobile builds label Orb wallet/quest surfaces, wishlist/checkpoint
+    // cards and upsell/promo badges with CamelCase or underscore ids
+    // (`OrbsMenuFrame`, `orb-wallet-entry`, `orbs_balance`,
+    // `profile-wishlist-card`, `CheckpointUserStatusMenuItem`,
+    // `GuildProfileCreateTagUpsell`, `profile-display-name-styles-promo`).
+    // Match whole id components so a channel, user or server named Orbs,
+    // Nitro, Wishlist or Upsell stays visible.
     if !any_row_prefix
         && aids.iter().any(|a| {
             !a.is_empty()
                 && tokenize_id(a).as_slice().iter().any(|t| {
                     eq_or_plural(t, "orb")
+                        || eq_or_plural(t, "wishlist")
+                        || eq_or_plural(t, "checkpoint")
                         || eq_or_plural(t, "upsell")
                         || eq_or_plural(t, "promo")
                         || any_line_eq_icase(t, "promotion\npromotions\nnitro")
@@ -9060,10 +9064,33 @@ mod tests {
             "acct-checkpoint",
             "CheckpointProfileEntrypoint",
             "checkpointProfileCard",
+            "CheckpointUserStatusMenuItem",
+            "CheckpointUserProfilePopoutCard",
+            "Checkpoint2026ForwardPreview",
+            "CheckpointCardTexture",
+            "profile-wishlist-card",
+            "profile-wishlist-item",
+            "profile-wishlist-add-item",
+            "profile-wishlist-remove",
+            "profile-wishlist-edit",
+            "edit-wishlist",
+            "edit-wishlist-scroll",
+            "wishlist-preview",
+            "wishlist-public",
+            "wishlist-suggestions-dismiss-wrap",
+            "wishlist-viewer-coachmark",
+            "WishlistItem",
         ] {
             assert!(matches_promo(&with_id(id), false), "{id} was kept");
         }
-        for id in ["channel-shop-123", "channel-boosters", "checkpointed"] {
+        for id in [
+            "channel-shop-123",
+            "channel-boosters",
+            "checkpointed",
+            "channel-wishlist",
+            "channel-checkpoint",
+            "dm-wishlist",
+        ] {
             assert!(!matches_promo(&with_id(id), false), "{id} was hidden");
         }
         for id in ["Shop", "Quests", "Nitro", "Boosts", "My Subscriptions"] {

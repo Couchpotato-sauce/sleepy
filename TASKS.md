@@ -4,6 +4,21 @@ Updated: 2026-12-18
 
 ## Current requests
 
+- [x] **Hide the remaining Android Wishlist and Checkpoint UI.**
+      The 360205 binary carries composite accessibility IDs the old exact/prefix rules missed:
+      `profile-wishlist-card`, `profile-wishlist-item`, `profile-wishlist-add-item`,
+      `profile-wishlist-remove`, `profile-wishlist-edit`, `edit-wishlist`, `edit-wishlist-scroll`,
+      `wishlist-preview`, `wishlist-public`, `wishlist-suggestions-*`, `wishlist-viewer-coachmark`,
+      `WishlistItem`, `CheckpointUserStatusMenuItem`, `CheckpointUserProfilePopoutCard` and
+      `CheckpointCardTexture`. The promo matcher now treats `wishlist` and `checkpoint` as whole
+      ID components (still guarded by the row-prefix check, so `channel-wishlist`,
+      `channel-checkpoint` and `dm-wishlist` stay visible). `build-quiet.sh` passes 146 quiet +
+      6 hook tests and strict Clippy; `check-upgrade.sh` passes. Final artifacts: unsigned APK
+      `30bf54af…` (238,004,519 bytes), phone-signed APK `fc1cff0a…` (239,195,449 bytes), template
+      sink `509c4f7c…` (566,448 bytes), packaged sink `b60c11ae…` (566,448 bytes). Sleepy Signer
+      installed it over `com.discord` at `versionCode=360205`; startup logged `collapsed 37 UI
+      node(s)` with no filter warnings.
+
 - [x] **Fix Android 360.5 junk filters still showing server tags, Orbs and Quests buttons.**
       The home startup batch was treated as a call surface by three false markers, making it
       mirror-only and skipping UI declutter: generic `activity-panel` tokens, array-valued

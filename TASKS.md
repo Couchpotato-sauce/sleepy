@@ -1,8 +1,129 @@
 # Android — task board
 
-Updated: 2026-12-14
+Updated: 2026-12-18
 
 ## Current requests
+
+- [x] **Fix Android 360.5 junk filters still showing server tags, Orbs and Quests buttons.**
+      The home startup batch was treated as a call surface by three false markers, making it
+      mirror-only and skipping UI declutter: generic `activity-panel` tokens, array-valued
+      Motion `portalKey`/`portalSlot` props, and the generic `voice-dock` shell. The sink now
+      ignores those generic markers while keeping real call surfaces protected (specific
+      `voice-dock-*` children such as `voice-dock-pip-overlay` and `voice-dock-press-fill`
+      remain markers), with regression coverage in `home_activity_panel_and_motion_portal_arrays_do_not_mark_a_call_batch`.
+      `build-quiet.sh` passes 146 quiet + 6 hook tests and strict Clippy; `check-upgrade.sh`
+      passes. Final artifacts: unsigned APK `4abb3117…` (238,004,407 bytes), template sink
+      `d1804248…` (566,336 bytes), packaged sink `3a95da3a…` (566,336 bytes). ADB disconnected
+      before the final APK could be signed and installed; stage it with Sleepy Signer when the
+      phone reconnects and verify no `call UI source=marker` on startup plus `collapsed` lines
+      for tags/Orbs/Quests.
+
+- [x] **Sign and install the Android 360205 build on the connected phone.**
+      Sleepy Signer signed `dist/discord-patched-phone-signed.apk`
+      (`3dd2ffa2…`, 239,248,697 bytes) and `adb install -r` replaced `com.discord` at `versionCode=360205`
+      without clearing data. Fixed the launch `VerifyError` by nop-padding `PhoenixLaunch` gates, then found the
+      360.5 Dex patch only forced `m` while `q` still read the legacy `launch_client` preference; the patch now
+      forces both `PhoenixLaunch` `(Context)Z` gates so foreground and push paths take Phoenix. Fixed the
+      `hook-audit-fixes.patch` build ID parser reading note fields at byte instead of word offsets, which had
+      disabled gateway filters. Device launch now reaches `com.discord/.nativeapp.MainActivity` with 91 gateway
+      events hooked, `bridge: nativeDispatch re-bound`, system font and Google Sans active, and no
+      `UI filtering off` or build ID mismatch lines. Notification permission, channels and the push token are
+      present; a real background push, Sleepy settings row and black-screen call-switch matrix remain pending.
+- [x] **Use the generic Android target, drop older versions, and audit Android with Gemini 4 Neon XHigh.**
+      Target metadata lives in `patches/manifest.json`; the build tree is `discord/build/android`,
+      downloads are in `downloads/android/`, and staged output is `dist/discord-patched-unsigned.apk`.
+      The separate ASVS 5.0, CWE, Google style and size audit fixes are recorded in the
+      [Android audit](discord/reference/android-audit-2026-12-18.md) and
+      [target note](discord/reference/android-target-2026-12-18.md). The APK is decoded with
+      `--no-debug-info` and keeps `extractNativeLibs="false"` with stored 16 KiB-aligned libraries;
+      final artifacts are unsigned APK `4abb3117…` (238,004,407 bytes), template sink `d1804248…`
+      (566,336 bytes) and packaged sink `3a95da3a…` (566,336 bytes). `build-quiet.sh` passes 146 quiet + 6 hook tests with strict Clippy;
+      `check-upgrade.sh`, `check-no-js.sh`, `verify_dex.py`, `zipalign -c -P 16 4` and
+      `test_telemetry_strings.py` pass. Phone install and launch are verified; see the target note for
+      the remaining manual checks.
+- [x] **Update Android to Discord 360.5 Alpha (360205), fix notifications, port build expiry and ChildSubset, and match desktop declutter.**
+      Downloaded the 360205 tracker inputs under `downloads/tracker-360205/` (SHA256SUMS verified),
+      unlocked and decoded `discord/build/360205` (`versionCode 360205`, `360.5 - Alpha`, 45 libs,
+      6,574 res; `libapp.so` build ID `4b7bfe73…`, wasm host `cd80e831…`). Updated the version gates,
+      OkHttp profile (`n90`/`s90`/`oe`, 51 host + 1 path + 72 API entries), inline access gate
+      `0x32224ec`, external-reports hosts `0x348048`/`0xbbef6`, renamed the dex patch to
+      `phoenix-unlock-360205-dex.patch`, and added `build-expiry.py` (state entry `0xdcec84`).
+      Fixed push notifications by removing Firebase Installations and Remote Config from both the
+      OkHttp blocklist and the native sink host table while keeping analytics hosts blocked and the
+      manifest push components intact. Ported `Op::ChildSubset = 12`, profile dividers, composer
+      gift/voice controls and voice-summary hiding. Updated `test_telemetry_strings.py`,
+      `check-upgrade.sh`, `manifest.json` (keep-expired-builds) and `OPTIONS.md`. Fresh decode
+      `02-patch.sh` reports 79 applied, 19 skipped, 0 failed (`CORE DONE: 61 OK, 0 FAIL`); idempotent
+      rerun 68/27/0. `build-quiet.sh` passes 145 quiet + 6 hook tests and strict Clippy; template
+      `878b8ea0…` (562,608 bytes), packaged sink `b5fcc90c…` (562,608 bytes); unsigned APK
+      `56a4f16a…` (242,309,671 bytes) staged in `discord/dist/`; `check-upgrade.sh` passes. The
+      360201 tree, tracker download and dist artifacts are removed. See the [360205 note](discord/reference/android-target-2026-12-18.md).
+
+- [x] **Have GPT-6.3-Astra investigate the Android black screen and apply verifiable sink fixes.**
+      Astra (Codex GPT-6.3-Astra, max reasoning) inspected 360205's call/video/PiP/EGL paths
+      (`voice/qb`, `voice/l2`, `voice/c0`, `ag/w0`, `hg/e`), reviewed the sink against 360201
+      captures and added 26 tests (25 regressions that failed on earlier sink snapshots plus one
+      all-switch coverage test); the corrected sink passes all 145 quiet tests. Fixes:
+      `piphost`/`tileoverlayportal` call surfaces, layout-collapse release when a hidden spacer or
+      all-cosmetic wrapper becomes a fill or gains content, per-prop animation restore that does not
+      overwrite newer playback state, bounded exit-order cleanup and revive slot handling, promo
+      classification clearing on a new primary id, layout resync on stop paths, all-off settings
+      / full prop-count / reused-id guards, stale excluded-subtree flags, Root(0) recovery order
+      and parent re-open when the only decoration is recreated or renamed. Validation: 145 quiet + 6 hook tests and strict Clippy.
+      No stock renderer patch was justified without new device traces; the sanitized probe patch is
+      saved at `discord/reference/android-blackscreen-probe.patch` for the next ADB session.
+      The black screen stays unconfirmed on device until the staged APK is signed and installed.
+
+- [ ] **Sign and install the 360.5 APK on the phone and verify notifications and black screen.**
+      ADB has no device attached. Push `discord/dist/discord-alpha-360.5-patched-unsigned.apk`
+      (`56a4f16a…`, 242,309,671 bytes) with `tools/install-phone.sh`, sign with Sleepy Signer
+      (`CN=sleepy`, pinned cert `409d4c20…`) and install over `com.discord` without uninstalling.
+      Verify `versionCode=360205`, hooks and zero `UI filtering off` lines, a background FCM push,
+      declutter parity, the call-switch/drawer/PiP/interrupted-exit matrix, and apply the probe
+      patch only if a freeze reproduces.
+
+- [x] **Finish on-device 360201 verification.** (Superseded by the 360205 rebase; the phone still runs that build.) The last phone install is the 12:30 build (`CN=sleepy`, pinned cert `409d4c20…`, `lastUpdateTime` 2026-12-15 12:30:52, phone-signed `714f2bba…`, 242,662,130 bytes); startup checked `versionCode=360201`, 91 gateway events hooked, 0 `UI filtering off` lines, bridge bound, system font active and Google Sans loaded. The rebuilt unsigned APK `ac52ff75…` (241,485,108 bytes; template `b0658295…`, packaged sink `153de740…`, 550,392 bytes) is staged in `dist/`; ADB is disconnected, so sign it on the phone and install it over `com.discord` first. Then check manually: server tags (including forum channels) and Orb/upsell/quest/bounty surfaces gone, APP/BOT/OP badges remain, passkey and subscription dialogs remain, 20 call switches with voice-user-sheet/drawer/stage/PiP/interrupted-exit transitions, all-toggles-off Settings, **Sleepy settings** during a call, bold/semibold weights, and an A/B check of the stock `Surface::createEvilTwin` video race. See the [360201 note](discord/reference/android-360201-2026-12-15.md).
+
+- [x] **Correct the 360201 tag, bloat and freeze fixes after the Neon/Astra reviews.**
+      Reverted the seven generic `Message.getTag*` gates because they hid APP/BOT/SYSTEM badges and did not touch Phoenix chat; only the three clan getters and two decoration getters stay gated. Protected passkey, connection, activity-sharing and subscription-management dialogs; made message and row-prefix checks apply across every id prop; added `guild-cap-upsell`, `guild-profile-upsell*`, `bounties-*`, `quest-dock-*`, `powerups-*`, emoji/sticker offers, referral banner and coachmark ids; kept call-related soundboard/premium-stream upsells protected; and let server tags hide in forum channels while forum tag pickers stay visible. Sink fixes: the active root is never hidden, deleted ids stay in resynced child lists and detached translation is retained only for complete lists, revive reattaches parents after the subtree is restored, revive-only batches protect call paths, `maskedVideo` is decorative, animation stop flags restore their original values, Java `applyOps` exceptions clear the mirror and stop filtering, and the JNI host-method ids use a lock-free fast path with Acquire/Release ordering, a deduplicated 512-entry cache and exception checks. Upgrade gates now verify all 66 UI prop slots plus haptics against `sh/o2.smali`, the real `voice/l6`/`voice/na`/`c6/b1` video path and PiP manifest, exact smali and compiled DEX accessor bodies, packaged libs matching the decoded tree, and telemetry/UI literals. `build-quiet.sh` passes 117 quiet + 6 hook tests and strict Clippy on quiet and hook; a clean decode patch run reports 78 applied, 18 skipped, 0 failed; unsigned APK `ac52ff75…` is staged and `check-upgrade.sh` passes. ADB was disconnected, so this APK is unsigned and the old `714f2bba…` phone build remains installed; the stock `Surface::createEvilTwin`/surface teardown race stays open for phone A/B. See the [360201 note](discord/reference/android-360201-2026-12-15.md).
+
+- [x] **Restore the 360201 server-tag, Orb and upsell removals and add upgrade gates.** (Superseded by the correction pass above; the generic `getTag*` gates were reverted.)
+      The 360201 rebuild patches the seven 360.1 native chat `Message` tag accessors (`getTag*`) in addition to the legacy clan-tag fields, so `MessageTagView` and its accessibility path return null while `serverTags` hides. The Rust UI matcher now tokenizes CamelCase/underscore ids and hides whole `orb`/`upsell`/`promo`/`nitro` tokens plus `guild-upsell` prefixes, covering the 360201 `OrbsMenuFrame`, `orb-wallet-*`, `quest-orbs-*`, `GuildProfileCreateTagUpsell`, `profile-display-name-styles-promo` and related surfaces without hiding ordinary rows; 32 more 360201 call/voice surface ids keep call batches protected. `test_telemetry_strings.py` now asserts the native tag accessors stay gated by `nativeCosmeticFlags`. `build-quiet.sh` passes 110 quiet + 6 hook tests and strict Clippy; `02-patch.sh` reports 74 applied, 26 skipped, 0 failed; `check-upgrade.sh` and `check-no-js.sh` pass; unsigned APK `a815ddc2…` (241,485,108 bytes) staged in `dist/`. Device signing/install is pending ADB; the black-screen video-race item stays open. See the [360201 note](discord/reference/android-360201-2026-12-15.md).
+
+- [x] **Shrink and clean up the Android sink and patch suite, and apply the Muse Wonder residual fixes.**
+      Neon XHigh removed dead helpers/imports and the direct `serde` dependency, packed matcher tables (relative relocations 1,258 -> 422), cut `picker.dex` 12,328 -> 2,384 bytes and made UI/invoke/URL/gateway hot paths faster; the template fell from 596,864 to 542,672 bytes (-9.1%) while keeping `opt-level = "s"` (`z` regressed UI filtering 68-74%). Muse Wonder 1.0 audited the five open Android freeze/telemetry items; Neon then implemented stripped-media restoration with a 64-unit cap and three tests, bounded overflow resync with two tests, the safe RN devsupport FrameTimingsObserver no-op, and shape/upgrade gates. FrameTrace `q3.smali` commits were left stock after verifying they are ProductionWrite (not FrameTrace); PlayCore AssetPacks, Leyline x7, Firebase `fz/c` direct `HttpURLConnection`, and the stock `Surface::createEvilTwin` race remain documented residuals. `build-quiet.sh` passes 109 quiet + 6 hook tests and strict Clippy; `02-patch.sh` reports 67 applied, 26 skipped, 0 failed; `check-upgrade.sh` passes; unsigned APK `f5b5390e…` (241,485,108 bytes) is staged in `dist/`. See the [360201 note](discord/reference/android-360201-2026-12-15.md) and [telemetry audit](discord/reference/telemetry-audit-2026-12-15.md).
+
+- [x] **Update Android to Discord 360.1 Alpha (360201) and harden the call-switch sink.**
+      Tracker 360201 base and splits verified under `downloads/tracker-360201/`; a new unlock patch forces `PhoenixLaunch.m(Context)Z` on after the old log anchor was removed, decode reports `versionCode=360201` / `360.1 - Alpha`. Updated `core.py`, `blocklist.py`, `phoenix.py`, `libapp-gate.mjs` and sink config for 360201; `02-patch.sh` applies 67 targets with 0 failures (`CORE DONE: 55 OK, 0 FAIL`), `libapp.so` and the wasm host rewrite the external-reports host, and Firebase Installations/Remote Config hosts are blocked. Sink hardening from the Neon XHigh and GPT-6.3-Astra reviews: real 360201 voice/user-sheet/stage/stream ids and four-token joins, sharedPresenter/cameraZoomSlot/surfaceView/maskedVideo call markers, active root promotion and stale-sibling child filtering, delete/revive protection, poisoned-lock shutdown, stateless all-toggles-off settings, settings-in-call discovery, mirror-only edit-budget fix and safer spacer inference. `build-quiet.sh` passes 109 quiet tests, 6 hook tests and strict Clippy; `check-upgrade.sh` passes; unsigned APK 241,485,108 bytes staged. The 360200 build, tracker downloads and old dist files are removed. Residual items (stock video surface race, bounded overflow resync fallback, PlayCore/FrameMetrics, Firebase Installations direct HttpURLConnection) are recorded in the note. See the [360201 note](discord/reference/android-360201-2026-12-15.md).
+
+- [ ] **Verify the 360200 call switch on the phone.** Both black-screen
+      captures show continued rendering and video surface changes. The sink
+      now protects the video path across moves and restores earlier hides
+      and shortened lists. The unsigned build `cd95c267…` passes 97 quiet
+      tests, 6 hook tests, strict Clippy, alignment, and the no-JavaScript
+      check. The last confirmed phone build remains `2009ca1f…`. See the
+      [evidence and device checks](discord/reference/android-call-switch-drawer-2026-12-14.md#live-captures-at-194338-and-194533-cet).
+
+- [x] **Hide the 360200 Nitro gift button and the remaining server tags.**
+      Muse Wonder 1.0 traced the live 360200 `libapp.so` ids:
+      `gift-button`/`gift_button` (`gift_button.rs`, `GiftButtonView`),
+      `gift-slot`, `gift-icon`, `GiftIconCoachmark` and `gift-intent-*`,
+      plus `server-tag-row-chiplet`, templated `server-tag-*`/`guild-tag-*`,
+      `reply-guild-tag`, `profile-user-tag`, `tag_chiplet`, `primary_guild`
+      hints and the `clan_tag_chiplet_view.xml` bare `tag` child. The sink
+      now checks accessibility, native and generic ids for promo ids, hides
+      the gift button and its slot/coachmark and gift-intent CTAs while
+      keeping gift pickers and gift-named rows, and hides any `chiplet` token,
+      bare `tag` compound and `primary guild` hint while keeping tag search,
+      pickers, management rows and role/bot/forum tags. `build-quiet.sh`
+      passes 87 quiet + 6 hook tests with strict Clippy; template `15343b21…`
+      (572,992 bytes), packaged sink `1fcd5e05…` (572,992 bytes); `02-patch.sh`
+      64 applied, 27 skipped, 0 failed; unsigned APK `449ee7ed…` (241,460,150
+      bytes); `zipalign` and `check-no-js.sh` pass; phone-signed `2009ca1f…`
+      (242,644,536 bytes) is installed over `com.discord` at
+      `versionCode=360200`. These artifacts supersede `b3af1a28…`,
+      `5f83cae0…` and `b7824508…` in the older entries below. Device visual
+      checks remain. See the [360200 note](discord/reference/android-360200-2026-12-14.md).
 
 - [x] **Review and harden the 360200 call switch and voice drawer with Astra.**
       Codex GPT-6.3-Astra at max reasoning reviewed the sink and edited

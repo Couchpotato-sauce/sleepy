@@ -17,6 +17,7 @@
 | 9 | motion: i32 count + words |
 | 10 | child edits: parent id, count + `(keep, delete, insert)` triples |
 | 11 | Leyline node op: one little-endian `i32` node id, forwarded unchanged |
+| 12 | `ChildSubset` (`handedOn`): same shape as code 3, marks a subset of rows without replacing parents or the edit base; preserved untouched |
 
 Safety guards in `lib.rs`:
 - `Reader::need` uses `checked_add`; length-prefixed `Vec` preallocations are capped by `self.remaining()`.
@@ -61,6 +62,6 @@ Single view event: `00 00 00 00 01 01 | i32 node | u16 event | u8 tag | value`. 
 
 ## Host calls and gateway filters
 
-- `filter_invoke` scans only the 16-byte header + args length. Drops `/typing` when `silentTyping` is on (if `discord.com` or `/api/`). With `blockAnalytics` on, drops analytics/promo/storefront paths and tracking hosts.
-- `blocklist.py` (`BlockedResponse`): uses `if-ltz` in `withoutQuery`, `pathOf`, and `hostOf`; matches 49 host rules on the authority, 1 exact path, and 81 API path rules.
-- `gateway.rs`: checks the host build ID and the optional `MESSAGE_CREATE` anchor (`PHXPLUG-CONFIG2`); when 360200 omits the anchor it disables the gateway message filter, caps payloads at 16 MiB, and still filters supported cosmetic events. Nullable cosmetic fields in matched user, member, or message updates are cleared rather than omitted. In-app message toasts are removed.
+- `filter_invoke` scans only the 16-byte header + args length. Drops `/typing` when `silentTyping` is on (if `discord.com` or `/api/`). With `blockAnalytics` on, drops analytics/promo/storefront paths and tracking hosts; Firebase Installations and Remote Config hosts are deliberately allowed for push.
+- `blocklist.py` (`BlockedResponse`): uses `if-ltz` in `withoutQuery`, `pathOf`, and `hostOf`; matches 51 host rules on the authority, 1 exact path, and 72 API path rules; Firebase Installations and Remote Config are absent so FCM registration works.
+- `gateway.rs`: checks the host build ID and the optional `MESSAGE_CREATE` anchor (`PHXPLUG-CONFIG2`); the target manifest records the anchor and event (for example `READY_SUPPLEMENTAL`), the filter caps payloads at 16 MiB, and still filters supported cosmetic events. Nullable cosmetic fields in matched user, member, or message updates are cleared rather than omitted. In-app message toasts are removed.

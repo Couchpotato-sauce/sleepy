@@ -4,12 +4,13 @@
 This single interceptor is shared by every Discord OkHttp client that matters
 here: the RN XHR client (JS traffic, which is where the Discord client actually
 lives), the media download client, the bundle updater and Fresco. Requests whose
-URL matches a tracking / monetisation entry are answered with a synthetic HTTP
+URL matches a tracking / monetization entry are answered with a synthetic HTTP
 204 instead of being sent.
 
-The recorder's obfuscated interceptor is `ne/e` on 360200.
-Its argument is the Chain interface; the replacement casts it to the concrete
-RealInterceptorChain before reading its request field. All four clients must
+The recorder's obfuscated interceptor and descriptors come from the
+current target profile in manifest.json. Its argument is the Chain interface;
+the replacement casts it to the concrete RealInterceptorChain before reading
+its request field. All four clients must
 register it as an application interceptor before it can return a synthetic 204.
 
 The 204 (rather than a dropped response) is deliberate: JS treats it as a
@@ -23,6 +24,11 @@ import os
 import re
 import sys
 import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import target as target_info
 
 SMALI_DIRS = ["smali", "smali_classes2", "smali_classes3", "smali_classes4"]
 
@@ -45,8 +51,9 @@ HOST_BLOCKLIST = [
     "img.litix.io",
     # Firebase Analytics. The SDK logs to firebaselogging-pa.googleapis.com,
     # which a literal "firebaselogging.googleapis.com" entry never matched —
-    # match the prefix instead. Firebase Installations and the FCM/mtalk hosts
-    # are deliberately absent: blocking them breaks push.
+    # match the prefix instead. Firebase Installations, Remote Config and the
+    # FCM/mtalk hosts are deliberately absent: blocking them breaks push
+    # notification registration.
     "firebaselogging",
     "app-measurement.com",
     # Google Analytics (covers ssl./www./region1. subdomains)
@@ -130,7 +137,6 @@ API_BLOCKLIST = [
     "/track",
     "scienc0",
     "/affinit",
-    "/analytics_sessions",
     # client metrics upload — MonitoringAgent POSTs /metrics/v2 every 2 minutes
     "/metrics",
     # client_telemetry heartbeat (AnalyticsTrackingStore -> TelemetryEndpoints
@@ -142,16 +148,11 @@ API_BLOCKLIST = [
     "/connections/contacts",
     "/debug-logs",
     "/error-reporting-proxy",
-    # Discord-side Spotify content inventory (MY_SPOTIFY_CONTENT_INVENTORY) —
-    # the one Spotify endpoint that is not on a Spotify host.
-    "/content-inventory/users/@me/spotify",
     # The Spotify connection access token. `SpotifyActionCreators.getAccessToken`
     # GETs Discord's own /connections/spotify/<id>/access-token and uses it to
     # talk to the Spotify Web API. No host rule covers this - it is discord.com.
     # Without it the client has no credential even if it reaches api.spotify.com.
     "/connections/spotify",
-    # usage statistics
-    "/users/@me/activities/statistics",
     # app-rating and embedded surveys
     "/users/@me/survey",
     "/users/@me/embedded-survey",
@@ -160,9 +161,7 @@ API_BLOCKLIST = [
     # debug endpoints
     "/debug/temporal",
     # storefront / promotions / quests
-    "/storefront",
     "/quest",
-    "/quest-home",
     "/promotion",
     "/bogo-promotions",
     "/shop",
@@ -178,12 +177,10 @@ API_BLOCKLIST = [
     "/virtual_currency",
     "/perks",
     "/reward",
-    # billing / monetisation
-    "/users/@me/billing",
+    # billing / monetization
     "/billing",
-    # 354.1 spellings that the older segment rules miss. `/purchase` covers
-    # `/purchases`; `/store` covers `/store-layout` and `/store-terms`; the
-    # remaining four are new checkout/perk surfaces in this bundle.
+    # `/purchase` covers `/purchases`; `/store` covers `/store/`, `/storefront`,
+    # `/store-listing`, `/store-layout` and `/store-terms`.
     "/purchase",
     "/store",
     "/authorize-payment",
@@ -193,7 +190,6 @@ API_BLOCKLIST = [
     # Play Store in-app purchases
     "/google-play/",
     # store listings and price tiers
-    "/store/",
     "/entitlement",
     "/gift",
     "/subscription",
@@ -201,45 +197,37 @@ API_BLOCKLIST = [
     "/guild_role_subscriptions",
     "/guild_boosting",
     "/skus",
-    "/purchases",
     "/checkout",
     "/payment",
     "/user-offer",
     "/referral",
     "/nitro",
-    "/guilds/premium",
     "/boost",
     "/premium",
     # typing indicator — NoType
     "/typing",
     # Hyphenated compounds the entries above miss. Matching is a plain
     # `contains`, so "/reward" does not match "-reward-" and
-    # "/guild-role-subscription" does not match "/role-subscriptions". These
-    # are the live 346.2 spellings (Endpoints table in Constants.tsx).
+    # "/guild-role-subscription" does not match "/role-subscriptions".
     "/creator-monetization",
     "/role-subscriptions",
     "/virtual-currency",
-    # Orbs Arcade enrollment/reset/claim endpoints. The feature is already
-    # gated off by `useVirtualCurrencyMobileEnabled = {enabled:false}`, but the
-    # three paths are new in 354.1 and only the claim path happens to match
-    # `/reward`. Block the family rather than rely on the gate.
-    "/orbs-arcade",
     "/outbound-promotions",
     "/partner-perks",
     "/program-rewards",
     "/tenure-reward",
     "/claim-reward",
-    "/store-listing",
     "/application-storefront",
     "/applied-boosts",
     "/powerups",
     "/activities/statistics",
     # Native-only entries the sink already drops. The Java interceptor is the
     # layer that actually blocks a request, so these must be listed here too.
+    # `/analytics` covers `/analytics_sessions`, `/orbs` covers `/orbs-arcade`,
+    # and `/content-inventory` covers `/content-inventory/users/@me/spotify`.
     "/analytics",
     "/telemetry",
     "/reporting",
-    "/tracking",
     "/attribution",
     "/sentry",
     "/crash-report",
@@ -256,76 +244,17 @@ DEFAULT_BASE = os.path.join(
 )
 
 
-# Obfuscated descriptors verified against the 360200 tree before writing.
-OKHTTP_360200 = {
-    "response": "m90/n0",
-    "response_ctor": (
-        "(Lm90/h0;Lm90/g0;Ljava/lang/String;ILm90/v;Lm90/w;Lm90/p0;"
-        "Lm90/n0;Lm90/n0;Lm90/n0;JJLcom/discord/nativeapp/leyline/l4;)V"
-    ),
-    "protocol": "m90/g0",
-    "protocol_field": "i",          # HTTP_1_1
-    "request": "m90/h0",
-    "request_url_field": "a",
-    "request_url_field_type": "Lm90/x;",
-    "url": "m90/x",
-    "headers": "m90/w",
-    "chain": "r90/e",
-    "chain_field": "w",             # Lm90/h0; (Request)
-    "chain_proceed": "f",           # r90/e->f(Lm90/h0;)Lm90/n0;
-    "interceptor": "ne/e",
-    "interceptor_method": "a",
-    "interceptor_modifiers": "public final",
-    "interceptor_desc": "(Lm90/y;)Lm90/n0;",
-    # The interceptor method takes the Chain *interface*, so the body must
-    # cast the argument before reading the RealInterceptorChain request field.
-    "chain_cast": True,
-    # The interceptor is an instance method, so p0 is `this` and the chain is
-    # p1. Using p0 here is a VerifyError, not a silent miss.
-    "chain_reg": "p1",
-    "interfaces": ("m90/z",),
-    "registration_interface": "m90/z",
-    "builder": "m90/e0",
-    "registrations": ("s9/o", "ff/m", "li/u", "x1/b"),
-}
-
-
-def build_version(base):
-    try:
-        with open(os.path.join(base, "apktool.yml"), encoding="utf-8") as source:
-            text = source.read()
-    except OSError:
-        return None
-    match = re.search(r"^\s*versionCode:\s*['\"]?(\d+)", text, re.M)
-    return match.group(1) if match else None
-
-
-def smali_dirs(base):
-    found = sorted(
-        d for d in os.listdir(base)
-        if d == "smali" or re.fullmatch(r"smali_classes\d+", d)
-    )
-    return found or SMALI_DIRS
-
-
-def find_class(base, rel):
-    for d in smali_dirs(base):
-        p = os.path.join(base, d, rel)
-        if os.path.exists(p):
-            return p
-    return None
-
-
 def discover_okhttp(base):
-    """Verify every obfuscated OkHttp type this version's interceptor needs.
+    """Verify every obfuscated OkHttp type the target profile needs.
 
     Returns the profile dict, or None if the build does not match it. The
     alternative to checking is writing a descriptor that assembles to a
     NoClassDefFoundError on every request, which is how 347.5 shipped once.
     """
-    if build_version(base) != "360200":
+    target = target_info.load()
+    if target_info.build_version(base) != str(target["version_code"]):
         return None
-    profile = OKHTTP_360200
+    profile = target["okhttp"]
     need = [
         profile["response"],
         profile["protocol"],
@@ -397,6 +326,22 @@ def discover_okhttp(base):
     return profile
 
 
+def smali_dirs(base):
+    found = sorted(
+        d for d in os.listdir(base)
+        if d == "smali" or re.fullmatch(r"smali_classes\d+", d)
+    )
+    return found or SMALI_DIRS
+
+
+def find_class(base, rel):
+    for d in smali_dirs(base):
+        p = os.path.join(base, d, rel)
+        if os.path.exists(p):
+            return p
+    return None
+
+
 def application_registrations(base, profile):
     """Plan the register-scoped b -> a rewrite before writing the 204 body."""
     builder = re.escape(profile["builder"])
@@ -427,7 +372,7 @@ def application_registrations(base, profile):
 
 
 def build_interceptor(profile):
-    """The 360.0 blocklist body.
+    """The blocklist body.
 
     Structure: read the request URL (never Request.toString(), which renders
     every header including X-Super-Properties), apply the host/API rules, then
@@ -493,31 +438,41 @@ def build_interceptor(profile):
             "",
         ]
     lines += [
-        "    # v3 = is this a Discord API URL?",
-        '    const-string v4, "/api/"',
-        "    invoke-virtual {v0, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
-        "    move-result v3",
         '# A media-proxy URL embeds the origin after /external/<hmac>/, so it is',
         '# never treated as an API call.',
         '    const-string v4, "/external/"',
-        "    invoke-virtual {v0, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
+        "    invoke-virtual {v0, v4}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z",
         "    move-result v4",
-        "    if-eqz v4, :not_proxied",
-        "    const/4 v3, 0x0",
+        "    if-nez v4, :not_proxied",
+        "    goto :proceed",
         "    :not_proxied",
+        '    const-string v4, "/api/"',
+        "    invoke-virtual {v0, v4}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z",
+        "    move-result v4",
+        "    if-nez v4, :proceed",
+        '    const-string v2, "discord.com"',
+        "    invoke-virtual {v3, v2}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
+        "    move-result v4",
+        "    if-nez v4, :check_discordapp",
+        "    goto :api_host",
+        "    :check_discordapp",
+        '    const-string v2, "discordapp.com"',
+        "    invoke-virtual {v3, v2}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
+        "    move-result v4",
+        "    if-nez v4, :proceed",
+        "    :api_host",
         "",
     ]
-    for i, entry in enumerate(API_BLOCKLIST):
+    for entry in API_BLOCKLIST:
         lines += [
             f'    const-string v4, "{entry}"',
             "    invoke-virtual {v0, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z",
             "    move-result v4",
-            f"    if-eqz v4, :skip_{i}",
-            "    if-nez v3, :block",
-            f"    :skip_{i}",
+            "    if-nez v4, :block",
             "",
         ]
     lines += [
+        "    :proceed",
         "    # Not blocked - proceed.",
         f"    invoke-virtual {{{chain_reg}, v1}}, "
         f"L{p['chain']};->{p['chain_proceed']}"
@@ -578,10 +533,22 @@ def build_helper(profile):
 .method public static withoutQuery(Ljava/lang/String;)Ljava/lang/String;
     .locals 2
 
-    # Drop the query string: host rules must not match search text.
+    # Drop the query string and fragment: host and path rules must not match
+    # search text or a fragment marker.
     const/16 v0, 0x3f
     invoke-virtual {{p0, v0}}, Ljava/lang/String;->indexOf(I)I
     move-result v0
+    const/16 v1, 0x23
+    invoke-virtual {{p0, v1}}, Ljava/lang/String;->indexOf(I)I
+    move-result v1
+    if-gez v1, :hash_done
+    if-ltz v0, :both
+    move v0, v1
+    goto :hash_done
+    :both
+    if-ge v1, v0, :hash_done
+    move v0, v1
+    :hash_done
     if-ltz v0, :done
     const/4 v1, 0x0
     invoke-virtual {{p0, v1, v0}}, Ljava/lang/String;->substring(II)Ljava/lang/String;
@@ -609,6 +576,8 @@ def build_helper(profile):
     if-ltz v0, :root
     invoke-virtual {{p0, v0}}, Ljava/lang/String;->substring(I)Ljava/lang/String;
     move-result-object v0
+    invoke-virtual {{v0}}, Ljava/lang/String;->toLowerCase()Ljava/lang/String;
+    move-result-object v0
     return-object v0
     :root
     const-string v0, "/"
@@ -631,9 +600,13 @@ def build_helper(profile):
     if-ltz v1, :no_slash
     invoke-virtual {{p0, v0, v1}}, Ljava/lang/String;->substring(II)Ljava/lang/String;
     move-result-object v0
+    invoke-virtual {{v0}}, Ljava/lang/String;->toLowerCase()Ljava/lang/String;
+    move-result-object v0
     return-object v0
     :no_slash
     invoke-virtual {{p0, v0}}, Ljava/lang/String;->substring(I)Ljava/lang/String;
+    move-result-object v0
+    invoke-virtual {{v0}}, Ljava/lang/String;->toLowerCase()Ljava/lang/String;
     move-result-object v0
     return-object v0
     :none

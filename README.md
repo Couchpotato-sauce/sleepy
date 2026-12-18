@@ -1,7 +1,8 @@
 # Sleepy Android
 
-Sleepy is a patched Discord Android client targeting Discord 360.0 Alpha
-(360200). The app uses a native Rust sink, `libplg.so`, with no QuickJS host
+Sleepy is a patched Discord Android client targeting the current Android
+target pinned in [`discord/patches/manifest.json`](discord/patches/manifest.json).
+The app uses a native Rust sink, `libplg.so`, with no QuickJS host
 and no JavaScript plugin bundle. Updates install over the existing
 `com.discord` package and keep the login.
 
@@ -22,6 +23,6 @@ The desktop client is a separate branch and is not part of this tree.
 
 ## Device measurements
 
-Current 360200 measurements and pending device checks live in the
-[rebase note](discord/reference/android-360200-2026-12-14.md). Older numbered
+Current measurements and pending device checks live in the
+[target note](discord/reference/android-target-2026-12-18.md). Older target
 builds are not supported.

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Merge Discord's split APKs and apply phoenix-unlock's Phoenix patches.
 #
-# Usage: 00-unlock.sh <version-dir>
-#   <version-dir>/apk/extracted/ must contain base.apk + config.*.apk.
-#   Writes <version-dir>/apk/unlocked.apk, then 01-decode.sh decodes it.
+# Usage: 00-unlock.sh [build-dir]
+#   <build-dir>/apk/extracted/ must contain base.apk + config.*.apk.
+#   Writes <build-dir>/apk/unlocked.apk, then 01-decode.sh decodes it.
 #
 # The unlock stage is what makes Phoenix launch on an account without Phoenix
 # access and enables the staff settings. It runs before our patch suite so the
@@ -11,7 +11,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 TOOLS="$(cd "$HERE/../tools" && pwd)"
-VDIR="$(cd "${1:?usage: 00-unlock.sh <version-dir>}" && pwd)"
+VDIR="$(cd "${1:-$HERE/../build/android}" && pwd)"
 
 [ -d "$VDIR/apk/extracted" ] || {
   echo "[unlock] no apk/extracted in $VDIR (download base.apk + config.*.apk first)" >&2

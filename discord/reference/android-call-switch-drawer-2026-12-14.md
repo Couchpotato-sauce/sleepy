@@ -7,7 +7,11 @@ or the app stops responding; only the PiP window or the call notification
 brings it back. Earlier the voice settings drawer also opened grey
 instead of black.
 
-## Fresh evidence
+The black screen recurred after the earlier fixes below. Start with the
+[two live captures](#live-captures-at-194338-and-194533-cet) and the
+[remaining checks](#check-the-handoff-on-the-phone). The new build is unsigned.
+
+## Earlier findings
 
 - You run Discord 360.0 Alpha (`360200`). Both activities in the decoded
   `AndroidManifest.xml` already set `supportsPictureInPicture="true"`,
@@ -32,7 +36,7 @@ instead of black.
   working audio, recovery through PiP or the notification, and a grey
   drawer whose black fill batch was rewritten.
 
-## Fix
+## Earlier fix
 
 - Add the panel, dock, drawer, `voice-pip`, tiles, grid, header,
   overview, launcher, card, scrim, prejoin, activity-panel, pip-card
@@ -89,7 +93,7 @@ streaming parents and oversized prop batches. Astra hit its usage limit
 during its own arm64 build step; the host suite and rebuild were completed
 here.
 
-## Tests and build
+## Earlier tests and build
 
 - Add `voice_drawer_and_prejoin_batches_keep_their_fill_and_children`:
   a `voice-drawer-settings` batch with a black `BACKGROUND` fill and a
@@ -119,11 +123,129 @@ here.
   installed it over `com.discord`, and `dumpsys package` reports
   `versionCode=360200`.
 
-## Still unverified
+## Later gift button and server-tag rebuild
 
-- The phone-signed copy `b7824508…` is installed over `com.discord` at
-  `versionCode=360200`; do not uninstall.
-- On the phone, join a call, tap another call, open the voice settings
-  drawer, and use the PiP button and the call notification. A black
-  screen with no `quiet: collapsed` line in that window points at the
-  stock video or HWUI path, not this filter.
+The same sink template and APK were rebuilt later on 2026-12-14 for the
+Nitro gift button and residual server-tag pass described in the
+[360200 note](android-360200-2026-12-14.md). That build used template
+`15343b21…` (572,992 bytes), packaged sink
+`1fcd5e05…` (572,992 bytes), unsigned APK `449ee7ed…` (241,460,150 bytes),
+and phone-signed APK `2009ca1f…` (242,644,536 bytes) installed over
+`com.discord` at `versionCode=360200`. The call-switch matcher and its
+tests are unchanged.
+
+## Live captures at 19:43:38 and 19:45:33 CET
+
+The handoff's `logs/android-black-screen-2026-12-14/` and `followup-1945/`
+cover the same process, PID 32560. Both window dumps show a visible,
+focused main window with `HAS_DRAWN`. The app layer persists. The crash
+buffer and exit history show no corresponding crash or ANR. Audio and
+guest activity continue. The two `gfxinfo-summary.log` files show 93,550
+and 96,598 frames, a gain of 3,048. These counters cannot tell you what
+pixels reached the screen or whether taps reached the call controls.
+
+| Time (CET) | What the filtered logs show |
+| --- | --- |
+| 19:42:30–32 | A tile reaches `Window` with `app_drawn=true`. Motion reports 16 and 44 delivered frames, all presented directly. |
+| 19:42:33.373–.635 | Back navigation starts, the PiP source rectangle clears, the fallback reader closes and reopens, and a stream window detaches. Offscreen tracking starts. The 961-op channel switch takes 145 ms. H.264 output changes from `External` to `HardwareBuffer`. |
+| 19:42:33.697–19:42:34.386 | Sleepy reports 22 and 8 collapses. The first is 64 ms after the switch timing line. The counts identify neither the views nor the affected batch. |
+| 19:42:38.703–.708 | Three host surfaces report `Gone`, `hidden=false`, and `app_drawn=false`. |
+| 19:43:08.805 onward | At least one stream binds again with `app_drawn=true`. At 19:43:14.161, one drawn frame plus 30 direct presentations account for all 31 deliveries. |
+| 19:45:15–19 | Another visible binding, a decoder keyframe request, two direct presentation samples (15 and 41 frames), and reader teardown occur while you still see black. |
+
+Across all ten distinct Motion samples, `drawn + presented_direct` equals
+`delivered`. Direct presentation explains the zero draw counts. The
+reader abandonment, unknown buffer, GraphicsTracker, and allocator errors
+cluster around surface changes and teardown. They establish churn, but
+do not establish a codec failure or a GPU hang. A tile going offscreen
+can also be an expected part of leaving a call.
+
+**Assessment.** The leading hypothesis is an interaction between a
+Sleepy tree edit and Discord's video handoff. The sink defects below
+reproduce in host tests. Confidence that one caused this particular
+black screen is limited. The old diagnostics cannot link an edit to a
+tile, and a stock overlay, renderer, or PiP transition remains possible.
+A missing collapse line cannot rule out a previous hide or list rewrite.
+
+## What changes in the unsigned build
+
+- In the decoded 360200 host, `leyline/vc` creates a `voice/f6` for
+  `video` before `sh/s1` sets the stream. `voice/f6` checks attachment,
+  visibility, and the global visible rectangle. `leyline/s7` and `r7`
+  can move the view to an overlay independently of its slot. The sink
+  now recognizes `video`, `streamId` (486), `portalKey` (736),
+  `portalSlot` (737), and the tile, portal, and stage IDs in `libapp.so`.
+  This includes clearing a binding. Ordinary `player` media remains
+  eligible for filtering.
+- Before applying edits, the sink checks the previous call paths and
+  both ends of a move, including a removal described only by indices.
+  It mirrors the entire affected batch without applying new hides,
+  haptic changes, or settings rewrites. A reparented settings row also
+  loses its press interception. Root 0 releases the old tree.
+- A late binding can arrive after Android has already applied
+  `hidden=true` as `View.GONE` in `sh/g1`. Clearing a Rust flag leaves
+  that view hidden. The sink restores its own visibility and size
+  overrides from the latest guest values, including intentional hides.
+  It preserves wrapper fills, constraints, and press handlers.
+- A shortened list in `leyline/gd.c` needs the full guest list at the
+  first affected edit. Subsequent edits use guest indices again. The
+  sink skips cosmetic changes above 4,096 ops but still mirrors up to
+  16,384 ops. It skips extra list repairs when a cached child has moved
+  or been deleted. The old list stays available for the guest's own edit.
+- `leyline/gd.k` numbers word lists across the batch. Removing a nested
+  list can invalidate a later patch. The sink keeps these values in
+  order even when suppressing decorative media.
+
+The decoder, HWUI, PiP, voice signaling, and gateway hooks are unchanged.
+
+## Host validation
+
+The host build passes 97 quiet tests, 6 hook tests, and strict Clippy
+for both the sink and its tests. The synthetic 961-op case checks that
+only the outstanding child edit changes. It uses no captured payloads.
+The patch stage reports 64 applied, 27 skipped, and 0 failed. It uses
+`READY_SUPPLEMENTAL` at `0x80fb68` for host build `16d03aa86305` because
+360200 lacks both message slots.
+
+| Artifact | SHA-256 prefix | Bytes |
+| --- | --- | ---: |
+| Arm64 template | `ec9d7f48` | 583,840 |
+| Configured `libplg.so` | `12c06ac7` | 583,840 |
+| Unsigned APK | `cd95c267` | 241,470,998 |
+
+Of the 12,926 APK entries, only `lib/arm64-v8a/libplg.so` differs from
+`449ee7ed…`. It matches the configured sink. The archive passes CRC,
+`zipalign -c -P 16 4`, and `check-no-js.sh`. Package and ABI checks
+confirm `com.discord`, `360200`, and `arm64-v8a`. The previous phone
+build `2009ca1f…` remains the last confirmed install.
+
+## Check the handoff on the phone
+
+1. On a later authorized run, switch A → B → A with audio only, then
+   with multiple video tiles. Switch to chat and back. Try the drawer,
+   back gesture, mute, and other call controls. Check the PiP button and
+   the call notification separately. Confirm ordinary media and the
+   gift and server-tag filters still work outside the call.
+2. Record the tap time, whether audio and controls respond, and when
+   the picture returns. If black persists, allow at least 30 seconds
+   before trying recovery. Use the handoff's `logs/collect-android-logs.sh`
+   to capture the interval from before the tap through recovery.
+3. Keep only the timed technical evidence. Compare `ld-perf`, Motion
+   delivery and presentation totals, host surface states, reader changes,
+   UI manager errors, focus, and frame deltas with `quiet: collapsed`,
+   `quiet: call UI`, and any UI filtering shutdown warning. Deduplicate
+   repeated sink lines. Exclude frames, headers, tokens, screenshots,
+   and conversation content.
+4. If reproducible, repeat the same sequence after turning off
+   `declutterUi`, `hidePendingCounts`, `hideProfileDecorations`,
+   `hideServerTags`, and `noHaptics`. Restart between runs and restore
+   your settings afterward. This isolates UI filtering while retaining
+   the rest of the patch suite. If both runs fail, check the stock
+   overlay and presentation lifecycle next.
+
+The new `quiet: call UI` sample gives the source (`marker` or `mirror`),
+action (`pass` or `repair`), input op count, and elapsed microseconds in
+the sink. Each outcome emits at most one sample per second. A repair
+undoes an earlier override or translates an outstanding edit. The
+fast path with UI filters off can bypass sampling. No sample contains
+view, stream, or account identifiers.

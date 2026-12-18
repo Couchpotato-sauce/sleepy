@@ -1,32 +1,37 @@
 # Discord Android — patched builds
 
-Reproducible, portable pipeline for de-Googling, de-telemetrising and
+Reproducible, portable pipeline for de-Googling, de-telemetrizing and
 improving a Discord Android APK. Everything runs from this directory: the
 toolchain bundles its own JRE and every tool is a self-contained CLI binary or
 jar. The Phoenix unlock stage needs `node`, because
 [phoenix-unlock](https://github.com/mantikafasi/phoenix-unlock)'s patcher is
 JavaScript.
 
-Current build target: **Discord 360.0 Alpha (360200)**, arm64. The unsigned
-360.0 APK (`5f83cae0…`) is staged in `dist/`; the phone-signed copy
-`b7824508…` is installed over `com.discord` at `versionCode=360200`. See the
-[rebase note](reference/android-360200-2026-12-14.md),
-[call-switch note](reference/android-call-switch-drawer-2026-12-14.md),
+The current target is pinned in [`patches/manifest.json`](patches/manifest.json),
+which records the package version, build IDs and obfuscated profiles, so a
+Discord bump updates the target metadata instead of scripts, paths and docs. The current
+unsigned build (`dist/discord-patched-unsigned.apk` with its `.sha256`
+sidecar) is staged with the access gate, external-reports host, build-expiry
+bypass, Firebase push-host fix, server-tag and decoration filters, profile
+dividers, composer voice controls and `Op::ChildSubset` handling. A previous
+phone-signed build is still installed on the Pixel 10 Pro until ADB is
+reconnected and the staged APK is signed over `com.discord`. See the
+[target note](reference/android-target-2026-12-18.md),
 [changelog](CHANGELOG.md), and [build options](OPTIONS.md).
 
 Phoenix is a native Rust client; the React Native client is still bundled. The
 privacy, network and call patches edit the Android host app and its shared
 OkHttp clients, so they apply to both. React Native UI patches apply to the RN
-fallback only; they do not draw Phoenix's screens. Older version notes remain
-as historical evidence only; the patch suite accepts 360200 only.
+fallback only; they do not draw Phoenix's screens. Older notes remain as
+historical evidence only; the patch suite accepts the current target only.
 
 ## Layout
 
 ```
 discord/
-  dist/                  staged unsigned and phone-signed APKs
+  dist/                  staged unsigned APK (phone-signed copy after on-device signing)
   build/
-    360200/              per-version working tree (apk, decompiled, out)
+    android/             current working tree (apk, decompiled, out)
   patches/               the patch suite — the source of truth
     manifest.json        patch metadata and option defaults
     native/              prebuilt native UI/host-call sink (libplg.so)
@@ -41,7 +46,7 @@ discord/
 ## Toolchain
 
 The bundled tools resolve their own paths. Install `node` for phoenix-unlock
-and the patch stage's registry scan, a JDK and NDK for the native sink, and
+and the patch stage's libapp gate patch, a JDK and NDK for the native sink, and
 an Android SDK with `zipalign` that supports `-P`. Set `ZIPALIGN` to the
 binary's path if `03-build.sh` cannot find it.
 
@@ -67,7 +72,7 @@ binary's path if `03-build.sh` cannot find it.
 ### Working on a new Discord version
 
 ```bash
-tools/phoenix-unlock.sh build/<ver>     # splits -> apk/unlocked.apk
+tools/phoenix-unlock.sh build/android   # splits -> apk/unlocked.apk
 tools/telemetry_audit.py <apk>          # what still reaches a telemetry sink
 ```
 
@@ -75,7 +80,7 @@ tools/telemetry_audit.py <apk>          # what still reaches a telemetry sink
 only after a device pass: the host-library anchors are the part that fails when
 Discord changes.
 
-The patch suite has no Hermes function stubs on 360.0; the native sink and the
+The patch suite has no Hermes function stubs on the current target; the native sink and the
 length-preserving Sentry DSN edit are the only JS-adjacent changes.
 
 ## Choosing options
@@ -91,7 +96,7 @@ tools/patches.py reset      # back to manifest defaults
 ```
 
 Your choices are written to `options.json`. `02-patch.sh` picks that file up
-automatically. A per-build `build/<version>/options.json`, when present, takes
+automatically. A per-build `build/android/options.json`, when present, takes
 precedence over `discord/options.json`. `tools/patches.py docs --write`
 regenerates [`OPTIONS.md`](OPTIONS.md) from the manifest.
 
@@ -101,10 +106,11 @@ The build no longer ships a JavaScript plugin host. `libplg.so` is a native Rust
 library built from `patches/native/quiet-src` with
 [`tools/build-quiet.sh`](tools/build-quiet.sh). It reads Phoenix's UI-op wire
 format and collapses promotion and upsell nodes — Nitro, Shop, Quests, Orbs,
-wishlist, gift promos, boost, billing, trials, storefronts and collectibles —
-to zero layout size, hides the pending request badges, and removes haptic props
-when the switch is on. Batches that carry a call, video or PiP surface are
-forwarded untouched, so a hide cannot blank a call view. It also drops
+wishlist, gift promos, boost, billing, trials, storefronts and collectibles.
+It hides pending request badges and removes haptic props when you enable
+those switches. Batches that touch a call, video, or PiP path skip cosmetic
+changes. The sink can still restore a previously hidden view or repair a
+shortened child list during the handoff. It also drops
 analytics, shop, quest and promotion host calls, and filters message events on
 the gateway for ClearURLs, silenced users and blocked stickers. Message notifications stay with Discord's own
 notification system and sounds. The Settings overview's `Shop`, `Quests`,
@@ -116,28 +122,30 @@ row opens the activity; the activity is `exported="false"` and has no launcher
 icon of its own. The activity is AMOLED black and
 writes `quiet.json`; the filters read it at process start. The Interface
 section has **Hide server tags**, **Hide profile decorations** and
-**Silent typing** switches; the first two are on by default.
+**Silent typing** switches; all three are on by default. Declutter also
+hides profile and account dividers, composer gift and voice-message controls,
+and the voice-participant summary through the same switch.
 A **Use Google Sans**
 switch routes Phoenix's Typeface resolver through Google Sans with
-`patches/system-font.py`. See [`reference/phoenix-3574.md`](reference/phoenix-3574.md).
+`patches/system-font.py`.
 
 
 ## Building a version
 
 ```bash
 # 0. merge the splits and apply phoenix-unlock (needs node)
-scripts/00-unlock.sh build/<ver>
+scripts/00-unlock.sh build/android
 
-# 1. decode apk/unlocked.apk into build/<ver>/decompiled/
-scripts/01-decode.sh build/<ver>
+# 1. decode apk/unlocked.apk into build/android/decompiled/
+scripts/01-decode.sh build/android
 
 # 2. build the Rust sink and apply the patch suite
 #    The patch suite reads options.json, if present.
 tools/build-quiet.sh
-scripts/02-patch.sh build/<ver>
+scripts/02-patch.sh build/android
 
-# 3. rebuild and align the unsigned APK in build/<ver>/out/
-scripts/03-build.sh build/<ver>
+# 3. rebuild and align the unsigned APK in build/android/out/
+scripts/03-build.sh build/android
 ```
 
 `01-decode.sh` uses `apk/unlocked.apk` when it exists. Without that file it
@@ -150,30 +158,31 @@ host or plugin bundle is added. The native `libplg.so` from
 [`tools/build-quiet.sh`](tools/build-quiet.sh) and packaged instead. See the
 [branch audit](reference/android-branch-audit-2026-12-09.md).
 
-`core.py` neutralizes Phoenix's over-the-air bundle: it renames the bundle
-preference key and points the OTA host at a non-resolving domain. There is no
-enable option. The OTA manifest host is behind Cloudflare Access, so a stock
-client still needs a Vibeyard staff token before the server serves a manifest
-or a build override.
+`core.py` neutralizes the React Native Hermes OTA bundle: it renames the
+bundle preference key and points the Hermes OTA host at a reserved `.invalid`
+domain. There is no enable option for that pin. Phoenix's separate Vibeyard
+OTA manifest host is behind Cloudflare Access, so a stock client still needs a
+Vibeyard staff token before that server serves a manifest or build override.
 
 Every script is idempotent and prints `[OK]` / `[SKIP]` / `[FAIL]` per
 target, so a Discord version bump tells you exactly which hook moved.
 
-Stage `build/<ver>/out/*-unsigned.apk` in `dist/` for handoff. With the phone
+Stage `build/android/out/discord-patched-unsigned.apk` in `dist/` for handoff. With the phone
 connected, run [`tools/install-phone.sh`](tools/install-phone.sh) with the
 unsigned APK path and a matching `NAME` for the phone-signed copy. It checks
 `CN=sleepy` and installs over `com.discord`. The build itself never signs or
-invokes `adb`; see the [360200 signing command](reference/android-360200-2026-12-14.md).
+invokes `adb`; see the [target note](reference/android-target-2026-12-18.md).
 
 ## Sizes and tests
 
-These figures are from the current 360.0 tree:
+These figures are from the current target tree:
 
 | Artifact | Result |
 | --- | ---: |
-| Staged APK | 241,457,798 bytes (230.3 MiB) |
-| Native sink `libplg.so` | 570,640 bytes |
-| Sink host tests | 84 quiet + 6 hook tests pass |
+| Staged unsigned APK | 238,004,407 bytes (227.0 MiB) |
+| Native sink template `libplg.so` | 566,336 bytes |
+| Packaged sink `libplg.so` | 566,336 bytes |
+| Sink host tests | 146 quiet + 6 hook tests pass |
 
 The cache is keyed to the decoded tree by `tools/tree_manifest.py`; `libplg.so`
 and `build/` are outside the key.
@@ -186,7 +195,8 @@ and `build/` are outside the key.
 | `blocklist.py` | rebuilds the shared OkHttp interceptor: host and API-path request blocklist |
 | `phoenix.py` | points the Phoenix host library's external-reports host at an unreachable name |
 | `keychain.py` | keeps the secure-storage data key stable across AndroidKeyStore resets |
-| `libapp-gate.py` | skips the 360200 inline Phoenix access grant in `libapp.so`; the staff check stays stock |
+| `libapp-gate.py` | skips the inline Phoenix access grant in `libapp.so` using the target manifest; the staff check stays stock |
+| `build-expiry.py` | writes the target `libapp.so` expiry state return using the target manifest |
 | `native-sink.py` | renames the host's `DT_NEEDED` entry and installs `libplg.so`; no `libplg.js.so` |
 | `settings.py` | compiles the Sleepy settings activity into the next free `classesN.dex` and the manifest |
 | `system-font.py` | routes Phoenix's native `Typeface` lookup through the Sleepy system-font helper |
@@ -197,22 +207,24 @@ The only option is opening links in the system browser. See
 ## Verifying a build
 
 ```bash
-tools/check-no-js.sh dist/discord-alpha-360.0-patched-unsigned.apk
+tools/check-no-js.sh dist/discord-patched-unsigned.apk
 ```
 
-Check `com.discord`, `versionCode=360200`, and `arm64-v8a` with `aapt2 dump badging`. The staged unsigned APK has no certificate. Use `apksigner verify --print-certs` on the phone-signed copy after Sleepy Signer runs; expect `CN=sleepy`. For the upstream, unmodified base and splits, expect `CN=Jason Citron, O=Hammer and Chisel`.
+Check `com.discord`, the target `versionCode` from `patches/manifest.json`, and `arm64-v8a` with `aapt2 dump badging`. The staged unsigned APK has no certificate. After Sleepy Signer runs on the phone, use `apksigner verify --print-certs` on the phone-signed copy; expect `CN=sleepy`. For the upstream, unmodified base and splits, expect `CN=Jason Citron, O=Hammer and Chisel`.
 
 
 ## Known limits
 
-- JavaScript bundle edits are skipped on 360.0; the native sink covers the
+- JavaScript bundle edits are skipped on the current target; the native sink covers the
   visible promo, shop, quest, Orb, wishlist and pending-badge surfaces. If
   Phoenix falls back to its bundled React Native UI, those edits are absent.
 - The native UI filter is a heuristic. It matches accessibility ids, labels,
   short visible text and icon names, not entitlements or network paths, so a
-  promotion node with a new id is left alone. Batches that carry a call, video
-  or PiP surface are forwarded untouched, so a hide cannot blank a call view;
-  the call, PiP and channel-switch checks still need a device pass.
+  promotion node with a new id is left alone. The matcher also splits
+  CamelCase and underscore ids so whole tokens such as `Orbs`, `Upsell`,
+  `Promo` and `Nitro` are hidden without matching ordinary rows; `check-upgrade.sh`
+  asserts the native `Message` tag accessors stay gated by `nativeCosmeticFlags`. The [call-switch checks](reference/android-call-switch-drawer-2026-12-14.md#check-the-handoff-on-the-phone)
+  still need a device pass.
 - The media scope is stock. The legacy media-scope, EGL-stats and camera-stat
   edits are removed.
 - The Phoenix native host patch matches the external-reports string;
@@ -241,7 +253,7 @@ Check `com.discord`, `versionCode=360200`, and `arm64-v8a` with `aapt2 dump badg
   embed fixes have no Phoenix equivalent.
 - The pending-badge, clan-tag, username-style, Library/Family Center and
   adopt-tag matchers use accessibility ids captured on earlier builds and
-  checked against 360.0; a matcher that
+  checked against the current target; a matcher that
   does not fire is inert, not a crash. The profile-tag check passed on device;
   the remaining visual and tap checks are pending.
 - Phoenix Toolkit was removed with the QuickJS host. Valenced and Revenge

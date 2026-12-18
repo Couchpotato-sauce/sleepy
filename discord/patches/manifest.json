@@ -1,20 +1,68 @@
 {
-  "schema": 1,
-  "app": {
-    "package": "com.discord",
+  "schema": 2,
+  "target": {
+    "id": "android",
     "name": "Discord",
-    "version": "360.0 - Alpha",
-    "version_code": 360200
+    "package": "com.discord",
+    "version": "360.5 - Alpha",
+    "version_code": 360205,
+    "host_build_id": "cd80e8312de0cf2a6c67e680c61f3aa9c432f8c4",
+    "libapp_build_id": "4b7bfe730c4605ef4cdb3ba3d21d9cbd771948ab",
+    "gateway_anchor": 8042928,
+    "gateway_event": "READY_SUPPLEMENTAL",
+    "okhttp": {
+      "response": "n90/n0",
+      "response_ctor": "(Ln90/h0;Ln90/g0;Ljava/lang/String;ILn90/v;Ln90/w;Ln90/p0;Ln90/n0;Ln90/n0;Ln90/n0;JJLcom/discord/nativeapp/leyline/k4;)V",
+      "protocol": "n90/g0",
+      "protocol_field": "i",
+      "request": "n90/h0",
+      "request_url_field": "a",
+      "request_url_field_type": "Ln90/x;",
+      "url": "n90/x",
+      "headers": "n90/w",
+      "chain": "s90/e",
+      "chain_field": "w",
+      "chain_proceed": "d",
+      "interceptor": "oe/e",
+      "interceptor_method": "a",
+      "interceptor_modifiers": "public final",
+      "interceptor_desc": "(Ln90/y;)Ln90/n0;",
+      "chain_cast": true,
+      "chain_reg": "p1",
+      "interfaces": [
+        "n90/z"
+      ],
+      "registration_interface": "n90/z",
+      "builder": "n90/e0",
+      "registrations": [
+        "s9/p",
+        "z3/x",
+        "gf/m",
+        "jh/j"
+      ]
+    },
+    "access_gate": {
+      "rva": "0x32224ec",
+      "stock": "0x54000140",
+      "experiment": "2026-11-phoenix-app-access",
+      "rollout": "2026-12-phoenix-app-access-desktop"
+    },
+    "build_expiry": {
+      "literal": "build expired: disconnecting",
+      "state_rva": "0xdcec84",
+      "state_stock": "09 44 40 39 69 00 00 36 e9 03 1f 2a 42 00 00 14 09 48 40 39 3f 05 00 71 ad 02 00 54",
+      "return_not_expiring": "1f 01 00 b9 c0 03 5f d6"
+    }
   },
   "categories": [
     {
       "id": "privacy",
-      "name": "Privacy & tracking",
+      "name": "Privacy and tracking",
       "description": "What the app reports, stores, and asks the system for."
     },
     {
-      "id": "monetisation",
-      "name": "Ads & monetisation",
+      "id": "monetization",
+      "name": "Ads and monetization",
       "description": "Storefront, Nitro, quests, orbs, and promotion surfaces."
     },
     {
@@ -29,7 +77,7 @@
     },
     {
       "id": "build",
-      "name": "Build & diagnostics",
+      "name": "Build and diagnostics",
       "description": "Packaging, logging, and developer instrumentation."
     }
   ],
@@ -98,10 +146,10 @@
       "risk": "safe"
     },
     {
-      "id": "strip-monetisation",
+      "id": "strip-monetization",
       "name": "Remove Shop, Quests, Orbs, and Nitro surfaces",
       "summary": "Storefront and engagement screens are hidden or nulled, and their entry points stop rendering.",
-      "category": "monetisation",
+      "category": "monetization",
       "type": "core",
       "default": true,
       "risk": "safe"
@@ -110,7 +158,7 @@
       "id": "remove-spotify",
       "name": "Remove the Spotify integration",
       "summary": "Spotify calls and track rendering are blocked; a friend's already-cached activity row can still appear.",
-      "category": "monetisation",
+      "category": "monetization",
       "type": "core",
       "default": true,
       "risk": "safe"
@@ -119,6 +167,15 @@
       "id": "startup-cleanup",
       "name": "Reduce startup and background work",
       "summary": "Debug logging, logcat capture, resource monitors, and dead startup loads are removed.",
+      "category": "build",
+      "type": "core",
+      "default": true,
+      "risk": "safe"
+    },
+    {
+      "id": "keep-expired-builds",
+      "name": "Keep expired builds running",
+      "summary": "Discord's build-expiry state function returns the not-expiring tag, so the client keeps running after 14 days.",
       "category": "build",
       "type": "core",
       "default": true,

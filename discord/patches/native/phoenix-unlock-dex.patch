@@ -1,0 +1,95 @@
+diff --git a/web/lib/dex.js b/web/lib/dex.js
+index 9286779..fe199e3 100644
+--- a/web/lib/dex.js
++++ b/web/lib/dex.js
+@@ -1,6 +1,8 @@
+-// Force PhoenixLaunch.i(ContextWrapper)Z to return true. JS port of patcher/dexpatch.py.
+-// The method is found by its log string (names are obfuscated), must return boolean, and its first
+-// two code units become `const/4 v0, #1; return v0`. Checksum and SHA-1 signature are recomputed.
++// Force PhoenixLaunch's launch gates to return true. JS port of patcher/dexpatch.py.
++// Older builds find the method by its log string; 360.5 moved the policy into
++// the PhoenixLaunch (Context)Z methods (manifest check and launch_client /
++// crash-loop check). Their first two code units become `const/4 v0, #1; return v0`
++// and remaining code units are nops. Checksum and SHA-1 signature are recomputed.
+ 
+ const ANCHOR = new TextEncoder().encode("Phoenix didn't stay up for 3 launches");
+ 
+@@ -35,14 +37,36 @@ function adler32(d, from) {
+ export async function patchDex(data) {
+   const d = new Uint8Array(data); // copy
+   const v = new DataView(d.buffer);
+-  const [stringIdsSize, stringIdsOff, , , protoIdsSize, protoIdsOff, , , , methodIdsOff, classDefsSize, classDefsOff] =
++  const [stringIdsSize, stringIdsOff, typeIdsSize, typeIdsOff, protoIdsSize, protoIdsOff, , , methodIdsSize, methodIdsOff, classDefsSize, classDefsOff] =
+     Array.from({ length: 12 }, (_, i) => v.getUint32(0x38 + 4 * i, true));
+-  void protoIdsSize;
+   const sids = new Set();
+   for (let i = 0; i < stringIdsSize; i++) if (startsWith(d, strData(d, v, stringIdsOff + 4 * i), ANCHOR)) sids.add(i);
+-  if (!sids.size) return null;
++
++  const strIs = (sidx, text) => {
++    if (sidx >= stringIdsSize) return false;
++    const p = strData(d, v, stringIdsOff + 4 * sidx);
++    for (let i = 0; i < text.length; i++) if (d[p + i] !== text.charCodeAt(i)) return false;
++    return d[p + text.length] === 0;
++  };
++  const typeIs = (tidx, text) =>
++    tidx < typeIdsSize && strIs(v.getUint32(typeIdsOff + 4 * tidx, true), text);
++  // 360.5 (360205) moved Phoenix launch policy into two PhoenixLaunch
++  // (Context)Z methods: m checks the Phoenix activity in the manifest and q
++  // reads `launch_client` and the crash-loop guard. Force both true so Phoenix
++  // starts like the old single-method anchor did, including push paths.
++  const isPhoenixContextGate = (midx) => {
++    if (midx >= methodIdsSize) return false;
++    if (!typeIs(v.getUint16(methodIdsOff + 8 * midx, true), 'Lcom/discord/phoenix_launch/PhoenixLaunch;')) return false;
++    const proto = v.getUint16(methodIdsOff + 8 * midx + 2, true);
++    if (proto >= protoIdsSize) return false;
++    if (!strIs(v.getUint32(protoIdsOff + 12 * proto, true), 'ZL')) return false;
++    const params = v.getUint32(protoIdsOff + 12 * proto + 8, true);
++    return params !== 0 && v.getUint32(params, true) === 1 &&
++      typeIs(v.getUint16(params + 4, true), 'Landroid/content/Context;');
++  };
+ 
+   const hits = new Map();
++  const gates = new Map();
+   for (let c = 0; c < classDefsSize; c++) {
+     const cdata = v.getUint32(classDefsOff + 32 * c + 24, true);
+     if (!cdata) continue;
+@@ -57,24 +81,34 @@ export async function patchDex(data) {
+       midx += diff;
+       if (!code) continue;
+       const regs = v.getUint16(code, true), n = v.getUint32(code + 12, true), insns = code + 16;
++      if (isPhoenixContextGate(midx)) gates.set(insns, { midx, regs, insns, n });
++      if (!sids.size) continue;
+       for (let i = 0; i < n; i++) {
+         const op = d[insns + 2 * i];
+-        if (op === 0x1a && i + 1 < n && sids.has(v.getUint16(insns + 2 * i + 2, true))) hits.set(insns, { midx, regs, insns });
+-        else if (op === 0x1b && i + 2 < n && sids.has(v.getUint32(insns + 2 * i + 2, true))) hits.set(insns, { midx, regs, insns });
++        if (op === 0x1a && i + 1 < n && sids.has(v.getUint16(insns + 2 * i + 2, true))) hits.set(insns, { midx, regs, insns, n });
++        else if (op === 0x1b && i + 2 < n && sids.has(v.getUint32(insns + 2 * i + 2, true))) hits.set(insns, { midx, regs, insns, n });
+       }
+     }
+   }
++  if (!sids.size && !gates.size) return null;
+   // Newer Discord builds carry the launcher anchor in more than one boolean
+   // method (for example a release and a debug variant). Patch every candidate
+   // that returns boolean; patching only one leaves the other in charge.
+-  const candidates = [...hits.values()].filter(({ midx, regs }) => {
++  let candidates = [...hits.values()].filter(({ midx, regs }) => {
+     const proto = v.getUint16(methodIdsOff + 8 * midx + 2, true);
+     const shorty = d[strData(d, v, stringIdsOff + 4 * v.getUint32(protoIdsOff + 12 * proto, true))];
+     return shorty === 0x5a /* 'Z' */ && regs >= 1;
+   });
++  if (candidates.length === 0 && gates.size > 0) {
++    candidates = [...gates.values()].filter(({ regs }) => regs >= 1);
++  }
+   if (candidates.length === 0) throw new Error('PhoenixLaunch anchor method does not return boolean');
+-  for (const { insns } of candidates) {
++  for (const { insns, n } of candidates) {
+     d.set([0x12, 0x10, 0x0f, 0x00], insns); // const/4 v0, #1 ; return v0
++    // Leave no stale instructions or try entries after the early return; the
++    // Android 17 verifier rejects dead code that names a register beyond this
++    // method's register count.
++    for (let i = 2; i < n; i++) d.set([0, 0], insns + 2 * i); // nop
+   }
+   d.set(new Uint8Array(await crypto.subtle.digest('SHA-1', d.subarray(32))), 12);
+   v.setUint32(8, adler32(d, 12), true);

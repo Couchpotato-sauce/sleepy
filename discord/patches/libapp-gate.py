@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open the 360200 Phoenix access gate in libapp.so.
+"""Open the Phoenix access gate in the current target's libapp.so.
 
 The gate moved from liblibdiscord_wasm_host.so to libapp.so. Reuse the
 phoenix-unlock arm64 locator to find the inlined access grant branch and skip
@@ -10,16 +10,21 @@ import os
 import subprocess
 import sys
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import target as target_info
+
 if len(sys.argv) < 2 or not sys.argv[1]:
     print("[FAIL] usage: libapp-gate.py <decoded-tree>")
     raise SystemExit(2)
 BASE = sys.argv[1]
+if not target_info.require_version(BASE, "  "):
+    raise SystemExit(1)
 LIB = os.path.join(BASE, "lib", "arm64-v8a", "libapp.so")
 if not os.path.isfile(LIB):
-    print("[SKIP] libapp.so not found")
-    raise SystemExit(0)
-
-HERE = os.path.dirname(os.path.abspath(__file__))
+    print("[FAIL] libapp.so not found")
+    raise SystemExit(1)
 MJS = os.path.join(HERE, "libapp-gate.mjs")
 TOOL = os.path.join(
     HERE, "..", "tools", "phoenix-unlock", "web", "lib", "arm64.js"

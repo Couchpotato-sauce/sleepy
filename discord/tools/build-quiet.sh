@@ -37,6 +37,10 @@ apply_upstream_patch() {
   patch --batch --forward --fuzz=0 -p1 -d "$UPSTREAM" < "$PATCHES/$1"
 }
 
+# Reset Cargo.toml/Cargo.lock if an older quiet lockfile still pins direct serde.
+if grep -A6 '^name = "quiet"$' "$PLUGIN/Cargo.lock" | grep -q '"serde"'; then
+  git -C "$UPSTREAM" checkout -- plugin/Cargo.toml plugin/Cargo.lock
+fi
 # Register quiet and keep panic unwinding so the sink can forward on panic.
 if ! grep -Eq '^members = .*"quiet"' "$PLUGIN/Cargo.toml"; then
   apply_upstream_patch quiet-workspace.patch
@@ -53,8 +57,9 @@ grep -Fxq 'panic = "unwind"' "$PLUGIN/Cargo.toml" &&
   exit 1
 }
 
-mkdir -p "$PLUGIN/quiet"
 echo "[quiet] syncing $SOURCE"
+rm -rf "$PLUGIN/quiet"
+mkdir -p "$PLUGIN/quiet"
 cp -a "$SOURCE/." "$PLUGIN/quiet/"
 
 # Apply the tracked hook changes, then rebuild picker.dex from the helper sources.
@@ -62,6 +67,7 @@ HELPER_SRC="$PATCHES/helper"
 JAVA_DIR="$PLUGIN/hook/java"
 HOOK_SRC="$PLUGIN/hook/src/jni.rs"
 REGISTRY_SRC="$PLUGIN/hook/src/registry.rs"
+MODULE_SRC="$PLUGIN/hook/src/module.rs"
 if ! grep -q open_sleepy_settings "$HOOK_SRC"; then
   echo "[quiet] adding the helper hook"
   apply_upstream_patch hook-open-settings.patch
@@ -90,6 +96,16 @@ if [ "$JNI_MARKER" = 0 ]; then
   echo "[quiet] applying JNI panic-boundary hardening"
   apply_upstream_patch hook-jni-panic-boundaries.patch
 fi
+if ! grep -q 'static OPS_MID' "$HOOK_SRC"; then
+  echo "[quiet] applying the JNI host-method fast path"
+  apply_upstream_patch hook-ops-fastpath.patch
+fi
+if ! grep -q 'fn raw_bytes' "$REGISTRY_SRC" ||
+   ! grep -q 'fn push_local_frame' "$HOOK_SRC" ||
+   ! grep -q 'base != q.name' "$MODULE_SRC"; then
+  echo "[quiet] applying the audit JNI and ELF hardening"
+  apply_upstream_patch hook-audit-fixes.patch
+fi
 cp "$HELPER_SRC/Sleepy.java" "$JAVA_DIR/phx/Sleepy.java"
 ANDROID_JAR="${ANDROID_JAR:-$(for root in "${ANDROID_SDK:-}" "${ANDROID_HOME:-}" \
   "$HOME/portable-tools/android-sdk" "$HOME/Android/Sdk"; do
@@ -107,27 +123,28 @@ command -v javac >/dev/null || {
 HELPER_BUILD="$(mktemp -d)"
 trap 'rm -rf "$HELPER_BUILD"' EXIT
 javac --release 8 -nowarn -cp "$ANDROID_JAR" -d "$HELPER_BUILD/classes" \
-  "$JAVA_DIR"/phx/*.java
+  "$JAVA_DIR/phx/Sleepy.java"
 "$DISCORD/tools/jre17/bin/java" \
   -cp "$DISCORD/tools/dex2jar/dex-tools-v2.4/lib/dx-30.0.2.jar" \
   com.android.dx.command.Main --dex --output="$HELPER_BUILD/picker.dex" \
   "$HELPER_BUILD/classes"
-cp "$HELPER_BUILD/picker.dex" "$JAVA_DIR/picker.dex"
+if [ ! -f "$JAVA_DIR/picker.dex" ] || ! cmp -s "$HELPER_BUILD/picker.dex" "$JAVA_DIR/picker.dex"; then
+  cp "$HELPER_BUILD/picker.dex" "$JAVA_DIR/picker.dex"
+fi
 echo "[quiet] helper dex: $(stat -c %s "$JAVA_DIR/picker.dex") bytes"
 
 cd "$PLUGIN"
 export CC_aarch64_linux_android="$BIN/aarch64-linux-android28-clang"
 export AR_aarch64_linux_android="$BIN/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/clang"
-# 360.0 no longer links liblog. The sink is injected by renaming the host's
+# Current Phoenix builds no longer link liblog. The sink is injected by renaming the host's
 # libjnigraphics DT_NEEDED entry, so keep that dependency for the host's
 # AndroidBitmap imports.
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-Clink-arg=--target=aarch64-linux-android28 -Clink-arg=-Wl,-z,max-page-size=16384 -Clink-arg=-Wl,--gc-sections -Clink-arg=-Wl,--icf=safe -Clink-arg=-Wl,-O2 -Clink-arg=-Wl,--no-as-needed -Clink-arg=-ljnigraphics"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-Clink-arg=--target=aarch64-linux-android28 -Clink-arg=-Wl,-z,max-page-size=16384 -Clink-arg=-Wl,--gc-sections -Clink-arg=-Wl,--icf=safe -Clink-arg=-Wl,-O2 -Clink-arg=-Wl,--no-as-needed -Clink-arg=-ljnigraphics --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src=c --remap-path-prefix=$PLUGIN=p"
 
 if [ "${SLEEPY_SKIP_CHECK:-0}" != "1" ]; then
-  cargo test --locked -p quiet
-  cargo test --locked -p hook
-  cargo clippy --locked -p quiet --no-deps -- -D warnings
+  cargo test --locked -p quiet -p hook
+  cargo clippy --locked -p quiet -p hook --no-deps -- -D warnings
 fi
 cargo build --locked --release --target aarch64-linux-android -p quiet
 

@@ -1,8 +1,9 @@
 # AGENTS.md
 
 Sleepy patches the Discord Android client with a native Rust sink. The target
-is Discord 360.0 Alpha (360200) on arm64. There is no added JavaScript runtime and no
-plugin catalog. Read this file before changing anything.
+is the current Android build pinned in `discord/patches/manifest.json`
+(arm64). There is no added JavaScript runtime and no plugin catalog. Read
+this file before changing anything.
 
 ## Hard rules
 
@@ -27,7 +28,7 @@ plugin catalog. Read this file before changing anything.
 
 | Path | What |
 | --- | --- |
-| `discord/patches/` | APK patch suite: `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`, `libapp-gate.py`, `libapp-gate.mjs`, `native-sink.py`, `settings.py`, `system-font.py`, `manifest.json`. |
+| `discord/patches/` | APK patch suite: `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`, `libapp-gate.py`, `libapp-gate.mjs`, `build-expiry.py`, `native-sink.py`, `settings.py`, `system-font.py`, `target.py`, `manifest.json` (target metadata). |
 | `discord/patches/native/quiet-src/` | Native sink source, built into `libplg.so`. |
 | `discord/patches/native/helper/Sleepy.java` | `phx.Sleepy.openSettings` helper dex. |
 | `discord/patches/settings/SleepySettingsActivity.java` | AMOLED settings activity and system-font helper. |
@@ -41,13 +42,13 @@ plugin catalog. Read this file before changing anything.
 
 ```sh
 discord/tools/build-quiet.sh
-discord/scripts/02-patch.sh discord/build/360200
-discord/scripts/03-build.sh discord/build/360200 discord-alpha-360.0-patched
+discord/scripts/02-patch.sh discord/build/android
+discord/scripts/03-build.sh discord/build/android
 # Only when ADB lists the phone:
 PATH="$HOME/.local/opt/platform-tools:$PATH" \
-  NAME=discord-alpha-360.0-patched-phone-signed.apk \
+  NAME=discord-patched-phone-signed.apk \
   discord/tools/install-phone.sh \
-  discord/build/360200/out/discord-alpha-360.0-patched-unsigned.apk
+  discord/dist/discord-patched-unsigned.apk
 ```
 
 `build-quiet.sh` copies the sink source into the phoenix-unlock workspace,
@@ -58,10 +59,13 @@ unless `SLEEPY_SKIP_CHECK=1`. It builds for
 The default NDK is `.research/android-ndk/android-ndk-r28c`; set
 `ANDROID_NDK`, `ANDROID_SDK` or `ANDROID_JAR` to override the paths.
 
-The patch stage fills the sink's `PHXPLUG-CONFIG2` block with the host build
-ID and a gateway registry anchor. A build ID mismatch runs without gateway
-filters instead of patching the wrong bytes; 360200 has no `MESSAGE_CREATE`
-slot, so the anchor falls back to `READY_SUPPLEMENTAL`. `settings.py` compiles the
+The patch stage reads the current target from `discord/patches/manifest.json`
+(`target`). It verifies the host library build ID, fills the sink's
+`PHXPLUG-CONFIG2` block with that build ID and gateway anchor (falling back
+to `READY_SUPPLEMENTAL` when `MESSAGE_CREATE` is absent), and fails closed on
+any mismatch. `build-expiry.py`, `libapp-gate.mjs` and `blocklist.py` read
+their build IDs, addresses and profiles from the same target object;
+`target.py` holds the shared loader. `settings.py` compiles the
 AMOLED settings activity, and `system-font.py` routes the single Typeface
 resolver through `SleepySettingsActivity.systemFontTypeface`.
 
@@ -77,14 +81,21 @@ copy lands in `discord/dist/`.
 
 ## Device facts
 
-- Target phone: Pixel 10 Pro, arm64. The last confirmed install is 360200
-  (`com.discord`, `CN=sleepy`, 2026-12-14): signed `b7824508…`
-  (242,644,536 bytes) from unsigned `5f83cae0…`. ADB was connected on
-  2026-12-14.
+- Target phone: Pixel 10 Pro, arm64. An earlier phone-signed copy was
+  installed at versionCode 360205 (`CN=sleepy`, pinned cert `409d4c20…`). The
+  staged unsigned copy is `discord/dist/discord-patched-unsigned.apk` (`4abb3117…`,
+  238,004,407 bytes; template sink `d1804248…`, 566,336 bytes; packaged sink
+  `3a95da3a…`, 566,336 bytes), with 146 quiet and 6 hook tests. ADB
+  disconnected before this final call-marker-fix build could be signed and
+  installed. Phoenix launches on `com.discord/.nativeapp.MainActivity` with
+  91 gateway events hooked, system font and Google Sans active, and no
+  `UI filtering off` lines on the earlier build. A real background push, the
+  Sleepy settings row and the visual call-switch/black-screen matrix remain
+  pending on device.
 - ADB: `$HOME/.local/opt/platform-tools/adb` or
   `$HOME/portable-tools/android-sdk/platform-tools/adb`.
-- Settings: `dev.sleepy.discord.SleepySettingsActivity` (launcher label
-  "Sleepy settings", process `:sleepy`). The native Settings screen's
+- Settings: `dev.sleepy.discord.SleepySettingsActivity` (process `:sleepy`, no launcher
+  icon). The native Settings screen's
   "Phoenix, Early Access" row is relabeled **Sleepy settings** and opens the
   activity.
 - System font: `SleepySettingsActivity.systemFontTypeface` loads Google Sans
@@ -98,7 +109,9 @@ copy lands in `discord/dist/`.
 ## References
 
 - [Android guide](discord/README.md)
-- [360200 rebase](discord/reference/android-360200-2026-12-14.md)
+- [Current Android target](discord/reference/android-target-2026-12-18.md)
+- [Astra black-screen review](discord/reference/android-blackscreen-2026-12-18.md)
+- [Previous 360201 notes](discord/reference/android-360201-2026-12-15.md)
 - [Android build cache](discord/reference/android-build-cache-2026-11-28.md)
 - [Android UI stability](discord/reference/android-ui-stability-2026-11-28.md)
 - [Google style](discord/reference/google-style.md)

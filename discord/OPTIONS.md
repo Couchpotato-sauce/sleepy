@@ -1,21 +1,21 @@
 # Options
 
-This is the option list for Discord 360.0 - Alpha (`com.discord`).
+This is the option list for the current Android target (`com.discord`).
 
 Change an option with the patch manager. It writes `options.json`; the next `scripts/02-patch.sh` run applies it:
 
 ```bash
 tools/patches.py edit                 # interactive list
 tools/patches.py set EXTERNAL_BROWSER off
-scripts/02-patch.sh build/<version>
-scripts/03-build.sh  build/<version>
+scripts/02-patch.sh build/android
+scripts/03-build.sh  build/android
 ```
 
 `tools/patches.py list` prints the same list without the detail.
 Core patches are always enabled; if a target moved, the patch log
 reports a skip instead of guessing.
 
-A per-build `build/<version>/options.json`, when present, takes
+A per-build `build/android/options.json`, when present, takes
 precedence over `discord/options.json`.
 
 ## Quick reference
@@ -42,6 +42,7 @@ These are always applied.
 - **Remove Shop, Quests, Orbs, and Nitro surfaces** (safe). Storefront and engagement screens are hidden or nulled, and their entry points stop rendering.
 - **Remove the Spotify integration** (safe). Spotify calls and track rendering are blocked; a friend's already-cached activity row can still appear.
 - **Reduce startup and background work** (safe). Debug logging, logcat capture, resource monitors, and dead startup loads are removed.
+- **Keep expired builds running** (safe). Discord's build-expiry state function returns the not-expiring tag, so the client keeps running after 14 days.
 
 ## Option details
 

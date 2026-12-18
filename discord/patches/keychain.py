@@ -23,19 +23,24 @@ import re
 import sys
 import tempfile
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import target as target_info
+
 UNWRAP = re.compile(
     r"    invoke-static \{v6, v1\}, Lcom/discord/nativeapp/modules/\w+;->\w"
     r"\(Ljavax/crypto/SecretKey;\[B\)\[B\n"
-    r"(?:\s*\.line \d+\n)*"
+    r"(?:(?:[ \t]*\.line \d+)?\n)*"
     r"    move-result-object v1\n"
 )
 WRAP = re.compile(
     r"    invoke-static \{v0, v1\}, Lcom/discord/nativeapp/modules/\w+;->\w"
     r"\(Ljavax/crypto/SecretKey;\[B\)\[B\n"
-    r"(?:\s*\.line \d+\n)*"
+    r"(?:(?:[ \t]*\.line \d+)?\n)*"
     r"    move-result-object v0\n"
 )
-# The accessor is `c()` on 360.0; R8 may rename it again.
+# The accessor is `c()` on the current target; R8 may rename it again.
 METHOD = re.compile(
     r"\.method public (?:final )?\w+\(\)"
     r"Ljavax/crypto/spec/SecretKeySpec;"
@@ -82,6 +87,8 @@ def find_target(base: str) -> tuple[str, str] | tuple[None, None]:
 def main() -> int:
     base = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
     print("=== KEYCHAIN / SECURE STORAGE ===")
+    if not target_info.require_version(base, "  "):
+        return 1
     path, s = find_target(base)
     if path is None:
         print("  [FAIL] secure-storage c() class not found")
@@ -95,11 +102,17 @@ def main() -> int:
         return 1
     start = match.start()
     end = s.find(".end method", start)
+    if end < 0:
+        print("  [FAIL] secure-storage accessor has no .end method")
+        return 1
     body = s[start:end]
-    body = UNWRAP.sub(
+    body, unwrapped = UNWRAP.subn(
         "    # data_key is stored raw; no Keystore wrapping\n", body, count=1
     )
-    body = WRAP.sub("    move-object v0, v1\n", body, count=1)
+    body, wrapped = WRAP.subn("    move-object v0, v1\n", body, count=1)
+    if unwrapped != 1 or wrapped != 1:
+        print("  [FAIL] secure-storage wrapping calls moved")
+        return 1
     s = s[:start] + body + s[end:]
     directory = os.path.dirname(path) or "."
     fd, tmp = tempfile.mkstemp(prefix=".sleepy-", dir=directory)

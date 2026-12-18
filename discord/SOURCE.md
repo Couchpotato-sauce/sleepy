@@ -1,8 +1,8 @@
 # Android source and reproducibility
 
 This branch contains the Sleepy Android modification source. It does not
-redistribute Discord's APK or splits; provide your own copy of Discord 360.0
-Alpha (360200), arm64.
+redistribute Discord's APK or splits; provide your own copy of the current
+Android target (see `patches/manifest.json`), arm64.
 
 ## What is here
 
@@ -18,7 +18,7 @@ Alpha (360200), arm64.
 
 ## Required external material
 
-- Discord 360.0 Alpha (360200) arm64 APK and splits.
+- The current Android target arm64 APK and splits (pinned in `patches/manifest.json`).
 - JDK, Android SDK (with `zipalign` that supports `-P`), and an NDK for `aarch64-linux-android`.
 - `node` for phoenix-unlock and the patch stage's registry scan.
 - Sleepy Signer on the phone for the final `CN=sleepy` signature.
@@ -29,16 +29,16 @@ The APK and splits are Discord's copyrighted build and are not committed.
 
 ```sh
 discord/tools/build-quiet.sh
-discord/scripts/02-patch.sh discord/build/360200
-discord/scripts/03-build.sh discord/build/360200 discord-alpha-360.0-patched
+discord/scripts/02-patch.sh discord/build/android
+discord/scripts/03-build.sh discord/build/android
 ```
 
 `build-quiet.sh` copies the tracked sink source into the phoenix-unlock plugin
 workspace, builds `libplg.so` for `aarch64-linux-android`, and writes
 `patches/native/libplg-arm64.so`. `02-patch.sh` applies the patch suite.
-`03-build.sh` rebuilds and aligns the unsigned APK in `build/360200/out/`.
+`03-build.sh` rebuilds and aligns the unsigned APK in `build/android/out/`.
 Set `ZIPALIGN` if the build cannot find your SDK tool. Use Sleepy Signer on the
-phone for the signature; see the [rebase note](reference/android-360200-2026-12-14.md).
+phone for the signature; see the [target note](reference/android-target-2026-12-18.md).
 
 ## No JavaScript runtime
 
@@ -54,7 +54,7 @@ separate, untested change and can break a stock code path.
 ## Verify
 
 ```sh
-discord/tools/check-no-js.sh discord/build/360200/out/discord-alpha-360.0-patched-unsigned.apk
+discord/tools/check-no-js.sh discord/build/android/out/discord-patched-unsigned.apk
 ```
 
 The check fails if the APK contains `libplg.js.so`, a QuickJS/rquickjs

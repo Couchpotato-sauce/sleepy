@@ -14,6 +14,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.text.InputFilter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -52,7 +53,7 @@ public final class SleepySettingsActivity extends Activity {
     private static volatile int systemFontState;
     private static volatile Typeface googleSans;
     private static final AtomicReferenceArray<Typeface> STYLED =
-            new AtomicReferenceArray<>(4);
+            new AtomicReferenceArray<>(32);
 
     private boolean declutterUi;
     private boolean blockAnalytics;
@@ -117,7 +118,7 @@ public final class SleepySettingsActivity extends Activity {
         hapticsToggle = addSwitch(
                 privacy,
                 "Disable haptics",
-                "Drop Discord's vibration host calls.",
+                "Hide haptic UI feedback props.",
                 noHaptics);
 
         LinearLayout interfaceCard = section(box, "Interface");
@@ -161,12 +162,12 @@ public final class SleepySettingsActivity extends Activity {
         silenceField = addList(
                 messages,
                 "Silenced user IDs",
-                "Messages from these users are not shown.",
+                "Hide messages from these users.",
                 silenceUsers);
         stickersField = addList(
                 messages,
                 "Blocked sticker IDs",
-                "Messages from these stickers are hidden.",
+                "Remove these stickers from messages, and hide sticker-only messages.",
                 blockStickers);
 
         Button save = new Button(this);
@@ -265,6 +266,7 @@ public final class SleepySettingsActivity extends Activity {
         field.setMinLines(2);
         // Text, not a number pad: the list is several ids separated by spaces.
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        field.setFilters(new InputFilter[] { new InputFilter.LengthFilter(65536) });
         row.addView(title);
         row.addView(sub);
         row.addView(field);
@@ -313,7 +315,7 @@ public final class SleepySettingsActivity extends Activity {
      * The native host's Typeface resolver calls this before its own lookup. A
      * null result keeps gg sans; a Typeface uses Google Sans instead.
      *
-     * <p>The class lives in classes4.dex, which the app class loader reads on
+     * <p>The class lives in the extra settings dex, which the app class loader reads on
      * every process start. The setting is read once, like the other filters.
      */
     public static Typeface systemFontTypeface(
@@ -321,13 +323,16 @@ public final class SleepySettingsActivity extends Activity {
         if (context == null || family == null) {
             return null;
         }
-        String lower = family.toLowerCase(java.util.Locale.ROOT);
         // Keep monospace, code and icon families. The body family is
         // "gg sans" or "ggsans"; its style variants keep the same prefix.
+        if (!(family.regionMatches(true, 0, "gg sans", 0, 7)
+                || family.regionMatches(true, 0, "ggsans", 0, 6))) {
+            return null;
+        }
+        String lower = family.length() > 7 ? family.toLowerCase(java.util.Locale.ROOT) : "";
         if (lower.contains("mono")
                 || lower.contains("emoji")
-                || lower.contains("icon")
-                || !(lower.startsWith("gg sans") || lower.startsWith("ggsans"))) {
+                || lower.contains("icon")) {
             return null;
         }
         int state = systemFontState;
@@ -345,13 +350,25 @@ public final class SleepySettingsActivity extends Activity {
         if (base == null) {
             return null;
         }
-        int key = (style | (italic ? Typeface.ITALIC : 0))
-                & (Typeface.BOLD | Typeface.ITALIC);
+        // Callers pass CSS weights (400..800), not Android Typeface style
+        // flags (0..3). Normalize both forms before bucketing.
+        int weight = style >= 100
+                ? Math.min(1000, Math.max(100, style))
+                : (((style & Typeface.BOLD) != 0) ? 700 : 400);
+        int bucket = weight / 100;
+        int key = (bucket << 1) | (italic ? 1 : 0);
         Typeface styled = STYLED.get(key);
         if (styled == null) {
             // Two render threads may race here; both results are equivalent,
             // and the first one to land is kept.
-            Typeface created = Typeface.create(base, key);
+            Typeface created;
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                created = Typeface.create(base, weight, italic);
+            } else {
+                created = Typeface.create(base,
+                        (weight >= 600 ? Typeface.BOLD : 0)
+                                | (italic ? Typeface.ITALIC : 0));
+            }
             if (STYLED.compareAndSet(key, null, created)) {
                 styled = created;
             } else {
@@ -424,21 +441,26 @@ public final class SleepySettingsActivity extends Activity {
             json.put("silenceUsers", silenceField.getText().toString());
             json.put("blockStickers", stickersField.getText().toString());
             byte[] bytes = (json.toString() + "\n").getBytes("UTF-8");
+            if (bytes.length > (1 << 20)) {
+                throw new java.io.IOException("quiet.json is too large");
+            }
+            File temp = getFileStreamPath("quiet.json.tmp");
             java.io.FileOutputStream out = openFileOutput("quiet.json.tmp", MODE_PRIVATE);
             try {
+                Os.fchmod(out.getFD(), 0600);
                 out.write(bytes);
                 out.getFD().sync();
             } finally {
                 out.close();
             }
-            File temp = getFileStreamPath("quiet.json.tmp");
-            Os.chmod(temp.getPath(), 0600);
             if (!temp.renameTo(getFileStreamPath("quiet.json"))) {
                 throw new java.io.IOException("could not replace quiet.json");
             }
             Toast.makeText(this, "Saved. Restart Discord to apply.", Toast.LENGTH_SHORT).show();
         } catch (Exception error) {
-            Toast.makeText(this, "Could not save: " + error, Toast.LENGTH_LONG).show();
+            File stale = getFileStreamPath("quiet.json.tmp");
+            if (stale.exists()) stale.delete();
+            Toast.makeText(this, "Could not save settings.", Toast.LENGTH_LONG).show();
         }
     }
 

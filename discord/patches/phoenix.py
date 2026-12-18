@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
-"""Patch the Discord 360.0 (360200) native privacy sites.
+"""Patch the current Android target's native privacy sites.
 
-360.0 keeps only the external-reports host as the native egress; the Java,
-dex and network rules cover the rest.
+The target keeps only the external-reports host as the native egress; the
+Java, dex and network rules cover the rest.
 
 Usage: phoenix.py <decompiled-base-dir>
 """
 
 import os
-import re
 import sys
 import tempfile
 
-HOST = "lib/arm64-v8a/liblibdiscord_wasm_host.so"
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import target as target_info
+
+HOSTS = (
+    "lib/arm64-v8a/liblibdiscord_wasm_host.so",
+    "lib/arm64-v8a/libapp.so",
+)
 
 
 def write_atomic(path, data):
@@ -32,66 +39,69 @@ def write_atomic(path, data):
 
 REPORTS = (
     b"https://phoenix-external-reports.vibeyard.tools",
-    b"https://phoenix-external-reports.invalid.invali",
+    b"https://phoenix-external-report.invalid.invalid",
     1,
     "external reports host -> unreachable",
 )
-
-
-def build_version(base):
-    try:
-        with open(os.path.join(base, "apktool.yml"), encoding="utf-8") as source:
-            match = re.search(
-                r"^\s*versionCode:\s*['\"]?(\d+)", source.read(), re.M
-            )
-        return match.group(1) if match else None
-    except OSError:
-        return None
+OLD_REPLACEMENTS = (
+    b"https://phoenix-external-reports.invalid.invali",
+)
 
 
 def main():
     base = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
     print("=== PHOENIX NATIVE TELEMETRY / LOGS ===")
-    version = build_version(base)
-    if version != "360200":
-        print(
-            f"  [FAIL] unsupported Discord build {version or 'unknown'}; "
-            "only 360200 is supported"
-        )
+    if not target_info.require_version(base, "  "):
         return 1
-    path = os.path.join(base, HOST)
-    if not os.path.exists(path):
-        print(f"  [SKIP] {HOST} not present (arm64 build?)")
-        return 0
-    with open(path, "rb") as source:
-        data = bytearray(source.read())
-    if data[:4] != b"\x7fELF" or data[4] != 2:
-        print("  [FAIL] host library is not ELF64")
-        return 1
-
-    needle, replacement, count, label = REPORTS
-    found = []
-    start = 0
-    while (at := data.find(needle, start)) >= 0:
-        found.append(at)
-        start = at + 1
-    if not found:
-        if data.count(replacement):
-            print(f"  [OK] {label} (already patched)")
-            return 0
-        print(f"  [FAIL] {label}: {needle!r} not found")
-        return 1
-    if len(found) != count:
-        print(
-            f"  [FAIL] {label}: {needle!r} appears {len(found)} time(s), "
-            f"expected {count}"
-        )
-        return 1
-    for at in found:
-        data[at : at + len(replacement)] = replacement
-    print(f"  [OK] {label} ({', '.join(f'{at:#x}' for at in found)})")
-    write_atomic(path, data)
-    return 0
+    status = 0
+    for host in HOSTS:
+        path = os.path.join(base, host)
+        if not os.path.exists(path):
+            print(f"  [FAIL] {host} missing")
+            status = 1
+            continue
+        with open(path, "rb") as source:
+            data = bytearray(source.read())
+        if data[:4] != b"\x7fELF" or data[4] != 2:
+            print(f"  [FAIL] {host} is not ELF64")
+            status = 1
+            continue
+        needle, replacement, count, label = REPORTS
+        found = []
+        start = 0
+        while (at := data.find(needle, start)) >= 0:
+            found.append(at)
+            start = at + 1
+        if not found:
+            if data.count(replacement):
+                print(f"  [OK] {host}: {label} (already patched)")
+                continue
+            migrated = [old for old in OLD_REPLACEMENTS if data.count(old)]
+            if migrated and all(len(old) == len(replacement) for old in migrated):
+                for old in migrated:
+                    data = data.replace(old, replacement)
+                write_atomic(path, data)
+                print(f"  [OK] {host}: {label} (reserved .invalid TLD)")
+                continue
+            print(f"  [FAIL] {host}: {label}: {needle!r} not found")
+            status = 1
+            continue
+        if len(found) != count:
+            print(
+                f"  [FAIL] {host}: {label}: {needle!r} appears {len(found)} time(s), "
+                f"expected {count}"
+            )
+            status = 1
+            continue
+        if len(needle) != len(replacement):
+            print(f"  [FAIL] {host}: {label}: replacement length differs")
+            status = 1
+            continue
+        for at in found:
+            data[at : at + len(replacement)] = replacement
+        print(f"  [OK] {host}: {label} ({', '.join(f'{at:#x}' for at in found)})")
+        write_atomic(path, data)
+    return status
 
 
 if __name__ == "__main__":

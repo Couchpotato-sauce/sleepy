@@ -1,0 +1,673 @@
+--- a/plugin/hook/src/registry.rs
++++ b/plugin/hook/src/registry.rs
+@@ -3,6 +3,8 @@
+ //! The 32-byte struct return goes through the hidden result pointer (rdi on x86_64, x8 on arm64),
+ //! which is what `extern "C" fn -> Res` produces too. Every handler is swapped for one generic
+ //! wrapper; events nobody listens to go straight to the original without taking any lock.
++#![allow(clippy::missing_safety_doc)]
++
+ use crate::module::Module;
+ use std::cell::Cell;
+ use std::ffi::c_void;
+@@ -63,11 +65,23 @@
+ /// Asks for Sink::store_work on Phoenix's store thread, just before its next gateway event.
+ pub fn request_store_thread() { WANT_STORE.store(true, Relaxed); }
+ 
++fn raw_bytes(ptr: *const u8, len: usize) -> Option<&'static [u8]> {
++    if len == 0 { return Some(&[]); }
++    let addr = ptr as usize;
++    if ptr.is_null() || addr < 0x10000 || addr >> 47 != 0 || addr.checked_add(len).is_none() { return None; }
++    Some(unsafe { std::slice::from_raw_parts(ptr, len) })
++}
++
+ unsafe fn entry(host: &Module, e: usize) -> Option<(String, *mut Handler)> {
+     if !host.contains(e) || !host.contains(e + 23) { return None; }
+-    let (name, len, h) = (*(e as *const usize), *((e + 8) as *const usize), *((e + 16) as *const usize));
++    // SAFETY: the caller checked the whole 24-byte entry lies in the module.
++    let (name, len, h) = unsafe {
++        (std::ptr::read_unaligned(e as *const usize),
++         std::ptr::read_unaligned((e + 8) as *const usize),
++         std::ptr::read_unaligned((e + 16) as *const usize))
++    };
+     if !(1..48).contains(&len) || !host.contains(name) || !host.is_code(h) { return None; }
+-    let s = std::slice::from_raw_parts(name as *const u8, len);
++    let s = raw_bytes(name as *const u8, len)?;
+     s.iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
+         .then(|| (String::from_utf8_lossy(s).into_owned(), (e + 16) as *mut Handler))
+ }
+@@ -75,25 +89,34 @@
+ /// Hooks the whole registry around `anchor` (address of one entry's handler field). Returns the
+ /// number of events hooked.
+ pub unsafe fn install(host: &Module, anchor: usize) -> usize {
+-    let mut first = anchor - 16;
++    let Some(mut first) = anchor.checked_sub(16) else { return 0; };
+     if entry(host, first).is_none() { return 0; }
+-    while entry(host, first - 24).is_some() { first -= 24; }
++    while let Some(prev) = first.checked_sub(24) {
++        if entry(host, prev).is_none() { break; }
++        first = prev;
++    }
+     let mut list = Vec::new();
+     let mut e = first;
+     while let Some(x) = entry(host, e) { list.push(x); e += 24; }
+     let (lo, hi) = (first, e);
+-    if !crate::protect(lo, hi, crate::PROT_READ | crate::PROT_WRITE) {
+-        crate::warn!("registry: mprotect failed");
+-        return 0;
+-    }
+     let slots = list.iter().map(|(name, p)| {
+-        let orig = **p;
+-        **p = w_any;
++        // SAFETY: `entry` verified the handler slot inside the module.
++        let orig = unsafe { **p };
+         Slot { name: name.clone(), orig, sync: AtomicI32::new(0), observe: AtomicI32::new(0) }
+     }).collect::<Vec<_>>();
+-    crate::protect(lo, hi, crate::PROT_READ);
+     let n = slots.len();
+     let _ = SLOTS.set(slots);
++    if !crate::protect(lo, hi, crate::PROT_READ | crate::PROT_WRITE) {
++        crate::warn!("registry: mprotect failed");
++        return 0;
++    }
++    for (_, p) in &list {
++        // SAFETY: the slot is writable and the original handler was saved.
++        unsafe {
++            std::ptr::write_volatile((*p).cast::<usize>(), w_any as *const () as usize);
++        }
++    }
++    crate::protect(lo, hi, crate::PROT_READ);
+     n
+ }
+ 
+@@ -127,12 +150,13 @@
+ /// Runs one of Phoenix's serde_json Serialize impls on a store field:
+ ///   Box<Error>* ser(const T *value, Vec<u8> **out)   (Vec = {cap, ptr, len}; allocator = malloc)
+ /// Err: not on the store thread inside a handler. Ok(None): the serializer failed.
++#[allow(clippy::result_unit_err)]
+ pub unsafe fn serialize(ser: usize, val_off: usize) -> Result<Option<Vec<u8>>, ()> {
+     let store = STORE.load(Relaxed) as usize;
+     if !in_handler() || store == 0 { return Err(()); }
+     #[repr(C)]
+     struct V { cap: usize, ptr: *mut u8, len: usize }
+-    let mut v = V { cap: 0, ptr: 1 as *mut u8, len: 0 };
++    let mut v = V { cap: 0, ptr: std::ptr::dangling_mut(), len: 0 };
+     let mut slot = &mut v as *mut V;
+     let f: unsafe extern "C" fn(*const u8, *mut *mut V) -> *mut c_void = std::mem::transmute(ser);
+     let err = f((store + val_off) as *const u8, &mut slot);
+@@ -141,55 +165,81 @@
+     Ok(out)
+ }
+ 
+-unsafe fn handle_w_any(store: *mut c_void, ev: *const Event, ctx: *mut c_void) -> Res {
++struct HandlerGuard;
++impl Drop for HandlerGuard {
++    fn drop(&mut self) { IN_HANDLER.with(|c| c.set(false)); }
++}
++fn enter_handler() -> Option<HandlerGuard> {
++    IN_HANDLER.with(|c| if c.get() { None } else { c.set(true); Some(HandlerGuard) })
++}
++
++unsafe fn handle_w_any(
++    store: *mut c_void,
++    ev: *const Event,
++    ctx: *mut c_void,
++    orig_called: &Cell<bool>,
++) -> Res {
+     crate::jni::attach();
++    if ev.is_null() { return OK; }
++    // SAFETY: the caller passes a live event pointer.
+     let ev = &*ev;
+     STORE.store(store, Relaxed);
+     CTX.store(ctx, Relaxed);
+     for (r, v) in REST.iter().zip(ev.rest) { r.store(v, Relaxed); }
+-    let name = std::slice::from_raw_parts(ev.name.p, ev.name.n);
++    let Some(name) = raw_bytes(ev.name.p, ev.name.n) else { return OK; };
+     let Some((i, s)) = SLOTS.get().and_then(|v| v.iter().enumerate().find(|(_, x)| x.name.as_bytes() == name)) else {
+         return OK; // cannot happen: every wrapped entry is a slot
+     };
+     if WANT_STORE.swap(false, Relaxed) {
+         if let Some(sink) = SINK.get() {
+-            IN_HANDLER.with(|c| c.set(true));
++            let _guard = enter_handler();
+             sink.store_work();
+-            IN_HANDLER.with(|c| c.set(false));
+         }
+     }
+     let (sync, obs) = (s.sync.load(Relaxed) > 0, s.observe.load(Relaxed) > 0);
+-    if !sync && !obs { return (s.orig)(store, ev, ctx); }
+-    let Some(sink) = SINK.get() else { return (s.orig)(store, ev, ctx) };
+-    let data = std::slice::from_raw_parts(ev.data.p, ev.data.n);
++    let call_orig = |ev: &Event, orig_called: &Cell<bool>| {
++        orig_called.set(true);
++        // SAFETY: the original handler and event/context are live.
++        unsafe { (s.orig)(store, ev, ctx) }
++    };
++    if !sync && !obs { return call_orig(ev, orig_called); }
++    let Some(sink) = SINK.get() else { return call_orig(ev, orig_called); };
++    let Some(data) = raw_bytes(ev.data.p, ev.data.n) else { return OK; };
+     if obs { sink.observe(i, data); }
+-    if !sync { return (s.orig)(store, ev, ctx); }
+-    IN_HANDLER.with(|c| c.set(true));
+-    let act = sink.sync(i, data);
+-    IN_HANDLER.with(|c| c.set(false));
++    if !sync { return call_orig(ev, orig_called); }
++    let act = {
++        let _guard = enter_handler();
++        sink.sync(i, data)
++    };
+     match act {
+         Action::Drop => OK,
+-        Action::Pass => (s.orig)(store, ev, ctx),
++        Action::Pass => call_orig(ev, orig_called),
+         Action::Replace(d) => {
+             let e2 = Event { data: Str { p: d.as_ptr(), n: d.len() }, ..*ev };
+-            (s.orig)(store, &e2, ctx)
++            call_orig(&e2, orig_called)
+         }
+     }
+ }
+ 
+ unsafe extern "C" fn w_any(store: *mut c_void, ev: *const Event, ctx: *mut c_void) -> Res {
+     static PANIC: AtomicBool = AtomicBool::new(false);
+-    match catch_unwind(AssertUnwindSafe(|| unsafe { handle_w_any(store, ev, ctx) })) {
++    let orig_called = Cell::new(false);
++    match catch_unwind(AssertUnwindSafe(|| unsafe { handle_w_any(store, ev, ctx, &orig_called) })) {
+         Ok(r) => r,
+         Err(_) => {
+-            if !PANIC.swap(true, Relaxed) {
+-                crate::warn!("registry: panic in gateway hook; passing through");
+-            }
+-            // Best-effort pass-through: look up original handler and call it.
+-            let ev_ref = &*ev;
+-            let name = std::slice::from_raw_parts(ev_ref.name.p, ev_ref.name.n);
+-            if let Some((_, s)) = SLOTS.get().and_then(|v| v.iter().enumerate().find(|(_, x)| x.name.as_bytes() == name)) {
+-                return (s.orig)(store, ev, ctx);
++            let _ = catch_unwind(AssertUnwindSafe(|| {
++                if !PANIC.swap(true, Relaxed) {
++                    crate::warn!("registry: panic in gateway hook; passing through");
++                }
++            }));
++            if orig_called.get() || ev.is_null() { return OK; }
++            // Best-effort pass-through before the original handler ran. Recover
++            // the event name without assuming its pointers are valid.
++            let ev_ref = unsafe { &*ev };
++            if let Some(name) = raw_bytes(ev_ref.name.p, ev_ref.name.n) {
++                if let Some((_, s)) = SLOTS.get().and_then(|v| v.iter().enumerate().find(|(_, x)| x.name.as_bytes() == name)) {
++                    return unsafe { (s.orig)(store, ev, ctx) };
++                }
+             }
+             OK
+         }
+--- a/plugin/hook/src/jni.rs
++++ b/plugin/hook/src/jni.rs
+@@ -5,7 +5,10 @@
+ //!   batch (applyOps(frame[4:])), which is how almost all UI ops travel, so those go to OPS too.
+ //! - Java -> Rust: WasmRuntime.nativeDispatch(J[B)Z is re-bound with RegisterNatives to a wrapper
+ //!   around the exported Java_..._nativeDispatch.
++//!
+ //! Everything internal calls through the saved original table (`table`), bypassing the filters.
++#![allow(clippy::missing_safety_doc)]
++
+ use crate::module::Module;
+ use crate::registry::Action;
+ pub use jni_sys;
+@@ -13,6 +16,7 @@
+ use std::ffi::{c_char, c_int, c_void, CStr};
+ use std::panic::{catch_unwind, AssertUnwindSafe};
+ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicUsize, Ordering};
++use std::cell::Cell;
+ use std::sync::{Mutex, OnceLock};
+ 
+ pub const OPS: usize = 0;
+@@ -75,6 +79,29 @@
+     &*saved_table(env)
+ }
+ 
++unsafe fn push_local_frame(env: *mut JNIEnv, capacity: jint) -> jint {
++    static ERR: AtomicBool = AtomicBool::new(false);
++    let tbl = table(env);
++    let Some(f) = jni_fn(tbl.PushLocalFrame, &ERR, "bridge: missing JNI fn PushLocalFrame") else {
++        return JNI_ERR;
++    };
++    f(env, capacity)
++}
++
++unsafe fn register_natives(
++    env: *mut JNIEnv,
++    cls: jclass,
++    methods: *const JNINativeMethod,
++    count: jint,
++) -> jint {
++    static ERR: AtomicBool = AtomicBool::new(false);
++    let tbl = table(env);
++    let Some(f) = jni_fn(tbl.RegisterNatives, &ERR, "bridge: missing JNI fn RegisterNatives") else {
++        return JNI_ERR;
++    };
++    f(env, cls, methods, count)
++}
++
+ /// Calls a JNI function through the unfiltered table. If the table slot is
+ /// missing, logs once and returns `Default::default()` so FFI boundaries never
+ /// panic on an unexpected null function pointer.
+@@ -149,14 +176,26 @@
+ pub unsafe fn get_bytes(env: *mut JNIEnv, a: jbyteArray, lim: Option<jsize>) -> Vec<u8> {
+     if a.is_null() { return vec![]; }
+     let mut n = jcall!(env, GetArrayLength, a);
++    if n <= 0 || clear_exc(env) { return vec![]; }
+     if let Some(l) = lim { if l >= 0 && l < n { n = l; } }
+-    let mut v = vec![0u8; n.max(0) as usize];
++    if n <= 0 { return vec![]; }
++    let mut v = vec![0u8; n as usize];
+     jcall!(env, GetByteArrayRegion, a, 0, n, v.as_mut_ptr() as *mut jbyte);
++    if clear_exc(env) { return vec![]; }
+     v
+ }
+ pub unsafe fn new_bytes(env: *mut JNIEnv, b: &[u8]) -> jbyteArray {
+-    let a = jcall!(env, NewByteArray, b.len() as jsize);
+-    if !a.is_null() { jcall!(env, SetByteArrayRegion, a, 0, b.len() as jsize, b.as_ptr() as *const jbyte); }
++    if b.len() > i32::MAX as usize { return std::ptr::null_mut(); }
++    let len = b.len() as jsize;
++    let a = jcall!(env, NewByteArray, len);
++    if a.is_null() || clear_exc(env) { return std::ptr::null_mut(); }
++    if len > 0 {
++        jcall!(env, SetByteArrayRegion, a, 0, len, b.as_ptr() as *const jbyte);
++    }
++    if clear_exc(env) {
++        jcall!(env, DeleteLocalRef, a);
++        return std::ptr::null_mut();
++    }
+     a
+ }
+ pub unsafe fn jstr(env: *mut JNIEnv, s: jstring) -> Option<String> {
+@@ -226,7 +265,7 @@
+     }
+     // Reflection allocates several local refs; free them together on every
+     // path so a long-lived thread cannot exhaust the local-ref table.
+-    if jcall!(env, PushLocalFrame, 16) != 0 {
++    if push_local_frame(env, 16) != 0 {
+         clear_exc(env);
+         return -1;
+     }
+@@ -311,6 +350,10 @@
+ unsafe fn handle_call_void_method_a(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) {
+     let kind = if on(OPS) || !NATIVES_BOUND.load(Ordering::Acquire) { method_kind(env, obj, mid) } else { -1 };
+     if kind >= 0 { bind_natives(env, obj); }
++    if args.is_null() {
++        call_orig_void(env, obj, mid, args);
++        return;
++    }
+     if kind == KIND_OPS && on(OPS) {
+         let (a0, a1) = (*args, *args.add(1));
+         let b = get_bytes(env, a0.l, Some(a1.i));
+@@ -323,6 +366,10 @@
+             Action::Drop => return,
+             Action::Replace(v) => {
+                 let arr = new_bytes(env, &v);
++                if arr.is_null() {
++                    clear_exc(env);
++                    return;
++                }
+                 let a2 = [jvalue { l: arr }, jvalue { i: v.len() as jint }];
+                 call_orig_void(env, obj, mid, a2.as_ptr());
+                 let failed = jcall!(env, ExceptionCheck) != 0;
+@@ -352,6 +399,7 @@
+ }
+ 
+ unsafe fn handle_call_object_method_a(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) -> jobject {
++    if args.is_null() { return std::ptr::null_mut(); }
+     let call = |a: *const jvalue| call_orig_object(env, obj, mid, a);
+     let watch = on(OPS) || on(INVOKE) || on(INVOKE_RESULT);
+     let kind = if watch || !NATIVES_BOUND.load(Ordering::Acquire) { method_kind(env, obj, mid) } else { -1 };
+@@ -371,6 +419,10 @@
+                 let mut f = vec![0u8; 4];
+                 f.extend_from_slice(&v);
+                 let arr = new_bytes(env, &f);
++                if arr.is_null() {
++                    clear_exc(env);
++                    return new_bytes(env, &[]);
++                }
+                 let r = call([jvalue { l: arr }].as_ptr());
+                 jcall!(env, DeleteLocalRef, arr);
+                 r
+@@ -393,6 +445,10 @@
+             }
+             Action::Replace(v) => {
+                 tmp = new_bytes(env, &v);
++                if tmp.is_null() {
++                    clear_exc(env);
++                    return new_bytes(env, &[]);
++                }
+                 req_used = v;
+             }
+             Action::Pass => {}
+@@ -463,6 +519,19 @@
+     if !GUEST_HOST.load(Ordering::Acquire).is_null() { return; }
+     let global = jcall!(env, NewGlobalRef, obj);
+     if global.is_null() { clear_exc(env); return; }
++    let cls = jcall!(env, GetObjectClass, obj);
++    if !cls.is_null() && !clear_exc(env) {
++        let ops = jcall!(env, GetMethodID, cls, c"applyOps".as_ptr(), c"([BI)V".as_ptr());
++        if !ops.is_null() && !clear_exc(env) {
++            OPS_MID.store(ops as usize, Ordering::Release);
++        }
++        let inv = jcall!(env, GetMethodID, cls, c"invoke".as_ptr(), c"([B)[B".as_ptr());
++        if !inv.is_null() && !clear_exc(env) {
++            INVOKE_MID.store(inv as usize, Ordering::Release);
++        }
++        jcall!(env, DeleteLocalRef, cls);
++    }
++    clear_exc(env);
+     INVOKE_MID.store(mid as usize, Ordering::Release);
+     GUEST_HOST.store(global as *mut c_void, std::sync::atomic::Ordering::Release);
+ }
+@@ -485,6 +554,7 @@
+         let mut f = vec![0u8; 4];
+         f.extend_from_slice(ops);
+         let arr = new_bytes(env, &f);
++        if arr.is_null() { clear_exc(env); return false; }
+         let r = {
+             let _g = lock_ui();
+             jcall!(env, CallObjectMethodA, gh, INVOKE_MID.load(Ordering::Acquire) as jmethodID, [jvalue { l: arr }].as_ptr())
+@@ -506,7 +576,7 @@
+ }
+ 
+ unsafe fn publish_cosmetic_flags(env: *mut JNIEnv, guest_host: jobject) {
+-    if jcall!(env, PushLocalFrame, 16) != 0 {
++    if push_local_frame(env, 16) != 0 {
+         clear_exc(env);
+         return;
+     }
+@@ -531,7 +601,13 @@
+ static ORIG_DISPATCH: AtomicUsize = AtomicUsize::new(0);
+ type DispatchFn = unsafe extern "system" fn(*mut JNIEnv, jclass, jlong, jbyteArray) -> jboolean;
+ 
+-unsafe fn handle_native_dispatch(env: *mut JNIEnv, cls: jclass, handle: jlong, bytes: jbyteArray) -> jboolean {
++unsafe fn handle_native_dispatch(
++    env: *mut JNIEnv,
++    cls: jclass,
++    handle: jlong,
++    bytes: jbyteArray,
++    orig_called: &Cell<bool>,
++) -> jboolean {
+     attach(); // main/UI thread etc.
+     let orig_addr = ORIG_DISPATCH.load(Ordering::Acquire);
+     if orig_addr == 0 {
+@@ -546,6 +622,11 @@
+             Action::Drop => return JNI_TRUE,
+             Action::Replace(v) => {
+                 let arr = new_bytes(env, &v);
++                if arr.is_null() {
++                    clear_exc(env);
++                    return JNI_FALSE;
++                }
++                orig_called.set(true);
+                 let r = orig(env, cls, handle, arr);
+                 jcall!(env, DeleteLocalRef, arr);
+                 return r;
+@@ -553,17 +634,20 @@
+             Action::Pass => {}
+         }
+     }
++    orig_called.set(true);
+     orig(env, cls, handle, bytes)
+ }
+ 
+ unsafe extern "system" fn w_native_dispatch(env: *mut JNIEnv, cls: jclass, handle: jlong, bytes: jbyteArray) -> jboolean {
+     static PANIC: AtomicBool = AtomicBool::new(false);
++    let orig_called = Cell::new(false);
+     match catch_unwind(AssertUnwindSafe(|| unsafe {
+-        handle_native_dispatch(env, cls, handle, bytes)
++        handle_native_dispatch(env, cls, handle, bytes, &orig_called)
+     })) {
+         Ok(r) => r,
+         Err(_) => {
+             log_once(&PANIC, "bridge: panic in nativeDispatch hook; passing through");
++            if orig_called.get() { return JNI_FALSE; }
+             let orig_addr = ORIG_DISPATCH.load(Ordering::Acquire);
+             if orig_addr == 0 { return JNI_FALSE; }
+             let orig: DispatchFn = std::mem::transmute(orig_addr);
+@@ -602,7 +686,7 @@
+         signature: c"(J[B)Z".as_ptr() as *mut c_char,
+         fnPtr: w_native_dispatch as *mut c_void,
+     };
+-    if jcall!(env, RegisterNatives, wr, &m, 1) != 0 {
++    if register_natives(env, wr, &m, 1) != 0 {
+         clear_exc(env);
+         crate::warn!("bridge: RegisterNatives failed");
+         return;
+@@ -642,8 +726,11 @@
+ pub unsafe fn jstr16(env: *mut JNIEnv, s: jstring) -> Option<String> {
+     if s.is_null() { return None; }
+     let n = jcall!(env, GetStringLength, s);
+-    let mut b = vec![0u16; n.max(0) as usize];
++    if n < 0 || clear_exc(env) { return None; }
++    if n == 0 { return Some(String::new()); }
++    let mut b = vec![0u16; n as usize];
+     jcall!(env, GetStringRegion, s, 0, n, b.as_mut_ptr());
++    if clear_exc(env) { return None; }
+     Some(String::from_utf16_lossy(&b))
+ }
+ /// Java string from UTF-8 via UTF-16 (NewStringUTF expects modified UTF-8).
+@@ -682,7 +769,19 @@
+ }
+ 
+ unsafe fn helper_class(env: *mut JNIEnv, name: &'static str) -> Result<jclass, String> {
++    if push_local_frame(env, 32) != 0 {
++        clear_exc(env);
++        return Err("could not push a JNI local frame".into());
++    }
++    let result = helper_class_inner(env, name);
++    let _ = jcall!(env, PopLocalFrame, std::ptr::null_mut());
++    result
++}
++
++unsafe fn helper_class_inner(env: *mut JNIEnv, name: &'static str) -> Result<jclass, String> {
+     static HELPER_POISON: AtomicBool = AtomicBool::new(false);
++    static HELPER_INIT: Mutex<()> = Mutex::new(());
++    let _init = lock_or_recover(&HELPER_INIT, &HELPER_POISON, "bridge: HELPER_INIT lock poisoned; recovering");
+     {
+         let g = lock_or_recover(&HELPER_CLASSES, &HELPER_POISON, "bridge: HELPER_CLASSES lock poisoned; recovering");
+         if let Some(&(_, c)) = g.iter().find(|x| x.0 == name) { return Ok(c as jclass); }
+@@ -701,7 +800,9 @@
+             let init = jcall!(env, GetMethodID, lc, c"<init>".as_ptr(), c"(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V".as_ptr());
+             let l = jcall!(env, NewObjectA, lc, init, [jvalue { l: buf }, jvalue { l: parent }].as_ptr());
+             if clear_exc(env) || l.is_null() { return Err("could not load the helper dex".into()); }
+-            *HELPER_LOADER.get_or_init(|| jcall!(env, NewGlobalRef, l) as usize) as jobject
++            let global = jcall!(env, NewGlobalRef, l);
++            if global.is_null() { clear_exc(env); return Err("could not pin the helper loader".into()); }
++            *HELPER_LOADER.get_or_init(|| global as usize) as jobject
+         }
+     };
+     let cl = jcall!(env, FindClass, c"java/lang/ClassLoader".as_ptr());
+@@ -715,11 +816,12 @@
+     };
+     for (n, sig, f) in natives {
+         let m = JNINativeMethod { name: n.as_ptr() as *mut c_char, signature: sig.as_ptr() as *mut c_char, fnPtr: *f };
+-        if jcall!(env, RegisterNatives, cls, &m, 1) != 0 { clear_exc(env); return Err(format!("RegisterNatives({name}) failed")); }
++        if register_natives(env, cls, &m, 1) != 0 { clear_exc(env); return Err(format!("RegisterNatives({name}) failed")); }
+     }
+-    let g = jcall!(env, NewGlobalRef, cls) as usize;
++    let g = jcall!(env, NewGlobalRef, cls);
++    if g.is_null() { clear_exc(env); return Err(format!("could not pin {name}")); }
+     let mut classes = lock_or_recover(&HELPER_CLASSES, &HELPER_POISON, "bridge: HELPER_CLASSES lock poisoned; recovering");
+-    classes.push((name, g));
++    classes.push((name, g as usize));
+     Ok(g as jclass)
+ }
+ 
+--- a/plugin/hook/src/module.rs
++++ b/plugin/hook/src/module.rs
+@@ -45,12 +45,18 @@
+             out: Option<Module>,
+         }
+         unsafe extern "C" fn cb(i: *mut DlPhdrInfo, _: usize, d: *mut c_void) -> c_int {
+-            let (i, q) = (&*i, &mut *(d as *mut Q));
+-            if i.name.is_null() || !CStr::from_ptr(i.name).to_string_lossy().contains(q.name) {
+-                return 0;
+-            }
+-            q.out = Some(Module { base: i.addr, phdr: i.phdr, phnum: i.phnum });
+-            1
++            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++                if i.is_null() || d.is_null() { return 0; }
++                // SAFETY: dl_iterate_phdr supplies live info and q for this call.
++                let (i, q) = (unsafe { &*i }, unsafe { &mut *(d as *mut Q) });
++                if i.name.is_null() { return 0; }
++                // SAFETY: the loader supplies a NUL-terminated path.
++                let path = unsafe { CStr::from_ptr(i.name) }.to_string_lossy();
++                let base = path.rsplit('/').next().unwrap_or("");
++                if base != q.name { return 0; }
++                q.out = Some(Module { base: i.addr, phdr: i.phdr, phnum: i.phnum });
++                1
++            })).unwrap_or(0)
+         }
+         let mut q = Q { name, out: None };
+         unsafe { dl_iterate_phdr(cb, &mut q as *mut Q as *mut c_void) };
+@@ -58,16 +64,27 @@
+     }
+ 
+     pub fn phdrs(&self) -> &'static [Phdr] {
++        if self.phdr.is_null() || self.phnum == 0 { return &[]; }
++        // SAFETY: dl_iterate_phdr supplies this many headers for the module lifetime.
+         unsafe { std::slice::from_raw_parts(self.phdr, self.phnum as usize) }
+     }
+ 
+     fn loads(&self) -> impl Iterator<Item = (usize, usize, bool)> + '_ {
+-        self.phdrs().iter().filter(|p| p.p_type == PT_LOAD)
+-            .map(|p| (self.base + p.p_vaddr as usize, p.p_memsz as usize, p.p_flags & PF_X != 0))
++        let base = self.base;
++        self.phdrs().iter().filter(|p| p.p_type == PT_LOAD).filter_map(move |p| {
++            let start = base.checked_add(usize::try_from(p.p_vaddr).ok()?)?;
++            let len = usize::try_from(p.p_memsz).ok()?;
++            start.checked_add(len)?;
++            Some((start, len, p.p_flags & PF_X != 0))
++        })
+     }
+ 
+-    pub fn contains(&self, a: usize) -> bool { self.loads().any(|(s, n, _)| a >= s && a < s + n) }
+-    pub fn is_code(&self, a: usize) -> bool { self.loads().any(|(s, n, x)| x && a >= s && a < s + n) }
++    pub fn contains(&self, a: usize) -> bool {
++        self.loads().any(|(s, n, _)| s.checked_add(n).is_some_and(|e| a >= s && a < e))
++    }
++    pub fn is_code(&self, a: usize) -> bool {
++        self.loads().any(|(s, n, x)| x && s.checked_add(n).is_some_and(|e| a >= s && a < e))
++    }
+ 
+     /// Executable segments as (address, bytes), for signature scans.
+     pub fn code(&self) -> Vec<(usize, &'static [u8])> {
+@@ -77,15 +94,31 @@
+     /// NT_GNU_BUILD_ID payload.
+     pub fn build_id(&self) -> Option<&'static [u8]> {
+         for p in self.phdrs().iter().filter(|p| p.p_type == PT_NOTE) {
+-            let (mut at, end) = (self.base + p.p_vaddr as usize, self.base + (p.p_vaddr + p.p_memsz) as usize);
+-            while at + 12 <= end {
+-                let w = |o: usize| unsafe { (at as *const u32).add(o).read_unaligned() } as usize;
+-                let (nsz, dsz, ty) = (w(0), w(1), w(2));
+-                let desc = at + 12 + ((nsz + 3) & !3);
+-                if ty == 3 && nsz == 4 && unsafe { std::slice::from_raw_parts((at + 12) as *const u8, 4) } == b"GNU\0" {
++            let start = self.base.checked_add(usize::try_from(p.p_vaddr).ok()?)?;
++            let len = usize::try_from(p.p_memsz).ok()?;
++            let end = start.checked_add(len)?;
++            let mut at = start;
++            while let Some(next) = at.checked_add(12) {
++                if next > end { break; }
++                let w = |off: usize| -> Option<usize> {
++                    let addr = at.checked_add(off.checked_mul(4)?)?;
++                    if addr.checked_add(4)? > end { return None; }
++                    Some(unsafe { (addr as *const u32).read_unaligned() } as usize)
++                };
++                let (Some(nsz), Some(dsz), Some(ty)) = (w(0), w(1), w(2)) else { break; };
++                let Some(name_pad) = nsz.checked_add(3).map(|v| v & !3) else { break; };
++                let Some(desc_len_pad) = dsz.checked_add(3).map(|v| v & !3) else { break; };
++                let Some(desc) = next.checked_add(name_pad) else { break; };
++                if ty == 3 && nsz == 4 && desc <= end
++                    && unsafe { std::slice::from_raw_parts(next as *const u8, 4) } == b"GNU\0"
++                {
++                    let desc_end = desc.checked_add(dsz)?;
++                    if desc_end > end { return None; }
+                     return Some(unsafe { std::slice::from_raw_parts(desc as *const u8, dsz) });
+                 }
+-                at = desc + ((dsz + 3) & !3);
++                let Some(next_at) = desc.checked_add(desc_len_pad) else { break; };
++                if next_at <= at { break; }
++                at = next_at;
+             }
+         }
+         None
+@@ -103,29 +136,42 @@
+             size: u64,
+         }
+         let dynp = self.phdrs().iter().find(|p| p.p_type == PT_DYNAMIC)?;
+-        let mut d = (self.base + dynp.p_vaddr as usize) as *const [u64; 2];
++        let dyn_len = usize::try_from(dynp.p_memsz).ok()?;
++        let dyn_start = self.base.checked_add(usize::try_from(dynp.p_vaddr).ok()?)?;
++        if dyn_len < 16 || !self.contains(dyn_start) { return None; }
++        let d = dyn_start as *const [u64; 2];
+         let (mut sym, mut strt, mut strsz) = (0usize, 0usize, 0usize);
++        // SAFETY: the PT_DYNAMIC span was bounds-checked against a loaded segment.
+         unsafe {
+-            while (*d)[0] != 0 {
+-                let v = (*d)[1] as usize;
+-                match (*d)[0] {
+-                    6 => sym = self.base + v,
+-                    5 => strt = self.base + v,
++            let entries = (dyn_len / 16).min(65_536);
++            for i in 0..entries {
++                let ent = &*d.add(i);
++                if ent[0] == 0 { break; }
++                let v = ent[1] as usize;
++                match ent[0] {
++                    6 => sym = self.base.checked_add(v)?,
++                    5 => strt = self.base.checked_add(v)?,
+                     10 => strsz = v,
+                     _ => {}
+                 }
+-                d = d.add(1);
+             }
+-            if sym == 0 || strt <= sym {
++            if sym == 0 || strt == 0 || strsz == 0 || strt <= sym || !self.contains(strt) {
+                 return None;
+             }
++            let strtab = std::slice::from_raw_parts(strt as *const u8, strsz);
+             // .dynsym precedes .dynstr: bound the table by the string table's start
+             let n = ((strt - sym) / std::mem::size_of::<Sym>()).min(200_000);
+             let syms = std::slice::from_raw_parts(sym as *const Sym, n);
+-            syms.iter().skip(1)
+-                .find(|s| s.value != 0 && (s.name as usize) < strsz
+-                    && CStr::from_ptr((strt + s.name as usize) as *const c_char).to_bytes() == name.as_bytes())
+-                .map(|s| self.base + s.value as usize)
++            for s in syms.iter().skip(1) {
++                if s.value == 0 { continue; }
++                let off = s.name as usize;
++                if off >= strsz { continue; }
++                let Some(rel) = strtab[off..].iter().position(|&b| b == 0) else { continue; };
++                if &strtab[off..off + rel] == name.as_bytes() {
++                    return self.base.checked_add(usize::try_from(s.value).ok()?);
++                }
++            }
++            None
+         }
+     }
+ }
+--- a/plugin/hook/src/scan.rs
++++ b/plugin/hook/src/scan.rs
+@@ -19,7 +19,7 @@
+ 
+     fn at(&self, hay: &[u8], start: usize) -> bool {
+         hay.len() >= start + self.bytes.len()
+-            && self.bytes.iter().zip(&hay[start..]).all(|(p, h)| p.map_or(true, |p| p == *h))
++            && self.bytes.iter().zip(&hay[start..]).all(|(p, h)| p.is_none_or(|p| p == *h))
+     }
+ 
+     /// Offsets of every match in `hay`.
+--- a/plugin/hook/src/lib.rs
++++ b/plugin/hook/src/lib.rs
+@@ -35,6 +35,9 @@
+ pub const PROT_WRITE: c_int = 2;
+ 
+ /// mprotect over the pages covering [a, b).
++/// # Safety
++///
++/// `a..b` must name a mapped page range changed only while quiescent.
+ pub unsafe fn protect(a: usize, b: usize, prot: c_int) -> bool {
+     let ps = getpagesize() as usize;
+     let (lo, hi) = (a & !(ps - 1), (b + ps - 1) & !(ps - 1));

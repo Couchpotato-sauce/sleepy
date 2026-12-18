@@ -1,0 +1,330 @@
+--- a/plugin/hook/src/jni.rs	2026-12-15 16:42:39.821668201 +0100
++++ b/plugin/hook/src/jni.rs	2026-12-15 16:43:55.137780793 +0100
+@@ -12,7 +12,7 @@
+ use jni_sys::*;
+ use std::ffi::{c_char, c_int, c_void, CStr};
+ use std::panic::{catch_unwind, AssertUnwindSafe};
+-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicUsize, Ordering::Relaxed};
++use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicUsize, Ordering};
+ use std::sync::{Mutex, OnceLock};
+ 
+ pub const OPS: usize = 0;
+@@ -26,8 +26,8 @@
+ pub type BridgeFn = fn(kind: usize, a: &[u8], b: Option<&[u8]>) -> Action;
+ static SINK: OnceLock<BridgeFn> = OnceLock::new();
+ pub fn set_sink(f: BridgeFn) { let _ = SINK.set(f); }
+-pub fn listen(kind: usize, delta: i32) { if let Some(l) = LISTEN.get(kind) { l.fetch_add(delta, Relaxed); } }
+-fn on(kind: usize) -> bool { LISTEN[kind].load(Relaxed) > 0 }
++pub fn listen(kind: usize, delta: i32) { if let Some(l) = LISTEN.get(kind) { l.fetch_add(delta, Ordering::Relaxed); } }
++fn on(kind: usize) -> bool { LISTEN[kind].load(Ordering::Relaxed) > 0 }
+ fn sink(kind: usize, a: &[u8], b: Option<&[u8]>) -> Action { SINK.get().map_or(Action::Pass, |f| f(kind, a, b)) }
+ 
+ struct Table(JNINativeInterface_);
+@@ -37,7 +37,7 @@
+ static PATCH_LOCK: Mutex<()> = Mutex::new(());
+ 
+ fn log_once(flag: &AtomicBool, msg: &str) {
+-    if !flag.swap(true, Relaxed) {
++    if !flag.swap(true, Ordering::Relaxed) {
+         #[cfg(not(test))]
+         crate::warn!("{msg}");
+         #[cfg(test)]
+@@ -98,7 +98,7 @@
+ pub fn vm() -> *mut JavaVM {
+     static VM: AtomicPtr<JavaVM> = AtomicPtr::new(std::ptr::null_mut());
+     static VM_GET_ERR: AtomicBool = AtomicBool::new(false);
+-    let v = VM.load(Relaxed);
++    let v = VM.load(Ordering::Relaxed);
+     if !v.is_null() { return v; }
+     type F = unsafe extern "system" fn(*mut *mut JavaVM, jsize, *mut jsize) -> jint;
+     unsafe {
+@@ -112,7 +112,7 @@
+             return v;
+         }
+         let (mut vm, mut n): (*mut JavaVM, jsize) = (std::ptr::null_mut(), 0);
+-        if std::mem::transmute::<*mut c_void, F>(f)(&mut vm, 1, &mut n) == JNI_OK && n > 0 { VM.store(vm, Relaxed); }
++        if std::mem::transmute::<*mut c_void, F>(f)(&mut vm, 1, &mut n) == JNI_OK && n > 0 { VM.store(vm, Ordering::Relaxed); }
+         vm
+     }
+ }
+@@ -201,13 +201,25 @@
+ }
+ 
+ static MIDS: Mutex<Vec<(usize, i32)>> = Mutex::new(Vec::new());
++const MIDS_CAP: usize = 512;
+ const KIND_OPS: i32 = OPS as i32;
+ const KIND_INVOKE: i32 = INVOKE as i32;
++static OPS_MID: AtomicUsize = AtomicUsize::new(0);
++static INVOKE_KIND_MID: AtomicUsize = AtomicUsize::new(0);
+ 
+ /// -1 other method, OPS (GuestHost.applyOps) or INVOKE (GuestHost.invoke). Cached per jmethodID.
+ unsafe fn method_kind(env: *mut JNIEnv, obj: jobject, mid: jmethodID) -> i32 {
+     static MIDS_POISON: AtomicBool = AtomicBool::new(false);
+     let mid_usize = mid as usize;
++    // Fast path: once both host method ids are known, every other JNI call
++    // skips the mutex and reflection entirely.
++    let ops_mid = OPS_MID.load(Ordering::Acquire);
++    if ops_mid != 0 && mid_usize == ops_mid { return KIND_OPS; }
++    let invoke_kind = INVOKE_KIND_MID.load(Ordering::Acquire);
++    if invoke_kind != 0 && mid_usize == invoke_kind { return KIND_INVOKE; }
++    let invoke_mid = INVOKE_MID.load(Ordering::Acquire);
++    if invoke_mid != 0 && mid_usize == invoke_mid { return KIND_INVOKE; }
++    if ops_mid != 0 && (invoke_kind != 0 || invoke_mid != 0) { return -1; }
+     {
+         let g = lock_or_recover(&MIDS, &MIDS_POISON, "bridge: MIDS lock poisoned; recovering");
+         if let Some(k) = g.iter().find(|m| m.0 == mid_usize) { return k.1; }
+@@ -261,8 +273,15 @@
+         kind = match n.as_deref() { Some("applyOps") => KIND_OPS, Some("invoke") => KIND_INVOKE, _ => -1 };
+     }
+     let _ = jcall!(env, PopLocalFrame, std::ptr::null_mut());
++    if kind == KIND_OPS {
++        let _ = OPS_MID.compare_exchange(0, mid_usize, Ordering::AcqRel, Ordering::Acquire);
++    } else if kind == KIND_INVOKE {
++        let _ = INVOKE_KIND_MID.compare_exchange(0, mid_usize, Ordering::AcqRel, Ordering::Acquire);
++    }
+     let mut g = lock_or_recover(&MIDS, &MIDS_POISON, "bridge: MIDS lock poisoned; recovering");
+-    if g.len() < 64 { g.push((mid_usize, kind)); }
++    if g.len() < MIDS_CAP && !g.iter().any(|m| m.0 == mid_usize) {
++        g.push((mid_usize, kind));
++    }
+     kind
+ }
+ 
+@@ -290,7 +309,7 @@
+ }
+ 
+ unsafe fn handle_call_void_method_a(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) {
+-    let kind = if on(OPS) || !NATIVES_BOUND.load(Relaxed) { method_kind(env, obj, mid) } else { -1 };
++    let kind = if on(OPS) || !NATIVES_BOUND.load(Ordering::Acquire) { method_kind(env, obj, mid) } else { -1 };
+     if kind >= 0 { bind_natives(env, obj); }
+     if kind == KIND_OPS && on(OPS) {
+         let (a0, a1) = (*args, *args.add(1));
+@@ -306,11 +325,14 @@
+                 let arr = new_bytes(env, &v);
+                 let a2 = [jvalue { l: arr }, jvalue { i: v.len() as jint }];
+                 call_orig_void(env, obj, mid, a2.as_ptr());
++                let failed = jcall!(env, ExceptionCheck) != 0;
+                 jcall!(env, DeleteLocalRef, arr);
++                if failed { report_ops_error(); }
+                 return;
+             }
+             Action::Pass => {
+                 call_orig_void(env, obj, mid, args);
++                if jcall!(env, ExceptionCheck) != 0 { report_ops_error(); }
+                 return;
+             }
+         }
+@@ -332,7 +354,7 @@
+ unsafe fn handle_call_object_method_a(env: *mut JNIEnv, obj: jobject, mid: jmethodID, args: *const jvalue) -> jobject {
+     let call = |a: *const jvalue| call_orig_object(env, obj, mid, a);
+     let watch = on(OPS) || on(INVOKE) || on(INVOKE_RESULT);
+-    let kind = if watch || !NATIVES_BOUND.load(Relaxed) { method_kind(env, obj, mid) } else { -1 };
++    let kind = if watch || !NATIVES_BOUND.load(Ordering::Acquire) { method_kind(env, obj, mid) } else { -1 };
+     if kind >= 0 { bind_natives(env, obj); }
+     if !watch || kind != KIND_INVOKE { return call(args); }
+     remember_guest_host(env, obj, mid);
+@@ -342,8 +364,8 @@
+         // Rust's batches and ours (apply_ops) go through one lock.
+         let _g = lock_ui();
+         let act = if on(OPS) { sink(OPS, &req[4..], None) } else { Action::Pass };
+-        return match act {
+-            Action::Drop => std::ptr::null_mut(),
++        let r = match act {
++            Action::Drop => return std::ptr::null_mut(),
+             Action::Pass => call(args),
+             Action::Replace(v) => {
+                 let mut f = vec![0u8; 4];
+@@ -354,6 +376,8 @@
+                 r
+             }
+         };
++        if jcall!(env, ExceptionCheck) != 0 { report_ops_error(); }
++        return r;
+     }
+     let mut req_used = req;
+     let mut tmp: jobject = std::ptr::null_mut();
+@@ -434,20 +458,27 @@
+ 
+ unsafe fn remember_guest_host(env: *mut JNIEnv, obj: jobject, mid: jmethodID) {
+     static GUEST_LOCK_POISON: AtomicBool = AtomicBool::new(false);
+-    if !GUEST_HOST.load(Relaxed).is_null() { return; }
++    if !GUEST_HOST.load(Ordering::Acquire).is_null() { return; }
+     let _g = lock_or_recover(&GUEST_LOCK, &GUEST_LOCK_POISON, "bridge: GUEST_LOCK poisoned; recovering");
+-    if !GUEST_HOST.load(Relaxed).is_null() { return; }
++    if !GUEST_HOST.load(Ordering::Acquire).is_null() { return; }
+     let global = jcall!(env, NewGlobalRef, obj);
+     if global.is_null() { clear_exc(env); return; }
+-    INVOKE_MID.store(mid as usize, Relaxed);
++    INVOKE_MID.store(mid as usize, Ordering::Release);
+     GUEST_HOST.store(global as *mut c_void, std::sync::atomic::Ordering::Release);
+ }
+ 
++type OpsErrorFn = fn();
++static OPS_ERROR_HOOK: OnceLock<OpsErrorFn> = OnceLock::new();
++pub fn set_ops_error_hook(f: OpsErrorFn) { let _ = OPS_ERROR_HOOK.set(f); }
++unsafe fn report_ops_error() {
++    if let Some(f) = OPS_ERROR_HOOK.get() { f(); }
++}
++
+ /// Sends a UI-op batch (version byte + ops) to Java's UIManager, as Rust does. False until Rust
+ /// has sent its first batch (we need its GuestHost). Never call it on the main thread: Rust may be
+ /// holding the UI lock while waiting for it.
+ pub fn apply_ops(ops: &[u8]) -> bool {
+-    let gh = GUEST_HOST.load(Relaxed) as jobject;
++    let gh = GUEST_HOST.load(Ordering::Acquire) as jobject;
+     if gh.is_null() { return false; }
+     unsafe {
+         let Some(env) = env() else { return false };
+@@ -456,7 +487,7 @@
+         let arr = new_bytes(env, &f);
+         let r = {
+             let _g = lock_ui();
+-            jcall!(env, CallObjectMethodA, gh, INVOKE_MID.load(Relaxed) as jmethodID, [jvalue { l: arr }].as_ptr())
++            jcall!(env, CallObjectMethodA, gh, INVOKE_MID.load(Ordering::Acquire) as jmethodID, [jvalue { l: arr }].as_ptr())
+         };
+         if !r.is_null() { jcall!(env, DeleteLocalRef, r); }
+         jcall!(env, DeleteLocalRef, arr);
+@@ -471,7 +502,7 @@
+ /// The Rust config is read once before attaching. Android's chat binder reads
+ /// only these two bits, not the config file or any bridge payload.
+ pub fn set_cosmetic_flags(mask: u8) {
+-    COSMETIC_FLAGS.store(i32::from(mask), Relaxed);
++    COSMETIC_FLAGS.store(i32::from(mask), Ordering::Relaxed);
+ }
+ 
+ unsafe fn publish_cosmetic_flags(env: *mut JNIEnv, guest_host: jobject) {
+@@ -484,7 +515,7 @@
+         if flags.is_null() || jcall!(env, ExceptionCheck) != 0 {
+             false
+         } else {
+-            jcall!(env, SetStaticIntField, cls, flags, COSMETIC_FLAGS.load(Relaxed));
++            jcall!(env, SetStaticIntField, cls, flags, COSMETIC_FLAGS.load(Ordering::Relaxed));
+             !clear_exc(env)
+         }
+     } else {
+@@ -502,7 +533,7 @@
+ 
+ unsafe fn handle_native_dispatch(env: *mut JNIEnv, cls: jclass, handle: jlong, bytes: jbyteArray) -> jboolean {
+     attach(); // main/UI thread etc.
+-    let orig_addr = ORIG_DISPATCH.load(Relaxed);
++    let orig_addr = ORIG_DISPATCH.load(Ordering::Acquire);
+     if orig_addr == 0 {
+         static NO_ORIG: AtomicBool = AtomicBool::new(false);
+         log_once(&NO_ORIG, "bridge: nativeDispatch original unavailable; dropping call");
+@@ -533,7 +564,7 @@
+         Ok(r) => r,
+         Err(_) => {
+             log_once(&PANIC, "bridge: panic in nativeDispatch hook; passing through");
+-            let orig_addr = ORIG_DISPATCH.load(Relaxed);
++            let orig_addr = ORIG_DISPATCH.load(Ordering::Acquire);
+             if orig_addr == 0 { return JNI_FALSE; }
+             let orig: DispatchFn = std::mem::transmute(orig_addr);
+             orig(env, cls, handle, bytes)
+@@ -543,9 +574,9 @@
+ 
+ unsafe fn bind_natives(env: *mut JNIEnv, guest_host: jobject) {
+     static BIND_LOCK_POISON: AtomicBool = AtomicBool::new(false);
+-    if NATIVES_BOUND.load(Relaxed) { return; }
++    if NATIVES_BOUND.load(Ordering::Acquire) { return; }
+     let _g = lock_or_recover(&BIND_LOCK, &BIND_LOCK_POISON, "bridge: BIND_LOCK poisoned; recovering");
+-    if NATIVES_BOUND.load(Relaxed) { return; }
++    if NATIVES_BOUND.load(Ordering::Acquire) { return; }
+     let Some(host) = Module::find("liblibdiscord_wasm_host.so") else { return; };
+     // Pair each export with the class that declares it. The bridge moved to
+     // The bridge lives under leyline.*; do not bind one host's method on the other's class.
+@@ -561,7 +592,7 @@
+         crate::warn!("bridge: nativeDispatch symbol not found");
+         return;
+     };
+-    ORIG_DISPATCH.store(f, Relaxed);
++    ORIG_DISPATCH.store(f, Ordering::Release);
+     let Some(wr) = load_class(env, guest_host, class) else {
+         crate::warn!("bridge: WasmRuntime class not found");
+         return;
+@@ -656,7 +687,7 @@
+         let g = lock_or_recover(&HELPER_CLASSES, &HELPER_POISON, "bridge: HELPER_CLASSES lock poisoned; recovering");
+         if let Some(&(_, c)) = g.iter().find(|x| x.0 == name) { return Ok(c as jclass); }
+     }
+-    let gh = GUEST_HOST.load(Relaxed) as jobject;
++    let gh = GUEST_HOST.load(Ordering::Acquire) as jobject;
+     if gh.is_null() { return Err("Phoenix's UI bridge is not up yet".into()); }
+     let loader = match HELPER_LOADER.get() {
+         Some(&l) => l as jobject,
+@@ -698,13 +729,13 @@
+     let cls = helper_class(env, class)?;
+     let m = jcall!(env, GetStaticMethodID, cls, method.as_ptr(), sig.as_ptr());
+     if clear_exc(env) || m.is_null() { return Err(format!("{class}.{method:?} not found")); }
+-    args.insert(0, jvalue { l: GUEST_HOST.load(Relaxed) as jobject });
++    args.insert(0, jvalue { l: GUEST_HOST.load(Ordering::Acquire) as jobject });
+     jcall!(env, CallStaticVoidMethodA, cls, m, args.as_ptr());
+     if clear_exc(env) { Err(format!("{class}.{method:?} threw")) } else { Ok(()) }
+ }
+ 
+ /// True once Rust has sent its first UI batch (the helper needs Phoenix's GuestHost).
+-pub fn ui_ready() -> bool { !GUEST_HOST.load(Relaxed).is_null() }
++pub fn ui_ready() -> bool { !GUEST_HOST.load(Ordering::Acquire).is_null() }
+ 
+ /// Opens Android's document picker; the result arrives through set_picked's callback with `id`.
+ pub fn pick_file(id: i32, mime: &str) -> Result<(), String> {
+@@ -737,7 +768,7 @@
+     let cls = helper_class(env, class)?;
+     let m = jcall!(env, GetStaticMethodID, cls, method.as_ptr(), sig.as_ptr());
+     if clear_exc(env) || m.is_null() { return Err(format!("{class}.{method:?} not found")); }
+-    if owner { args.insert(0, jvalue { l: GUEST_HOST.load(Relaxed) as jobject }); }
++    if owner { args.insert(0, jvalue { l: GUEST_HOST.load(Ordering::Acquire) as jobject }); }
+     let r = jcall!(env, CallStaticObjectMethodA, cls, m, args.as_ptr());
+     if clear_exc(env) { return Err(format!("{class}.{method:?} threw")); }
+     let s = jstr16(env, r);
+@@ -774,17 +805,17 @@
+ mod tests {
+     use super::*;
+     use std::panic::{catch_unwind, AssertUnwindSafe};
+-    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
++    use std::sync::atomic::AtomicBool;
+     use std::sync::Mutex;
+ 
+     #[test]
+     fn log_once_flips_flag() {
+         let flag = AtomicBool::new(false);
+         log_once(&flag, "first");
+-        assert!(flag.load(Relaxed));
++        assert!(flag.load(Ordering::Relaxed));
+         // Second call must not panic or change semantics; flag stays set.
+         log_once(&flag, "second");
+-        assert!(flag.load(Relaxed));
++        assert!(flag.load(Ordering::Relaxed));
+     }
+ 
+     #[test]
+@@ -799,7 +830,7 @@
+         let flag = AtomicBool::new(false);
+         let g = lock_or_recover(&m, &flag, "poisoned");
+         assert_eq!(*g, 7);
+-        assert!(flag.load(Relaxed));
++        assert!(flag.load(Ordering::Relaxed));
+     }
+ 
+     #[test]
+@@ -808,12 +839,12 @@
+         let some: Option<fn() -> u32> = Some(|| 42);
+         let got = unsafe { jni_fn(some, &flag, "missing") };
+         assert_eq!(got.map(|f| f()), Some(42));
+-        assert!(!flag.load(Relaxed));
++        assert!(!flag.load(Ordering::Relaxed));
+ 
+         let none: Option<fn() -> u32> = None;
+         let got = unsafe { jni_fn(none, &flag, "missing") };
+         assert!(got.is_none());
+-        assert!(flag.load(Relaxed));
++        assert!(flag.load(Ordering::Relaxed));
+         // Second miss does not flip anything unexpectedly.
+         let got = unsafe { jni_fn(none, &flag, "missing") };
+         assert!(got.is_none());
+@@ -832,6 +863,6 @@
+             }
+         };
+         assert_eq!(r, -1);
+-        assert!(PANIC.load(Relaxed));
++        assert!(PANIC.load(Ordering::Relaxed));
+     }
+ }

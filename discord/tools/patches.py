@@ -15,7 +15,7 @@ without needing a manager app.
     tools/patches.py edit            # interactive, curses
 
 Selections live in ``discord/options.json``. Run the patcher again to apply
-them: ``scripts/02-patch.sh build/<version>``.
+them: ``scripts/02-patch.sh build/android``.
 """
 
 import argparse
@@ -23,6 +23,7 @@ import glob
 import json
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -75,13 +76,28 @@ def load():
 def save(state):
     # Write and rename, so an interrupted save cannot leave a truncated
     # selection file that the patcher would silently ignore.
-    tmp = SELECTION + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(
-            {"schema": 1, "options": state}, f, indent=2, sort_keys=True
-        )
-        f.write("\n")
-    os.replace(tmp, SELECTION)
+    directory = os.path.dirname(SELECTION) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".options-", dir=directory)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            fd = -1
+            json.dump(
+                {"schema": 1, "options": state}, f, indent=2, sort_keys=True
+            )
+            f.write("\n")
+        os.replace(tmp, SELECTION)
+    except BaseException:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def categories(manifest):
@@ -121,7 +137,7 @@ def cmd_list(args):
         print(
             json.dumps(
                 {
-                    "app": manifest["app"],
+                    "target": manifest["target"],
                     "patches": [
                         {**p, "value": state.get(p.get("option"), p.get("default"))}
                         for p in manifest["patches"]
@@ -131,8 +147,8 @@ def cmd_list(args):
             )
         )
         return 0
-    app = manifest["app"]
-    print(f"{app['name']} {app['version']} ({app['version_code']})")
+    app = manifest["target"]
+    print(f"{app['name']} Android target ({app['version_code']})")
     print()
     print("Core patches (always applied)")
     for p in manifest["patches"]:
@@ -231,11 +247,11 @@ def cmd_reset(args):
 
 def markdown(manifest, state):
     cats = categories(manifest)
-    app = manifest["app"]
+    app = manifest["target"]
     lines = [
         "# Options",
         "",
-        f"This is the option list for Discord {app['version']} "
+        f"This is the option list for the current Android target "
         f"(`{app['package']}`).",
         "",
         "Change an option with the patch manager. It writes "
@@ -244,15 +260,15 @@ def markdown(manifest, state):
         "```bash",
         "tools/patches.py edit                 # interactive list",
         "tools/patches.py set EXTERNAL_BROWSER off",
-        "scripts/02-patch.sh build/<version>",
-        "scripts/03-build.sh  build/<version>",
+        "scripts/02-patch.sh build/android",
+        "scripts/03-build.sh  build/android",
         "```",
         "",
         "`tools/patches.py list` prints the same list without the detail.",
         "Core patches are always enabled; if a target moved, the patch log",
         "reports a skip instead of guessing.",
         "",
-        "A per-build `build/<version>/options.json`, when present, takes",
+        "A per-build `build/android/options.json`, when present, takes",
         "precedence over `discord/options.json`.",
         "",
         "## Quick reference",
@@ -351,7 +367,7 @@ def cmd_edit(args):
             stdscr.refresh()
             return
         title = (
-            f"{manifest['app']['name']} {manifest['app']['version']} - "
+            f"{manifest['target']['name']} {manifest['target']['version']} - "
             "space toggle, enter detail, s save, q quit"
         )
         stdscr.addnstr(0, 0, title, w - 1, curses.A_BOLD)
@@ -444,7 +460,10 @@ def cmd_edit(args):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("list", help="show patches and current options")
     p.add_argument("--json", action="store_true")

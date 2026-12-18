@@ -7,19 +7,22 @@ Playwright solves the challenge, after which the download URL can be fetched
 with the browser context's own cookie jar.
 
 Usage:
-    apkmirror_dl.py <apkmirror-download-page-url> <outdir>
+    apkmirror_dl.py <apkmirror-download-page-url> <outdir> [--allow-unverified]
 
 Environment:
     HELIUM_BIN       path to a Chromium binary (default:
                      /opt/helium-browser-bin/chrome)
-    APKMIRROR_SHA256 expected SHA-256 of the downloaded file; when set, a
-                     mismatch fails the download
+    APKMIRROR_SHA256 expected SHA-256 of the downloaded file; required unless
+                     --allow-unverified is passed
 """
 
 import hashlib
+import html
 import os
 import re
 import sys
+import tempfile
+from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
 
@@ -30,21 +33,42 @@ UA = (
 )
 
 
+def allowed_url(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return (
+        parsed.scheme == "https"
+        and (host == "apkmirror.com" or host.endswith(".apkmirror.com"))
+    )
+
+
 def main() -> int:
-    if len(sys.argv) < 3:
+    args = [arg for arg in sys.argv[1:] if arg != "--allow-unverified"]
+    allow_unverified = "--allow-unverified" in sys.argv[1:]
+    if len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2
-    url, outdir = sys.argv[1], sys.argv[2]
+    url, outdir = args
+    if not allowed_url(url):
+        print("[fetch] URL must be an https apkmirror.com page", file=sys.stderr)
+        return 2
+    expected = os.environ.get("APKMIRROR_SHA256", "").strip().lower()
+    if not expected and not allow_unverified:
+        print("[fetch] set APKMIRROR_SHA256 or pass --allow-unverified", file=sys.stderr)
+        return 2
     os.makedirs(outdir, exist_ok=True)
 
     with sync_playwright() as p:
+        browser_args = ["--disable-blink-features=AutomationControlled"]
+        if os.environ.get("APKMIRROR_NO_SANDBOX") == "1":
+            browser_args.insert(0, "--no-sandbox")
         browser = p.chromium.launch(
             executable_path=CHROME,
             headless=True,
-            args=[
-                "--no-sandbox",
-                "--disable-blink-features=AutomationControlled",
-            ],
+            args=browser_args,
         )
         ctx = browser.new_context(user_agent=UA, accept_downloads=True)
         page = ctx.new_page()
@@ -53,9 +77,13 @@ def main() -> int:
         page.wait_for_selector("a.downloadButton", timeout=60_000)
 
         href = page.get_attribute("a.downloadButton", "href")
+        href = html.unescape(href or "")
         dl_url = (
             "https://www.apkmirror.com" + href if href.startswith("/") else href
         )
+        if not allowed_url(dl_url):
+            print("[fetch] download URL left apkmirror.com", file=sys.stderr)
+            return 1
         print(f"[fetch] download url: {dl_url}", flush=True)
 
         resp = ctx.request.get(dl_url, timeout=1_800_000)
@@ -79,22 +107,30 @@ def main() -> int:
                     file=sys.stderr,
                 )
                 return 1
-            dl_url = "https://www.apkmirror.com" + m.group(0)
+            dl_url = "https://www.apkmirror.com" + html.unescape(m.group(0))
+            if not allowed_url(dl_url):
+                print("[fetch] real file URL left apkmirror.com", file=sys.stderr)
+                return 1
             print(f"[fetch] real file url: {dl_url}", flush=True)
             resp = ctx.request.get(dl_url, timeout=1_800_000)
             if resp.status != 200:
                 print(f"[fetch] file status {resp.status}", file=sys.stderr)
                 return 1
 
+        if not allowed_url(resp.url):
+            print("[fetch] response URL left apkmirror.com", file=sys.stderr)
+            return 1
         print(
             f"[fetch] status={resp.status} "
             f"content-length={resp.headers.get('content-length')}",
             flush=True,
         )
         body = resp.body()
+        if len(body) > (1 << 30):
+            print("[fetch] download exceeds the 1 GiB cap", file=sys.stderr)
+            return 1
         digest = hashlib.sha256(body).hexdigest()
         print(f"[fetch] SHA-256 {digest}", flush=True)
-        expected = os.environ.get("APKMIRROR_SHA256", "").strip().lower()
         if expected and digest != expected:
             print("[fetch] SHA-256 mismatch", file=sys.stderr)
             return 1
@@ -114,8 +150,23 @@ def main() -> int:
         if os.path.commonpath([root, os.path.realpath(out)]) != root:
             print(f"[fetch] refusing unsafe filename {name!r}", file=sys.stderr)
             return 1
-        with open(out, "wb") as f:
-            f.write(body)
+        fd, tmp = tempfile.mkstemp(prefix=".apkmirror-", dir=root)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                fd = -1
+                f.write(body)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, out)
+        except BaseException:
+            if fd >= 0:
+                os.close(fd)
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
         print(f"[fetch] SAVED {out} ({os.path.getsize(out)} bytes)", flush=True)
         browser.close()
     return 0

@@ -1,11 +1,11 @@
 ---
 name: sleepy-android
-description: Builds and verifies Sleepy's patched Discord 360.0 Alpha (360200) arm64 APK. Use when changing Android patches, native filters, settings, APK resources, phone signing, or device verification.
+description: Builds and verifies Sleepy's patched Discord Android target arm64 APK. Use when changing Android patches, native filters, settings, APK resources, phone signing, or device verification.
 ---
 
 # Sleepy Android build
 
-Build and verify Discord **360.0 Alpha (`360200`)** with Sleepy's native Rust sink. Run commands from the Android repo root.
+Build and verify the current Discord Android target (pinned in `discord/patches/manifest.json`) with Sleepy's native Rust sink. Run commands from the Android repo root.
 
 ## Hard rules
 
@@ -18,7 +18,7 @@ Build and verify Discord **360.0 Alpha (`360200`)** with Sleepy's native Rust si
 
 ## Build and validate
 
-1. Start with the arm64 `360200` APK and splits. The [rebase note](../../../discord/reference/android-360200-2026-12-14.md) records the verified input and output hashes and the outstanding device checks. If you already have `build/360200/apk/unlocked.apk`, decode it if needed with `discord/scripts/01-decode.sh discord/build/360200`.
+1. Start with the arm64 APK and splits for the current target. The [target note](../../../discord/reference/android-target-2026-12-18.md) records the verified input and output hashes and the outstanding device checks. If you already have `build/android/apk/unlocked.apk`, decode it if needed with `discord/scripts/01-decode.sh discord/build/android`.
 2. Build the sink and helper dex. Set `ANDROID_NDK` to the Android NDK r28c directory if the bundled path is absent.
 
    ```sh
@@ -27,23 +27,23 @@ Build and verify Discord **360.0 Alpha (`360200`)** with Sleepy's native Rust si
    ```
 
    Expect the native unit tests, strict Clippy, and the AArch64 release build to pass. The build applies the tracked workspace and hook patches, uses the locked dependencies, and writes `discord/patches/native/libplg-arm64.so`.
-3. Run the full patch suite. Require zero failures. Skip the older Hermes stub tables on `360200`; do not set `SLEEPY_JS_ONLY` or reuse numeric IDs from `358200`.
+3. Run the full patch suite. Require zero failures. Skip the earlier Hermes stub tables; do not set `SLEEPY_JS_ONLY` or reuse numeric IDs from `358200`.
 
    ```sh
-   discord/scripts/02-patch.sh discord/build/360200
+   discord/scripts/02-patch.sh discord/build/android
    discord/tools/smali-check.sh path/to/changed.smali
    ```
 
-   Run the smali check on every changed or added file. `native-sink.py` fills `PHXPLUG-CONFIG2` with the host build ID and the gateway registry anchor (`READY_SUPPLEMENTAL` on 360200, which has no `MESSAGE_CREATE` slot). `settings.py` generates `classes5.dex`.
+   Run the smali check on every changed or added file. `native-sink.py` fills `PHXPLUG-CONFIG2` with the host build ID and the gateway registry anchor (anchor and event from `manifest.json` target). `settings.py` generates `classes5.dex`.
 4. Build and verify the **unsigned** APK. Set `ZIPALIGN` to a recent Android SDK `zipalign` if it is not discovered.
 
    ```sh
-   discord/scripts/03-build.sh discord/build/360200 discord-alpha-360.0-patched
+   discord/scripts/03-build.sh discord/build/android
    discord/tools/check-no-js.sh \
-     discord/build/360200/out/discord-alpha-360.0-patched-unsigned.apk
+     discord/build/android/out/discord-patched-unsigned.apk
    ```
 
-   Check `com.discord`, `versionCode=360200`, arm64, `classes.dex` through `classes5.dex`, and `zipalign -c -P 16 4`. Stage the verified unsigned APK in `discord/dist/`. Do not sign locally.
+   Check `com.discord`, the target `versionCode` from `patches/manifest.json`, arm64, `classes.dex` through `classes5.dex`, and `zipalign -c -P 16 4`. Stage the verified unsigned APK in `discord/dist/`. Do not sign locally.
 5. Follow the [device checklist](references/on-device.md) when ADB lists the phone. If the phone is unavailable, stop at the unsigned APK and give the exact signing command.
 6. Update `TASKS.md`, the changelog, and the release evidence in `discord/reference/`. Separate host-side checks from phone validation and report hashes, byte sizes, version code, and remaining checks. Do not publish without a user request.
 

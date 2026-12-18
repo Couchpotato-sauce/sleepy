@@ -1,28 +1,16 @@
 #!/usr/bin/env bash
 # Rebuild and align an unsigned Discord APK for Sleepy Signer on the phone.
 #
-# Usage: 03-build.sh <version-dir> [output-name]
+# Usage: 03-build.sh [build-dir] [output-name]
 # Set ZIPALIGN to a recent Android SDK zipalign if it isn't discovered.
 set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 TOOLS="$(cd "$HERE/../tools" && pwd)"
-VDIR="$(cd "${1:?usage: 03-build.sh <version-dir> [output-name]}" && pwd)"
-# Derive the output name from the tree's own manifest. It used to default to a
-# hardcoded "discord-346.2-alpha-patched", so a 348.5 build with no explicit
-# name silently produced a file labelled 346.2 - and a mislabelled artifact is
-# how a previous round of on-device verification ended up being run against the
-# wrong APK. Read it, never guess it.
-if [ -n "${2:-}" ]; then
-  NAME="$2"
-else
-  VNAME="$(sed -n 's/^[[:space:]]*versionName:[[:space:]]*//p' "$VDIR/decompiled/base/apktool.yml" | head -1)"
-  VNUM="${VNAME%% *}"          # "348.5 - Alpha" -> "348.5"
-  case "$VNAME" in
-    *Alpha*) NAME="discord-alpha-$VNUM-patched" ;;
-    *)       NAME="discord-$VNUM-patched" ;;
-  esac
-  [ -n "$VNUM" ] || { echo "[build] cannot read versionName" >&2; exit 1; }
-fi
+DISCORD="$(cd "$HERE/.." && pwd)"
+VDIR="$(cd "${1:-$DISCORD/build/android}" && pwd)"
+# The output name is target-generic; the APK manifest carries the current
+# version. Pass an explicit name only for side-by-side diagnostic builds.
+NAME="${2:-discord-patched}"
 case "$NAME" in
   ""|.|..|*[!A-Za-z0-9._-]*)
     echo "[build] unsafe output name: $NAME" >&2
@@ -142,7 +130,7 @@ else
 
   # The settings activity is compiled outside apktool (patches/settings.py) and
   # stored uncompressed so ART can map it without unpacking. settings.py names
-  # it after the tree's highest dex folder (classes5.dex on 360.0).
+  # it after the tree's highest dex folder.
   for SETTINGS_DEX in "$VDIR"/out/classes*.dex; do
     [ -f "$SETTINGS_DEX" ] || continue
     DEX_NAME="$(basename "$SETTINGS_DEX")"

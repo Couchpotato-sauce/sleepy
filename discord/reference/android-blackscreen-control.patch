@@ -1,0 +1,39 @@
+--- a/discord/patches/native/quiet-src/src/lib.rs
++++ b/discord/patches/native/quiet-src/src/lib.rs
+@@ -244,7 +244,7 @@
+             config.no_haptics
+         );
+     }
+-    info!("quiet: native UI, host-call and gateway filters installed");
++    info!("quiet: diagnostic UI pass-through");
+ }
+ 
+ /// Java's UIManager resets its view cache and enters its error state when
+@@ -260,6 +260,11 @@
+ }
+ 
+ fn sink(kind: usize, a: &[u8], _b: Option<&[u8]>) -> Action {
++    // Diagnostic build only. Keep both JNI entry points and their locks.
++    // Leave the gateway and host-call filters on the same settings.
++    if kind == hook::jni::OPS {
++        return Action::Pass;
++    }
+     // This runs on ART's UI or host-call threads. A panic must not unwind
+     // across the JNI boundary (that aborts the process), so a filter failure
+     // forwards the frame unchanged instead.
+@@ -13373,6 +13378,15 @@
+         assert_eq!(prop_bool(props, MUTED), None);
+     }
+ 
++    #[test]
++    fn diagnostic_ui_pass_through_leaves_the_row_and_tree_unarmed() {
++        let _g = review_reset();
++        let data = batch(&[view(1, "dm-quests"), create(2, "Phoenix, Early Access")]);
++        assert!(matches!(sink(hook::jni::OPS, &data, None), Action::Pass));
++        assert_eq!(sleepy_row(), None);
++        assert!(UI_TREE.lock().unwrap().nodes.is_empty());
++    }
++
+     fn off_flags() -> FilterFlags {
+         FilterFlags {
+             declutter: false, pending: false, haptics: false,

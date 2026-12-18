@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Core patch set for Discord 360.0 Alpha (versionCode 360200).
+"""Core patch set for the current Android target.
 
-360.0 ships the Phoenix native client behind an access gate. The unlock stage
+The current build ships the Phoenix native client behind an access gate. The unlock stage
 (``scripts/00-unlock.sh``) forces Phoenix on before this suite runs, so the
 Java and native patches here apply to the app that hosts both clients. The
 React Native JavaScript patches still apply to the bundled RN fallback, but
@@ -17,7 +17,7 @@ keep theirs). Two consequences:
     rather than failing the build.
 
 The only Hermes edit left is the length-preserving Sentry DSN replacement;
-there are no function-body stubs on 360.0.
+there are no function-body stubs.
 
 Usage: core.py <decompiled-base-dir>
 """
@@ -31,6 +31,10 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import target as target_info
+
 DEFAULT_BASE = os.path.join(HERE, "..", "decompiled", "base")
 
 
@@ -128,58 +132,25 @@ def sfile(base, rel):
     return os.path.join(base, smali_dirs(base)[0], rel)
 
 
-def find_smali_with(base, needle, label=None, unique=False):
-    """Return a smali file containing ``needle``, or None.
+DSN_LITERAL_RE = re.compile(
+    r'const-string(?:/jumbo)? ([vp]\d+), "https://[0-9a-f]{32}@[^"]+"'
+)
 
-    Used for targets whose class name is R8 output and moves between releases.
-    Scans each dex directory once; the tree is ~190 MB, which is cheap next to
-    the Hermes work in this same run. With ``unique``, more than one match is
-    refused rather than silently editing the first one.
+
+def scan_smali_tree(base):
+    """Walk every smali directory once and index all content-located targets.
+
+    Replaces five separate full-tree walks (~190 MB each) with a single read
+    per `.smali` file while preserving exact uniqueness checks.
     """
-    matches = []
-    for d in smali_dirs(base):
-        root = os.path.join(base, d)
-        if not os.path.isdir(root):
-            continue
-        for dirpath, _, files in os.walk(root):
-            for name in files:
-                if not name.endswith(".smali"):
-                    continue
-                p = os.path.join(dirpath, name)
-                try:
-                    with open(p, encoding="utf-8") as f:
-                        if needle in f.read():
-                            matches.append(p)
-                            if len(matches) > 1 and not unique:
-                                return matches[0]
-                except (OSError, UnicodeDecodeError):
-                    continue
-    if not matches:
-        if label:
-            print(
-                f"  [SKIP] {label}: no file contains {needle!r} "
-                "(target removed?)"
-            )
-        return None
-    if unique and len(matches) > 1:
-        if label:
-            print(
-                f"  [SKIP] {label}: {len(matches)} files contain {needle!r}; "
-                "refusing to guess"
-            )
-        return None
-    return matches[0]
-
-
-def find_smali_with_all(base, needles, label=None):
-    """Return the one smali file containing every needle, or None.
-
-    R8 moves helper classes between releases, so a patch that names an
-    obfuscated path is one bump away from silently missing its target. This
-    combines several stable markers (a platform API, a returned type) to keep
-    locating the class without a hardcoded name.
-    """
-    matches = []
+    hits = {
+        "dsn": [],
+        "logcat": [],
+        "ota_patched": [],
+        "ota_unpatched": [],
+        "contacts": [],
+        "fabric": [],
+    }
     for d in smali_dirs(base):
         root = os.path.join(base, d)
         if not os.path.isdir(root):
@@ -194,19 +165,68 @@ def find_smali_with_all(base, needles, label=None):
                         text = f.read()
                 except (OSError, UnicodeDecodeError):
                     continue
-                if all(needle in text for needle in needles):
-                    matches.append(p)
+                if "@" in text and "https://" in text and DSN_LITERAL_RE.search(text):
+                    hits["dsn"].append(p)
+                if "# Patch: no persistent logcat child" in text or (
+                    "/system/bin/logcat" in text and "ProcessBuilder" in text
+                ):
+                    hits["logcat"].append(p)
+                if "key_android_js_bundlX" in text:
+                    hits["ota_patched"].append(p)
+                if "key_android_js_bundle" in text:
+                    hits["ota_unpatched"].append(p)
+                if (
+                    "ContactsContract$CommonDataKinds$Phone" in text
+                    and "Ljava/util/LinkedHashMap;" in text
+                ):
+                    hits["contacts"].append(p)
+                if ".method public final enableAccumulatedUpdatesInRawPropsAndroid()Z" in text:
+                    hits["fabric"].append(p)
+    return hits
+
+
+def _unique_match(matches, label, needle=None):
     if len(matches) == 1:
         return matches[0]
     if label:
         if matches:
+            detail = f" contain {needle!r}" if needle else " match"
             print(
-                f"  [SKIP] {label}: {len(matches)} files match; "
+                f"  [SKIP] {label}: {len(matches)} files{detail}; "
                 "refusing to guess"
+            )
+        elif needle:
+            print(
+                f"  [SKIP] {label}: no file contains {needle!r} "
+                "(target removed?)"
             )
         else:
             print(f"  [SKIP] {label}: target removed?")
     return None
+
+
+def _stub_body(decl, ret="V", retval=""):
+    """Build a minimal no-op or constant-return smali method body."""
+    if ret == "V":
+        return f"""{decl}
+    .locals 0
+    # Patch: no-op.
+    return-void
+.end method"""
+    # smali's opcode for a 32-bit return is `return vAA`, not
+    # `return-value`; only object and wide returns take a suffix.
+    if ret.startswith("L") or ret.startswith("["):
+        op = "return-object v0"
+    elif ret in ("J", "D"):
+        op = "return-wide v0"
+    else:
+        op = "return v0"
+    return f"""{decl}
+    .locals 1
+    # Patch: stub.
+    {retval}
+    {op}
+.end method"""
 
 
 def method_decl(s, sig):
@@ -246,29 +266,9 @@ def method_replace_sig(path, sig, new_body, label):
 
 def noop_sig(path, sig, label, ret="V", retval=""):
     """``noop`` for an obfuscated method, addressed by descriptor."""
-
-    def build(decl):
-        if ret == "V":
-            return f"""{decl}
-    .locals 0
-    # Patch: no-op.
-    return-void
-.end method"""
-        op = (
-            "return-object v0"
-            if ret.startswith("L") or ret.startswith("[")
-            else "return-wide v0"
-            if ret in ("J", "D")
-            else "return v0"
-        )
-        return f"""{decl}
-    .locals 1
-    # Patch: stub.
-    {retval}
-    {op}
-.end method"""
-
-    method_replace_sig(path, sig, build, label)
+    method_replace_sig(
+        path, sig, lambda decl: _stub_body(decl, ret=ret, retval=retval), label
+    )
 
 
 def rd(p):
@@ -334,31 +334,10 @@ def method_replace(path, marker, new_body, label):
 
 def noop(path, marker, label, ret="V", retval=""):
     """Replace a method with a stub. ret is the smali return type."""
-    if ret == "V":
-        body = f"""{marker}
-    .locals 0
-    # Patch: no-op.
-    return-void
-.end method"""
-    else:
-        # smali's opcode for a 32-bit return is `return vAA`, not
-        # `return-value`; only object and wide returns take a suffix.
-        if ret.startswith("L") or ret.startswith("["):
-            op = "return-object v0"
-        elif ret in ("J", "D"):
-            op = "return-wide v0"
-        else:
-            op = "return v0"
-        body = f"""{marker}
-    .locals 1
-    # Patch: stub.
-    {retval}
-    {op}
-.end method"""
-    method_replace(path, marker, body, label)
+    method_replace(path, marker, _stub_body(marker, ret=ret, retval=retval), label)
 
 
-def patch_ota_bundle(base):
+def patch_ota_bundle(base, smali_scan):
     """Make the app always run the APK's (patched) JS bundle.
 
     Discord's BundleUpdater applies `assets/index.android.bundle.patch` on first
@@ -379,13 +358,25 @@ def patch_ota_bundle(base):
     global ok, fail
     # Check the renamed key first: a re-run has no original key left to find,
     # and "already applied" must not look like "target disappeared".
-    if find_smali_with(base, "key_android_js_bundlX"):
-        print("  [SKIP] OTA bundle already neutralised")
+    if smali_scan["ota_patched"]:
+        migrated = 0
+        for old_path in smali_scan["ota_patched"]:
+            old_text = rd(old_path)
+            if '"invalid.com"' in old_text:
+                wr(old_path, old_text.replace('"invalid.com"', '"ota.invalid"'))
+                migrated += 1
+        if migrated:
+            ok += 1
+            print("  [OK] OTA host moved to the reserved .invalid TLD")
+        else:
+            print("  [SKIP] OTA bundle already neutralized")
         return
-    # BundleUpdater's class name is R8 output in 354.1 (`w6/z`), so locate the
-    # class by the pref key it owns instead of by name.
-    path = find_smali_with(
-        base, "key_android_js_bundle", "OTA bundle pref key", unique=True
+    # BundleUpdater's class name is R8 output, so locate the class by the pref
+    # key it owns instead of by name.
+    path = _unique_match(
+        smali_scan["ota_unpatched"],
+        "OTA bundle pref key",
+        "key_android_js_bundle",
     )
     if path is None:
         return
@@ -409,15 +400,19 @@ def patch_ota_bundle(base):
         fail += 1
         return
 
-    # OTA host: discord.com -> a same-length, non-resolving domain. The
-    # register is R8 output, so match it rather than a fixed `v2`.
+    # OTA host: discord.com -> a same-length name under the reserved
+    # `.invalid` TLD. The register is R8 output, so match it rather than a
+    # fixed `v2`.
+    def ota_host(match):
+        return f'const-string{match.group(1) or ""} {match.group(2)}, "ota.invalid"'
+
     s, ota = re.subn(
-        r'const-string (v\d+), "discord\.com"',
-        r'const-string \1, "invalid.com"',
+        r'const-string(/jumbo)? ([vp]\d+), "discord\.com"',
+        ota_host,
         s,
     )
-    if ota == 0:
-        print("  [FAIL] OTA host constant not found - bundle not pinned")
+    if ota != 1:
+        print(f"  [FAIL] OTA host constant appeared {ota} time(s), expected 1")
         fail += 1
         return
     wr(path, s)
@@ -430,7 +425,7 @@ def patch_ota_bundle(base):
 
     ok += 1
     print(
-        f"  [OK] OTA bundle neutralised (renamed {renamed} pref key(s), "
+        f"  [OK] OTA bundle neutralized (renamed {renamed} pref key(s), "
         f"{ota} OTA host const(s), patch asset removed={removed})"
     )
 
@@ -458,9 +453,9 @@ def patch_js_sentry_dsn(base):
         data = f.read()
     if b"https://0.0.0.0/000" in data:
         # The Hermes footer is a format checksum, not a security use.
-        if hashlib.sha1(data[:-20], usedforsecurity=False).digest() != data[-20:]:
-            with open(path, "wb") as f:
-                f.write(data[:-20] + hashlib.sha1(data[:-20], usedforsecurity=False).digest())
+        digest = hashlib.sha1(data[:-20], usedforsecurity=False).digest()
+        if digest != data[-20:]:
+            wb(path, data[:-20] + digest)
             print("  [OK] JS Sentry DSN already nulled; Hermes footer rehashed")
         else:
             print("  [SKIP] JS Sentry DSN already nulled")
@@ -469,15 +464,18 @@ def patch_js_sentry_dsn(base):
         rb"https://[0-9a-z.-]+\.sentry\.io/api/\d+/envelope/\?sentry_version=\d+"
         rb"&sentry_key=[0-9a-f]+&sentry_client=[A-Za-z0-9._%]+"
     )
-    m = pat.search(data)
-    if not m:
+    matches = list(pat.finditer(data))
+    if not matches:
         print("  [FAIL] JS Sentry DSN not found in bundle")
         fail += 1
         return
-    orig = m.group(0)
-    repl = b"https://0.0.0.0/" + b"0" * (len(orig) - len("https://0.0.0.0/"))
-    assert len(repl) == len(orig)
-    data = data[: m.start()] + repl + data[m.end() :]
+    data = bytearray(data)
+    for match in reversed(matches):
+        orig = match.group(0)
+        repl = b"https://0.0.0.0/" + b"0" * (len(orig) - len("https://0.0.0.0/"))
+        assert len(repl) == len(orig)
+        data[match.start() : match.end()] = repl
+    data = bytes(data)
     # The Hermes footer is SHA-1(all bytes except the last 20) stored in the
     # last
     # 20 bytes; an in-place edit invalidates it and makes HBC tooling refuse the
@@ -760,7 +758,7 @@ def patch_sentry_native_libs(base):
     NDK: a signal handler that catches native crashes, walks the stack and
     writes envelopes. Nothing loads them - `io/sentry/ndk/SentryNdk.<clinit>`
     is the only thing that calls `loadNativeLibraries`, and `SentryNdk` is
-    referenced from nowhere outside the SDK, so the class never initialises.
+    referenced from nowhere outside the SDK, so the class never initializes.
     They are dead weight, and dead weight that is a crash-reporting stack is
     worth not shipping at all.
 
@@ -847,7 +845,7 @@ def patch_sentry_breadcrumb_facade(base):
 
     `CrashReporting.isDisabled()` is forced true, and it gates `CrashReporting`
     `init` — so `SentryAndroid.init` never runs and the Hub keeps no client,
-    which makes every capture a no-op. That is the *behavioural* kill, and it
+    which makes every capture a no-op. That is the *behavioral* kill, and it
     rests on one app-level boolean that Discord could rename or repurpose in
     any release.
 
@@ -866,6 +864,7 @@ def patch_sentry_breadcrumb_facade(base):
     (`Lio/sentry/c4;` here), so it is read out of `CrashReporting`'s own call
     site rather than hardcoded.
     """
+    global ok, fail
     print("=== SENTRY BREADCRUMB FACADE ===")
     crash = sfile(base, "com/discord/crash_reporting/CrashReporting.smali")
     if not os.path.exists(crash):
@@ -910,6 +909,58 @@ def patch_sentry_breadcrumb_facade(base):
 
 
 
+
+
+def patch_rn_devsupport_frame_metrics(base):
+    """No-op the React Native devsupport FrameMetrics listener callback.
+
+    The current build's R8 merges the two ``OnFrameMetricsAvailableListener`` lambdas
+    into ``qf/b.smali``: branch 0 casts to ``n20/g`` and the default branch
+    forwards to ``FrameTimingsObserver.c``. Stubbing the unobfuscated RN
+    devsupport callback leaves Discord's frame tracker, Leyline ``x7`` and
+    PlayCore ``AssetPacks`` intact.
+
+    ``q3.smali`` is deliberately left stock: all three
+    ``SharedPreferences$Editor;->commit()Z`` sites live in its
+    ``ProductionWrite`` branch (CacheStore, FontScaleManager,
+    DiscordNotificationClient); its ``FrameTrace`` branch has zero commits.
+    """
+    global ok
+    label = "RN devsupport FrameTimingsObserver listener"
+    rel = "com/facebook/react/devsupport/inspector/FrameTimingsObserver.smali"
+    path = sfile(base, rel)
+    if not os.path.exists(path):
+        print(f"  [SKIP] {label}: target missing (shape changed?)")
+        return
+    s = rd(path)
+    marker = (
+        ".method private static final frameMetricsListener$lambda$0("
+        "Lcom/facebook/react/devsupport/inspector/FrameTimingsObserver;"
+        "Landroid/view/Window;Landroid/view/FrameMetrics;I)V"
+    )
+    if s.count(marker) != 1:
+        print(f"  [SKIP] {label}: unexpected method count ({s.count(marker)})")
+        return
+    a = s.index(marker)
+    try:
+        e = s.index(".end method", a) + len(".end method")
+    except ValueError:
+        print(f"  [SKIP] {label}: unterminated method")
+        return
+    body = s[a:e]
+    if "# Patch: no-op." in body and "return-void" in body:
+        print(f"  [OK] {label} -> no-op (already applied)")
+        ok += 1
+        return
+    if (
+        "Landroid/view/FrameMetrics;->getMetric(I)J" not in body
+        or "emitFrameTiming(JJ)V" not in body
+    ):
+        print(f"  [SKIP] {label}: unexpected method shape")
+        return
+    wr(path, s[:a] + _stub_body(marker, ret="V") + s[e:])
+    ok += 1
+    print(f"  [OK] {label} -> no-op")
 
 
 def patch_call_path_overhead(base):
@@ -1001,6 +1052,9 @@ def patch_chat_cosmetic_accessors(base):
         ("getClanTagGuildId-qOKuAAo", "clanTagGuildId", "Lcom/discord/primitives/GuildId;", 1),
         ("getAvatarDecorationURL", "avatarDecorationURL", "Ljava/lang/String;", 2),
         ("getDisplayNameStyles", "displayNameStyles", "Lia/c;", 2),
+        # The generic Message.getTag* fields feed APP/BOT/SYSTEM badges
+        # (MessageTagView), not server tags; leave them and the OP fallback
+        # untouched. Server/clan tags use the three legacy accessors above.
     )
     for getter, field, type_, mask in targets:
         decl = f".method public final {getter}(){type_}"
@@ -1044,18 +1098,10 @@ def main():
     global ok, fail
     base = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_BASE)
 
-    version = re.search(
-        r"^\s*versionCode:\s*['\"]?(\d+)",
-        rd(os.path.join(base, "apktool.yml")),
-        re.M,
-    )
-    version_code = version.group(1) if version else None
-    if version_code != "360200":
-        print(
-            f"  [FAIL] unsupported Discord build {version_code or 'unknown'}; "
-            "only 360200 is supported"
-        )
+    if not target_info.require_version(base, "  "):
         return 1
+
+    smali_scan = scan_smali_tree(base)
 
     print("=== OPTIONS ===")
     try:
@@ -1136,8 +1182,11 @@ def main():
         s = re.sub(
             rf'    <meta-data android:name="{re.escape(m)}"[^>]*/>\n', "", s
         )
+    # Keep stock extractNativeLibs="false": the native libraries stay stored
+    # uncompressed, 16 KiB aligned and loaded directly from the APK, saving a
+    # 145 MB extracted copy under /data/app.
     s = s.replace(
-        'android:extractNativeLibs="false"', 'android:extractNativeLibs="true"'
+        'android:extractNativeLibs="true"', 'android:extractNativeLibs="false"'
     )
     # The native crash reporter reads its DSN from this meta-data entry.
     s = re.sub(
@@ -1161,10 +1210,27 @@ def main():
         )
     # DiscordRpcService is exported with no permission and does no caller check,
     # so any installed app can bind it and push arbitrary presence frames.
-    s = s.replace(
-        '<service android:exported="true" android:name="com.discord.socialrpc.DiscordRpcService">',
-        '<service android:exported="false" android:name="com.discord.socialrpc.DiscordRpcService">',
+    def disable_rpc(match):
+        tag = match.group(0)
+        if 'android:exported="' in tag:
+            return re.sub(r'android:exported="[^"]*"', 'android:exported="false"', tag, count=1)
+        return tag.replace("<service", '<service android:exported="false"', 1)
+
+    s = re.sub(
+        r'<service\b[^>]*android:name="com\.discord\.socialrpc\.DiscordRpcService"[^>]*>',
+        disable_rpc,
+        s,
     )
+    if re.search(
+        r'<service\b[^>]*android:name="com\.discord\.socialrpc\.DiscordRpcService"[^>]*android:exported="true"',
+        s,
+        re.S,
+    ):
+        print("  [FAIL] DiscordRpcService stayed exported")
+        fail += 1
+    if 'android:name="com.google.android.gms.permission.AD_ID"' in s:
+        print("  [FAIL] AD_ID permission survived")
+        fail += 1
     # AppsFlyer package-visibility query - its only init site is no-op'd.
     s = re.sub(
         r'\s*<intent>\s*<action android:name="com\.appsflyer\.referrer\.INSTALL_PROVIDER"/>\s*</intent>',
@@ -1183,6 +1249,7 @@ def main():
         print("  [WARN] manifest unchanged (already clean?)")
 
     print("=== SENTRY ===")
+    patch_sentry_breadcrumb_facade(base)
     # 354.1 obfuscated CrashReporting's method names (`captureException` is now
     # `c`, `addBreadcrumb` is `a`, ...) and dropped `isDisabled()` entirely.
     # Descriptors are stable, so every event-producing entry point is stubbed
@@ -1299,21 +1366,13 @@ def main():
     # The native crash reporter and the JS bridge carry their own copies of
     # the DSN in obfuscated classes. Blank every Sentry-shaped string literal
     # so no code path has a destination left.
-    dsn = re.compile(
-        r'const-string(?:/jumbo)? ([vp]\d+), "https://[0-9a-f]{32}@[^"]+"'
-    )
     swept = 0
-    for smali in smali_dirs(base):
-        for root, _, files in os.walk(os.path.join(base, smali)):
-            for name in files:
-                if not name.endswith(".smali"):
-                    continue
-                path = os.path.join(root, name)
-                src = rd(path)
-                src, count = dsn.subn(r'const-string \1, ""', src)
-                if count:
-                    wr(path, src)
-                    swept += count
+    for path in smali_scan["dsn"]:
+        src = rd(path)
+        src, count = DSN_LITERAL_RE.subn(r'const-string \1, ""', src)
+        if count:
+            wr(path, src)
+            swept += count
     print(f"  [OK] blanked {swept} Sentry DSN literal(s) across smali")
 
     # `NativeCrashReporting.<clinit>` loads libcrash-reporting.so and
@@ -1355,7 +1414,7 @@ def main():
 
     print("=== APPSFLYER / ADS / REFERRER ===")
     # `DeepLinks.init` is gone (the whole deep-link helper was refactored).
-    # 354.1 initialises AppsFlyer from MainApplication lambdas, so the SDK's
+    # 354.1 initializes AppsFlyer from MainApplication lambdas, so the SDK's
     # own concrete entry points are stubbed instead. `AFa1uSDK` is the only
     # subclass of AppsFlyerLib and `getInstance()` returns it.
     af = sfile(base, "com/appsflyer/internal/AFa1uSDK.smali")
@@ -1442,7 +1501,7 @@ def main():
             print("  [SKIP] JSWatchdogManager guard (pattern changed)")
     else:
         print("  [SKIP] JSWatchdogManager (not present)")
-    # The 360.0 release keeps the ring in t and its init config in z.
+    # The current release keeps the ring in t and its init config in z.
     ring_class, ring_config = "t", "z"
     ring = sfile(base, f"com/discord/crash_reporting/{ring_class}.smali")
     noop_sig(
@@ -1607,61 +1666,35 @@ def main():
     # without leaving a child. Locate the method by the command it runs; the
     # bug-report dumps use `-d` and are left alone.
     logcat_done = False
-    for d in smali_dirs(base):
-        root = os.path.join(base, d)
-        if not os.path.isdir(root):
-            continue
-        for dirpath, _, files in os.walk(root):
-            for name in files:
-                if not name.endswith(".smali"):
-                    continue
-                p = os.path.join(dirpath, name)
-                try:
-                    text = rd(p)
-                except (OSError, UnicodeDecodeError):
-                    continue
-                if (
-                    "# Patch: no persistent logcat child" not in text
-                    and (
-                        "/system/bin/logcat" not in text
-                        or "ProcessBuilder" not in text
-                    )
-                ):
-                    continue
-                for mm in re.finditer(r"(?m)^\.method[^\n]*\(\)J[^\n]*$", text):
-                    a = mm.start()
-                    e = text.find(".end method", a)
-                    if e < 0:
-                        continue
-                    block = text[a:e]
-                    if "# Patch: no persistent logcat child" in block:
-                        print(
-                            "  [OK] permanent logcat reader -> no child "
-                            "(already applied)"
-                        )
-                        logcat_done = True
-                        break
-                    if (
-                        '"/system/bin/logcat"' not in block
-                        or '"-d"' in block
-                    ):
-                        continue
-                    body = f"""{mm.group(0)}
+    for p in smali_scan["logcat"]:
+        text = rd(p)
+        for mm in re.finditer(r"(?m)^\.method[^\n]*\(\)J[^\n]*$", text):
+            a = mm.start()
+            e = text.find(".end method", a)
+            if e < 0:
+                continue
+            block = text[a:e]
+            if "# Patch: no persistent logcat child" in block:
+                print(
+                    "  [OK] permanent logcat reader -> no child "
+                    "(already applied)"
+                )
+                logcat_done = True
+                break
+            if '"/system/bin/logcat"' not in block or '"-d"' in block:
+                continue
+            body = f"""{mm.group(0)}
     .locals 2
     # Patch: no persistent logcat child. The caller treats a short run as an
     # immediate exit and stops after ten tries.
     const-wide/16 v0, 0x0
     return-wide v0
 .end method"""
-                    wr(p, text[:a] + body + text[e + len(".end method") :])
-                    print("  [OK] permanent logcat reader -> no child")
-                    ok += 1
-                    logcat_done = True
-                    break
-                if logcat_done:
-                    break
-            if logcat_done:
-                break
+            wr(p, text[:a] + body + text[e + len(".end method") :])
+            print("  [OK] permanent logcat reader -> no child")
+            ok += 1
+            logcat_done = True
+            break
         if logcat_done:
             break
     if not logcat_done:
@@ -1673,11 +1706,11 @@ def main():
     print("=== AUDIT ROUND 2: shared OkHttp disk cache ===")
     # React Native 354.1 no longer ships OkHttpClientProvider; its client is
     # built in `oa/a` from an obfuscated builder. There is no per-provider
-    # cache to memoise any more, so the patch is retired.
+    # cache to memoize any more, so the patch is retired.
     print("  [SKIP] OkHttpClientProvider removed in 354.1 (cache patch retired)")
 
     print("=== OTA BUNDLE (so JS-side patches actually take effect) ===")
-    patch_ota_bundle(base)
+    patch_ota_bundle(base, smali_scan)
     # ActivityDelegate (blocking OTA recovery) and JankSessionRecorder are no
     # longer in 354.1's dex; the OTA host/pref-key pins above are what still
     # matter, and they are applied unconditionally.
@@ -1695,7 +1728,7 @@ def main():
     patch_js_sentry_dsn(base)
 
     print("=== JS TELEMETRY / LOGGING (Hermes bytecode) ===")
-    print("  [SKIP] 360.0 uses the native sink; the legacy Hermes stub tables are gone")
+    print("  [SKIP] the native sink replaces the legacy Hermes stub tables")
 
     print("=== NATIVE CHAT COSMETICS ===")
     patch_chat_cosmetic_accessors(base)
@@ -1794,14 +1827,7 @@ def main():
     # its R8 name. The React module (`ContactSyncManagerModule`) still calls
     # them. Return an empty map and no photos, so the callback plumbing keeps
     # working but no address book is read.
-    contacts = find_smali_with_all(
-        base,
-        (
-            "ContactsContract$CommonDataKinds$Phone",
-            "Ljava/util/LinkedHashMap;",
-        ),
-        label="Contacts helper",
-    )
+    contacts = _unique_match(smali_scan["contacts"], "Contacts helper")
     if contacts is None:
         print("  [SKIP] contacts are not read by this build (helper not found)")
     else:
@@ -1856,11 +1882,10 @@ def main():
     # implementer by its method instead of its R8 name. Its methods cache a
     # Boolean override; forcing the two RN defaults on is the same edit as
     # before.
-    flags = find_smali_with(
-        base,
+    flags = _unique_match(
+        smali_scan["fabric"],
+        "RN Fabric flag provider",
         ".method public final enableAccumulatedUpdatesInRawPropsAndroid()Z",
-        label="RN Fabric flag provider",
-        unique=True,
     )
     if flags is None:
         print("  [SKIP] RN Fabric flags: provider not found")
@@ -1948,22 +1973,22 @@ def main():
     # left to feed.
     print("  [SKIP] native resource/jank monitors removed in 354.1")
     # EmojiCompat: Discord uses it zero times, but AndroidX Startup still
-    # initialises it and, after the first activity resumes, posts a load that
-    # can reach the Google Fonts provider. 354.1's observer is `t2/j`; stubbing
-    # `onResume` keeps the singleton built (so `EmojiCompat.get()` cannot
-    # throw) while skipping the load.
-    emoji = sfile(base, "t2/j.smali")
-    if os.path.exists(emoji):
+    # initializes it and, after the first activity resumes, posts a load that
+    # can reach the Google Fonts provider. Stubbing `EmojiCompatInitializer$b.a`
+    # keeps the singleton built while skipping the load.
+    emoji = sfile(base, "androidx/emoji2/text/EmojiCompatInitializer$b.smali")
+    emoji_marker = ".method public a(Ly2/m;)V"
+    if os.path.exists(emoji) and emoji_marker in rd(emoji):
         noop(
             emoji,
-            ".method public final onResume(Landroidx/lifecycle/v;)V",
+            emoji_marker,
             "EmojiCompatInitializer load (Google Fonts provider IPC)",
         )
     else:
         print("  [SKIP] EmojiCompat initializer observer not found")
 
+    patch_rn_devsupport_frame_metrics(base)
     patch_call_path_overhead(base)
-    patch_sentry_breadcrumb_facade(base)
     patch_sentry_native_libs(base)
 
     print("=== PERF EXPERIMENTS ===")

@@ -47,28 +47,29 @@ pub fn install() {
         return;
     }
     let names = registry::names();
-    let slots = |name: &str| {
-        names
-            .iter()
-            .position(|event| event == name)
-            .into_iter()
-            .collect::<Vec<_>>()
-    };
-    let create = slots("MESSAGE_CREATE");
-    let update = slots("MESSAGE_UPDATE");
-    let filtered = create.len() + update.len();
-    let cosmetic_deltas = ["USER_UPDATE", "GUILD_MEMBER_UPDATE"]
-        .into_iter()
-        .flat_map(slots)
-        .collect();
+    let mut slots = vec![SLOT_PASS; names.len()];
+    let mut filtered = 0usize;
+    let mut cosmetic_count = 0usize;
+    if let Some(slot) = names.iter().position(|event| event == "MESSAGE_CREATE") {
+        slots[slot] = SLOT_CREATE;
+        filtered += 1;
+    }
+    if let Some(slot) = names.iter().position(|event| event == "MESSAGE_UPDATE") {
+        slots[slot] = SLOT_UPDATE;
+        filtered += 1;
+    }
     // Cosmetics and guild tags also arrive outside messages: member lists,
     // guild, presence and voice events. Only events this build's registry
     // has are hooked; a missing name is normal across versions.
-    let mut cosmetic = Vec::new();
-    for name in COSMETIC_EVENTS {
+    for name in COSMETIC_EVENTS.split('\n') {
         if let Some(slot) = names.iter().position(|event| event == name) {
-            if !create.contains(&slot) && !update.contains(&slot) {
-                cosmetic.push(slot);
+            if slots[slot] == SLOT_PASS {
+                slots[slot] = if matches!(name, "USER_UPDATE" | "GUILD_MEMBER_UPDATE") {
+                    SLOT_COSMETIC_DELTA
+                } else {
+                    SLOT_COSMETIC
+                };
+                cosmetic_count += 1;
             }
             if !registry::listen(name, 0, 1) {
                 warn!("quiet: {name} is not in this build's registry");
@@ -84,61 +85,57 @@ pub fn install() {
     }
     info!(
         "quiet: {n} gateway events hooked; {filtered} message slots, \
-         {} cosmetic slots filtered",
-        cosmetic.len()
+         {cosmetic_count} cosmetic slots filtered"
     );
-    registry::set_sink(Box::new(Filters {
-        create,
-        update,
-        cosmetic,
-        cosmetic_deltas,
-    }));
+    registry::set_sink(Box::new(Filters { slots }));
 }
 
+const SLOT_PASS: u8 = 0;
+const SLOT_CREATE: u8 = 1;
+const SLOT_UPDATE: u8 = 2;
+const SLOT_COSMETIC: u8 = 3;
+const SLOT_COSMETIC_DELTA: u8 = 4;
+
 /// Events that can carry decoration or guild-tag fields outside messages.
-const COSMETIC_EVENTS: &[&str] = &[
-    "READY",
-    "READY_SUPPLEMENTAL",
-    "GUILD_CREATE",
-    "GUILD_UPDATE",
-    "INITIAL_GUILD",
-    "GUILD_MEMBER_ADD",
-    "GUILD_MEMBER_UPDATE",
-    "GUILD_MEMBERS_CHUNK",
-    "GUILD_MEMBER_LIST_UPDATE",
-    "GUILD_MEMBER_PROFILE_UPDATE",
-    "PRESENCE_UPDATE",
-    "PRESENCES_REPLACE",
-    "PASSIVE_UPDATE_V1",
-    "PASSIVE_UPDATE_V2",
-    "PASSIVE_UPDATE_V3",
-    "THREAD_CREATE",
-    "THREAD_UPDATE",
-    "THREAD_LIST_SYNC",
-    "THREAD_MEMBERS_UPDATE",
-    "VOICE_STATE_UPDATE",
-    "RELATIONSHIP_ADD",
-    "RELATIONSHIP_UPDATE",
-    "RELATIONSHIP_SYNC",
-    "MESSAGE_REACTION_ADD",
-    "CHANNEL_CREATE",
-    "CHANNEL_UPDATE",
-    "CHANNEL_RECIPIENT_ADD",
-    "CHANNEL_RECIPIENT_REMOVE",
-    "CALL_CREATE",
-    "CALL_UPDATE",
-    "STAGE_INSTANCE_CREATE",
-    "STAGE_INSTANCE_UPDATE",
-    "SESSIONS_REPLACE",
-    "USER_UPDATE",
-    "USER_PROFILE_UPDATE",
-];
+const COSMETIC_EVENTS: &str = "\
+READY\n\
+READY_SUPPLEMENTAL\n\
+GUILD_CREATE\n\
+GUILD_UPDATE\n\
+INITIAL_GUILD\n\
+GUILD_MEMBER_ADD\n\
+GUILD_MEMBER_UPDATE\n\
+GUILD_MEMBERS_CHUNK\n\
+GUILD_MEMBER_LIST_UPDATE\n\
+GUILD_MEMBER_PROFILE_UPDATE\n\
+PRESENCE_UPDATE\n\
+PRESENCES_REPLACE\n\
+PASSIVE_UPDATE_V1\n\
+PASSIVE_UPDATE_V2\n\
+PASSIVE_UPDATE_V3\n\
+THREAD_CREATE\n\
+THREAD_UPDATE\n\
+THREAD_LIST_SYNC\n\
+THREAD_MEMBERS_UPDATE\n\
+VOICE_STATE_UPDATE\n\
+RELATIONSHIP_ADD\n\
+RELATIONSHIP_UPDATE\n\
+RELATIONSHIP_SYNC\n\
+MESSAGE_REACTION_ADD\n\
+CHANNEL_CREATE\n\
+CHANNEL_UPDATE\n\
+CHANNEL_RECIPIENT_ADD\n\
+CHANNEL_RECIPIENT_REMOVE\n\
+CALL_CREATE\n\
+CALL_UPDATE\n\
+STAGE_INSTANCE_CREATE\n\
+STAGE_INSTANCE_UPDATE\n\
+SESSIONS_REPLACE\n\
+USER_UPDATE\n\
+USER_PROFILE_UPDATE";
 
 struct Filters {
-    create: Vec<usize>,
-    update: Vec<usize>,
-    cosmetic: Vec<usize>,
-    cosmetic_deltas: Vec<usize>,
+    slots: Vec<u8>,
 }
 
 /// A gateway payload larger than this is forwarded without parsing; a
@@ -153,12 +150,12 @@ impl Filters {
         if data.len() > MAX_GATEWAY_BODY {
             return Action::Pass;
         }
-        if self.create.contains(&slot) || self.update.contains(&slot) {
-            filter_message(data, config, self.update.contains(&slot))
-        } else if self.cosmetic.contains(&slot) {
-            filter_event(data, config, self.cosmetic_deltas.contains(&slot))
-        } else {
-            Action::Pass
+        match self.slots.get(slot).copied().unwrap_or(SLOT_PASS) {
+            SLOT_CREATE => filter_message(data, config, false),
+            SLOT_UPDATE => filter_message(data, config, true),
+            SLOT_COSMETIC => filter_event(data, config, false),
+            SLOT_COSMETIC_DELTA => filter_event(data, config, true),
+            _ => Action::Pass,
         }
     }
 }
@@ -200,9 +197,8 @@ fn filter_message(data: &[u8], config: &Config, delta: bool) -> Action {
         }
         if config.clear_urls {
             if let Some(Value::String(content)) = object.get_mut("content") {
-                let clean = clean_text(content);
-                if clean.as_ref() != content.as_str() {
-                    *content = clean.into_owned();
+                if let Cow::Owned(clean) = clean_text(content) {
+                    *content = clean;
                     changed = true;
                 }
             }
@@ -248,41 +244,100 @@ fn filter_message(data: &[u8], config: &Config, delta: bool) -> Action {
     serde_json::to_vec(&value).map_or(Action::Pass, Action::Replace)
 }
 
-const DECORATION_KEYS: &[&str] = &[
-    "avatar_decoration",
-    "avatar_decoration_id",
-    "avatar_decoration_sku_id",
-    "avatar_decoration_data",
-    "avatar_decorations",
-    "collectible",
-    "collectibles",
-    "nameplate",
-    "nameplates",
-    "nameplate_id",
-    "nameplate_sku_id",
-    "profile_effect",
-    "profile_effects",
-    "profile_effect_id",
-    "profile_effect_sku_id",
-    "theme_colors",
-    "profile_frame",
-    "profile_frames",
-    "profile_frame_id",
-    "profile_frame_sku_id",
-    "display_name_styles",
-];
-const SERVER_TAG_KEYS: &[&str] = &[
-    "primary_guild",
-    "server_tag",
-    "guild_tag",
-    "clan_tag",
-    "clan_tag_update",
-];
+fn is_decoration_key(key: &str) -> bool {
+    const ITEMS: &[&str] = &[
+        "avatar_decoration",
+        "avatar_decoration_data",
+        "avatar_decoration_id",
+        "avatar_decoration_sku_id",
+        "avatar_decorations",
+        "collectible",
+        "collectibles",
+        "display_name_styles",
+        "nameplate",
+        "nameplate_id",
+        "nameplate_sku_id",
+        "nameplates",
+        "profile_effect",
+        "profile_effect_id",
+        "profile_effect_sku_id",
+        "profile_effects",
+        "profile_frame",
+        "profile_frame_id",
+        "profile_frame_sku_id",
+        "profile_frames",
+        "theme_colors",
+    ];
+    const PACKED: ([u8; crate::packed_len(ITEMS)], [u16; ITEMS.len() + 1]) =
+        crate::pack_sorted(ITEMS);
+    crate::packed_contains_lower(key.as_bytes(), &PACKED.0, &PACKED.1)
+}
 
-/// Strips cosmetics and guild tags from a non-message event. The raw bytes
-/// are checked for a marker first: member-list, presence and voice events
-/// arrive constantly, and most of them carry none of these fields, so the
-/// JSON parse only runs when there is something to remove.
+fn is_server_tag_key(key: &str) -> bool {
+    matches!(
+        key,
+        "primary_guild" | "server_tag" | "guild_tag" | "clan_tag" | "clan_tag_update"
+    )
+}
+
+fn is_nullable_delta_key(key: &str) -> bool {
+    matches!(
+        key,
+        "primary_guild"
+            | "avatar_decoration_data"
+            | "collectibles"
+            | "display_name_styles"
+            | "clan"
+    )
+}
+
+fn is_boost_remove_key(key: &str) -> bool {
+    matches!(
+        key,
+        "premium_guild_badge"
+            | "premium_guild_badge_asset"
+            | "premium_guild_badge_sku"
+            | "boost_goal"
+    )
+}
+
+fn is_boost_feature(name: &str) -> bool {
+    const BOOST_FEATURES: &str = "\
+TIERLESS_BOOSTING\n\
+TIERLESS_BOOSTING_SYSTEM_MESSAGE\n\
+GUILD_BOOSTING\n\
+GUILD_BOOSTS";
+    BOOST_FEATURES
+        .split('\n')
+        .any(|boost| name.eq_ignore_ascii_case(boost))
+}
+
+fn is_shop_feature(name: &str) -> bool {
+    const SHOP_FEATURES: &str = "\
+GUILD_PRODUCTS\n\
+GUILD_SHOP\n\
+SERVER_SHOP\n\
+CREATOR_STORE_PAGE\n\
+ROLE_SUBSCRIPTIONS_ENABLED\n\
+ROLE_SUBSCRIPTIONS_AVAILABLE_FOR_PURCHASE\n\
+CREATOR_MONETIZATION\n\
+CREATOR_MONETIZATION_ENABLED";
+    SHOP_FEATURES
+        .split('\n')
+        .any(|shop| name.eq_ignore_ascii_case(shop))
+}
+
+fn has_any_marker(data: &[u8], packed: &[u8]) -> bool {
+    packed
+        .split(|&b| b == b'\n')
+        .any(|needle| memchr::memmem::find(data, needle).is_some())
+}
+
+/// Strips cosmetics, guild boost data and shop features from a non-message
+/// event in a single JSON tree walk. The raw bytes are checked for a marker
+/// first: member-list, presence and voice events arrive constantly, and most
+/// of them carry none of these fields, so the JSON parse only runs when there
+/// is something to remove.
 fn filter_event(data: &[u8], config: &Config, delta: bool) -> Action {
     if !config.hide_profile_decorations
         && !config.hide_server_tags
@@ -291,165 +346,191 @@ fn filter_event(data: &[u8], config: &Config, delta: bool) -> Action {
     {
         return Action::Pass;
     }
-    if !may_have_cosmetics(data) {
+    if !may_have_cosmetics(data, config) {
         return Action::Pass;
     }
     let Ok(mut value) = serde_json::from_slice::<Value>(data) else {
         return Action::Pass;
     };
-    let mut changed = false;
-    if config.hide_profile_decorations || config.hide_server_tags {
-        changed |= strip_cosmetics_in_value(&mut value, config, delta, 0);
-    }
-    if config.server_boost {
-        changed |= neutralize_boost(&mut value, 0);
-    }
-    if config.declutter_ui {
-        changed |= strip_shop_features(&mut value, 0);
-    }
-    if !changed {
+    let max_depth = if config.hide_profile_decorations || config.hide_server_tags {
+        16
+    } else {
+        8
+    };
+    if !filter_value(
+        &mut value,
+        config,
+        delta,
+        0,
+        max_depth,
+        config.server_boost,
+        config.declutter_ui,
+    ) {
         return Action::Pass;
     }
     serde_json::to_vec(&value).map_or(Action::Pass, Action::Replace)
 }
 
-fn may_have_cosmetics(data: &[u8]) -> bool {
-    const MARKERS: &[&[u8]] = &[
-        b"decoration",
-        b"collectible",
-        b"nameplate",
-        b"display_name_styles",
-        b"profile_effect",
-        b"theme_colors",
-        b"profile_frame",
-        b"primary_guild",
-        b"server_tag",
-        b"guild_tag",
-        b"clan_tag",
-        b"\"clan\"",
-        b"premium_",
-        b"GUILD_BOOST",
-        b"TIERLESS_BOOST",
-        b"boost_goal",
-        b"ROLE_SUBSCRIPTION",
-        b"GUILD_PRODUCTS",
-        b"CREATOR_STORE",
-        b"CREATOR_MONETIZATION",
-    ];
-    MARKERS
-        .iter()
-        .any(|needle| memchr::memmem::find(data, needle).is_some())
+fn may_have_cosmetics(data: &[u8], config: &Config) -> bool {
+    const DECO_MARKERS: &[u8] = b"\
+decoration\n\
+collectible\n\
+nameplate\n\
+display_name_styles\n\
+profile_effect\n\
+theme_colors\n\
+profile_frame";
+    const TAG_MARKERS: &[u8] = b"\
+primary_guild\n\
+server_tag\n\
+guild_tag\n\
+clan_tag\n\
+\"clan\"";
+    const BOOST_MARKERS: &[u8] = b"\
+premium_\n\
+GUILD_BOOST\n\
+TIERLESS_BOOST\n\
+boost_goal";
+    const SHOP_MARKERS: &[u8] = b"\
+ROLE_SUBSCRIPTION\n\
+GUILD_PRODUCTS\n\
+CREATOR_STORE\n\
+CREATOR_MONETIZATION";
+    (config.hide_profile_decorations && has_any_marker(data, DECO_MARKERS))
+        || (config.hide_server_tags && has_any_marker(data, TAG_MARKERS))
+        || (config.server_boost && has_any_marker(data, BOOST_MARKERS))
+        || (config.declutter_ui && has_any_marker(data, SHOP_MARKERS))
 }
 
-/// The guild's boost state, set to what an unboosted server reports, and the
-/// boost-only fields removed. The client renders the boost goal banner and the
-/// boost rows from this data, so the surface is gone even when an id matcher
-/// misses a new row.
-fn neutralize_boost(value: &mut Value, depth: u8) -> bool {
-    if depth > 8 {
+fn filter_value(
+    value: &mut Value,
+    config: &Config,
+    delta: bool,
+    depth: u8,
+    max_depth: u8,
+    boost: bool,
+    shop: bool,
+) -> bool {
+    if depth > max_depth {
         return false;
     }
-    let mut changed = false;
     match value {
-        Value::Object(object) => {
-            for (key, zero) in [
-                ("premium_tier", Value::from(0)),
-                ("premium_subscription_count", Value::from(0)),
-                ("premium_progress_bar_enabled", Value::from(false)),
-                ("premium_guild_since", Value::Null),
-            ] {
-                if let Some(slot) = object.get_mut(key) {
-                    if *slot != zero {
-                        *slot = zero;
+        Value::Object(object) => filter_object(object, config, delta, depth, max_depth, boost, shop),
+        Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                changed |= filter_value(item, config, delta, depth + 1, max_depth, boost, shop);
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+/// Neutralizes guild boost state, strips shop/monetization features and removes
+/// cosmetic fields in one pass over each JSON object.
+fn filter_object(
+    object: &mut serde_json::Map<String, Value>,
+    config: &Config,
+    delta: bool,
+    depth: u8,
+    max_depth: u8,
+    boost: bool,
+    shop: bool,
+) -> bool {
+    if object.is_empty() {
+        return false;
+    }
+    let do_deco = config.hide_profile_decorations;
+    let do_tags = config.hide_server_tags;
+    let do_boost = depth <= 8 && boost;
+    let do_shop = depth <= 8 && shop;
+    let mut changed = false;
+    let mut remove_any = false;
+
+    for (key, val) in object.iter_mut() {
+        let k = key.as_str();
+        if (do_deco && is_decoration_key(k))
+            || (do_tags && (is_server_tag_key(k) || (k == "clan" && is_clan_tag_value(val))))
+        {
+            // Missing optional fields in a user/member delta can mean "keep the
+            // old value". Emit null for the nullable models, but never invent a
+            // field or clear any field in an unrelated update without a match.
+            if delta && is_nullable_delta_key(k) {
+                if !val.is_null() {
+                    *val = Value::Null;
+                    changed = true;
+                }
+            } else {
+                remove_any = true;
+            }
+            continue;
+        }
+        if do_boost {
+            match k {
+                "premium_tier" | "premium_subscription_count" => {
+                    let zero = Value::from(0);
+                    if *val != zero {
+                        *val = zero;
                         changed = true;
                     }
+                    continue;
                 }
+                "premium_progress_bar_enabled" => {
+                    let off = Value::from(false);
+                    if *val != off {
+                        *val = off;
+                        changed = true;
+                    }
+                    continue;
+                }
+                "premium_guild_since" => {
+                    if !val.is_null() {
+                        *val = Value::Null;
+                        changed = true;
+                    }
+                    continue;
+                }
+                _ if is_boost_remove_key(k) => {
+                    remove_any = true;
+                    continue;
+                }
+                _ => {}
             }
-            for key in [
-                "premium_guild_badge",
-                "premium_guild_badge_asset",
-                "premium_guild_badge_sku",
-                "boost_goal",
-            ] {
-                changed |= object.remove(key).is_some();
-            }
-            if let Some(Value::Array(features)) = object.get_mut("features") {
+        }
+        if (do_boost || do_shop) && k == "features" {
+            if let Value::Array(features) = val {
                 let before = features.len();
                 features.retain(|feature| {
                     feature.as_str().is_none_or(|name| {
-                        !BOOST_FEATURES
-                            .iter()
-                            .any(|boost| name.eq_ignore_ascii_case(boost))
+                        !(do_boost && is_boost_feature(name))
+                            && !(do_shop && is_shop_feature(name))
                     })
                 });
                 changed |= features.len() != before;
             }
-            for child in object.values_mut() {
-                changed |= neutralize_boost(child, depth + 1);
-            }
         }
-        Value::Array(items) => {
-            for item in items {
-                changed |= neutralize_boost(item, depth + 1);
+    }
+
+    if remove_any {
+        let before = object.len();
+        object.retain(|key, val| {
+            let k = key.as_str();
+            if do_boost && is_boost_remove_key(k) {
+                return false;
             }
-        }
-        _ => {}
+            let cosmetic = (do_deco && is_decoration_key(k))
+                || (do_tags && (is_server_tag_key(k) || (k == "clan" && is_clan_tag_value(val))));
+            !cosmetic || (delta && is_nullable_delta_key(k))
+        });
+        changed |= object.len() != before;
+    }
+
+    for value in object.values_mut() {
+        changed |= filter_value(value, config, delta, depth + 1, max_depth, boost, shop);
     }
     changed
 }
-
-/// Removes the features that make the client advertise the shop, Server
-/// Subscriptions and creator monetization entries (the rows next to Browse
-/// Channels). Same list as the desktop loader's `SHOP_FEATURES`.
-fn strip_shop_features(value: &mut Value, depth: u8) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    let mut changed = false;
-    match value {
-        Value::Object(object) => {
-            if let Some(Value::Array(features)) = object.get_mut("features") {
-                let before = features.len();
-                features.retain(|feature| {
-                    feature.as_str().is_none_or(|name| {
-                        !SHOP_FEATURES
-                            .iter()
-                            .any(|shop| name.eq_ignore_ascii_case(shop))
-                    })
-                });
-                changed |= features.len() != before;
-            }
-            for child in object.values_mut() {
-                changed |= strip_shop_features(child, depth + 1);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                changed |= strip_shop_features(item, depth + 1);
-            }
-        }
-        _ => {}
-    }
-    changed
-}
-
-const SHOP_FEATURES: &[&str] = &[
-    "GUILD_PRODUCTS",
-    "GUILD_SHOP",
-    "SERVER_SHOP",
-    "CREATOR_STORE_PAGE",
-    "ROLE_SUBSCRIPTIONS_ENABLED",
-    "ROLE_SUBSCRIPTIONS_AVAILABLE_FOR_PURCHASE",
-    "CREATOR_MONETIZATION",
-    "CREATOR_MONETIZATION_ENABLED",
-];
-
-const BOOST_FEATURES: &[&str] = &[
-    "TIERLESS_BOOSTING",
-    "TIERLESS_BOOSTING_SYSTEM_MESSAGE",
-    "GUILD_BOOSTING",
-    "GUILD_BOOSTS",
-];
 
 fn is_clan_tag_value(value: &Value) -> bool {
     match value {
@@ -465,63 +546,13 @@ fn is_clan_tag_value(value: &Value) -> bool {
     }
 }
 
-fn strip_cosmetics_in_value(value: &mut Value, config: &Config, delta: bool, depth: u8) -> bool {
-    if depth > 16 {
-        return false;
-    }
-    match value {
-        Value::Object(object) => strip_cosmetics(object, config, delta, depth),
-        Value::Array(items) => {
-            let mut changed = false;
-            for item in items {
-                changed |= strip_cosmetics_in_value(item, config, delta, depth + 1);
-            }
-            changed
-        }
-        _ => false,
-    }
-}
-
 fn strip_cosmetics(
     object: &mut serde_json::Map<String, Value>,
     config: &Config,
     delta: bool,
     depth: u8,
 ) -> bool {
-    let mut changed = false;
-    let has_clan_tag = config.hide_server_tags && object.get("clan").is_some_and(is_clan_tag_value);
-    let mut clear = |key| {
-        // Missing optional fields in a user/member delta can mean "keep the
-        // old value". Emit null for the nullable models, but never invent a
-        // field or clear any field in an unrelated update without a match.
-        if delta && matches!(key, "primary_guild" | "avatar_decoration_data" | "collectibles"
-            | "display_name_styles" | "clan")
-        {
-            if let Some(value) = object.get_mut(key).filter(|v| !v.is_null()) {
-                *value = Value::Null;
-                changed = true;
-            }
-        } else {
-            changed |= object.remove(key).is_some();
-        }
-    };
-    if config.hide_profile_decorations {
-        for &key in DECORATION_KEYS {
-            clear(key);
-        }
-    }
-    if config.hide_server_tags {
-        for &key in SERVER_TAG_KEYS {
-            clear(key);
-        }
-        if has_clan_tag {
-            clear("clan");
-        }
-    }
-    for value in object.values_mut() {
-        changed |= strip_cosmetics_in_value(value, config, delta, depth + 1);
-    }
-    changed
+    filter_object(object, config, delta, depth, 16, false, false)
 }
 
 /// Cleans every `url`-shaped string in an embed object, including the nested
@@ -536,9 +567,8 @@ fn clean_urls(value: &mut Value, depth: u8) -> bool {
             for (key, child) in object {
                 if key.ends_with("url") {
                     if let Value::String(url) = child {
-                        let clean = clean_url(url);
-                        if clean.as_ref() != url.as_str() {
-                            *url = clean.into_owned();
+                        if let Cow::Owned(clean) = clean_url(url) {
+                            *url = clean;
                             changed = true;
                         }
                         continue;
@@ -561,37 +591,45 @@ fn clean_urls(value: &mut Value, depth: u8) -> bool {
 
 /// Cleans the links in a message body and leaves the rest of the text alone.
 fn clean_text(text: &str) -> Cow<'_, str> {
-    if !text.contains("http") {
+    if !crate::has_ignore_ascii_case(text.as_bytes(), b"http") {
         return Cow::Borrowed(text);
     }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = find_url(rest) {
-        out.push_str(&rest[..start]);
-        let tail = &rest[start..];
-        let end = tail
+    let mut out: Option<String> = None;
+    let mut copied_up_to = 0usize;
+    let mut scan_from = 0usize;
+    while let Some(rel) = find_url(&text[scan_from..]) {
+        let start = scan_from + rel;
+        let tail = &text[start..];
+        let end_rel = tail
             .find(|c: char| {
                 c.is_whitespace() || matches!(c, '>' | ')' | ']' | '"' | '\'' | '`')
             })
             .unwrap_or(tail.len());
-        let (url, punctuation) = split_punctuation(&tail[..end]);
-        out.push_str(&clean_url(url));
-        out.push_str(punctuation);
-        rest = &tail[end..];
+        let (url, punctuation) = split_punctuation(&tail[..end_rel]);
+        if let Cow::Owned(clean) = clean_url(url) {
+            let buf = out.get_or_insert_with(|| String::with_capacity(text.len()));
+            buf.push_str(&text[copied_up_to..start]);
+            buf.push_str(&clean);
+            buf.push_str(punctuation);
+            copied_up_to = start + end_rel;
+        }
+        scan_from = start + end_rel;
     }
-    out.push_str(rest);
-    if out == text {
-        Cow::Borrowed(text)
-    } else {
-        Cow::Owned(out)
+    match out {
+        Some(mut buf) => {
+            buf.push_str(&text[copied_up_to..]);
+            Cow::Owned(buf)
+        }
+        None => Cow::Borrowed(text),
     }
 }
 
 fn find_url(text: &str) -> Option<usize> {
+    let lower = text.to_ascii_lowercase();
     let mut found = None;
     for scheme in ["http://", "https://"] {
         let mut from = 0;
-        while let Some(at) = text[from..].find(scheme) {
+        while let Some(at) = lower[from..].find(scheme) {
             let at = from + at;
             let boundary = at == 0
                 || !text[..at]
@@ -609,51 +647,48 @@ fn find_url(text: &str) -> Option<usize> {
 }
 
 fn split_punctuation(url: &str) -> (&str, &str) {
-    let mut end = url.len();
-    while let Some((at, _)) = url[..end].char_indices().next_back() {
-        if matches!(url.as_bytes()[at], b'.' | b',' | b'!' | b'?' | b';' | b':') {
-            end = at;
-        } else {
-            break;
-        }
+    let bytes = url.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && matches!(bytes[end - 1], b'.' | b',' | b'!' | b'?' | b';' | b':') {
+        end -= 1;
     }
     url.split_at(end)
 }
 
 fn clean_url(url: &str) -> Cow<'_, str> {
-    let Some((base, query)) = url.split_once('?') else {
+    let Some((base, rest)) = url.split_once('?') else {
         return Cow::Borrowed(url);
     };
-    let (query, fragment) = query
-        .split_once('#')
-        .map_or((query, ""), |(query, fragment)| (query, fragment));
-    let host = base
+    let (query, fragment) = rest.split_once('#').unwrap_or((rest, ""));
+    let authority = base
         .split_once("://")
-        .map_or("", |(_, rest)| rest.split('/').next().unwrap_or_default())
-        .to_ascii_lowercase();
-    let mut removed = false;
-    let kept = query
-        .split('&')
-        .filter(|pair| {
-            let key = pair
-                .split('=')
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            let keep = !is_tracking(&key, &host);
-            if !keep {
-                removed = true;
-            }
-            keep
-        })
-        .collect::<Vec<_>>();
-    if !removed && fragment.is_empty() {
+        .map_or("", |(_, tail)| tail.split('/').next().unwrap_or_default());
+    let host = {
+        let without_user = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        let without_port = without_user
+            .rsplit_once(':')
+            .filter(|(_, port)| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()))
+            .map_or(without_user, |(host, _)| host);
+        without_port.trim_end_matches('.')
+    };
+    if !query.split('&').any(|pair| {
+        let key = pair.split('=').next().unwrap_or_default();
+        is_tracking(key, host)
+    }) {
         return Cow::Borrowed(url);
     }
-    let mut clean = base.to_owned();
-    if !kept.is_empty() {
-        clean.push('?');
-        clean.push_str(&kept.join("&"));
+    let mut clean = String::with_capacity(url.len());
+    clean.push_str(base);
+    let mut sep = '?';
+    for pair in query.split('&') {
+        let key = pair.split('=').next().unwrap_or_default();
+        if !is_tracking(key, host) {
+            clean.push(sep);
+            clean.push_str(pair);
+            sep = '&';
+        }
     }
     if !fragment.is_empty() {
         clean.push('#');
@@ -663,40 +698,59 @@ fn clean_url(url: &str) -> Cow<'_, str> {
 }
 
 fn is_tracking(key: &str, host: &str) -> bool {
-    if key.starts_with("utm_") {
+    const TRACKING_ITEMS: &[&str] = &[
+        "_hsenc",
+        "_hsmi",
+        "dclid",
+        "fbclid",
+        "gbraid",
+        "gclid",
+        "igshid",
+        "mc_cid",
+        "mc_eid",
+        "msclkid",
+        "oly_anon_id",
+        "oly_enc_id",
+        "rb_clickid",
+        "srsltid",
+        "ttclid",
+        "twclid",
+        "vero_id",
+        "wbraid",
+        "wickedid",
+        "yclid",
+    ];
+    const TRACKING: (
+        [u8; crate::packed_len(TRACKING_ITEMS)],
+        [u16; TRACKING_ITEMS.len() + 1],
+    ) = crate::pack_sorted(TRACKING_ITEMS);
+    if crate::starts_with_ignore_ascii_case(key, "utm_") {
         return true;
     }
-    if matches!(
-        key,
-        "fbclid"
-            | "gclid"
-            | "dclid"
-            | "gbraid"
-            | "wbraid"
-            | "msclkid"
-            | "igshid"
-            | "twclid"
-            | "ttclid"
-            | "yclid"
-            | "srsltid"
-            | "mc_cid"
-            | "mc_eid"
-            | "_hsenc"
-            | "_hsmi"
-            | "vero_id"
-            | "oly_anon_id"
-            | "oly_enc_id"
-            | "wickedid"
-            | "rb_clickid"
-    ) {
+    if key.len() > 11 {
+        return false;
+    }
+    let mut low = [0u8; 11];
+    for (dst, &src) in low.iter_mut().zip(key.as_bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    let key = &low[..key.len()];
+    if crate::packed_contains_lower(key, &TRACKING.0, &TRACKING.1) {
         return true;
     }
     // `si`, `ref` and `source` are ordinary query keys on most sites; only
     // drop them where they are share-tracking parameters.
-    matches!(key, "si" | "ref" | "ref_src" | "source")
-        && (host == "youtu.be"
-            || host.ends_with("youtube.com")
-            || host.ends_with("instagram.com"))
+    matches!(key, b"si" | b"ref" | b"ref_src" | b"source")
+        && (host.eq_ignore_ascii_case("youtu.be")
+            || host_matches(host, "youtube.com")
+            || host_matches(host, "instagram.com"))
+}
+
+fn host_matches(host: &str, domain: &str) -> bool {
+    host.eq_ignore_ascii_case(domain)
+        || host.len() > domain.len()
+            && host.as_bytes()[host.len() - domain.len() - 1] == b'.'
+            && host[host.len() - domain.len()..].eq_ignore_ascii_case(domain)
 }
 
 #[cfg(test)]
@@ -720,6 +774,14 @@ mod tests {
             clean_text("https://youtu.be/abc?si=share&t=4"),
             "https://youtu.be/abc?t=4"
         );
+        assert_eq!(
+            clean_text("https://YOUTU.BE/abc?UTM_Source=x&SI=share&FbClid=1&t=4#sec"),
+            "https://YOUTU.BE/abc?t=4#sec"
+        );
+        assert!(matches!(
+            clean_text("clean https://example.com/a?id=1#frag"),
+            Cow::Borrowed(_)
+        ));
         assert_eq!(clean_text("no links"), "no links");
     }
 

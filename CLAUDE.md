@@ -1,8 +1,9 @@
 # CLAUDE.md
 
 Sleepy patches the Discord Android client with a native Rust sink. The target
-is Discord 360.0 Alpha (360200) on arm64. Read `AGENTS.md` for the hard rules;
-this file is the fast path for daily work.
+is the current Android build pinned in `discord/patches/manifest.json`
+(arm64). Read `AGENTS.md` for the hard rules; this file is the fast path for
+daily work.
 
 ## Non-negotiables
 
@@ -28,20 +29,19 @@ this file is the fast path for daily work.
 # Native sink, helper dex, tests and lint
 discord/tools/build-quiet.sh
 
-# Unsigned APK from the decoded 360.0 tree
-discord/scripts/02-patch.sh discord/build/360200
-discord/scripts/03-build.sh discord/build/360200 \
-  discord-alpha-360.0-patched
+# Unsigned APK from the decoded target tree
+discord/scripts/02-patch.sh discord/build/android
+discord/scripts/03-build.sh discord/build/android
 
 # Only with the phone connected: sign and install over the existing app
 PATH="$HOME/.local/opt/platform-tools:$PATH" \
-  NAME=discord-alpha-360.0-patched-phone-signed.apk \
+  NAME=discord-patched-phone-signed.apk \
   discord/tools/install-phone.sh \
-  discord/build/360200/out/discord-alpha-360.0-patched-unsigned.apk
+  discord/dist/discord-patched-unsigned.apk
 ```
 
 `02-patch.sh` runs `core.py`, `blocklist.py`, `phoenix.py`, `keychain.py`,
-`libapp-gate.py`, `native-sink.py`, `settings.py` and `system-font.py`. `settings.py` compiles
+`libapp-gate.py`, `build-expiry.py`, `native-sink.py`, `settings.py` and `system-font.py`. Target metadata lives in `manifest.json` (`target`) and is read through `target.py`. `settings.py` compiles
 the settings activity into the next free `classesN.dex`; `system-font.py` patches Phoenix's
 Typeface resolver.
 
@@ -62,9 +62,9 @@ Typeface resolver.
 ## Android specifics
 
 - The sink verifies the host build ID and the gateway registry anchor in
-  `PHXPLUG-CONFIG2`; on 360200 the anchor comes from `READY_SUPPLEMENTAL`
-  because `MESSAGE_CREATE` and `MESSAGE_UPDATE` are absent. A mismatch runs
-  without gateway filters.
+  `PHXPLUG-CONFIG2`; the target manifest records the current anchor and its
+  event (`READY_SUPPLEMENTAL` when `MESSAGE_CREATE` is absent). A mismatch
+  runs without gateway filters.
 - UI promos are matched by exact accessibility id, family prefix or a
   multi-word label. Never add a single-word label such as `Shop`; it hides real
   channels. Single-word ids such as `Shop` and `Quests` are the Settings rows.
@@ -79,8 +79,12 @@ Typeface resolver.
   abort the RenderThread in `AutoBackendTextureRelease` when HWUI releases
   Discord's video TextureView layer. If that returns, capture a device trace
   before restoring a workaround.
-- Notifications are Discord's own. The sink does not show in-app toasts or
-  hook `READY`/`RELATIONSHIP_ADD`.
+- Notifications are Discord's own FCM path. Firebase Installations and
+  Remote Config hosts stay reachable, absent from both the OkHttp interceptor
+  blocklist and the sink host blocklist, and the manifest keeps
+  `POST_NOTIFICATIONS`, `PhoenixPushService` and `FirebaseMessagingService`.
+  The gateway hooks `READY` and `RELATIONSHIP_ADD` only to strip cosmetic
+  fields; the sink shows no in-app toasts.
 - `03-build.sh` keys apktool's staging tree to `tools/tree_manifest.py`; an
   unchanged decoded tree reuses it, while a changed or deleted file clears it.
   `libplg.so` and `build/` are not in the key.
@@ -92,10 +96,11 @@ cargo test -p quiet
 cargo clippy -p quiet --no-deps -- -D warnings
 discord/tools/smali-check.sh <file.smali>
 discord/tools/check-no-js.sh <apk>
+discord/tools/check-upgrade.sh discord/build/android
 ```
 
-On device: check `versionCode=360200`, allowlisted `PhoenixJS` diagnostics,
-`quiet: system font active`, `quiet: collapsed N promotion node(s)`, and that
+On device: check the target `versionCode`,  allowlisted `PhoenixJS` diagnostics,
+`quiet: system font active`, `quiet: collapsed <N> UI node(s)`, and that
 **Settings > Sleepy settings** opens the AMOLED activity.
 
 ## Skill

@@ -85,9 +85,15 @@ REF_RE = re.compile(
 
 
 def run_asc(*args):
-    proc = subprocess.run(
-        [ASC, *args], capture_output=True, text=True, timeout=300
-    )
+    try:
+        proc = subprocess.run(
+            [ASC, *args], capture_output=True, text=True, timeout=300
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SystemExit(f"ASC failed: {exc}") from exc
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or "no output"
+        raise SystemExit(f"ASC exited {proc.returncode}: {detail[:300]}")
     return proc.stdout
 
 
@@ -124,7 +130,10 @@ def find_callers(apk, desc, method):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("apk")
     ap.add_argument(
         "--json", action="store_true", help="machine-readable output"

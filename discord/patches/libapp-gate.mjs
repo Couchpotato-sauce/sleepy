@@ -1,21 +1,26 @@
-// Open the Phoenix access gate in 360200's libapp.so.
+// Open the Phoenix access gate in the current Android target's libapp.so.
 //
-// 360200 carries both 2026-11-phoenix-app-access and the desktop rollout
-// experiment, and inlines the grant branch: an ADRP+ADD loads the experiment
-// string, a B.EQ jumps to it, then `mov w8,#2` and a nearby `strb w8,[xN]`
-// grant access. The branch at 0x2793a10 is replaced with NOP. When the
-// prologue or experiment check changes, the same shape finder matches exactly
-// one branch or fails closed. Earlier evaluator-based patches are removed:
-// older versions are not supported.
+// The target carries the app-access and desktop-rollout experiments and
+// inlines the grant branch: an ADRP+ADD loads the experiment string, a B.EQ
+// jumps to it, then `mov w8,#2` and a nearby `strb w8,[xN]` grant access. The
+// branch at the target RVA is replaced with NOP. When the prologue or
+// experiment check changes, the same shape finder matches exactly one branch
+// or fails closed. Older evaluator-based patches are not supported.
 import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
-// The inline gate branch in stock 360200 libapp.so and the NOP written over it.
-const INLINE_GATE_RVA = 0x2793a10;
-const INLINE_GATE_STOCK = 0x54000140;
+const manifest = JSON.parse(
+  fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'),
+);
+const gate = manifest.target.access_gate;
+// The inline gate branch in stock libapp.so and the NOP written over it.
+const INLINE_GATE_RVA = Number(gate.rva);
+const INLINE_GATE_STOCK = Number(gate.stock);
 const NOP = 0xd503201f;
-const EXPERIMENT = '2026-11-phoenix-app-access';
-const ROLLOUT = '2026-12-phoenix-app-access-desktop';
+const EXPERIMENT = gate.experiment;
+const ROLLOUT = gate.rollout;
+const EXPECTED_BUILD_ID = manifest.target.libapp_build_id;
 // The inline grant: `mov w8,#2` followed by `strb w8,[xN,#imm]`.
 const GRANT_MOVE = 0x52800048;
 const GRANT_STORE_MASK = 0xffc0001f;
@@ -138,13 +143,36 @@ async function main() {
     for (const site of found) console.log(`[SCAN] branch @ 0x${site.toString(16)}`);
     return;
   }
-  let changed = false;
+  const note = elf.sec['.note.gnu.build-id'];
+  if (!note || note.size < 12) {
+    console.error('[FAIL] libapp.so has no GNU build ID note');
+    process.exit(1);
+  }
+  const noteView = new DataView(u8.buffer, u8.byteOffset + note.off, note.size);
+  const namesz = noteView.getUint32(0, true);
+  const descsz = noteView.getUint32(4, true);
+  const noteType = noteView.getUint32(8, true);
+  const descOff = 12 + Math.ceil(namesz / 4) * 4;
+  if (noteType !== 3 || descOff + descsz > note.size ||
+      Buffer.from(u8.subarray(note.off + 12, note.off + 12 + namesz)).toString('binary') !== 'GNU\0') {
+    console.error('[FAIL] libapp.so build ID note is malformed');
+    process.exit(1);
+  }
+  const buildId = Buffer.from(u8.subarray(note.off + descOff, note.off + descOff + descsz)).toString('hex');
+  if (buildId !== EXPECTED_BUILD_ID) {
+    console.error(`[FAIL] libapp.so build ID ${buildId || 'missing'} does not match the current target`);
+    process.exit(1);
+  }
   const text = elf.sec['.text'];
   if (!text) {
     console.error('[FAIL] libapp.so has no .text');
     process.exit(1);
   }
   if (elf.u32(INLINE_GATE_RVA) === NOP) {
+    if (elf.u32(INLINE_GATE_RVA + 4) !== GRANT_MOVE) {
+      console.error('[FAIL] libapp.so has an unexpected instruction after the NOP gate');
+      process.exit(1);
+    }
     console.log(`[OK] inline access grant already skipped @ 0x${INLINE_GATE_RVA.toString(16)}`);
     return;
   }
@@ -165,18 +193,17 @@ async function main() {
     process.exit(1);
   }
   elf.write(INLINE_GATE_RVA, [NOP]);
-  changed = true;
   console.log(`[OK] inline access grant skipped @ 0x${INLINE_GATE_RVA.toString(16)}`);
-  if (!changed) {
-    return;
-  }
-  const tmp = `${libPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const tmp = `${libPath}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+  let created = false;
   try {
     const mode = fs.statSync(libPath).mode;
     fs.writeFileSync(tmp, u8, { mode, flag: 'wx' });
+    created = true;
     fs.renameSync(tmp, libPath);
+    created = false;
   } catch (err) {
-    fs.rmSync(tmp, { force: true });
+    if (created) fs.rmSync(tmp, { force: true });
     throw err;
   }
 }

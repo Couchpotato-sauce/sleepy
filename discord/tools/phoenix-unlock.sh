@@ -7,9 +7,9 @@
 # keeps it out of the repository (it has no license file) and pins the exact
 # commit the pipeline was verified against.
 #
-# Usage: phoenix-unlock.sh <version-dir> [extra node-build arguments]
-#   <version-dir>/apk/extracted/ must hold base.apk and config.*.apk.
-#   Writes <version-dir>/apk/unlocked.apk.
+# Usage: phoenix-unlock.sh <build-dir>
+#   <build-dir>/apk/extracted/ must hold base.apk and config.*.apk.
+#   Writes <build-dir>/apk/unlocked.apk.
 #
 # Environment:
 #   PHOENIX_ABI   arm64_v8a (the only supported ABI)
@@ -25,7 +25,7 @@ REPO="https://github.com/mantikafasi/phoenix-unlock"
 # (it patches every boolean candidate instead of requiring exactly one).
 COMMIT="5bda2a9107d93db9f0b45667f1265d84b76678b0"
 
-VDIR="$(cd "${1:?usage: phoenix-unlock.sh <version-dir>}" && pwd)"
+VDIR="$(cd "${1:?usage: phoenix-unlock.sh <build-dir>}" && pwd)"
 shift || true
 APK="$VDIR/apk/extracted"
 OUT="$VDIR/apk/unlocked.apk"
@@ -69,8 +69,8 @@ fi
 git -C "$DEST" reset --hard --quiet "$COMMIT"
 git -C "$DEST" clean -fdq
 
-# The pinned upstream patcher no longer finds the host access anchors. 360.0
-# keeps the gate in libapp.so's `2026-11-phoenix-app-access` evaluator, which
+# The pinned upstream patcher no longer finds the host access anchors. The
+# current target keeps the gate in libapp.so's `2026-11-phoenix-app-access` evaluator, which
 # libapp-gate.py opens after this stage; it also has no MESSAGE_CREATE registry
 # slot. Apply the tracked patches so the host patcher skips absent anchors and
 # leaves the plugin gateway anchor at zero; the dex PhoenixLaunch patch still
@@ -79,7 +79,8 @@ git -C "$DEST" clean -fdq
 for patch in \
   phoenix-unlock-optional-host.patch \
   phoenix-unlock-short-rename.patch \
-  phoenix-unlock-optional-registry.patch; do
+  phoenix-unlock-optional-registry.patch \
+  phoenix-unlock-dex.patch; do
   PATCH_FILE="$TOOLS/../patches/native/$patch"
   [ -f "$PATCH_FILE" ] || {
     echo "[phoenix-unlock] missing tracked patch $patch" >&2

@@ -18,23 +18,69 @@ Write entries for the reader, not for the author:
 
 ### Fixed
 
-- Your Android call switch and voice settings drawer stay drawn: the sink treats the native `voice-panel-*`, `voice-dock-*`, `voice-drawer-*`, `voice-pip-*`, `prejoin-*` and `activity-panel-*` ids as call surfaces and forwards their batches untouched, so tapping another call or opening the drawer cannot detach or grey its fill. The unsigned APK is `5f83cae0…` (241,457,798 bytes). See the [call-switch note](reference/android-call-switch-drawer-2026-12-14.md).
-- Your Android call look-alikes stay filterable while live call surfaces stay protected: call ids now match complete components, so unrelated names such as `invoice-card` and `callListener` do not take the call path.
-- Your Android standalone prejoin, activity panel and drawer batches stay drawn: the sink scans those batches for call markers, flags `voice-sheet`, `voice-overlay`, `panel-drawer`, `drawer-settings` and `voice-tile` in its tree, and drops a stale hide when a reused id becomes a call surface.
-- Your Android native PiP works again: both activities enable `supportsPictureInPicture` and the stock native PiP transition stays untouched, so the in-call PiP button and the ongoing call notification use Discord's own PiP path.
-- Your Android call stage stays drawn when you switch calls: the sink treats the `stage-call-*`, `voice-stage*` and `call_stage` ids as call surfaces, so their batches are forwarded and their children are never detached while the video surface is live.
+- Your Android home screen now filters server tags, Orbs, Quests and other bloat again: ordinary 360.5 home nodes with `activity-panel` IDs, array-valued Motion portal props or the generic `voice-dock` shell no longer disable the UI filter for the whole startup batch.
+- Your Android client launches Phoenix on 360.5 again: the Dex patch now forces both `PhoenixLaunch` `(Context)Z` launch gates and pads the rest of each method with `nop`, so the Android 17 verifier accepts it and both foreground and push paths take Phoenix.
+- Your Android plugin gateway filters load on 360.5: the sink reads the in-memory GNU build ID note fields at word offsets again, so the host build ID matches `PHXPLUG-CONFIG2`.
+- Your rebuilt Android APK is signed on the phone and installed over `com.discord` at `versionCode=360205`; launch logs show 91 gateway events hooked, the bridge re-bound, Google Sans active and no `UI filtering off` lines.
+- Your Android notifications work again: Firebase Installations and Remote Config stay reachable in both the OkHttp interceptor and the native sink host table, and the manifest keeps the push service, messaging service and permissions.
+- Your Android client now preserves 360205 wire op 12 (`ChildSubset` / handedOn) without discarding the UI batch, and treats a subset naming a call path as a call surface.
+- Your Android client no longer disconnects after the 360205 build expires: the `libapp.so` expiry state function returns the not-expiring tag.
+- Your Android PiP hosts and video tile overlay portals stay protected from late promos and collapse.
+- Your Android hidden spacers and all-cosmetic wrappers are restored when they become a fill or gain real content, and stopped animations no longer overwrite newer playback state.
+- Your Android filter stop paths restore host-side hidden layout overrides, and all-switches-off settings handling no longer truncates over-cap batches, wraps full prop counts or rewires call controls.
+- Your Android recycled promo ids clear their old classification when they gain a new primary id, so a call view that reuses one is not hidden again.
+- Your Android recycled content and settings nodes clear stale cosmetic hidden flags, and recreating or renaming the only decoration in a collapsed wrapper reopens both child lists.
+- Your Android filter stop recovery leaves a leading `Root(0)` reset first instead of prepending a resync the reset would discard.
+- Your Android chat keeps APP, BOT, SYSTEM and OP badges while server tags stay hidden: only the three clan-tag getters and two profile-decoration getters consult `nativeCosmeticFlags`, and the generic `Message.getTag*` getters stay stock. The upgrade check asserts both the gated and untouched bodies.
+- Your Android chat hides server tags inside forum channels too while forum tag pills and pickers stay visible.
+- Your Android UI hides Orb wallets, quest docks, bounties, Powerups upsells, guild profile and cap upsells, emoji and sticker offers, referral banners and coachmarks; passkey, connection, activity-sharing and subscription-management dialogs stay visible, and row or message ids override promo matching across every id property.
+- Your Android call soundboard and premium stream upsell surfaces stay protected like other voice surfaces.
+- Your Android window no longer turns black after Discord promotes the active root, because the root is excluded from every hide pass and restored without dropping its visibility.
+- Your Android child-list resyncs keep deleted ids for Discord's indexed edits, revive restores parent links after the whole subtree returns, and migration to a call path keeps a shortened list translatable until a complete list arrives.
+- Your Android hidden animations and media restore their original playback flags when they enter a call or revive, and a Java `applyOps` exception clears the mirror and stops rewriting.
+- Your Android bridge filters skip reflection for every non-host JNI call once both host method ids are known, use Acquire/Release ordering, and check for a Java exception after `applyOps`.
+- Your upgrade check now verifies all 66 UI prop slots plus haptic slots against 360201's table, the live `voice/l6`/`voice/na`/`c6/b1` video path and PiP manifest, exact smali and compiled DEX accessor bodies, and that packaged native libs match the decoded tree.
+- Your Android call user sheet, focus card, stream tiles and voice panel ids stay protected from cosmetic filtering, and the upgrade suite now covers the 360.1 tag accessors.
+- Your Android client now targets Discord 360.1 Alpha (`360201`) only: the `libapp.so` inline access gate at `0x2caf470` and external-reports host at `0x320748` are patched alongside the wasm host, and the 360200 tree, tracker downloads and dist artifacts are removed.
+- Your call user sheet, focus card, stream/stage tiles, drawers, docks, panels and soundboard-nitro surfaces now stay protected while you switch calls; `sharedPresenter`, `cameraZoomSlot` and `surfaceView` count as call surfaces, and a closed menu never stays hidden after its view is deleted and revived.
+- Your server names and headers keep their state when Discord promotes a non-zero root or deletes one sibling: promoted roots are never replayed into an old child list, stale parents restore only live children, and a poisoned UI mirror stops filtering instead of reusing damaged state.
+- Your **Sleepy settings** row stays reachable during an active call and when every UI switch is off, and its bold/semibold text weights render with the requested CSS weight again.
+- Your external-reports host is rewritten in `libapp.so` too; Firebase Installations and Remote Config stay reachable for push notifications.
+- Your upgrade checks now run `tools/check-upgrade.sh`, which fails on missing patch outcomes, live reports hosts or manifest regressions.
+- When you switch calls, Sleepy skips cosmetic changes to batches that move video tiles, their containers, or their overlay slots. See the [call-switch evidence and pending device checks](reference/android-call-switch-drawer-2026-12-14.md#live-captures-at-194338-and-194533-cet).
+- If Discord reuses a hidden view for your call, Sleepy restores its original visibility, dimensions, and position in the child list.
+- Hiding a decoration preserves the animation data that later updates in your screen transition can reference.
+- Your Android chat composer no longer shows the Nitro gift button: the promo matcher checks accessibility, native and generic ids, covers the 360200 `gift-button`, `gift-slot`, `gift_icon_coachmark` and `gift-intent` ids and the Gift labels, and keeps gift pickers, `settings.gift_inventory` and gift-named rows visible.
+- Your Android profile, member and voice rows no longer show leftover server-tag chiplets and tags: the matcher covers the 360200 `server-tag-row-chiplet`, templated `server-tag-*`/`guild-tag-*`, `primary_guild` hint and bare `tag` child ids while tag search, pickers, management rows and role, bot and forum tags stay visible.
+- Your prejoin screen, call stage, dock, and voice settings drawer are excluded from cosmetic filtering.
+- You can still filter unrelated items with names such as `invoice-card` and `callListener`.
+- Your PiP button and call notification use Discord's native picture-in-picture transition.
 - Your Android access gate falls back to the inlined grant branch when the evaluator prologue changes: the patcher finds the experiment-string `ADRP+ADD`, the `B.EQ`, the `mov w8,#2` grant and its store, and fails closed on zero or multiple matches.
-- Your Android call screen no longer resets when a call panel opens: the sink clears its UI mirror only on root `0`, because the host resets its view map and child cache only for that root and keeps both for a non-zero overlay root.
-- Switching calls no longer throws `childEdits past view` and leaves a black screen: a call batch's edit to a child list the filter shortened is now sent as the full children op the host would build itself.
+- Opening a call panel keeps your existing view and child lists until Discord resets the root.
+- When you switch calls, Sleepy restores shortened child lists before Discord uses their original indices again.
 - The sink stops UI filtering when it cannot mirror a batch, instead of rewriting a later child list against a stale mirror.
 
-### Changed
 
-- Your Android client runs Discord 360.0 Alpha (`360200`) on arm64: the inline `libapp.so` access grant at `0x2793a10` is skipped, the OkHttp profile follows `m90`/`r90`/`ne`, the suite applies 64 targets with no failures, and the unsigned APK is `5f83cae0…` (241,457,798 bytes). See the [360200 note](reference/android-360200-2026-12-14.md) and [call-switch note](reference/android-call-switch-drawer-2026-12-14.md).
-- **Your rebuilt 360200 APK is phone-signed and installed.** Sleepy Signer used `CN=sleepy`; the signed copy is `b7824508…` (242,644,536 bytes), installed over `com.discord` at `versionCode=360200`.
-- **Only Discord 360.0 (`360200`) is supported now.** The 359209 working tree, tracker downloads and dist artifacts are removed; the patch suite accepts 360200 only and older dated notes stay as history.
+- **Your call, video and PiP batches now forward however Discord capitalises or spells their ids.** The surface check ignores ASCII case and matches both hyphenated and unseparated forms, so `CallView` and `call-view` both pass through a hide.
+- **A batch with too many props no longer leaves your UI mirror half-updated.** The check runs before the mirror is touched, and the forwarded frame matches what the mirror recorded.
+- **A streaming parent keeps all of its children, and a hidden media node keeps its source.** Detaching or media-stripping now skips stream surfaces, while profile and row tag gaps still collapse.
+- **A reused settings-row id no longer rewrites an unrelated node.** A fresh node that reuses the Sleepy row's id clears the stale row instead of taking its label.
+- **The server-tag word and its gap stay hidden in your profile.** Cosmetic ids no longer mark a profile, card or row surface, so the tag pill's row-sized text reaches the tag-text check instead of being treated as profile content. The profile-header regression test fails on the old guard and passes now; the animated-decoration check still needs a visual pass. See the [358.4 note](reference/android-358204-2026-12-04.md).
+- **The phone installer no longer pulls a half-written APK.** It waits 30 s of stable Sleepy Signer output instead of 10 s, which covers the pause before the trailing signature block.
+### Changed
+- Your Android target is generic: `patches/manifest.json` carries the current package, versionCode, build IDs and obfuscation profiles, the tree is `discord/build/android`, outputs are `discord-patched-*`, and the patch suite accepts only that target.
+- Your Android APK is 4.3 MB smaller because smali is decoded without debug info; native libraries stay stored and 16 KiB aligned with `extractNativeLibs="false"`, so installs do not extract another 145.5 MB.
+- Your Android sink is hardened at JNI, ELF and filter boundaries: null/overflow guards, fail-closed replacements, panic-safe handler state, bounded ELF tables, case-insensitive invoke and ClearURLs matching, and a 250,000-value decoder budget.
+- Your Android patch and signing gates rewrite the OTA and reports hosts to reserved `.invalid` names, reject extra/symlinked splits, verify signed payloads and alignment, and no-debug decode keeps the keychain and font patches working.
+
+- Your Android declutter now hides profile and account popout dividers, composer gift and voice-message controls, and voice participant summaries while keeping ordinary dividers, voice-message playback and call panels.
+- Your Android build targets the current Android target in `patches/manifest.json` (Discord 360.5 Alpha, versionCode 360205) arm64 only: the `n90` OkHttp profile, inline access grant at `0x32224ec`, external-reports host, build-expiry bypass at `0xdcec84` and `READY_SUPPLEMENTAL` gateway anchor `0x7ab9b0` are ported; the staged unsigned APK is `4abb3117…` (238,004,407 bytes), template sink `d1804248…` (566,336 bytes) and packaged sink `3a95da3a…` (566,336 bytes). The 360201 tree, tracker download and dist artifacts are removed. See the [target note](reference/android-target-2026-12-18.md) and [audit](reference/android-audit-2026-12-18.md).
+- Your Android build is Discord 360.1 Alpha (`360201`) arm64 only: unsigned APK `ac52ff75…` (241,485,108 bytes) staged in `dist/`, template sink `b0658295…` (550,392 bytes), packaged sink `153de740…`, 117 quiet tests and 6 hook tests. The 360200 build, tracker downloads and old dist artifacts are removed; older dated notes stay as history. See the [360201 note](reference/android-360201-2026-12-15.md) and [telemetry audit](reference/telemetry-audit-2026-12-15.md).
+- Your Android sink is 9.1% smaller and faster to filter: packed matcher tables replace pointer arrays and linear scans, the embedded helper dex drops from 12,328 to 2,384 bytes, unused `serde` and dead matcher/helper paths are removed, and the hot UI, invoke, URL and gateway paths allocate less.
+- Your hidden decorations that later become call media restore their original image and animation properties, and an overflowed filter batch resyncs shortened child lists before stopping instead of leaving the host mirror partial.
+- Your Android devsupport FrameTimingsObserver listener is a no-op, and the upgrade gate checks the live `voice/l6`/`voice/na`/`c6/b1` video path and React masked shape, `q3.smali` ProductionWrite commits and telemetry invariants.
+- The earlier 360201 build `714f2bba…` (242,662,130 bytes) was signed on the phone with Sleepy Signer and installed over `com.discord`; startup verified 91 gateway events hooked, zero `UI filtering off` lines, the bridge bound, and Google Sans loaded. The rebuilt unsigned APK `ac52ff75…` is staged in `dist/` and still needs on-device signing and install once ADB returns; the call-switch visual matrix remains pending.
 - Your Android profile no longer shows the Checkpoint 2026 entry, card, share card, tabs or spinner: the promo matcher covers `CheckpointProfileEntrypoint` and the wider checkpoint id family, and keeps unrelated names like `checkpointed` visible.
-- Your Android client no longer turns black when you switch calls: the manifest's PiP-off build now skips the native PiP entry and rejects the React PiP request after cleaning its cover, call/PiP UI ids are protected from cosmetic hides, and forwarded call batches still update the UI mirror so later marker-less updates cannot blank a tile.
 - **Your patch suite writes each decoded file atomically and the network blocklist cannot be skipped.** A crash keeps the old smali file, a pre-created symlink is replaced instead of followed, and a missing blocklist fails the build instead of reporting success. The gate patch uses an exclusive random temp file.
 - **Your sink builds against patched serde crates.** serde_json 1.0.157 and serde 1.0.230 replace the vulnerable 1.0.154 and yanked 1.0.229 pair, and `cargo audit` is clean.
 - **Your 359204 profile tags now hide their text and padding too.** The sink recognises the unlabelled tag chip around a server-tag badge and a short tag text, so the chip's text and padding go together, while usernames, role tags, bot tags, pickers and settings stay visible.
@@ -60,7 +106,7 @@ Write entries for the reader, not for the author:
 - **The build script rejects an output name with a path separator or other unsafe character.**
 - **The UI filter stops decoding one op past its cap.** A 16 MiB frame of tiny ops cannot allocate millions of `Op` values, and the caller still fails closed.
 - **The patch suite keeps only the live 359.4 patches.** The dead Hermes stub tables, remap tooling, `.hasm` images and ten no-op options are gone; `EXTERNAL_BROWSER` is the only toggle left.
-- **A call, video or PiP batch is forwarded untouched.** The UI filter no longer rewrites batches carrying call-view, video-call, screen-share, PiP or screen-share markers, so a bad hide cannot blank the call surface. The UI-tree lock is released before encoding and logging.
+- Your call, video, and PiP updates continue to update the UI mirror even when Sleepy skips cosmetic filtering.
 - **The rebuilt 359.4 APK is installed.** The unsigned build is `d8059927…` (267,154,984 bytes), the phone-signed copy is `b68ba196…` (268,334,722 bytes), and the sink is `02ec9728…` (565,352 bytes).
 - **You can build for Discord 358.7 Alpha (`358207`) on arm64.** The tracker base and splits verify, the patch suite applies 64 targets with no failures, and the unsigned APK is staged for Sleepy Signer.
 - **Your Phoenix unlock follows the 358.7 host change.** Access moved to the bundle's rollout config, so the patcher skips the removed host anchors and keeps the `PhoenixLaunch` patch.
@@ -80,15 +126,6 @@ Write entries for the reader, not for the author:
 - **The desktop `plugin_set.py` helper is removed.** The branch carries no desktop tooling.
 - **The Hermes body-edit harness, remap tools and `.hasm` images are removed.** 359.4 has no JavaScript function stubs.
 - **The unreferenced `changes-artifact.html` is removed.** It advertised the retired plugin host.
-
-### Fixed
-
-- **Your call, video and PiP batches now forward however Discord capitalises or spells their ids.** The surface check ignores ASCII case and matches both hyphenated and unseparated forms, so `CallView` and `call-view` both pass through a hide.
-- **A batch with too many props no longer leaves your UI mirror half-updated.** The check runs before the mirror is touched, and the forwarded frame matches what the mirror recorded.
-- **A streaming parent keeps all of its children, and a hidden media node keeps its source.** Detaching or media-stripping now skips stream surfaces, while profile and row tag gaps still collapse.
-- **A reused settings-row id no longer rewrites an unrelated node.** A fresh node that reuses the Sleepy row's id clears the stale row instead of taking its label.
-- **The server-tag word and its gap stay hidden in your profile.** Cosmetic ids no longer mark a profile, card or row surface, so the tag pill's row-sized text reaches the tag-text check instead of being treated as profile content. The profile-header regression test fails on the old guard and passes now; the animated-decoration check still needs a visual pass. See the [358.4 note](reference/android-358204-2026-12-04.md).
-- **The phone installer no longer pulls a half-written APK.** It waits 30 s of stable Sleepy Signer output instead of 10 s, which covers the pause before the trailing signature block.
 
 ## [358.3 Alpha] - 2026-12-03
 

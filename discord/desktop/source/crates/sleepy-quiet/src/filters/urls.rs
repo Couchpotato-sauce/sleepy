@@ -1,5 +1,7 @@
 //! Link rewriting: tracking parameters (`ClearURLs`) and embed-friendly mirrors.
 
+use std::borrow::Cow;
+
 use crate::config::{FixEmbeds, clean_domain};
 
 /// A URL found in a message, and the byte range it occupies.
@@ -8,52 +10,46 @@ struct Link {
    end: usize,
 }
 
-fn find_links(text: &str) -> Vec<Link> {
+fn find_links(text: &str) -> impl Iterator<Item = Link> + '_ {
    let bytes = text.as_bytes();
-   let mut out = Vec::new();
    let mut at = 0;
-   while at + 7 <= bytes.len() {
-      // Both schemes start with h; skip the bytes that cannot start one.
-      let Some(offset) = memchr::memchr2(b'h', b'H', &bytes[at..]) else {
-         break;
-      };
-      at += offset;
-      if at + 7 > bytes.len() {
-         break;
-      }
-      let rest = &bytes[at..];
-      let scheme = if rest.len() >= 8 && rest[..8].eq_ignore_ascii_case(b"https://") {
-         8
-      } else if rest.len() >= 7 && rest[..7].eq_ignore_ascii_case(b"http://") {
-         7
-      } else {
-         at += 1;
-         continue;
-      };
-      let start = at;
-      let mut end = at + scheme;
-      let mut depth = 0u32;
-      while end < bytes.len() {
-         let byte = bytes[end];
-         match byte {
-            b' ' | b'\t' | b'\n' | b'\r' | b'<' | b'>' | b'`' | b'|' | b'"' | b'\'' => break,
-            b'(' => depth += 1,
-            b')' => {
-               if depth == 0 {
-                  break;
-               }
-               depth -= 1;
-            },
-            _ => {},
+   std::iter::from_fn(move || {
+      loop {
+         // Both schemes start with h; skip the bytes that cannot start one.
+         at += memchr::memchr2(b'h', b'H', &bytes[at..])?;
+         let rest = &bytes[at..];
+         let scheme = if rest.len() >= 8 && rest[..8].eq_ignore_ascii_case(b"https://") {
+            8
+         } else if rest.len() >= 7 && rest[..7].eq_ignore_ascii_case(b"http://") {
+            7
+         } else {
+            at += 1;
+            continue;
+         };
+         let start = at;
+         let mut end = at + scheme;
+         let mut depth = 0u32;
+         while end < bytes.len() {
+            let byte = bytes[end];
+            match byte {
+               b' ' | b'\t' | b'\n' | b'\r' | b'<' | b'>' | b'`' | b'|' | b'"' | b'\'' => break,
+               b'(' => depth += 1,
+               b')' => {
+                  if depth == 0 {
+                     break;
+                  }
+                  depth -= 1;
+               },
+               _ => {},
+            }
+            end += 1;
          }
-         end += 1;
+         at = end;
+         if end > start + scheme {
+            return Some(Link { start, end });
+         }
       }
-      if end > start + scheme {
-         out.push(Link { start, end });
-      }
-      at = end.max(at + 1);
-   }
-   out
+   })
 }
 
 fn split_suffix(url: &str) -> (&str, &str) {
@@ -97,6 +93,14 @@ fn percent_decode(value: &str) -> String {
       at += 1;
    }
    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn lowercase(text: &str) -> Cow<'_, str> {
+   if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+      Cow::Owned(text.to_ascii_lowercase())
+   } else {
+      Cow::Borrowed(text)
+   }
 }
 
 fn scoped_tracker(key: &str, host: &str) -> bool {
@@ -159,16 +163,13 @@ fn clean_one(url: &str) -> Option<String> {
    }
    let end = hash.unwrap_or(url.len());
    let host = host_of(url)?;
-   let mut lower_host: Option<String> = None;
-   let pairs = url[query_at + 1..end].split('&');
-   let mut kept = Vec::new();
-   let mut changed = false;
-   for pair in pairs {
-      if pair.is_empty() {
-         changed = true;
-         continue;
-      }
-      let key = pair.split('=').next().unwrap_or(pair);
+   let mut lower_host = None;
+   let mut out = None;
+   // Copy the unchanged prefix only at the first removal. Keep the original
+   // spelling of every retained pair, including its percent escapes.
+   let mut separator = query_at;
+   for pair in url[query_at + 1..end].split('&') {
+      let key = pair.split_once('=').map_or(pair, |(key, _)| key);
       let decoded;
       let key = if key.as_bytes().contains(&b'%') {
          decoded = percent_decode(key);
@@ -176,27 +177,24 @@ fn clean_one(url: &str) -> Option<String> {
       } else {
          key
       };
-      let key_lower = key.to_ascii_lowercase();
-      let scoped = matches!(key_lower.as_str(), "s" | "t" | "feature" | "pp" | "si");
-      let tracker = is_tracker_key(&key_lower)
-         || (scoped && {
-            let lower = lower_host.get_or_insert_with(|| host.to_ascii_lowercase());
-            scoped_tracker(&key_lower, lower)
-         });
-      if tracker {
-         changed = true;
-      } else {
-         kept.push(pair);
+      let key = lowercase(key);
+      let scoped = matches!(key.as_ref(), "s" | "t" | "feature" | "pp" | "si");
+      if pair.is_empty()
+         || is_tracker_key(&key)
+         || (scoped && scoped_tracker(&key, lower_host.get_or_insert_with(|| lowercase(host))))
+      {
+         if out.is_none() {
+            let mut prefix = String::with_capacity(url.len());
+            prefix.push_str(&url[..separator]);
+            out = Some(prefix);
+         }
+      } else if let Some(out) = &mut out {
+         out.push(if out.len() == query_at { '?' } else { '&' });
+         out.push_str(pair);
       }
+      separator += 1 + pair.len();
    }
-   if !changed {
-      return None;
-   }
-   let mut out = String::from(&url[..query_at]);
-   if !kept.is_empty() {
-      out.push('?');
-      out.push_str(&kept.join("&"));
-   }
+   let mut out = out?;
    out.push_str(&url[end..]);
    Some(out)
 }
@@ -205,33 +203,32 @@ fn clean_one(url: &str) -> Option<String> {
 /// there is no link to inspect or no parameter to remove, so an unchanged
 /// message is not copied or rewritten.
 pub fn clean_links(text: &str) -> Option<String> {
-   let links = find_links(text);
-   if links.is_empty() {
+   if !text.as_bytes().contains(&b'?') {
       return None;
    }
-   let mut out = String::with_capacity(text.len());
+   let mut out = String::new();
    let mut last = 0;
-   let mut changed = false;
-   for link in links {
-      out.push_str(&text[last..link.start]);
-      let raw = &text[link.start..link.end];
-      let (url, suffix) = split_suffix(raw);
-      match clean_one(url) {
-         Some(clean) => {
-            out.push_str(&clean);
-            changed = true;
-         },
-         None => out.push_str(url),
+   for link in find_links(text) {
+      let (url, suffix) = split_suffix(&text[link.start..link.end]);
+      if let Some(clean) = clean_one(url) {
+         if last == 0 {
+            out.reserve(text.len());
+         }
+         out.push_str(&text[last..link.start]);
+         out.push_str(&clean);
+         out.push_str(suffix);
+         last = link.end;
       }
-      out.push_str(suffix);
-      last = link.end;
+   }
+   if last == 0 {
+      return None;
    }
    out.push_str(&text[last..]);
-   changed.then_some(out)
+   Some(out)
 }
 
 fn rewrite_host(host: &str, config: &FixEmbeds, rules: &[(String, String)]) -> Option<String> {
-   let lower = host.to_ascii_lowercase();
+   let lower = lowercase(host);
    let bare = lower
       .strip_prefix("www.")
       .or_else(|| lower.strip_prefix("m."))
@@ -260,7 +257,7 @@ fn rewrite_host(host: &str, config: &FixEmbeds, rules: &[(String, String)]) -> O
       return Some(format!("{sub}{domain}"));
    }
    for (from, to) in rules {
-      if &lower == from || bare == from {
+      if lower.as_ref() == from || bare == from {
          return Some(to.clone());
       }
    }
@@ -273,22 +270,11 @@ pub fn fix_embeds(text: &str, config: &FixEmbeds) -> Option<String> {
    if !config.enabled {
       return None;
    }
-   let rules = config.rules();
-   let links = find_links(text);
-   if links.is_empty() {
-      return None;
-   }
-   let mut out = String::with_capacity(text.len());
+   let mut out = String::new();
    let mut last = 0;
-   let mut changed = false;
-   for link in links {
-      out.push_str(&text[last..link.start]);
+   for link in find_links(text) {
       let raw = &text[link.start..link.end];
-      let Some(authority_at) = raw.find("//") else {
-         out.push_str(raw);
-         last = link.end;
-         continue;
-      };
+      let authority_at = raw.find("//")?;
       let after = &raw[authority_at + 2..];
       let authority_end = after.find(['/', '?', '#']).unwrap_or(after.len());
       let authority = &after[..authority_end];
@@ -299,26 +285,28 @@ pub fn fix_embeds(text: &str, config: &FixEmbeds) -> Option<String> {
          .rsplit_once(':')
          .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
          .map_or((host, ""), |(hostname, port)| (hostname, port));
-      if let Some(next) = rewrite_host(hostname, config, rules) {
-         changed = true;
-         out.push_str(&raw[..authority_at + 2]);
-         if !userinfo.is_empty() {
-            out.push_str(userinfo);
-            out.push('@');
+      if !userinfo.is_empty() {
+         continue;
+      }
+      if let Some(next) = rewrite_host(hostname, config, config.rules()) {
+         if last == 0 {
+            out.reserve(text.len());
          }
+         out.push_str(&text[last..link.start + authority_at + 2]);
          out.push_str(&next);
          if !port.is_empty() {
             out.push(':');
             out.push_str(port);
          }
          out.push_str(&after[authority_end..]);
-      } else {
-         out.push_str(raw);
+         last = link.end;
       }
-      last = link.end;
+   }
+   if last == 0 {
+      return None;
    }
    out.push_str(&text[last..]);
-   changed.then_some(out)
+   Some(out)
 }
 
 #[cfg(test)]
@@ -363,6 +351,30 @@ mod tests {
    fn plain_text_needs_no_cleanup() {
       assert!(clean_links("no links here").is_none());
       assert!(clean_links("https://example.com/a").is_none());
+   }
+
+   #[test]
+   fn preserves_untouched_links_and_encoded_query_pairs() {
+      assert_eq!(
+         clean_links("https://a.test/p?x=3 (https://b.test/?a=%20&%75TM_src=1&&b=é#part). https://c.test/?gclid=2&v=0").as_deref(),
+         Some("https://a.test/p?x=3 (https://b.test/?a=%20&b=é#part). https://c.test/?v=0")
+      );
+      assert_eq!(
+         clean_links("https://a.test/?x=1&fbclid=z&").as_deref(),
+         Some("https://a.test/?x=1")
+      );
+      assert!(clean_links("https://a.test/#x?utm_source=1").is_none());
+   }
+
+   #[test]
+   fn rewrites_only_matching_hosts_among_multiple_links() {
+      let text = "https://a.test/ HTTP://X.COM:443/a https://b.test/p https://vm.tiktok.com/clip";
+      assert_eq!(
+         fix_embeds(text, &FixEmbeds::default()).as_deref(),
+         Some(
+            "https://a.test/ HTTP://fixupx.com:443/a https://b.test/p https://vm.tnktok.com/clip"
+         )
+      );
    }
 
    #[test]

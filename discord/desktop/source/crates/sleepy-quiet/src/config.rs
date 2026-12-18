@@ -183,14 +183,15 @@ pub struct Declutter {
    pub promotions: bool,
    /// Empty the storefront, shop and billing surfaces too.
    pub shop: bool,
-   /// Remove the Nitro/Shop/Quests/Family Center rows from the DM sidebar
-   /// layout, not just paint them out.
+   /// Hide promo rows, upsells, coachmarks and popups from layout, not just
+   /// paint them out.
    pub promo_rows: bool,
    /// Hide the composer's gift and voice-message buttons.
    pub composer_buttons: bool,
    /// Hide the "Not Staff" header tag.
    pub staff_tag: bool,
-   /// Hide server boost tabs, rows and marketing surfaces.
+   /// Hide server boost tabs, rows, server-menu buttons and marketing
+   /// surfaces.
    pub server_boost: bool,
    /// Hide the Guild Shop tab and its rows.
    pub server_shop: bool,
@@ -198,7 +199,7 @@ pub struct Declutter {
    /// scroll anchors, whose geometry changes as people join and leave and
    /// shifts the channel list.
    pub voice_summary: bool,
-   /// Hide the profile popout's section dividers and spacers.
+   /// Hide profile and account popout dividers and separators.
    pub profile_dividers: bool,
 }
 
@@ -470,12 +471,15 @@ pub fn path() -> PathBuf {
 /// is left alone; the read path never follows one.
 fn private(path: &std::path::Path) {
    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+   // SAFETY: geteuid has no preconditions.
+   let uid = unsafe { libc::geteuid() };
    if let Ok(file) = std::fs::OpenOptions::new()
       .read(true)
       .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
       .open(path)
-      // SAFETY: geteuid has no preconditions.
-      && file.metadata().is_ok_and(|meta| meta.is_file() && meta.uid() == unsafe { libc::geteuid() })
+      && file
+         .metadata()
+         .is_ok_and(|meta| meta.is_file() && meta.uid() == uid && meta.mode() & 0o022 == 0)
    {
       let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
    }
@@ -488,22 +492,9 @@ pub fn init() {
       if let Some(parent) = path.parent() {
          crate::private_dir(parent);
       }
-      if let Ok(mut text) = serde_json::to_string_pretty(&Config::default()) {
-         text.push('\n');
-         let write = || -> std::io::Result<()> {
-            use std::{io::Write, os::unix::fs::OpenOptionsExt, os::unix::fs::PermissionsExt};
-            let mut file = std::fs::OpenOptions::new()
-               .write(true)
-               .create_new(true)
-               .mode(0o600)
-               .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-               .open(&path)?;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()?;
-            Ok(())
-         };
-         if let Err(err) = write() {
+      if let Ok(mut text) = serde_json::to_vec_pretty(&Config::default()) {
+         text.push(b'\n');
+         if let Err(err) = crate::write_private_file(&path, &text, crate::WriteMode::Create) {
             log::warn!("quiet: could not write {}: {err}", path.display());
          }
       }
@@ -586,8 +577,8 @@ pub fn set_bool(key: &str, value: bool) -> bool {
    else {
       return false;
    };
-   let parts = key.split('.').collect::<Vec<_>>();
-   let Some((last, parents)) = parts.split_last() else {
+   let mut parents = key.split('.');
+   let Some(last) = parents.next_back() else {
       return false;
    };
    let mut node = &mut root;
@@ -596,43 +587,21 @@ pub fn set_bool(key: &str, value: bool) -> bool {
          return false;
       };
       node = map
-         .entry((*part).to_owned())
+         .entry(part.to_owned())
          .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
    }
    let Some(map) = node.as_object_mut() else {
       return false;
    };
-   if matches!(map.get(*last), Some(serde_json::Value::Bool(existing)) if *existing == value) {
+   if matches!(map.get(last), Some(serde_json::Value::Bool(existing)) if *existing == value) {
       return true;
    }
-   map.insert((*last).to_owned(), serde_json::Value::Bool(value));
-   let Ok(text) = serde_json::to_string_pretty(&root) else {
+   map.insert(last.to_owned(), serde_json::Value::Bool(value));
+   let Ok(mut text) = serde_json::to_vec_pretty(&root) else {
       return false;
    };
-   let nanos = std::time::SystemTime::now()
-      .duration_since(std::time::UNIX_EPOCH)
-      .map_or(0, |elapsed| elapsed.as_nanos());
-   let tmp = path.with_extension(format!("tmp.{}.{nanos}", std::process::id()));
-   let write = || -> std::io::Result<()> {
-      use std::{io::Write, os::unix::fs::OpenOptionsExt, os::unix::fs::PermissionsExt};
-      let mut file = std::fs::OpenOptions::new()
-         .write(true)
-         .create_new(true)
-         .mode(0o600)
-         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-         .open(&tmp)?;
-      file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-      file.write_all(text.as_bytes())?;
-      file.write_all(b"\n")?;
-      file.sync_all()?;
-      Ok(())
-   };
-   if write().is_err() {
-      let _ = std::fs::remove_file(&tmp);
-      return false;
-   }
-   if std::fs::rename(&tmp, path).is_err() {
-      let _ = std::fs::remove_file(&tmp);
+   text.push(b'\n');
+   if crate::write_private_file(&path, &text, crate::WriteMode::Replace).is_err() {
       return false;
    }
    if let Some(cache) = CACHE.get() {
@@ -654,12 +623,11 @@ pub fn get() -> Arc<Config> {
    }
    let path = path();
    let current = stamp(&path);
-   if let Some((known, _, config)) = guard.as_ref()
+   if let Some((known, checked, config)) = guard.as_mut()
       && *known == current
    {
-      let config = Arc::clone(config);
-      *guard = Some((current, now, Arc::clone(&config)));
-      return config;
+      *checked = now;
+      return Arc::clone(config);
    }
    let config = match crate::read_private_file(&path, 1 << 20, true) {
       Some(bytes) => serde_json::from_slice::<Config>(&bytes).map_err(|err| {

@@ -2,7 +2,10 @@
 
 use serde_json::{Map, Value};
 
-use crate::config::{Config, Declutter};
+use crate::{
+   config::{Config, Declutter},
+   patterns::{Patterns, patterns},
+};
 
 fn is_boost_key(key: &str) -> bool {
    matches!(
@@ -30,7 +33,8 @@ fn is_quest_key(key: &str) -> bool {
       "quests" | "quest" | "quest_home" | "quest_id" | "quest_ids" | "bounties" | "special_events"
    )
 }
-const ORB_KEYS: &str = packed!(
+
+const ORB_KEYS: &Patterns = patterns!(
    "orbs",
    "orb_balance",
    "orbs_balance",
@@ -57,26 +61,50 @@ const ORB_KEYS: &str = packed!(
    "virtualCurrency",
    "virtualCurrencyBalance",
 );
-fn is_promo_key(key: &str) -> bool {
-   matches!(
-      key,
-      "premium_upsell"
-         | "premium_upsell_type"
-         | "premium_marketing"
-         | "promotions"
-         | "promotion"
-         | "outbound_promotion"
-         | "outbound_promotions"
-         | "billing_promotions"
-         | "user_offers"
-         | "trial"
-         | "trial_offer"
-         | "premium_trial"
-         | "upsell"
-         | "upsell_type"
-         | "gift_promo"
-   )
-}
+
+const PROMO_KEYS: &Patterns = patterns!(
+   "premium_upsell",
+   "premium_upsell_type",
+   "premium_marketing",
+   "promotions",
+   "promotion",
+   "outbound_promotion",
+   "outbound_promotions",
+   "billing_promotions",
+   "user_offers",
+   "trial",
+   "trial_offer",
+   "premium_trial",
+   "upsell",
+   "upsell_type",
+   "gift_promo",
+   "gift_promotion",
+   "gift_promotions",
+   "offers",
+   "offer",
+   "promo_popup",
+   "promo_popups",
+   "promo_banner",
+   "promo_banners",
+   "popup",
+   "popups",
+   "nagbar",
+   "nagbars",
+   "coachmark",
+   "coachmarks",
+   "marketing",
+   "marketing_banner",
+   "marketing_banners",
+   "billing_banner",
+   "billing_banners",
+   "trial_offers",
+   "premium_offers",
+   "trials",
+   "upsell_banner",
+   "upsell_banners",
+   "checkpoint",
+   "checkpoints",
+);
 
 fn normalize_boost(key: &str, value: &mut Value, config: &Declutter) -> bool {
    if !config.server_boost || !key.starts_with("premium_") {
@@ -126,8 +154,9 @@ fn should_delete_non_cosmetic(key: &str, config: &Declutter) -> bool {
    (config.staff_tag && (key == "staff_badge" || key == "staff_badge_tooltip"))
       || (config.boost_info && is_boost_key(key))
       || (config.quests && is_quest_key(key))
-      || (config.orbs && ORB_KEYS.split('\n').any(|orb| orb == key))
-      || (config.promotions && is_promo_key(key))
+      // The old newline-delimited Orb list also matched an empty field name.
+      || (config.orbs && (key.is_empty() || ORB_KEYS.matches(key.as_bytes())))
+      || (config.promotions && PROMO_KEYS.matches(key.as_bytes()))
 }
 
 const SHOP_FEATURES: &[u8] = packed!(
@@ -257,24 +286,14 @@ pub fn strip(value: &mut Value, config: &Config) -> bool {
    strip_value(value, &config.declutter, false)
 }
 
-fn empty_lists(body: &mut Map<String, Value>, keys: &[&str]) -> bool {
+fn empty_lists(body: &mut Map<String, Value>, keys: &str) -> bool {
    let mut changed = false;
-   for key in keys {
-      if let Some(Value::Array(items)) = body.get_mut(*key)
+   for key in keys.split_terminator('\n') {
+      if let Some(Value::Array(items)) = body.get_mut(key)
          && !items.is_empty()
       {
          items.clear();
          changed = true;
-      }
-   }
-   changed
-}
-
-fn remove_keys(body: &mut Map<String, Value>, keys: &str) -> bool {
-   let mut changed = false;
-   for key in keys.split('\n') {
-      if !key.is_empty() {
-         changed = body.remove(key).is_some() || changed;
       }
    }
    changed
@@ -285,9 +304,7 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
    let declutter = &config.declutter;
    let is_quest = path.starts_with("/quests");
    let is_account = path.ends_with("/users/@me");
-   let is_promo = path.starts_with("/storefront/promotions")
-      || path.starts_with("/billing/promotions")
-      || path.starts_with("/promotions")
+   let is_promo = path.starts_with("/promotions")
       || path.starts_with("/outbound-promotions")
       || path.starts_with("/trial")
       || path.starts_with("/upsell")
@@ -328,23 +345,25 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
    if is_quest && declutter.quests {
       changed = empty_lists(
          body,
-         &[
+         packed!(
             "quests",
             "available",
             "claimed",
             "expired",
             "special_events",
             "bounties",
-         ],
+         ),
       ) || changed;
    }
    if (is_quest || is_account) && declutter.orbs {
-      changed = remove_keys(body, ORB_KEYS) || changed;
+      let before = body.len();
+      body.retain(|key, _| !ORB_KEYS.matches(key.as_bytes()));
+      changed |= body.len() != before;
    }
    if is_promo && declutter.promotions {
       changed = empty_lists(
          body,
-         &[
+         packed!(
             "promotions",
             "promotion",
             "offers",
@@ -355,11 +374,22 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
             "announcements",
             "marketing_banners",
             "banners",
-         ],
+            "popups",
+            "promo_popups",
+            "promo_banners",
+            "nagbars",
+            "coachmarks",
+            "billing_banners",
+            "trial_offers",
+            "premium_offers",
+            "gift_promotions",
+            "upsell_banners",
+            "checkpoints",
+         ),
       ) || changed;
    }
    if is_shop && declutter.shop {
-      for key in [
+      for key in packed!(
          "categories",
          "products",
          "items",
@@ -370,7 +400,9 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
          "entitlements",
          "balance",
          "orbs",
-      ] {
+      )
+      .split_terminator('\n')
+      {
          if let Some(slot) = body.get_mut(key) {
             match slot {
                Value::Array(items) if !items.is_empty() => {
@@ -386,7 +418,7 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
          }
       }
    }
-   if !tags_only || declutter.hide_server_tags() {
+   if !tags_only || declutter.hide_server_tags() || declutter.profile_decorations {
       changed |= strip_object(body, declutter, tags_only);
    }
    changed
@@ -395,6 +427,24 @@ pub fn response(value: &mut Value, path: &str, config: &Config) -> bool {
 #[cfg(test)]
 mod tests {
    use super::*;
+
+   #[test]
+   fn exact_field_rules_preserve_case_and_empty_key_behavior() {
+      let mut config = Config::default();
+      for enabled in [false, true] {
+         config.declutter.orbs = enabled;
+         for key in ["", "orbWallet", "orb_wallet", "orbs"] {
+            assert_eq!(should_delete_non_cosmetic(key, &config.declutter), enabled);
+         }
+         for key in ["OrbWallet", "orb_wallet_id", "o", "promo_popups_extra"] {
+            assert!(!should_delete_non_cosmetic(key, &config.declutter));
+         }
+      }
+      assert!(should_delete_non_cosmetic(
+         "promo_popups",
+         &config.declutter
+      ));
+   }
 
    #[test]
    fn strips_cosmetics_and_boost_fields() {
@@ -641,6 +691,70 @@ mod tests {
          assert!(value.get(key).is_none(), "{key} was kept");
       }
       assert_eq!(value["keep"], true);
+   }
+
+   #[test]
+   fn strips_promo_popups_upsells_and_offers() {
+      let config = Config::default();
+      let mut value = serde_json::json!({
+         "popup": {"title": "promo"},
+         "promo_banner": {"title": "promo"},
+         "nagbar": {"title": "promo"},
+         "coachmark": {"title": "promo"},
+         "marketing": {"title": "promo"},
+         "offer": {"title": "promo"},
+         "gift_promotion": {"title": "promo"},
+         "trial_offers": [{"id": "1"}],
+         "checkpoint": {"id": "1"},
+         "username": "sleepy"
+      });
+      assert!(strip(&mut value, &config));
+      for key in [
+         "popup",
+         "promo_banner",
+         "nagbar",
+         "coachmark",
+         "marketing",
+         "offer",
+         "gift_promotion",
+         "trial_offers",
+         "checkpoint",
+      ] {
+         assert!(value.get(key).is_none(), "{key} was kept");
+      }
+      assert_eq!(value["username"], "sleepy");
+
+      let mut body = serde_json::json!({
+         "promotions": [{"id": "1"}],
+         "popups": [{"id": "2"}],
+         "promo_popups": [{"id": "3"}],
+         "promo_banners": [{"id": "4"}],
+         "nagbars": [{"id": "5"}],
+         "coachmarks": [{"id": "6"}],
+         "trial_offers": [{"id": "7"}],
+         "premium_offers": [{"id": "8"}],
+         "gift_promotions": [{"id": "9"}],
+         "upsell_banners": [{"id": "10"}],
+         "checkpoints": [{"id": "11"}],
+         "keep": true
+      });
+      assert!(response(&mut body, "/promotions", &config));
+      for key in [
+         "promotions",
+         "popups",
+         "promo_popups",
+         "promo_banners",
+         "nagbars",
+         "coachmarks",
+         "trial_offers",
+         "premium_offers",
+         "gift_promotions",
+         "upsell_banners",
+         "checkpoints",
+      ] {
+         assert_eq!(body[key], serde_json::json!([]), "{key} was kept");
+      }
+      assert_eq!(body["keep"], true);
    }
 
    #[test]

@@ -169,6 +169,24 @@ class PrepareTest(unittest.TestCase):
         self.cli("_prepare", self.data, "0")
         self.assertEqual(prefs.stat().st_mode & 0o777, 0o600)
 
+    def test_existing_performance_files_are_tightened_without_rewrite(self):
+        prefs = self.data / "device_prefs.json"
+        backup = prefs.with_suffix(".json.pre-performance")
+        desired = dict.fromkeys((
+            "plain_names", "flat_effects", "calm_loops", "small_caches",
+            "no_prefetch",
+        ), True)
+        desired["freeze_media"] = False
+        prefs.write_text(json.dumps({
+            "desktop.performance": json.dumps(desired, separators=(",", ":")),
+        }))
+        backup.write_text("{}")
+        prefs.chmod(0o644)
+        backup.chmod(0o644)
+        self.cli("_prepare", self.data, "0")
+        self.assertEqual(prefs.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+
     def test_enabled_migration_preserves_text_and_storage_types(self):
         self.config.write_text('{"declutter":{"clanTags":false,"serverTags":true}}')
         self.cli("_prepare", self.data, "0")

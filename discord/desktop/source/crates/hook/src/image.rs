@@ -27,7 +27,8 @@ struct PageProtCache {
    /// external change must not rely on this cache surviving across that change.
    /// The constructor/install path is single-owner and holds `PROTECT` for the
    /// whole patch, which is the only supported use.
-   pages: std::collections::BTreeMap<usize, c_int>,
+   /// Installation touches only a few dozen pages, usually one at a time.
+   pages: Vec<(usize, c_int)>,
    #[cfg(test)]
    maps_reads: usize,
 }
@@ -36,7 +37,7 @@ struct PageProtCache {
 impl PageProtCache {
    const fn new() -> Self {
       Self {
-         pages: std::collections::BTreeMap::new(),
+         pages: Vec::new(),
          #[cfg(test)]
          maps_reads: 0,
       }
@@ -47,37 +48,61 @@ impl PageProtCache {
       self.maps_reads
    }
 
+   fn resting(&self, page: usize) -> Option<c_int> {
+      self
+         .pages
+         .iter()
+         .find(|&&(addr, _)| addr == page)
+         .map(|&(_, prot)| prot)
+   }
+
    fn invalidate(&mut self, page: usize) {
-      self.pages.remove(&page);
+      if let Some(index) = self.pages.iter().position(|&(addr, _)| addr == page) {
+         self.pages.swap_remove(index);
+      }
    }
 
+   /// Only called after a miss or after invalidating a writable page.
    fn insert_resting(&mut self, page: usize, prot: c_int) {
-      self.pages.insert(page, prot);
+      debug_assert!(self.resting(page).is_none());
+      self.pages.push((page, prot));
    }
 
-   /// Resolves resting protections for every requested page. Cached pages are
-   /// returned without reading `/proc/self/maps`; any miss parses maps once and
-   /// fills all requested pages found in that snapshot.
+   /// The caller passes sorted pages. Scan maps once, stopping at the last
+   /// miss. The executable normally appears in the first few lines.
    fn resting_protections(&mut self, pages: &[usize]) -> Result<Vec<(usize, c_int)>, crate::Error> {
-      if pages.iter().all(|page| self.pages.contains_key(page)) {
-         return Ok(pages
-            .iter()
-            .map(|&page| (page, self.pages[&page]))
-            .collect());
-      }
-      let maps = std::fs::read_to_string("/proc/self/maps")
-         .map_err(|source| crate::Error::Protect { addr: 0, source })?;
-      #[cfg(test)]
-      {
-         self.maps_reads += 1;
-      }
+      use std::io::{BufRead, BufReader};
+      debug_assert!(pages.is_sorted());
+      let read_error = |source| crate::Error::Protect { addr: 0, source };
+      let mut maps = None;
+      let mut line = String::new();
       let mut restore = Vec::with_capacity(pages.len());
       for &page in pages {
-         let prot = if let Some(&prot) = self.pages.get(&page) {
+         let prot = if let Some(prot) = self.resting(page) {
             prot
          } else {
-            let prot = protection(&maps, page).ok_or(crate::Error::Unmapped { addr: page })?;
-            self.pages.insert(page, prot);
+            let reader = if let Some(reader) = &mut maps {
+               reader
+            } else {
+               let file = std::fs::File::open("/proc/self/maps").map_err(read_error)?;
+               #[cfg(test)]
+               {
+                  self.maps_reads += 1;
+               }
+               maps.insert(BufReader::with_capacity(1024, file))
+            };
+            // Consecutive pages can share a mapping. Keep its line until
+            // the next page falls outside the range.
+            let prot = loop {
+               if let Some(prot) = protection(&line, page) {
+                  break prot;
+               }
+               line.clear();
+               if reader.read_line(&mut line).map_err(read_error)? == 0 {
+                  return Err(crate::Error::Unmapped { addr: page });
+               }
+            };
+            self.insert_resting(page, prot);
             prot
          };
          restore.push((page, prot));
@@ -204,6 +229,19 @@ pub struct SegmentBytes<'a> {
 }
 
 impl SegmentBytes<'_> {
+   /// The byte length of this segment without materializing a live slice.
+   #[must_use]
+   pub fn len(&self) -> usize {
+      self.mapped
+         .map_or(self.file.len(), |(_, len)| len)
+   }
+
+   /// Whether this segment has no bytes.
+   #[must_use]
+   pub fn is_empty(&self) -> bool {
+      self.len() == 0
+   }
+
    /// Read `len` bytes at the live address `addr` on each access.
    ///
    /// # Safety
@@ -527,23 +565,21 @@ unsafe fn swap_words_locked(
 
 #[cfg(unix)]
 /// Protection of the mapping holding `addr`, from `/proc/self/maps`.
-fn protection(maps: &str, addr: usize) -> Option<c_int> {
-   maps.lines().find_map(|line| {
-      let mut fields = line.split_ascii_whitespace();
-      let (start, end) = fields.next()?.split_once('-')?;
-      let range = usize::from_str_radix(start, 16).ok()?..usize::from_str_radix(end, 16).ok()?;
-      let perms = fields.next()?.as_bytes();
-      range.contains(&addr).then(|| {
-         [
-            (b'r', libc::PROT_READ),
-            (b'w', libc::PROT_WRITE),
-            (b'x', libc::PROT_EXEC),
-         ]
-         .iter()
-         .zip(perms)
-         .filter(|((flag, _), perm)| flag == *perm)
-         .fold(libc::PROT_NONE, |prot, ((_, bit), _)| prot | bit)
-      })
+fn protection(line: &str, addr: usize) -> Option<c_int> {
+   let mut fields = line.split_ascii_whitespace();
+   let (start, end) = fields.next()?.split_once('-')?;
+   let range = usize::from_str_radix(start, 16).ok()?..usize::from_str_radix(end, 16).ok()?;
+   let perms = fields.next()?.as_bytes();
+   range.contains(&addr).then(|| {
+      [
+         (b'r', libc::PROT_READ),
+         (b'w', libc::PROT_WRITE),
+         (b'x', libc::PROT_EXEC),
+      ]
+      .iter()
+      .zip(perms)
+      .filter(|((flag, _), perm)| flag == *perm)
+      .fold(libc::PROT_NONE, |prot, ((_, bit), _)| prot | bit)
    })
 }
 
@@ -1031,6 +1067,29 @@ mod tests {
 
    #[cfg(unix)]
    #[test]
+   fn page_protections_reuse_one_mapping_across_hits_and_misses() {
+      let size = page_size();
+      let backing = vec![0_u8; size * 4];
+      let first = (backing.as_ptr() as usize).next_multiple_of(size);
+      let pages = [first, first + size, first + 2 * size];
+      let mut cache = PageProtCache::new();
+      let middle = cache.resting_protections(&pages[1..2]).unwrap();
+      let batch = cache.resting_protections(&pages).unwrap();
+      assert_eq!(batch[1], middle[0]);
+      assert_eq!(
+         batch,
+         pages.map(|page| (page, libc::PROT_READ | libc::PROT_WRITE))
+      );
+      assert_eq!(cache.maps_reads(), 2);
+      assert_eq!(cache.resting_protections(&pages).unwrap(), batch);
+      assert_eq!(cache.maps_reads(), 2);
+      cache.invalidate(first);
+      assert_eq!(cache.resting(first), None);
+      assert_eq!(cache.resting(pages[2]), Some(batch[2].1));
+   }
+
+   #[cfg(unix)]
+   #[test]
    fn page_protection_cache_hits_same_page() {
       const WORD: usize = size_of::<usize>();
       let mut backing = [0usize; 2];
@@ -1095,7 +1154,7 @@ mod tests {
       }
       assert_eq!(cache.maps_reads(), before + 1);
       assert_eq!(
-         cache.pages.get(&page).copied(),
+         cache.resting(page),
          Some(libc::PROT_READ | libc::PROT_WRITE)
       );
       // Simulate our own protection change completing: the next lookup must not
@@ -1112,7 +1171,7 @@ mod tests {
          "invalidated page must be re-read"
       );
       assert_eq!(
-         cache.pages.get(&page).copied(),
+         cache.resting(page),
          Some(libc::PROT_READ | libc::PROT_WRITE)
       );
       assert_eq!(backing[0], 9);
@@ -1139,7 +1198,7 @@ mod tests {
          }
       ));
       assert!(
-         !cache.pages.contains_key(&page),
+         cache.resting(page).is_none(),
          "a failed restore drops the cached value"
       );
    }
@@ -1160,7 +1219,7 @@ mod tests {
          before + 1,
          "unknown mapping should parse maps once"
       );
-      assert!(!cache.pages.contains_key(&page));
+      assert!(cache.resting(page).is_none());
    }
 
    #[cfg(unix)]

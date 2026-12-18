@@ -11,9 +11,16 @@ checkout.
 | `crates/sigscan/` | Offline `sigscan check` locator verifier. |
 | `build.sh` | Tests, lint, feature matrix, release build and copy into `../native/`. |
 
-The release profile builds dependencies at `opt-level = "z"` and
-`sleepy-quiet` at `s`. The shipped loader targets Linux Phoenix 2.0.101605
-only; older desktop recipes are removed. The remaining gaps are below.
+The release profile builds all crates at `opt-level = "z"`. `build.sh` builds
+std with nightly `rust-src` (`build-std` `std,panic_unwind` with the
+`panic-unwind` feature, keeping `catch_unwind` without the std backtrace
+symbolizer) and links with lld `--icf=all -O2 -z pack-relative-relocs` when
+`ld.lld` is available. RELR needs glibc 2.36 or newer; a missing nightly
+`rust-src`, or `SLEEPY_STABLE_BUILD=1`, falls back to stable std (larger
+loader). The stripped loader is 884,712 bytes; the shipped loader targets
+the current desktop target from `../target.conf` only and older desktop recipes are removed. The
+remaining gaps are below. See the
+[loader size note](../../reference/desktop-loader-size-2026-12-15.md).
 
 ## Build
 
@@ -21,26 +28,31 @@ only; older desktop recipes are removed. The remaining gaps are below.
 discord/desktop/source/build.sh
 ```
 
-The script builds the loader and `sigscan` for the 101605 target. Do not use a
-workspace-wide `--all-features` build for the shipped loader.
+The script builds the loader and `sigscan` for the current desktop target. Do not use a
+workspace-wide `--all-features` build for the shipped loader. Install
+`rust-src` for nightly with `rustup component add rust-src --toolchain
+nightly` to get the small build. `patterns.rs` holds the shared packed table
+helper.
 
 ### Feature matrix
 
-`phoenix-101605` is the only target feature.
+`desktop` is the target feature.
 
 | Command | Purpose |
 | --- | --- |
-| `cargo build --locked --release --target-dir target -p sleepy-quiet` | Default shipped loader for Linux Phoenix 2.0.101605. |
-| `cargo build --locked --release --target-dir target -p sigscan` | Offline locator checker for 101605. |
+| `cargo build --locked --release --target-dir target -p sleepy-quiet` | Default shipped loader for the current desktop target. |
+| `cargo build --locked --release --target-dir target -p sigscan` | Offline locator checker for the current desktop target. |
 
 ### Build coverage
 
-The 101605 build includes the access-gate, GPUI-builder, gateway-registry,
+The current target build includes the access-gate, GPUI-builder, gateway-registry,
 HTTP, ElementId, store-persist, pending and relationship count, page-25
 settings and message-row recipes. The staff label hooks through the 24-byte
-prologue at `0xaa8d547` and the composer gift button stays stock; the nine
-server-tag no-badge branches are ported. `sigscan` reports five known misses.
-See the [101605 evidence](../../reference/desktop-101605-2026-12-14.md). The GPUI
+prologue at `0x1173_618b` and the composer gift button stays stock; all twelve
+server-tag no-badge branches are ported. New in this build: `boost_badge.rs`
+skips the guild-header boost/Nitro badge and its reserved slot, and
+`server_menu.rs` strips both Server Boost and Server Tag. `sigscan` reports five known misses.
+See the [desktop target evidence](../../reference/desktop-target-2026-12-18.md). The GPUI
 builders are verified by exact function bounds and entry bytes; the
 settings-section validator accepts the `movzx`/`mov` page load within the
 first 0x300 bytes.
@@ -52,7 +64,7 @@ The loaders read `../native/quiet-locators.json`. Regenerate it when a
 delete the user cache and move the packaged seed aside, run the launcher once,
 copy the new cache into `../native/quiet-locators.json`, and reinstall. The
 seed is keyed to the Discord file's size and build id, `locs::VERSION`,
-`phoenix_sigs::SOURCE`, and the `multi` target, and every hit is revalidated
+`phoenix_sigs::SOURCE`, and the `desktop` target, and every hit is revalidated
 before use.
 
 ## Dependencies

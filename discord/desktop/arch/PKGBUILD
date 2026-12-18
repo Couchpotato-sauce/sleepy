@@ -2,10 +2,17 @@
 # Build from the repository tree:
 #   cd discord/desktop/arch
 #   makepkg -f
-# The app tree comes from discord/build/desktop-current/root. Override
+# The app tree comes from discord/build/desktop/root. Override
 # _appdir or _native for another extracted tree.
 pkgname=discord-phoenix
-pkgver=0.1.0.101605
+# Current upstream desktop target; update target.conf on a Phoenix bump.
+_conf="$startdir/../target.conf"
+if [ ! -f "$_conf" ]; then
+  printf '%s\n' 'target.conf is missing' >&2
+  exit 1
+fi
+. "$_conf"
+pkgver="0.1.0.${VERSION_CODE}"
 pkgrel=1
 pkgdesc="Discord Phoenix desktop with native quiet hooks"
 arch=('x86_64')
@@ -26,13 +33,13 @@ depends=(
   'python'
   'libnotify'
 )
-makedepends=('binutils')
+makedepends=('binutils' 'libcap')
 options=('!strip' '!debug' '!lto')
-_appdir="${_appdir:-$startdir/../../build/desktop-current/root}"
+_appdir="${_appdir:-$startdir/../../build/desktop/root}"
 _native="${_native:-$startdir/../native}"
 source=("discord-phoenix.sh" "discord-phoenix.desktop"
         "com.discord.libdiscord.desktop" "discord-phoenix.png")
-sha256sums=('e6a9fbc6361ab94321548fb6077da3b3dec8d42004526392956ee9bf6c3cd94b'
+sha256sums=('cb8e983c16a52d8f6fa0238870fc64f7d4a0166644f4cdcbe96826f89c49db1e'
             'c8be10a0706490da4ece52566183df9e8252338549c8f6aaf43c823625fd01b0'
             'e80a9c7a73e41e44dd6eb475bf8bc77bfcdf697d3d980132e26c7df2af8020eb'
             '8e60ce452c16ae0f26282ca1fbaaeded1ecbbaefb0f6a3b35c2990cd33bbdd49')
@@ -49,20 +56,34 @@ package() {
   # match when makepkg enables pipefail.
   notes=$(readelf -n "$_appdir/usr/bin/discord-phoenix" 2>&1 || true)
   case "$notes" in
-    *6a356f29084ed79fc59e8de9bb04c21143e7be72*) ;;
-    *) printf '%s\n' 'the app tree is not Phoenix 2.0.101605' >&2; exit 1 ;;
+    *"${BUILD_ID}"*) ;;
+    *) printf '%s\n' 'the app tree is not the current desktop target' >&2; exit 1 ;;
+  esac
+  # The build ID is not a content digest; check the pinned binary size and
+  # SHA-256 from target.conf before staging the tree.
+  binary_size=$(stat -c %s -- "$_appdir/usr/bin/discord-phoenix" 2>/dev/null || echo 0)
+  if [ "$binary_size" != "$BINARY_SIZE" ]; then
+    printf '%s\n' 'the app binary size does not match target.conf' >&2
+    exit 1
+  fi
+  binary_sha=$(sha256sum -- "$_appdir/usr/bin/discord-phoenix" | cut -d' ' -f1)
+  if [ "$binary_sha" != "$BINARY_SHA256" ]; then
+    printf '%s\n' 'the app binary SHA-256 does not match target.conf' >&2
+    exit 1
+  fi
+  loader_elf=$(od -An -tx1 -N20 -- "$_native/libphoenix.so" 2>/dev/null | tr -d ' \n')
+  case "$loader_elf" in
+    7f454c4602010100000000000000000003003e00) ;;
+    *) printf '%s\n' 'the loader is not an x86-64 shared ELF' >&2; exit 1 ;;
   esac
   # Reject links or special files that could escape staging or carry
   # privileges into the package.
-  while IFS= read -r link; do
-    [ -n "$link" ] || continue
+  while IFS= read -r -d '' link; do
     target=$(readlink -- "$link")
     case "$target" in
       /*|*..*) printf 'unsafe symlink in the app tree: %s -> %s\n' "$link" "$target" >&2; exit 1 ;;
     esac
-  done <<EOF
-$(find "$_appdir" -type l -print)
-EOF
+  done < <(find "$_appdir" -type l -print0)
   if [ -n "$(find "$_appdir" ! -type f ! -type d ! -type l -print -quit)" ]; then
     printf '%s\n' 'special file in the app tree' >&2
     exit 1
@@ -71,18 +92,26 @@ EOF
   cp -a "$_appdir/." "$pkgdir/opt/discord-phoenix/"
   # Never prune through a staged symlink, and never ship writable or set-ID
   # modes inherited from an extraction.
-  if [ -L "$pkgdir/opt/discord-phoenix/usr/share/applications" ]; then
-    printf '%s\n' 'unsafe applications symlink in the app tree' >&2
-    exit 1
-  fi
+  for link in "$pkgdir/opt/discord-phoenix/usr" \
+      "$pkgdir/opt/discord-phoenix/usr/bin" \
+      "$pkgdir/opt/discord-phoenix/usr/share" \
+      "$pkgdir/opt/discord-phoenix/usr/share/applications"; do
+    if [ -L "$link" ]; then
+      printf '%s\n' "unsafe app-tree symlink: $link" >&2
+      exit 1
+    fi
+  done
   rm -f "$pkgdir/opt/discord-phoenix/AppRun" \
         "$pkgdir/opt/discord-phoenix/com.discord.libdiscord.desktop" \
         "$pkgdir/opt/discord-phoenix/.DirIcon" \
         "$pkgdir/opt/discord-phoenix/usr/share/applications/com.discord.libdiscord.desktop"
   find "$pkgdir" -xdev -perm /6000 -exec chmod a-s {} + 2>/dev/null || true
   chmod -R go-w "$pkgdir" 2>/dev/null || true
-  if command -v getcap >/dev/null 2>&1 &&
-     [ -n "$(getcap -r "$pkgdir" 2>/dev/null)" ]; then
+  if ! command -v getcap >/dev/null 2>&1; then
+    printf '%s\n' 'getcap is required to verify the app tree' >&2
+    exit 1
+  fi
+  if [ -n "$(getcap -r "$pkgdir" 2>/dev/null)" ]; then
     printf '%s\n' 'file capabilities in the app tree' >&2
     exit 1
   fi

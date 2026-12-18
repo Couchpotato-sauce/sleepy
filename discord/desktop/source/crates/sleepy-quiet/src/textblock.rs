@@ -88,7 +88,9 @@ unsafe extern "C" fn detour(out: *mut u8, title: *const u8, subtitle: *const u8)
             .flatten()
             .any(|text| {
                let text = text.trim_ascii();
-               text.eq_ignore_ascii_case(b"server boosts")
+               text.eq_ignore_ascii_case(b"server boost")
+                  || text.eq_ignore_ascii_case(b"server boosts")
+                  || text.eq_ignore_ascii_case(b"boost server")
                   || text.eq_ignore_ascii_case(b"boost goal")
                   || text.eq_ignore_ascii_case(b"boost this server")
             });

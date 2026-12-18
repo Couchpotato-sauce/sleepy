@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::{
    config,
    filters::{declutter, urls},
+   patterns::{Patterns, pack, packed_len},
 };
 
 /// What to do with the gateway event.
@@ -83,9 +84,6 @@ fn filter_message(
 }
 
 fn replace_message(value: &mut Value, config: &config::Config, strip_declutter: bool) -> Action {
-   if !value.is_object() {
-      return Action::Keep;
-   }
    // The filters report whether they changed anything, so there is no need to
    // clone the message to compare it afterwards. MESSAGE_CREATE is the hottest
    // event in a busy account, and the old three clones per message were pure
@@ -139,9 +137,6 @@ pub(crate) fn force_channel_hoisting(value: &mut Value) -> bool {
    }
 }
 
-/// The guild experiment that styles the hoisted row. Removing its assignment
-/// leaves the experiment at its default, where neither the waveform icon nor
-/// the highlight is on.
 /// Discord's per-channel flag that excludes a channel from the guild's
 /// active channels. The channel list builds its Active Now section from the
 /// channels that do not carry it.
@@ -225,49 +220,20 @@ pub(crate) fn mark_active_channels_removed(value: &mut Value) -> bool {
    walk(value)
 }
 
+/// The guild experiment that styles the hoisted row.
 const VOICE_HOISTING_EXPERIMENT: &str = "2025-12_voice_channel_hoisting";
 /// The guild-experiment wire shape uses the Murmur3 hash in tuple slot 0.
 const VOICE_HOISTING_EXPERIMENT_HASH: u64 = 2_268_936_098;
 const VOICE_HOISTING_EXPERIMENT_HASH_TEXT: &str = "2268936098";
 
 fn is_voice_hoisting_assignment(entry: &Value) -> bool {
-   entry
-      .as_array()
-      .and_then(|fields| {
-         fields.first().and_then(|first| {
-            first
-               .as_str()
-               .map(|name| name == VOICE_HOISTING_EXPERIMENT)
-               .or_else(|| {
-                  first
-                     .as_u64()
-                     .map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH)
-               })
-         })
-      })
-      .unwrap_or(false)
-      || entry
-         .get("id")
-         .and_then(|id| {
-            id.as_str()
-               .map(|name| name == VOICE_HOISTING_EXPERIMENT)
-               .or_else(|| {
-                  id.as_u64()
-                     .map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH)
-               })
-         })
-         .unwrap_or(false)
-      || entry
-         .get("experiment_id")
-         .and_then(|id| {
-            id.as_str()
-               .map(|name| name == VOICE_HOISTING_EXPERIMENT)
-               .or_else(|| {
-                  id.as_u64()
-                     .map(|hash| hash == VOICE_HOISTING_EXPERIMENT_HASH)
-               })
-         })
-         .unwrap_or(false)
+   fn matches_id(id: &Value) -> bool {
+      id.as_str() == Some(VOICE_HOISTING_EXPERIMENT)
+         || id.as_u64() == Some(VOICE_HOISTING_EXPERIMENT_HASH)
+   }
+   entry.get(0).is_some_and(matches_id)
+      || entry.get("id").is_some_and(matches_id)
+      || entry.get("experiment_id").is_some_and(matches_id)
 }
 
 fn strip_voice_hoisting(value: &mut Value) -> bool {
@@ -409,7 +375,7 @@ fn sort_guild_channels(value: &mut Value) -> bool {
 /// channel. Most carry none of the cosmetic fields, and parsing every one into
 /// a `Value` was measurable allocator churn; a substring test over the raw
 /// bytes is enough to skip the parse.
-const DECLUTTER_MARKERS: &[u8] = packed!(
+const MARKERS: &[&str] = &[
    // Unicode escapes can spell any of the keys below.
    "\\u",
    "decoration",
@@ -417,7 +383,6 @@ const DECLUTTER_MARKERS: &[u8] = packed!(
    "nameplate",
    "banner",
    "accent_color",
-   "display_name_styles",
    "display_name_style",
    "profile_effect",
    "theme_colors",
@@ -436,12 +401,17 @@ const DECLUTTER_MARKERS: &[u8] = packed!(
    "virtual_currency",
    "virtualCurrency",
    "promotion",
-   "user_offers",
+   "promo_",
    "special_events",
    "trial",
    "upsell",
    "gift_promo",
-   "offers",
+   "offer",
+   "popup",
+   "nagbar",
+   "coachmark",
+   "marketing",
+   "checkpoint",
    "announcements",
    "categories",
    "products",
@@ -452,82 +422,48 @@ const DECLUTTER_MARKERS: &[u8] = packed!(
    "entitlements",
    "balance",
    "storefront",
-)
-.as_bytes();
-/// The distinct first bytes of `DECLUTTER_MARKERS`, for the AVX-512 scan.
-/// Derived at compile time, so a new marker cannot silently disappear from
-/// the AVX path. The table grows with the marker set; unused slots stay zero,
-/// which only adds byte 0 as an AVX candidate and the bytewise marker check
-/// rejects it.
-const fn declutter_first() -> [u8; 24] {
-   let mut table = [0u8; 24];
-   let mut seen = [false; 256];
-   let mut count = 0;
-   let mut at = 0;
-   while at < DECLUTTER_MARKERS.len() {
-      let byte = DECLUTTER_MARKERS[at];
-      if !seen[byte as usize] {
-         seen[byte as usize] = true;
-         table[count] = byte;
-         count += 1;
-      }
-      while at < DECLUTTER_MARKERS.len() && DECLUTTER_MARKERS[at] != b'\n' {
-         at += 1;
-      }
-      at += 1;
-   }
-   table
-}
-const DECLUTTER_FIRST: [u8; 24] = declutter_first();
+];
+const DECLUTTER_MARKERS: &Patterns = &pack::<{ packed_len(MARKERS) }>(MARKERS);
 
-const fn second_table() -> [u32; 256] {
-   let mut table = [0u32; 256];
-   let mut at = 0;
-   while at < DECLUTTER_MARKERS.len() {
-      let mut end = at;
-      while end < DECLUTTER_MARKERS.len() && DECLUTTER_MARKERS[end] != b'\n' {
-         end += 1;
-      }
-      if end > at + 1 {
-         table[DECLUTTER_MARKERS[at] as usize] |= 1 << (DECLUTTER_MARKERS[at + 1] & 31);
-      }
-      at = end + 1;
+/// The vector scan uses the low seven bits of each byte. Aliases here
+/// and in the second-byte mask only add candidates for the exact check.
+const SECOND: [u32; 128] = {
+   let mut masks = [0; 128];
+   let mut i = 0;
+   while i < MARKERS.len() {
+      let word = MARKERS[i].as_bytes();
+      // The vector table indexes its first 128 entries.
+      assert!(word[0].is_ascii());
+      masks[word[0] as usize] |= 1 << (word[1] & 31);
+      i += 1;
+   }
+   masks
+};
+
+/// Keep the fast rejection for bytes which cannot begin any marker.
+/// The vector scan shares the low half of this table.
+const FIRST: [u8; 256] = {
+   let mut table = [0; 256];
+   let mut i = 0;
+   while i < MARKERS.len() {
+      table[MARKERS[i].as_bytes()[0] as usize] = 1;
+      i += 1;
    }
    table
-}
-const DECLUTTER_SECOND: [u32; 256] = second_table();
+};
 
 fn starts_marker(data: &[u8], at: usize) -> bool {
-   data
-      .get(at + 1)
-      .is_some_and(|second| DECLUTTER_SECOND[data[at] as usize] & (1 << (second & 31)) != 0)
-      && DECLUTTER_MARKERS
-         .split(|&byte| byte == b'\n')
-         .any(|marker| !marker.is_empty() && data[at..].starts_with(marker))
+   data.get(at + 1).is_some_and(|second| {
+      SECOND[usize::from(data[at] & 127)] & (1 << (second & 31)) != 0
+         && DECLUTTER_MARKERS.matches_prefix(&data[at..])
+   })
 }
 
 fn may_have_declutter_scalar(data: &[u8]) -> bool {
-   const fn first_table(markers: &[u8]) -> [bool; 256] {
-      let mut table = [false; 256];
-      let mut at = 0;
-      while at < markers.len() {
-         table[markers[at] as usize] = true;
-         while at < markers.len() && markers[at] != b'\n' {
-            at += 1;
-         }
-         at += 1;
-      }
-      table
-   }
-   const FIRST: [bool; 256] = first_table(DECLUTTER_MARKERS);
-   let mut at = 0;
-   while at < data.len() {
-      if FIRST[data[at] as usize] && starts_marker(data, at) {
-         return true;
-      }
-      at += 1;
-   }
-   false
+   data
+      .iter()
+      .enumerate()
+      .any(|(at, &byte)| FIRST[usize::from(byte)] != 0 && starts_marker(data, at))
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -538,24 +474,14 @@ unsafe fn may_have_declutter_avx512(data: &[u8]) -> bool {
       _mm512_setzero_si512,
    };
 
-   const fn first_table() -> [u8; 128] {
-      let mut table = [0u8; 128];
-      let mut index = 0;
-      while index < DECLUTTER_FIRST.len() {
-         table[DECLUTTER_FIRST[index] as usize] = 1;
-         index += 1;
-      }
-      table
-   }
-   const FIRST_TABLE: [u8; 128] = first_table();
    // The first bytes are all below 128; VPERMI2B indexes the two 64-byte
    // halves with the low seven bits of each input byte. Bytes above 127 may
    // alias a low index, but that only adds a candidate for the bytewise
    // marker check below.
    // SAFETY: both 64-byte table halves are readable constants.
-   let low = unsafe { _mm512_loadu_si512(FIRST_TABLE.as_ptr().cast()) };
-   // SAFETY: the second half is inside the same 128-byte table.
-   let high = unsafe { _mm512_loadu_si512(FIRST_TABLE.as_ptr().add(64).cast()) };
+   let low = unsafe { _mm512_loadu_si512(FIRST.as_ptr().cast()) };
+   // SAFETY: the second 64 bytes are inside the same table.
+   let high = unsafe { _mm512_loadu_si512(FIRST.as_ptr().add(64).cast()) };
    let mut at = 0;
    while at + 64 <= data.len() {
       // SAFETY: 64 readable bytes start at `at`.
@@ -1080,14 +1006,16 @@ mod prefilter_tests {
    }
 
    #[test]
-   fn avx_first_byte_table_covers_every_marker() {
-      for marker in super::DECLUTTER_MARKERS.split(|&byte| byte == b'\n') {
-         if let Some(&first) = marker.first() {
+   fn detects_every_marker_across_block_boundaries() {
+      for marker in super::MARKERS {
+         for offset in [0, 63, 191, 256 - marker.len()] {
+            let mut data = [0xff; 256];
+            data[offset..offset + marker.len()].copy_from_slice(marker.as_bytes());
             assert!(
-               super::DECLUTTER_FIRST.contains(&first),
-               "marker {:?} is missing from the AVX table",
-               String::from_utf8_lossy(marker)
+               super::may_have_declutter_scalar(&data),
+               "{marker} at {offset}"
             );
+            assert!(super::may_have_declutter(&data), "{marker} at {offset}");
          }
       }
    }

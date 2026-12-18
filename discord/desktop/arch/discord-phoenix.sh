@@ -56,7 +56,7 @@ file_safe() {
   case "$2" in *[2367]?|*[2367]) return 1 ;; esac
   [ "$1" = "$euid" ] || { [ "$allow" = "allow-root" ] && [ "$1" = "0" ]; }
 }
-euid=${UID:-$(id -u)}
+euid=$(id -u)
 # Check several paths from one `stat` call. `path_uid_perm` stays for the
 # other checks; these parse the same `%u %a %F` fields without a fork each.
 dir_meta() {
@@ -74,7 +74,7 @@ file_meta() {
   [ "${1:-}" = "$euid" ] || { [ "$allow" = "allow-root" ] && [ "${1:-}" = "0" ]; }
 }
 loader="$libdir/libphoenix.so"
-paths_meta=$(stat -c '%u %a %F' -- "$root" "$libdir" "$loader" 2>/dev/null) || paths_meta=
+paths_meta=$(LC_ALL=C stat -c '%u %a %F' -- "$root" "$libdir" "$loader" 2>/dev/null) || paths_meta=
 root_meta= lib_meta= loader_meta=
 {
   IFS= read -r root_meta || root_meta=
@@ -96,6 +96,12 @@ if [ -z "$loader_meta" ] || ! file_meta "$loader_meta" allow-root || [ ! -r "$lo
   echo "discord-phoenix: $loader is missing or not an ELF loader" >&2
   exit 1
 fi
+app="$root/usr/bin/discord-phoenix"
+app_meta=$(LC_ALL=C stat -c '%u %a %F' -- "$app" 2>/dev/null) || app_meta=
+if ! file_meta "$app_meta" allow-root || [ ! -x "$app" ]; then
+  echo "discord-phoenix: unsafe or missing app binary: $app" >&2
+  exit 1
+fi
 base_safe=0 cache_safe=0
 case "${SLEEPY_LOG_PATH:-}" in
   ""|/*) ;;
@@ -108,7 +114,7 @@ data="$base/discord-phoenix"
 
 # Writable files in this root can redirect the app, the cache or the loader
 # settings. Refuse a data or cache directory another account can replace.
-base_meta=$(stat -c '%u %a %F' -- "$base" "$base/cache" 2>/dev/null) || base_meta=
+base_meta=$(LC_ALL=C stat -c '%u %a %F' -- "$base" "$base/cache" 2>/dev/null) || base_meta=
 base_info= cache_info=
 {
   IFS= read -r base_info || base_info=
@@ -194,7 +200,7 @@ helper_sum=missing
 if command -v cksum >/dev/null 2>&1; then
   # One stat for the prepare state; parse by path so a missing optional file
   # does not shift the others.
-  state_meta=$(stat -c '%n|%u %a %F' -- "$prefs" "$backup" "$stamp" "$data" 2>/dev/null) || state_meta=
+  state_meta=$(LC_ALL=C stat -c '%n|%u %a %F' -- "$prefs" "$backup" "$stamp" "$data" 2>/dev/null) || state_meta=
   prefs_meta= backup_meta= stamp_meta= data_meta=
   while IFS='|' read -r meta_path meta_rest; do
     case "$meta_path" in
@@ -213,7 +219,7 @@ EOF
   if [ -f "$prefs" ] && [ ! -L "$prefs" ]; then prefs_ok=1; fi
   if [ -f "$helper" ] && [ ! -L "$helper" ]; then helper_ok=1; fi
   if [ "$cfg_ok" = 1 ] && [ "$prefs_ok" = 1 ] && [ "$helper_ok" = 1 ]; then
-    sums=$(cksum "$config_file" "$prefs" "$helper" 2>/dev/null) || sums=
+    sums=$(cksum -- "$config_file" "$prefs" "$helper" 2>/dev/null) || sums=
     sum1= sum2= sum3= sum4=
     {
       IFS= read -r sum1 || sum1=
@@ -363,6 +369,7 @@ export XDG_DATA_HOME="$base"
 export XDG_CACHE_HOME="$base/cache"
 export LIBDISCORD_DATA_DIR="$data"
 export SLEEPY_LOG_PATH="${SLEEPY_LOG_PATH:-/dev/null}"
+export DISCORD_DESKTOP_CRASH_REPORTS="${DISCORD_DESKTOP_CRASH_REPORTS:-0}"
 # Match the allocator and diagnostic environment used by the native build.
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 export MALLOC_MMAP_THRESHOLD_="${MALLOC_MMAP_THRESHOLD_:-131072}"
@@ -379,13 +386,17 @@ export LD_PRELOAD="$libdir/libphoenix.so${LD_PRELOAD:+:$LD_PRELOAD}"
 
 # One-shot local panic capture. This never starts or uploads the crash
 # handler; it only keeps the app's own stderr and Rust backtrace.
-if [ -e "$base/.log-app-stderr" ]; then
+if [ -e "$base/.log-app-stderr" ] && [ ! -L "$base/.log-app-stderr" ]; then
   app_stderr="$base/app-stderr.log"
-  if : >>"$app_stderr" 2>/dev/null; then
+  if [ ! -L "$app_stderr" ] &&
+     { [ ! -e "$app_stderr" ] || file_safe "$app_stderr"; } &&
+     (umask 077 && : >>"$app_stderr") 2>/dev/null; then
     chmod 600 "$app_stderr" 2>/dev/null || true
     rm -f -- "$base/.log-app-stderr"
     export RUST_BACKTRACE=full
-    export SLEEPY_LOG_PATH="${SLEEPY_LOG_PATH:-$base/quiet.log}"
+    if [ "$SLEEPY_LOG_PATH" = /dev/null ]; then
+      export SLEEPY_LOG_PATH="$base/quiet.log"
+    fi
     exec "$root/usr/bin/discord-phoenix" --secrets file --in-window-popups "$@" >/dev/null 2>>"$app_stderr"
   fi
 fi

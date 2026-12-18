@@ -29,7 +29,7 @@ use serde_json::{Map, Value};
 /// and build id cover rebuilds of the target. Bump when a loader-local scan or
 /// its validation changes, not only when a `phoenix_sigs` locator changes.
 /// Local scan misses are cached too.
-const VERSION: u32 = 32;
+const VERSION: u32 = 35;
 const FILE: &str = "quiet-locators.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -171,10 +171,6 @@ pub fn find_bytes(image: &Image<'_>, name: &'static str, needle: &[u8]) -> Vec<u
       // An empty saved result is a recorded miss. The cache key covers the
       // image, locator version and signature source, so re-scanning it on
       // every start only repeats the same 25 ms miss.
-      if found.is_empty() {
-         count_reused();
-         return found;
-      }
       if found
          .iter()
          .all(|&addr| image.read(addr, needle.len()) == Some(needle))
@@ -184,12 +180,13 @@ pub fn find_bytes(image: &Image<'_>, name: &'static str, needle: &[u8]) -> Vec<u
       }
    }
    let found = image.find_bytes(needle);
-   store(name, &found);
+   store(name, serde_json::to_value(&found));
    found
 }
 
-fn store<T: Serialize>(name: &str, value: &T) {
-   if let Ok(value) = serde_json::to_value(value)
+// Keep the lock and map update shared across all the result types.
+fn store(name: &str, value: serde_json::Result<Value>) {
+   if let Ok(value) = value
       && let Some(cache) = cache().as_mut()
    {
       cache.saved.results.insert(name.to_owned(), value);
@@ -258,19 +255,22 @@ fn get_validated<T: Serialize + DeserializeOwned>(
    locate: impl FnOnce() -> Found<T>,
    valid: impl Fn(&T) -> bool,
 ) -> Found<T> {
+   const REQUIRED: &[&str] = &["access_gate", "gateway_registry", "http_transport"];
    if let Some(found) = cached::<Found<T>>(name) {
       match &found {
          Ok(value) if valid(value) => {
             count_reused();
             return found;
          },
-         // A saved miss is a real result for this build.
-         Err(_) => {
+         // A saved miss for a required security filter is not trusted; a
+         // corrupt cache must not silently disable the filter.
+         Err(_) if !REQUIRED.contains(&name) => {
             count_reused();
             return found;
          },
-         // A saved hit that no longer validates is stale; locate again.
-         Ok(_) => {},
+         // A saved hit that no longer validates, or a required miss, is
+         // located again.
+         Err(_) | Ok(_) => {},
       }
    }
    let found = locate();
@@ -279,13 +279,7 @@ fn get_validated<T: Serialize + DeserializeOwned>(
    {
       return Err(format!("{name}: the located value failed validation"));
    }
-   if let Ok(value) = serde_json::to_value(&found)
-      && let Some(cache) = cache().as_mut()
-   {
-      cache.saved.results.insert(name.to_owned(), value);
-      cache.changed = true;
-      cache.found += 1;
-   }
+   store(name, serde_json::to_value(&found));
    found
 }
 
@@ -310,31 +304,7 @@ pub fn save() {
    if let Some(parent) = cache.path.parent() {
       crate::private_dir(parent);
    }
-   // Written aside and moved, so a crash mid-write never leaves half a file.
-   let nanos = std::time::SystemTime::now()
-      .duration_since(std::time::UNIX_EPOCH)
-      .map_or(0, |elapsed| elapsed.as_nanos());
-   let tmp = cache
-      .path
-      .with_extension(format!("json.tmp.{}.{nanos}", std::process::id()));
-   let write = || -> std::io::Result<()> {
-      use std::{
-         io::Write,
-         os::unix::fs::{OpenOptionsExt, PermissionsExt},
-      };
-      let mut file = fs::OpenOptions::new()
-         .write(true)
-         .create_new(true)
-         .mode(0o600)
-         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-         .open(&tmp)?;
-      file.set_permissions(fs::Permissions::from_mode(0o600))?;
-      file.write_all(&bytes)?;
-      file.sync_all()?;
-      fs::rename(&tmp, &cache.path)
-   };
-   if let Err(err) = write() {
-      let _ = fs::remove_file(&tmp);
+   if let Err(err) = crate::write_private_file(&cache.path, &bytes, crate::WriteMode::Replace) {
       log::warn!("locators: could not save {}: {err}", cache.path.display());
    }
 }
@@ -428,7 +398,7 @@ fn gpui_ok(image: &Image<'_>, gpui: &Gpui) -> bool {
    code.into_iter().all(|addr| image.is_function(addr))
       && image.read(gpui.caller_loc, 1).is_some()
       && base
-         .and_then(|base| base.checked_add(0x1abc_68e8))
+         .and_then(|base| base.checked_add(0x1b59_4960))
          .and_then(|slot| image.read_usize(slot))
          .is_some_and(|target| target == gpui.text_block)
       && desktop::gpui_site_ok(
@@ -511,8 +481,8 @@ fn http_ok(image: &Image<'_>, http: &DesktopHttpTransport) -> bool {
       },
       Err(_) => true,
    };
-   image.is_code(http.send_fn)
-      && image.is_code(http.poll_fn)
+   image.is_function(http.send_fn)
+      && image.is_function(http.poll_fn)
       // The `HeaderMap` occupies 0..HEADER_MAP_SIZE; no request field may sit
       // inside it or overlap another field.
       && http.request.body >= HEADER_MAP_SIZE
@@ -529,10 +499,11 @@ fn http_ok(image: &Image<'_>, http: &DesktopHttpTransport) -> bool {
       && disjoint(http.request.url, STRING_SIZE, http.request.method, STRING_SIZE)
       && responses
       && phoenix_sigs::http::host_allocator_ok(image, http.host_alloc, http.host_dealloc)
-      && http
-         .poll_slots
-         .iter()
-         .all(|&slot| slot % std::mem::size_of::<usize>() == 0 && image.read_usize(slot).is_some())
+      && http.poll_slots.iter().all(|&slot| {
+         slot.is_multiple_of(std::mem::size_of::<usize>())
+            && !image.is_code(slot)
+            && image.read_usize(slot) == Some(http.poll_fn)
+      })
 }
 
 /// The style offsets are cached with the `StyleRefinement as Debug` function
@@ -770,7 +741,7 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
                   .unwrap_or(u32::MAX)
                   .to_le_bytes();
                // `mov bl, [r15 + disp32]` and `cmp byte ptr [r15 + disp32],
-               // imm8` are the older forms; 101605 loads the page through
+               // imm8` are older forms; the desktop build loads the page through
                // `movzx r32, byte ptr [r12 + disp32]`.
                head
                   .windows(7)

@@ -139,7 +139,8 @@ pub unsafe extern "C" fn posix_spawnp(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn execvp(file: *const c_char, argv: *const *mut c_char) -> c_int {
    if crate::active() && is_handler(argv) {
-      log_blocked_handler();
+      // `execvp` can run after `fork()` in a multithreaded process; do not log
+      // or allocate here.
       // SAFETY: errno is thread-local and writable.
       unsafe { *libc::__errno_location() = libc::ENOENT };
       return -1;

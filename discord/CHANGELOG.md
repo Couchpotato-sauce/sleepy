@@ -5,7 +5,25 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ## [Unreleased]
 
 ### Fixed
+- Your streamed HTTP wrapper forwards the caller's own Rust result buffer, tolerates a larger error variant, and never drops the inactive payload of a canceled end item.
+- Your desktop heap `ElementId` names read the `Arc<str>` payload at its correct offset, profile and account decorations strip under the existing switch, and the settings log refuses symlinks and FIFOs.
+- Your launcher uses the effective UID, locale-independent `stat`, refuses a symlinked client binary or stderr log, and `quietctl` tightens preferences with a no-follow descriptor.
+- Your locator cache refuses poisoned misses for the access gate, gateway registry and HTTP transport, and filters fail closed when a request body cannot be rebuilt.
 
+- Your desktop patches now follow Phoenix 2.0.101984: the twelve server-tag no-badge branches, GPUI builder and style recipes, server menu, Boost Goal, boost badge and header, profile dividers, voice-row, mute-menu, store-persist and settings-page recipes all apply on the new binary, and the old recipes are removed.
+- Your server rail hover tooltip no longer shows the Nitro, boost or community badge left of the server name: the tooltip's leading `GuildBadge` icon builder at `0xc735e08` takes its no-badge arm, removing the icon and the gap it held.
+- Your server dropdown no longer shows **Server Tag** either: the same 101729 list builder at `0x101c9ec4` drops the `guild-tag` variant and its payload while **Server tags** is on, and the predicate and id rules back it up.
+- Your server names no longer leave a gap where the boost/Nitro icon was: the guild-header renderer at `0x101f987f` takes its own no-badge arm and the sidebar badge component at `0xda8db12` returns none, removing the icon, its wrapper, the hover tooltip and the reserved space; `SLEEPY_NO_BOOST_BADGE=1` keeps it.
+- Your **Mute** button and other check items no longer scroll or jitter a call context menu when you click someone in a call: the 101729 menu hook clears pointer activation and pointer hover writes of the reveal flag, redirects the ContextMenuView host anchor attach at `0x14532e7e` to its skip arm, and skips the renderer's frame-state scroll-target setter on no-target re-renders at `0x1477157a`, while keyboard navigation still reveals.
+- Your desktop stream collector grows geometrically, and HTTP checks add Firebase Installations and Remote Config hosts with regression tests for the error-reporting proxy, regional Sentry ingest and PayPal logger; dirfd-relative crash and perf opens are redirected too.
+- Your profile menu no longer scrolls when you click **Mute** or **Unmute**: mouse-up activation no longer sets the shared reveal flag, and only keyboard navigation reaches the reveal arm, so arrow keys still scroll while pointer clicks and hover do not.
+- Your server dropdown no longer shows **Server Boost**: the 101605 server menu list builder at `0x10c8a078` drops the `premium-subscribe` item and its orphaned separators before render, and the `0x10466136` visibility predicate hook remains as a backstop.
+- Your account popup cards no longer draw stray horizontal rules: the account menu iterator at `0xb9bf3b1` takes the client's own no-divider path while **Profile dividers** is on, in addition to the profile and account divider ids.
+- Your DM reply previews no longer show server tags: the reply preview tag check at `0x112ef1ee`, the reply tag resolve at `0x196811d0` and the native message header checks at `0x112f6ce9` and `0x11440e8a` take the host's untagged paths alongside the other tag branches.
+- Your **Boost Goal** card, hosted sidebar row and popover no longer draw: the shared selector at `0x15ae6db0` returns no goal while **Server boosts** is on. See the [declutter and menu rules](reference/desktop-declutter-menu-101605-2026-12-14.md).
+- Your declutter rules now apply to the shared `ElementId::Name` Div builder used by account popup and menu rows: previously only server-tag names were hidden there, so promo, upsell, popup and divider rules missed those rows.
+- Your declutter hides promo, upsell and popup surfaces: **Promo rows and popups** covers mid-name upsell and promotion ids, coachmarks, nagbars, offer and trial cards and hosted CamelCase promos, and **Promotions** removes the matching popup and offer payloads.
+- Your profile and account popout dividers are hidden by **Profile dividers**: the matcher now covers `user-popout-*divider`, `account-popout-*divider`, `acct-*divider`, `user-context-*` and profile separators, alongside the existing profile divider ids and Mana empty exit.
 - Your one-shot local stderr capture now runs only once: the launcher removes its `.log-app-stderr` marker before starting the client.
 - Your Sleepy settings page opens again: the loader calls the shared forms label helper at `0xaa8d547` and ties it to the stock GOT edge at `0x1abc68e8`, instead of the custom theme editor helper, which takes a title and a child `Div`.
 - Your Voice settings labels paint again: the loader writes an 11-byte padded `Sleepy` over `Phoenix Dev` and leaves the shared label length store stock.
@@ -15,26 +33,63 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - The font swap no longer touches a heap-backed `SharedString` family: overwriting one would leak the host Arc, and the `gg sans`/`ABC Ginto` families are short inline values.
 - Right-clicking a user no longer kills the client on COSMIC: the launcher passes `--in-window-popups`, so menus draw inside the main window instead of as separate `xdg_popup` surfaces that the portal-parent export rejects.
 
-### Changed
+- **The first start after the loader update no longer keeps about 200 MB of the binary resident.** The new font locator was missing from the seed, so that start scanned the whole image and faulted its read-only and executable pages into RSS. The seed now carries the 17th entry (`2aa15212…`, 22,147 bytes); a warm restart measured 395 MB RSS / 362 MB PSS, with VRAM unchanged at 70 MB. See the [memory note](reference/desktop-memory-2026-12-04.md).
+- **Orbs stay hidden across the client.** The Orbs switch now hides Orb Void, balance, wallet, account pop-out, profile badge and virtual-currency surfaces by id, and the gateway and request filters strip the matching data and routes. See the [Orb note](reference/desktop-orbs-2026-12-04.md).
+- **Profile and account badges are hidden with profile decorations.** The profile badge row, card and embed badges, username badges, the account pop-out badge count and list item and the account menu's Edit Profile row no longer draw; unread and notification badges stay. See the [badge note](reference/desktop-profile-badges-2026-12-04.md).
+- **Link embed titles keep their own line layout with the system font.** The family is now written into every default `StyleRefinement` before a text style copies it, so a wrapped title run is not measured with one family and painted with another. The fix landed in `d0e82a40…` and is part of the installed `48ad3157…` loader; the live visual check is pending. See the [embed font note](reference/desktop-embed-font-2026-12-04.md).
+- Your animated emojis keep animating in performance mode: the launcher leaves Discord's media freeze off while the other five Performance switches stay on.
+- Your profile-card decoration and effect patches honor **Profile decorations** at the next launch without skipping the bot app button or changing banner-tab layout.
+- Your one-time media-cache purge skips symlinked directories and retries incomplete deletions before marking the purge complete.
+- The 2498 settings page keeps its in-place page compare, so the Sleepy tab validator no longer disables the tab.
+- `sigscan check` on 2498 reports only the five known misses: Wayland frame, settings label, message body, message context menu and native text fields.
+- A tracker path written in uppercase or with an encoded letter, such as `/%54rack`, is matched like `/track`.
+- A message whose links need no tracking cleanup is not copied or rewritten.
+- `sigscan` prints a negative memory displacement as `[rbp-10h]` and treats `rep ret` and `ret imm16` as returns.
+- The Sleepy settings tab accepts Phoenix 2383's in-place page compare, so the cache validator no longer disables the tab on that build.
+- The packaged launcher runs the Performance and tag preparation when a symlink exists elsewhere in the helper directory.
+- The launcher keeps a newer locator cache instead of replacing it with the packaged seed on the next launch.
+- The loader refuses a `Div` layout whose constructor writes past the runtime's 0x100-byte buffer.
+- Oversized tracking requests are dropped or replaced instead of passing through, and routes such as `/invites/soundtrack` are no longer mistaken for tracking paths.
+- The font helper runs without inheriting the loader preload.
+- Friends, Direct Messages, profiles and member lists no longer draw server or clan tag badges beside the name, including the tag text in the Direct Messages list and header.
+- On Phoenix 2334, reaction slots and emoji suggestions keep the host emoji font, so color emoji stay visible with the system font on.
+- You can see custom emoji in the quick reaction strip and **Add Reaction** menu, which use still thumbnails independently of your animation settings.
+- The Guild Powerups **Boost Goal** card and the channel list's **Boost Goal** row no longer draw; their selector returns no goal, and the card's default label is blanked as a fallback.
+- Guild Boosting cards, coachmarks and the get-Nitro prompt no longer draw; the id matcher covers the `gb-*` family.
+- Server Boosts has no remaining entry point in the channel list.
+- Your device preferences are no longer rewritten every few seconds during a call; the heartbeat stays in memory and real settings still save.
+- The **Server tags** filter now clears tag data in nested updates, message search and write responses, and each profile cache.
+- Large guild and member snapshots up to 64 MiB are filtered instead of passed through.
+- Opening from the dock no longer waits five seconds after the tag migration has run.
+- The launcher waits for an exiting client before the cache migration, so the tag cleanup runs on the first clean start.
+- The package seed is copied into your cache with owner-only permissions before the loader reads it.
+- Your dock favorite launches the Sleepy launcher even when it uses the stock `com.discord.libdiscord` id.
+- The **Server Boosts** section no longer leaves an empty row, and its builder checks its own branch targets before patching.
+- Joining a voice channel no longer moves its row when only the channel array order changes.
+- You can see the first quick reaction in the right-click menu on Phoenix 0.1.0.2334.
+- Blocking one sticker no longer keeps it when an unblocked sticker remains in the same message.
 
-- Your desktop loader targets Phoenix 2.0.101605 (Canary) on Linux x86_64. The repository build is `fdb79bd8…` (1,201,072 bytes) with seed `7528bf3c…` (31,947 bytes, 19 entries). See the [original 101605 port](reference/desktop-101605-2026-12-14.md).
-- **Your Android client runs Discord 360.0 Alpha (`360200`) only.** The inline `libapp.so` access grant at `0x2793a10` is skipped, the OkHttp profile follows `m90`/`r90`/`ne`, the suite applies 64 targets with no failures, and the unsigned APK is `ce6b1e96…` (241,471,398 bytes). The 359209 tree, tracker download and dist artifacts are removed. See the Android note and call-switch note in that branch.
+### Changed
+- Your desktop target is generic: `target.conf` carries the current version, build ID, sizes and download URLs, the extracted tree is `discord/build/desktop`, the Cargo feature is `desktop`, and older target recipes are removed. See the [target note](reference/desktop-target-2026-12-18.md) and [audit](reference/desktop-audit-2026-12-18.md).
+- Your desktop loader is smaller and more private: panic locations and build paths are stripped, debug logging and obsolete iced decoders are compiled out, and the loader no longer embeds local build paths.
+
+- Your desktop loader targets the current Phoenix desktop build from `target.conf`: the binary is `c3e0979d…` (462,960,816 bytes, Build ID `2f27bd7b…`), the stripped loader is `7782f267…` (884,712 bytes), the seed is `1555eda0…` (31,604 bytes, 19 entries, key `35:desktop:66e88c38f9c81158:462960816:15064391166675235997`), and package `0.1.0.101984-1` is `2a25fa38…` (382,925,716 bytes); 125 unit, 133 file-bench, 14 hook/sigs and 20 quietctl tests pass. See the [target note](reference/desktop-target-2026-12-18.md) and [upstream review](reference/desktop-upstream-2026-12-18.md).
+- Your desktop loader is 25.5% smaller and faster to prepare: nightly `build-std` drops the unused std backtrace symbolizer while keeping `catch_unwind`, lld packs relative relocations, `sleepy-quiet` builds at `opt-level = "z"`, and the cleanup replaces linear string scans with packed buckets and shared private-file writers. The launcher also exports `DISCORD_DESKTOP_CRASH_REPORTS=0` and now covers the launcher suite in `check-upgrade.sh`.
+- Your desktop loader targets Phoenix 2.0.101605 (Canary) on Linux x86_64. The repository build is `e39cf6b0…` (1,221,496 bytes) with seed `ecf22339…` (31,947 bytes, 19 entries). See the [declutter and menu rules](reference/desktop-declutter-menu-101605-2026-12-14.md) and the [original 101605 port](reference/desktop-101605-2026-12-14.md).
 - Your desktop profile no longer draws its section divider lines: the loader takes the profile view's own empty-divider return, and the patch applies again with **Profile dividers** on the next launch.
 - Your Sleepy settings page writes each switch action at the host's real `0x248` field inside the `0x260`-byte Switch, so its toggles remain inside the value the host copies.
 - Your Checkpoint 2026 hiding now covers hosted and CamelCase ids, the account checkpoint menu and its list item, and the hosted profile entrypoint, while `checkpointed` stays visible.
 - Your cached user, message and guild rows lose old server tags and decorations once more: the tag migration marker is now `.server-tags-v4` and the decoration marker `.decorations-v3`, so the next launch re-cleans each profile cache before Discord starts.
 - Your profile no longer shows the Checkpoint 2026 card or its leftover section dividers, the server dropdown no longer offers Server Boost, and the Nitro, Shop, Gift, Subscription and Family rows are hidden from Settings under the existing switches.
-- Your desktop drops the Phoenix telemetry host `dc-telemetry`, the Dads beacons and nested shop/monetisation routes, and matching of tracking query keys now ignores case. The real voice-message composer id, the boost progress bars, `accent_color` and `premium_since` are hidden by their existing switches.
+- Your desktop drops the Phoenix telemetry host `dc-telemetry`, the Dads beacons and nested shop/monetization routes, and matching of tracking query keys now ignores case. The real voice-message composer id, the boost progress bars, `accent_color` and `premium_since` are hidden by their existing switches.
 - Your loader releases a canceled streamed request's pending chunk and its end item through the host vtables, and the collector reserves exactly the incoming chunk so it cannot grow far past the 16 MiB cap.
 - Your desktop re-cleans a profile cache after you turn **Server tags** or **Profile decorations** back on: a disabled filter clears its migration marker so the next idle start runs the cleanup again.
 - Your Div, ElementId and SharedString readers reject pointers above the canonical user range before reading them, and the message-badge style write uses a checked offset.
-- Your Android patcher trusts only the repository-pinned split sums, refuses symlinks in split trees, requires a pinned APK digest and writes patched files atomically.
-- Your Android sink skips the per-batch deep clone when a UI batch ends unchanged.
 - Your `TextBlock` staff label hooks on 101605 through the shared forms helper at `0xaa8d547`, tied to its stock GOT edge at `0x1abc68e8`; the composer gift button stays stock.
 - Your Server Boosts section leaves no blank header: the sidebar takes the renderer's own no-header branch, `bp-` powerups ids and tuple-built boost rows use the full hide classifier, and `SLEEPY_NO_BOOST_HEADER=1` opts out.
 - Your profile popout no longer shows the Checkpoint 2026 promo card or its section dividers: `profile-checkpoint-` ids are promo rows and `profile-live-divider`, `profile-voice-divider` and `profile-stream-divider` are hidden by the new **Profile dividers** switch (default on).
 - Your desktop uses less memory: the SQLite cache defaults to 8 MiB, large filtered payloads trim free pages once a minute, HTTP bodies skip JSON parsing when they carry no filter markers, and streamed collection stops at 16 MiB. See the [memory note](reference/desktop-memory-2026-12-10.md).
-- Your reply previews and message history no longer show server tags or leaked profile cosmetics: the 101605 tag recipe takes all nine host no-badge branches, and the HTTP detour collects the streamed response body, runs the filters when the stream ends and returns one filtered chunk. Set `SLEEPY_NO_STREAM_FILTER=1` to leave streamed bodies untouched. See the [101605 note](reference/desktop-101605-2026-12-14.md).
+- Your reply previews and message history no longer show server tags or leaked profile cosmetics: the 101605 tag recipe takes all twelve host no-badge branches, and the HTTP detour collects the streamed response body, runs the filters when the stream ends and returns one filtered chunk. Set `SLEEPY_NO_STREAM_FILTER=1` to leave streamed bodies untouched. See the [101605 note](reference/desktop-101605-2026-12-14.md).
 - Your desktop uses less memory: the loader trims free arena pages once after `READY` and then at most every `SLEEPY_TRIM_SECS` seconds (default 600, `0` disables), and `SLEEPY_SQLITE_CACHE_KIB=8192` halves the SQLite page cache. See the [memory note](reference/desktop-memory-2026-12-10.md).
 - Your loader is smaller without new behavior: `build.sh` links with lld `--icf=all` when available, folding about 7.4 KB.
 - Your reply previews no longer show server tags: the message badge and preview-tag gates take the host's untagged branches before any tag clone, and the reply-preview, profile-card and command/thread tag ids are server-tag surfaces too, and the next launch re-cleans cached rows.
@@ -71,7 +126,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - The gateway declutter prefilter checks 64 bytes at a time with AVX-512 VBMI when the CPU supports it, and uses a second-byte filter before the marker loop; the scalar path remains for other CPUs. See the [AVX-512 note](reference/desktop-avx512-2026-12-04.md).
 - The loader no longer builds `flub` or `flub-derive`; `phoenix-hook` and the gateway registry use hand-written `Display`/`Error` impls, and `flub` is optional for the sigscan-only file parser.
 - The loader's string lists are packed into newline-delimited blobs, and the decoration prefixes that the existing contains checks already covered are removed. The loader is 15,808 bytes smaller than the `980c1047…` build.
-- The 1 px divider child hook was removed after it left the client with a black screen; the account-menu separators remain.
+- The 1 px divider child hook was removed after it left the client with a black screen; the account menu now takes the client's own no-divider path under **Profile dividers** instead.
 - The launcher skips `quietctl.py _prepare` while a client is running and reuses a prepare stamp on idle launches; a changed helper, `quiet.json`, `device_prefs.json`, profile set or missing migration marker re-runs it.
 - Gateway events are parsed once from bytes, the declutter prefilter table is built at compile time, URL cleaning lowercases the host once and skips percent-decoding keys without `%`, and guild channel sorting parses each id once.
 - Cosmetic patch sites are verified first and written in one batch, so the nine-page set no longer re-reads `/proc/self/maps` for every site.
@@ -109,44 +164,6 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - The optional Vulkan layer and its `visualHide` setting are removed; native row hooks still hide promotions.
 - The unverified **Experiments page** toggle is removed; Discord keeps control of its staff state.
 - The reaction-animation experiment is removed; message reactions follow **Freeze animated images**, and the menus keep their still thumbnails.
-
-### Fixed
-
-- **The first start after the loader update no longer keeps about 200 MB of the binary resident.** The new font locator was missing from the seed, so that start scanned the whole image and faulted its read-only and executable pages into RSS. The seed now carries the 17th entry (`2aa15212…`, 22,147 bytes); a warm restart measured 395 MB RSS / 362 MB PSS, with VRAM unchanged at 70 MB. See the [memory note](reference/desktop-memory-2026-12-04.md).
-- **Orbs stay hidden across the client.** The Orbs switch now hides Orb Void, balance, wallet, account pop-out, profile badge and virtual-currency surfaces by id, and the gateway and request filters strip the matching data and routes. See the [Orb note](reference/desktop-orbs-2026-12-04.md).
-- **Profile and account badges are hidden with profile decorations.** The profile badge row, card and embed badges, username badges, the account pop-out badge count and list item, the account menu's Edit Profile row no longer draws; unread and notification badges stay. See the [badge note](reference/desktop-profile-badges-2026-12-04.md).
-- **Link embed titles keep their own line layout with the system font.** The family is now written into every default `StyleRefinement` before a text style copies it, so a wrapped title run is not measured with one family and painted with another. The fix landed in `d0e82a40…` and is part of the installed `48ad3157…` loader; the live visual check is pending. See the [embed font note](reference/desktop-embed-font-2026-12-04.md).
-- Your animated emojis keep animating in performance mode: the launcher leaves Discord's media freeze off while the other five Performance switches stay on.
-- Your profile-card decoration and effect patches honor **Profile decorations** at the next launch without skipping the bot app button or changing banner-tab layout.
-- Your one-time media-cache purge skips symlinked directories and retries incomplete deletions before marking the purge complete.
-- The 2498 settings page keeps its in-place page compare, so the Sleepy tab validator no longer disables the tab.
-- `sigscan check` on 2498 reports only the five known misses: Wayland frame, settings label, message body, message context menu and native text fields.
-- A tracker path written in uppercase or with an encoded letter, such as `/%54rack`, is matched like `/track`.
-- A message whose links need no tracking cleanup is not copied or rewritten.
-- `sigscan` prints a negative memory displacement as `[rbp-10h]` and treats `rep ret` and `ret imm16` as returns.
-- The Sleepy settings tab accepts Phoenix 2383's in-place page compare, so the cache validator no longer disables the tab on that build.
-- The packaged launcher runs the Performance and tag preparation when a symlink exists elsewhere in the helper directory.
-- The launcher keeps a newer locator cache instead of replacing it with the packaged seed on the next launch.
-- The loader refuses a `Div` layout whose constructor writes past the runtime's 0x100-byte buffer.
-- Oversized tracking requests are dropped or replaced instead of passing through, and routes such as `/invites/soundtrack` are no longer mistaken for tracking paths.
-- The font helper runs without inheriting the loader preload.
-- Friends, Direct Messages, profiles and member lists no longer draw server or clan tag badges beside the name, including the tag text in the Direct Messages list and header.
-- On Phoenix 2334, reaction slots and emoji suggestions keep the host emoji font, so color emoji stay visible with the system font on.
-- You can see custom emoji in the quick reaction strip and **Add Reaction** menu, which use still thumbnails independently of your animation settings.
-- The Guild Powerups **Boost Goal** card and the channel list's **Boost Goal** row no longer draw; their selector returns no goal, and the card's default label is blanked as a fallback.
-- Guild Boosting cards, coachmarks and the get-Nitro prompt no longer draw; the id matcher covers the `gb-*` family.
-- Server Boosts has no remaining entry point in the channel list.
-- Your device preferences are no longer rewritten every few seconds during a call; the heartbeat stays in memory and real settings still save.
-- The **Server tags** filter now clears tag data in nested updates, message search and write responses, and each profile cache.
-- Large guild and member snapshots up to 64 MiB are filtered instead of passed through.
-- Opening from the dock no longer waits five seconds after the tag migration has run.
-- The launcher waits for an exiting client before the cache migration, so the tag cleanup runs on the first clean start.
-- The package seed is copied into your cache with owner-only permissions before the loader reads it.
-- Your dock favorite launches the Sleepy launcher even when it uses the stock `com.discord.libdiscord` id.
-- The **Server Boosts** section no longer leaves an empty row, and its builder checks its own branch targets before patching.
-- Joining a voice channel no longer moves its row when only the channel array order changes.
-- You can see the first quick reaction in the right-click menu on Phoenix 0.1.0.2334.
-- Blocking one sticker no longer keeps it when an unblocked sticker remains in the same message.
 
 ### Security
 

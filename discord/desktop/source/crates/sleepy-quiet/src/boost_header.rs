@@ -1,4 +1,4 @@
-//! Omits the Guild Powerups sidebar header on Phoenix 2.0.101605 when
+//! Omits the Guild Powerups sidebar header on the desktop target when
 //! `declutter.serverBoost` is on, so hiding the boost rows does not leave an
 //! empty header row.
 //!
@@ -13,19 +13,19 @@ use phoenix_hook::image::Image;
 
 use crate::config;
 
-const FUNCTION: (usize, usize) = (0x1049_18dc, 0x1049_209a);
-const SITE: usize = 0x1049_1da4;
+const FUNCTION: (usize, usize) = (0x11da_c396, 0x11da_cb54);
+const SITE: usize = 0x11da_c85e;
 /// `test eax, eax`, immediately before the branch.
 const COMPARE: [u8; 2] = [0x85, 0xc0];
-/// `jne 0x10491e17`, the renderer's no-header path.
+/// `jne` to the renderer's no-header path.
 const STOCK: [u8; 2] = [0x75, 0x71];
-/// `jmp 0x10491e17`.
+/// `jmp` to the renderer's no-header path.
 const PATCH: [u8; 2] = [0xeb, 0x71];
 
 /// Installs the no-header branch when the exact shape is present.
 pub fn install(image: &Image<'static>) {
    if std::env::var_os("SLEEPY_NO_BOOST_HEADER").is_some()
-      || !phoenix_sigs::desktop::is_101605(image)
+      || !phoenix_sigs::desktop::is_target(image)
       || !config::get().declutter.server_boost
    {
       return;

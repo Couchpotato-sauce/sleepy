@@ -9,9 +9,9 @@ version.workspace = true
 crate-type = ["cdylib"]
 
 [features]
-default = ["phoenix-101605"]
-# Selects the 101605 target. Older build recipes are not kept.
-phoenix-101605 = ["phoenix-sigs/phoenix-101605"]
+default = ["desktop"]
+# Selects the desktop platform target.
+desktop = ["phoenix-sigs/desktop"]
 # Enables the real-binary locator cache benchmark; the loader build leaves it off.
 file-bench = ["phoenix-sigs/file"]
 

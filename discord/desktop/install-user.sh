@@ -14,7 +14,7 @@ case "$prefix" in
   *[!A-Za-z0-9._/-]*) echo "unsafe HOME: $HOME" >&2; exit 1 ;;
 esac
 libdir="${prefix}/lib/discord-phoenix"
-app_root="${here}/../build/desktop-current/root"
+app_root="${here}/../build/desktop/root"
 
 if [ ! -x "${app_root}/usr/bin/discord-phoenix" ]; then
   echo "missing the extracted Phoenix tree at ${app_root}" >&2

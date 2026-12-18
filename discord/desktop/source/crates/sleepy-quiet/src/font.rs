@@ -28,9 +28,7 @@ type ResolveFontFn = unsafe extern "C" fn(*mut u8, *mut u8) -> usize;
 static ORIGINAL: OnceLock<ResolveFontFn> = OnceLock::new();
 
 /// Detected once at startup; `SLEEPY_SYSTEM_FONT` overrides it.
-static FAMILY: OnceLock<&'static str> = OnceLock::new();
-/// A family reused from the font cache, so `start` can skip `fc-match`.
-static CACHED: OnceLock<String> = OnceLock::new();
+static FAMILY: OnceLock<String> = OnceLock::new();
 const CACHE_FILE: &str = "font-family";
 
 /// The absolute fontconfig binary, so a writable `PATH` entry cannot supply
@@ -41,7 +39,9 @@ fn fc_match() -> Option<Command> {
       if std::path::Path::new(path).is_file() {
          let mut command = Command::new(path);
          // The helper must not map this loader through the inherited preload.
-         command.env_remove("LD_PRELOAD");
+         command
+            .env_remove("LD_PRELOAD")
+            .args(["-f", "%{family[0]}", "sans-serif"]);
          return Some(command);
       }
    }
@@ -56,39 +56,39 @@ fn override_family() -> Option<String> {
       .filter(|value| !value.is_empty())
 }
 
-/// Starts the fontconfig lookup before the slow startup work, so its process
-/// runs alongside the locator scan. `None` when the family is overridden or a
-/// cached family is current.
-pub fn start() -> Option<Child> {
-   if override_family().is_some() {
-      return None;
-   }
-   if let Some(family) = read_cache() {
-      let _ = CACHED.set(family);
-      return None;
-   }
-   fc_match()?
-      .args(["-f", "%{family[0]}", "sans-serif"])
-      .stdout(Stdio::piped())
-      .spawn()
-      .ok()
+/// A cached or overridden name needs no process and no second copy.
+pub enum Pending {
+   Ready(String),
+   Lookup(Option<Child>),
 }
 
-/// Installs the font hooks, using the lookup started by [`start`] when it is
-/// still running.
-pub fn install(image: &Image<'static>, pending: Option<Child>) {
-   // Reap the lookup before any early return; it ran during the locator scan.
-   let override_family = override_family();
-   let family = override_family
-      .clone()
-      .or_else(|| CACHED.get().cloned())
-      .or_else(|| pending.and_then(finish))
-      .unwrap_or_else(detect);
-   // Keep a real answer for the next start. The generic fallback is not
-   // cached, so a broken fontconfig is retried instead of stuck.
-   if override_family.is_none() && CACHED.get().is_none() && family != "sans-serif" {
-      write_cache(&family);
+/// Start fontconfig alongside the locator scan when a lookup is needed.
+pub fn start() -> Pending {
+   if let Some(family) = override_family().or_else(read_cache) {
+      return Pending::Ready(family);
    }
+   Pending::Lookup(fc_match().and_then(|mut cmd| cmd.stdout(Stdio::piped()).spawn().ok()))
+}
+
+/// Finish the lookup before any early return. Retry a failed lookup once,
+/// leaving the generic fallback out of the cache.
+pub fn install(image: &Image<'static>, pending: Pending) {
+   let family = match pending {
+      Pending::Ready(family) => family,
+      Pending::Lookup(child) => {
+         let family = child
+            .and_then(|child| child.wait_with_output().ok())
+            .as_ref()
+            .and_then(family_name)
+            .or_else(|| family_name(&fc_match()?.output().ok()?));
+         if let Some(name) = &family
+            && name != "sans-serif"
+         {
+            write_cache(name);
+         }
+         family.unwrap_or_else(|| "sans-serif".to_owned())
+      },
+   };
    let func = match crate::locs::resolve_font(image) {
       Ok(func) => func,
       Err(err) => {
@@ -96,7 +96,7 @@ pub fn install(image: &Image<'static>, pending: Option<Child>) {
          return;
       },
    };
-   let family: &'static str = FAMILY.get_or_init(|| Box::leak(family.into_boxed_str()));
+   let family = FAMILY.get_or_init(|| family);
    // SAFETY: constructor time, before Discord's render threads. The locator
    // proved a hookable function and `hook_entry_with` rechecks the prologue.
    let hooked = unsafe {
@@ -142,7 +142,7 @@ unsafe extern "C" fn detour(this: *mut u8, font: *mut u8) -> usize {
       if !is_discord_family(family) {
          return;
       }
-      let Some(&to) = FAMILY.get() else {
+      let Some(to) = FAMILY.get() else {
          return;
       };
       // SAFETY: the caller's `Font` outlives the call, and a static family
@@ -153,29 +153,12 @@ unsafe extern "C" fn detour(this: *mut u8, font: *mut u8) -> usize {
    unsafe { ORIGINAL.wait()(this, font) }
 }
 
-/// The family from a lookup already started by [`start`].
-fn finish(child: Child) -> Option<String> {
-   let output = child.wait_with_output().ok()?;
+fn family_name(output: &std::process::Output) -> Option<String> {
    output
       .status
       .success()
       .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
       .filter(|family| !family.is_empty())
-}
-
-/// The first family fontconfig answers for `sans-serif`, or a generic name
-/// when fontconfig is unavailable.
-fn detect() -> String {
-   let Some(mut command) = fc_match() else {
-      return "sans-serif".to_owned();
-   };
-   let output = command.args(["-f", "%{family[0]}", "sans-serif"]).output();
-   output
-      .ok()
-      .filter(|output| output.status.success())
-      .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-      .filter(|family| !family.is_empty())
-      .unwrap_or_else(|| "sans-serif".to_owned())
 }
 
 /// Where the detected family is kept between starts.
@@ -232,31 +215,8 @@ fn write_cache(family: &str) {
    if let Some(dir) = path.parent() {
       crate::private_dir(dir);
    }
-   let nanos = std::time::SystemTime::now()
-      .duration_since(std::time::UNIX_EPOCH)
-      .map_or(0, |elapsed| elapsed.as_nanos());
-   let tmp = path.with_extension(format!("tmp.{}.{nanos}", std::process::id()));
    let text = format!("{family}\n{}\n", config_stamp());
-   let write = || -> std::io::Result<()> {
-      use std::io::Write as _;
-      use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-      let mut file = fs::OpenOptions::new()
-         .write(true)
-         .create_new(true)
-         .mode(0o600)
-         .custom_flags(libc::O_NOFOLLOW)
-         .open(&tmp)?;
-      file.set_permissions(fs::Permissions::from_mode(0o600))?;
-      file.write_all(text.as_bytes())?;
-      file.sync_all()
-   };
-   if write().is_ok() {
-      if fs::rename(&tmp, &path).is_err() {
-         let _ = fs::remove_file(&tmp);
-      }
-   } else {
-      let _ = fs::remove_file(&tmp);
-   }
+   let _ = crate::write_private_file(&path, text.as_bytes(), crate::WriteMode::Replace);
 }
 
 #[cfg(test)]

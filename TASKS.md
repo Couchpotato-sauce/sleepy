@@ -1,8 +1,144 @@
 # Desktop Phoenix — task board
 
-Updated: 2026-12-14
+Updated: 2026-12-18
 
 ## Current requests
+
+- [x] **Bump desktop to Phoenix 2.0.101984, fix Android junk filters, and push both branches.**
+      Ported the desktop target to `2.0.101984` (`0.1.0-dev.20261218090625.g9ff82b1`, Build ID
+      `2f27bd7b235400878599857b2c03cef9f2f88177`, binary `c3e0979d…`, 462,960,816 bytes): updated
+      `target.conf`, GPUI builder addresses and TextBlock GOT slot, channel fix, menu scroll, server
+      menu predicate/builder/drop sites, boost header/goal/badge, profile dividers, profile divider
+      component, store-persist immediates and all twelve server-tag branches; bumped
+      `locs::VERSION` to 35 and regenerated the 19-entry seed. Loader `7782f267…` (884,712 bytes),
+      seed `1555eda0…` (31,604 bytes, key
+      `35:desktop:66e88c38f9c81158:462960816:15064391166675235997`), package
+      `0.1.0.101984-1` (`2a25fa38…`, 382,925,716 bytes) installed in `~/.local` and via pacman.
+      Validation: `build.sh`, `check-fixture.sh` (five known misses), `check-upgrade.sh`, 125 unit
+      + 1 ignored, 133 file-bench + 1 ignored, 14 hook/sigs, 14 launcher and 20 quietctl tests,
+      strict Clippy and `cargo audit --no-fetch` pass; warm seeded prepare 3.38 ms, cold prepare
+      1.08 s. Android: fixed false call-surface detection on 360.5 (`activity-panel`, array-valued
+      Motion portal props, generic `voice-dock`) that disabled UI declutter; 146 quiet + 6 hook
+      tests pass; final unsigned APK `4abb3117…` (238,004,407 bytes) staged; phone install remains
+      pending until ADB reconnects.
+
+- [x] **Use generic desktop and Android targets, drop older versions, and audit desktop with Gemini 4 Neon XHigh.**
+      Desktop target metadata now lives in `discord/desktop/target.conf`; the extracted tree is
+      `discord/build/desktop`, the Cargo feature is `desktop`, the tag recipe is
+      `tag_badges/linux.rs`, and the seed key is
+      `35:desktop:66e88c38f9c81158:462960816:15064391166675235997`. The old `desktop-101729-dl`
+      archive was removed; the mapped `desktop-101729` tree stays only until the running client
+      stops. After the separate ASVS 5.0, CWE, Google style and size audit and fixes: loader
+      `7782f267…` (884,712 bytes), seed `1555eda0…` (31,604 bytes, 19 entries), package
+      `0.1.0.101984-1` (`2a25fa38…`, 382,925,716 bytes). Validation: `build.sh`, `check-fixture.sh`
+      (five known misses), `check-upgrade.sh`, 125 unit + 1 ignored, 133 file-bench + 1 ignored,
+      14 hook/sigs, 20 quietctl and 14 launcher tests, strict Clippy and `cargo audit --no-fetch`;
+      warm seeded prepare 3.4–3.7 ms, cold prepare 1.08 s. See the
+      [desktop audit](discord/reference/desktop-audit-2026-12-18.md) and
+      [target note](discord/reference/desktop-target-2026-12-18.md). The Android side is in the
+      `sleepy-android` worktree: generic `build/android` and `manifest.json` target, audit fixes,
+      and no-debug decode; see its task board and audit note.
+- [x] **Update desktop to Phoenix 2.0.101978 and port every patch, plugin and locator.**
+      Downloaded the canary `full.distro` (353,693,890 bytes, SHA-256 `5e903a38…`), extracted
+      `discord/build/desktop-101978/root/usr/bin/discord-phoenix` (462,900,016 bytes, binary
+      SHA-256 `4c93f09e…`, Build ID `34df4e4300f0bdf920c90308a1583947f4b4927b`, version
+      `0.1.0-dev.20261218045813.gc640064`) and pointed `desktop-current` at it. Ported the build
+      ID, GPUI builder/style recipes, all twelve `tag_badges/linux_101978.rs` branches,
+      `channel_fix.rs`, `mute_scroll.rs`, `boost_badge.rs`, `boost_goal.rs`, `boost_header.rs`,
+      `server_menu.rs`, `profile_dividers.rs`, profile divider component, store-persist sites,
+      TextBlock label slot (`0x1b58_6cd0`), settings page label/visibility hooks and `build.sh`
+      feature/check-fixture to 101978; bumped `locs::VERSION` to 34 and regenerated the 19-entry
+      seed (`6b050afe…`, 31,602 bytes, key
+      `34:multi:a8adc757d6efd950:462900016:12175340058489710947`). Loader `86fccd57…` (912,000
+      bytes) and package `0.1.0.101978-1` (`db51ffa3…`, 382,957,239 bytes) are built; the rootless
+      `~/.local` install is refreshed. Validation: `build.sh`, `check-fixture.sh` (five known
+      misses), `check-upgrade.sh`, 122 unit + 1 ignored, 130 file-bench + 1 ignored, 14 hook/sigs,
+      14 launcher + 19 quietctl tests, strict Clippy and `cargo audit` pass; warm seeded prepare
+      reused 19 locators in 9.88 ms, cold prepare 2.64 s. Upstream commits reviewed and recorded in
+      the [upstream note](discord/reference/desktop-upstream-2026-12-18.md); the Android 360205
+      port, notification fix, build-expiry/sink ports and black-screen investigation live in the
+      `sleepy-android` worktree. See the [101978 port note](discord/reference/desktop-target-2026-12-18.md).
+
+- [ ] **Restart outside a voice call to load the 101984 loader and check live.**
+      The running client (pid 2578, started 09:43) still maps `desktop-101729`; that tree stays
+      until the restart. The Arch package `0.1.0.101984-1` is installed with
+      `sudo pacman -U discord-phoenix-0.1.0.101984-1-x86_64.pkg.tar.zst`
+      (`pacman -Q discord-phoenix` reports `discord-phoenix 0.1.0.101984-1`), and
+      `/usr/lib/discord-phoenix/{libphoenix.so,quiet-locators.json}` match the final loader/seed.
+      On restart verify logs (`locators: 19 reused`, hooks installed,
+      twelve server-tag skips), the server menu (no Server Boost/Server Tag), profile dividers,
+      boost badge gap, voice rows and Mute context menu. Never restart during a voice call.
+
+- [x] **Restart outside a voice call to load the 101729 loader and check the server header/menu.** (Superseded by the 101978 port above; those live checks were not run on 101729.)
+      The client was left running on the old 101605 mapping. On the next restart confirm:
+      the server dropdown has no **Server Boost** or **Server Tag**, hovering the server name
+      shows no Nitro/Boost icon and no blank space left of it, clicking **Mute** in a call
+      context menu does not scroll, and your account popups still draw without divider lines.
+      Loader `9f00d804…` (912,000 bytes), seed `6a5d70c4…` (31,825 bytes, 19 entries, key
+      `33:multi:76cdbc58a700e2f1:452949344:11823775812359355963`), package
+      `0.1.0.101729-5` (`ed9c36c2…`, 378,359,470 bytes). Rootless install refreshed and the system package is installed (`pacman -Q discord-phoenix` reports `discord-phoenix 0.1.0.101729-5`; `/usr/lib/discord-phoenix/libphoenix.so` matches `9f00d804…`). `build.sh`, `check-fixture.sh`, `check-upgrade.sh`, 122 unit tests (1 ignored), focused file-bench tests, 129 full file-bench tests (1 ignored) and 14 launcher tests pass. Installed system-package sandbox runs prepared in 2.93–3.05 ms warm; the final loader prepared in 2.84 ms warm and 0.987 s cold. The guild rail tooltip badge patch added a third `boost_badge` site at `0xc735e08`; the rebuilt loader `9f00d804…` (912,000 bytes) and package `0.1.0.101729-5` (`ed9c36c2…`, 378,359,470 bytes) are installed atomically and wait for a restart. Muse Wonder 1.0's final pass found the renderer's no-target path still called the frame-state scroll-target setter at `0x147715ad`; `mute_scroll.rs` adds `NO_TARGET_SKIP` at `0x1477157a` (`eb 20` -> `eb 37`), skipping the setter on no-target re-renders (tag >= `0xfe`) while keeping the valid keyboard-target path. `SLEEPY_NO_MUTE_SCROLL_FIX=1` opts out; live verification of the checkbox jitter waits for the restart. See the [101729 note](discord/reference/desktop-101729-2026-12-15.md) and [loader size note](discord/reference/desktop-loader-size-2026-12-15.md).
+
+- [x] **Remove the sidebar Nitro badge gap and stop call context menu scrolling.**
+      Muse Wonder 1.0 found the real sidebar badge component at `0x0da8db12` and the
+      ContextMenuView host anchor attach at `0x14532e7e`; `boost_badge.rs` now forces
+      the sidebar badge to its `None` arm (`xor esi, esi; nop`) alongside the Favorites
+      arm, removing the icon, wrapper, tooltip and gap, and `mute_scroll.rs` redirects
+      the host attach block to its skip arm with the existing gate and pointer-write
+      clears. A later Muse pass added the renderer's no-target setter skip
+      (`0x1477157a`, `eb 20` -> `eb 37`). Both recipes verify exact bytes, anchors,
+      pointers and FDE bounds, with replacement-arm tests. Loader `9f00d804…` (912,000 bytes), package
+      `0.1.0.101729-5` (`ed9c36c2…`, 378,359,470 bytes) built and installed in `~/.local`
+      and `/usr`. See the [101729 note](discord/reference/desktop-101729-2026-12-15.md).
+
+- [x] **Shrink and speed up the desktop loader, review upstream, and clean up dead code.**
+      Build profile now uses nightly `build-std` (`std,panic_unwind`,
+      `panic-unwind`), lld RELR (`-z pack-relative-relocs`, glibc 2.36+) and
+      `opt-level = "z"` for all crates, with a stable fallback when nightly
+      `rust-src` is absent or `SLEEPY_STABLE_BUILD=1`. GPT-6.3-Astra removed
+      linear scans and duplicate private-file writers and added bucketed
+      packed tables, lazy URL rewriting, incremental `/proc/self/maps` reads
+      and regression tests. The loader fell from 1,223,840 to 912,112 bytes
+      (-25.5%); Huffman coding was evaluated and rejected (at most ~42 KB on
+      `.rodata` with per-call or startup decode cost). Package
+      `0.1.0.101729-2` was built and the rootless install refreshed; old
+      package `-1` removed. Upstream review through December 15 recorded in
+      [upstream note](discord/reference/desktop-upstream-2026-12-15.md); the
+      launcher exports `DISCORD_DESKTOP_CRASH_REPORTS=0`. Details in the
+      [loader size note](discord/reference/desktop-loader-size-2026-12-15.md).
+
+- [x] **Update desktop to Phoenix 2.0.101729, remove Server Tag and the nitro badge gap, and apply audit fixes.**
+      Ported all exact-build recipes to 101729 (binary 452,949,344 bytes, build ID `110c76b0…`,
+      version `0.1.0-dev.20261215081431.g5c44574`), bumped `locs::VERSION` to 33, regenerated
+      the 19-entry seed, removed the 101605 tree/download/package and updated the rootless
+      install. New `server_menu.rs` strips both Server Boost and Server Tag variants with
+      orphaned-separator cleanup and payload drop; new `boost_badge.rs` skips the header
+      boost/Nitro badge and its slot; `mute_scroll.rs` now clears pointer activation and
+      pointer hover/selection writes of the reveal flag. Applied low-risk audit fixes:
+      geometric stream reserve, Firebase hosts and HTTP regression tests, relative crash/perf
+      redirects, plus `check-upgrade.sh`. Muse Wonder 1.0 telemetry audit recorded in
+      [telemetry audit](discord/reference/telemetry-audit-2026-12-15.md) with residual
+      non-Transport exporters documented. Android 360201 port is in the separate
+      `sleepy-android` repository with its own task board.
+
+- [x] **Confirm the declutter, reply-tag and divider follow-up on a future launch.**
+- [x] **Fix the remaining declutter, server menu, Boost Goal, reply-tag and account-divider lines.**
+      The server dropdown **Server Boost** item is removed in the 101605 menu
+      list builder `0x10c8a078` (variant `premium-subscribe` and orphaned
+      separators), with the `0x10466136` predicate hook kept as a backstop;
+      the renderer's `0x1046616a` workspace check never calls the predicate on
+      stock desktop. **Boost Goal** is suppressed at the shared selector
+      `0x15ae6db0`, which returns `None` for the sidebar card, hosted row and
+      popover. The account popup card rules come from the account menu
+      `FlatMap::next` at `0xb9bf3b1`; the hook resets its `+0xd0` count to take
+      the client's no-divider path. The tag recipe now has 12 byte-checked
+      branches: the reply preview branch is `0x112ef1ee` (the old `0x112ef58a`
+      was `interaction_command_name`), plus `0x196811d0` (reply tag resolve),
+      `0x112f6ce9` and `0x11440e8a` (native message tags). The earlier promo,
+      upsell and popup rules remain. `build.sh`, strict Clippy, `cargo audit`,
+      `check-fixture.sh` and the focused file-bench tests pass;
+      loader `e39cf6b0…` (1,221,496 bytes), seed `ecf22339…` (31,947 bytes,
+      19 entries), package `0.1.0.101605-1` (`62f4a094…`, 377,219,112 bytes)
+      installed in `~/.local` and `/usr`. See the [declutter and menu note](discord/reference/desktop-declutter-menu-101605-2026-12-14.md).
 
 - [x] **Stabilize your stacked voice rows on 101605.** Use the voice
       adapter's inactive paths at `0xe9d9133` and `0xe9d9eb3` and the
@@ -15,13 +151,15 @@ Updated: 2026-12-14
       still reveal, while the view-only flag and a held press take Phoenix's
       stock no-target arm. The offline replay covers all 1,440 flag, tag,
       kind, checked and index combinations per gate.
-- [ ] **Confirm both changes on a future launch.** Check a busy voice
-      sidebar with and without focus, then toggle **Mute** and **Unmute** in
-      a scrolled profile menu and check keyboard navigation and hover. The
-      repository loader is `fdb79bd8…` (1,201,072 bytes); the rootless install
-      under `~/.local` carries it, and package `0.1.0.101605-1` (`3f441c01…`,
-      377,211,451 bytes) is rebuilt. An isolated temporary-profile start
-      confirmed both hooks install; a live launch is still pending. See the
+- [ ] **Confirm the Mute/Unmute follow-up on a future launch.** The
+      stacked-voice jitter fix is confirmed gone live. Toggle **Mute** and
+      **Unmute** in a scrolled profile menu and check the scroll position,
+      keyboard navigation and hover. The repository loader is `e39cf6b0…`
+      (1,221,496 bytes); the rootless install under `~/.local` and the system
+      package under `/usr` carry it, and package `0.1.0.101605-1`
+      (`62f4a094…`, 377,219,112 bytes) is rebuilt. An isolated
+      temporary-profile start confirmed both hooks install; a live launch with
+      the follow-up is still pending. See the
       [voice UI checks](discord/reference/desktop-voice-ui-101605-2026-12-14.md).
 
 - [x] **Update desktop to Phoenix 2.0.101605 and review upstream.**
@@ -32,7 +170,7 @@ Updated: 2026-12-14
       the gate evaluator is at `0xffdb67a` with four `[state+0x158] == 3`
       checks, the settings section moved to `0xaa8ac1f` (page `+0x3d0`),
       the visibility immediate to `0x137928bc`, and the GPUI builders and
-      label helper to the verified 101605 recipe. The seed key is
+      label helper to the verified 101605 recipe. The initial port seed key was
       `32:multi:b86ed2cd10953b1f:452569872:13299331460953377833` (`7528bf3c…`,
       31,947 bytes, 19 entries), initial port loader `efd9dda7…` (1,200,152 bytes), package
       `0.1.0.101605-1` (`1674608f…`, 377,213,365 bytes). `build.sh`, `cargo

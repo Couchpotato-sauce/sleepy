@@ -5,9 +5,27 @@ They are not user guides; the changelog and the top-level README are.
 
 ## Current build
 
-- [101605 voice rows and menu scrolling](desktop-voice-ui-101605-2026-12-14.md) — current
+- [Desktop target port](desktop-target-2026-12-18.md) — current canary
+  build recipes, seed, artifacts and validation.
+- [Desktop audit, December 18](desktop-audit-2026-12-18.md) — ASVS 5.0,
+  CWE, style and size review; applied fixes and remaining boundaries.
+- [Upstream Phoenix mods review, December 18](desktop-upstream-2026-12-18.md) —
+  new astral, sunbird, phencord and patcher commits checked against the current desktop and Android targets, with the two Android
+  ports recorded.
+- [Phoenix 2.0.101729 port and audit fixes](desktop-101729-2026-12-15.md) —
+  previous canary build and port history.
+- [Desktop and Android telemetry audit](telemetry-audit-2026-12-15.md) —
+  Muse Wonder 1.0 findings, applied fixes, residual alternate transports
+  and the new upgrade gates.
+- [Desktop loader size and speed](desktop-loader-size-2026-12-15.md) —
+  build-std, RELR and `opt-level = "z"` measurements, Huffman evaluation,
+  Astra cleanup and the final 912,000-byte loader.
+- [Upstream Phoenix mods review, December 15](desktop-upstream-2026-12-15.md) —
+  recent changes in astral, sunbird, phencord, ProtonDev-sys and the other
+  checkouts, checked against 101729 and 360201.
+- [101605 voice rows and menu scrolling](desktop-voice-ui-101605-2026-12-14.md) — previous
   loader, branch targets, offline replay, and remaining live checks.
-- [Phoenix 2.0.101605 port](desktop-101605-2026-12-14.md) — canary build,
+- [Phoenix 2.0.101605 port](desktop-101605-2026-12-14.md) — previous canary build,
   access gate, settings/GPUI recipes, tag branches, HTTP/persist/count
   recipes, original channel sites, artifacts, and gates.
 - [Upstream review, December 14](desktop-upstream-2026-12-14.md) — recent
@@ -56,5 +74,6 @@ Older dated notes stay in place for their measurements. The
 [101441 port](desktop-101441-2026-12-11.md), the
 [101081 port](desktop-101081-port-2026-12-09.md) and the notes that describe
 the 2498 or 100825 trees, and the [101368 port](desktop-101368-2026-12-10.md),
-are porting history only; the loader accepts 101605 and nothing else. The
-older extracted trees are removed.
+are porting history only; the loader accepts the current desktop target from `target.conf` and nothing
+else. Older extracted trees are removed; the running client's previous tree
+stays until it restarts.

@@ -31,16 +31,12 @@ pub use store_persist::{
 };
 pub use tag_badges::{TagBadgeSkip, server_tag_badges};
 
-/// The canary channel's Phoenix 2.0.101605 build.
-const LINUX_101605_BUILD_ID: [u8; 20] = [
-   0x6a, 0x35, 0x6f, 0x29, 0x08, 0x4e, 0xd7, 0x9f, 0xc5, 0x9e, 0x8d, 0xe9, 0xbb, 0x04, 0xc2, 0x11,
-   0x43, 0xe7, 0xbe, 0x72,
-];
+include!(concat!(env!("OUT_DIR"), "/target.rs"));
 
-/// Whether the image is the verified Linux 2.0.101605 canary build.
+/// Whether the image is the current desktop target from `target.conf`.
 #[must_use]
-pub fn is_101605(image: &Image<'_>) -> bool {
-   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&LINUX_101605_BUILD_ID)
+pub fn is_target(image: &Image<'_>) -> bool {
+   image.build_id.as_ref().map(BuildId::as_bytes) == Some(&TARGET_BUILD_ID)
 }
 
 /// The shared System V prologue of the hooked render functions.
@@ -54,7 +50,7 @@ pub const FRAME_PROLOGUE: Prologue = Prologue {
    len: 17,
 };
 
-/// The 2.0.101605 two-string label helper (the forms builder the stock
+/// The desktop two-string label helper (the forms builder the stock
 /// settings page uses): six pushes, `sub rsp, 0x790` and the three argument
 /// saves the staff-label hook displaces.
 pub const TEXT_BLOCK_PROLOGUE: Prologue = Prologue {
@@ -370,7 +366,7 @@ fn rc_store(code: &[u8]) -> Option<(usize, Option<usize>)> {
          .filter(|_| tail.windows(2).any(|w| w == [0xF3, 0xA4]))
          .map(|w| u32::from_le_bytes([w[1], w[2], w[3], w[4]]) as usize)
          .or_else(|| {
-            // 101605 outlines the return copy: `mov edx, size; call memcpy`.
+            // The desktop build outlines the return copy: `mov edx, size; call memcpy`.
             tail
                .windows(5)
                .find(|w| w[0] == 0xBA)
@@ -646,20 +642,17 @@ pub fn build_expiry_ok(image: &Image<'_>, found: &BuildExpiry) -> bool {
       && image.read(found.tail, found.len) == Some(&[0x31, 0xC0, 0xC3])
 }
 
-/// The two System V caller shapes. The access flag is read
-/// through a disp32 offset, which moves its call ten bytes into the match.
-const SYSV_GATE: Pattern =
-   Pattern::new("83 7F ?? 03 75 ?? 50 E8 ?? ?? ?? ?? 3C 02 0F 95 C0 48 83 C4 08 C3");
-const SYSV_GATE_OUTLINED: Pattern =
-   Pattern::new("83 BF ?? ?? ?? ?? 03 75 ?? 50 E8 ?? ?? ?? ?? 3C 02 0F 95 C0 48 83 C4 08 C3");
-const GATE_HEAD: usize = 25;
-
-/// The 101605 gate check reads the state at `+0x158`, calls the shared gate
+/// Locate the desktop access gate site.
+///
+/// The gate check reads the state at `+0x158`, calls the shared gate
 /// evaluator and branches on `al == 2`. Require every decoded call to agree
 /// on one evaluator, and validate its entry shape before returning it.
-fn access_gate_site_101605(image: &Image<'_>) -> Found<(usize, usize)> {
+pub fn access_gate_site(image: &Image<'_>) -> Found<(usize, usize)> {
    const CHECK: Pattern = Pattern::new("83 BE 58 01 00 00 03 75");
    const TARGET_HEAD: [u8; 7] = [0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x38];
+   if !is_target(image) {
+      return Err("unsupported Phoenix build".to_owned());
+   }
    let mut calls = Vec::new();
    for at in image.scan(CHECK) {
       let Some(window) = image.read(at, 0x30) else {
@@ -701,36 +694,6 @@ fn access_gate_site_101605(image: &Image<'_>) -> Found<(usize, usize)> {
    Ok((caller, target))
 }
 
-/// The function `ClientAccessGate` reads through, which the runtime makes
-/// answer "no gate", and the caller that reads it.
-pub fn access_gate_site(image: &Image<'_>) -> Found<(usize, usize)> {
-   if is_101605(image) {
-      return access_gate_site_101605(image);
-   }
-   // Both shapes describe the same caller. Accept exactly one match
-   // across them; two matches are ambiguous and fail closed.
-   let mut callers = image.scan(SYSV_GATE);
-   callers.extend(image.scan(SYSV_GATE_OUTLINED));
-   callers.sort_unstable();
-   callers.dedup();
-   let caller = one("access gate caller", &callers)?;
-   let head = image.read(caller, GATE_HEAD).unwrap_or_default();
-   let call = if SYSV_GATE_OUTLINED.matches_at(head) {
-      10
-   } else {
-      7
-   };
-   let target = rel32_target(image, caller + call + 1).ok_or("access gate call does not decode")?;
-   if image.is_code(target) {
-      Ok((caller, target))
-   } else {
-      Err(format!(
-         "access gate call at {:#x} leaves the code",
-         caller + call
-      ))
-   }
-}
-
 pub fn access_gate(image: &Image<'_>) -> Found<usize> {
    access_gate_site(image).map(|(_, target)| target)
 }
@@ -740,27 +703,14 @@ pub fn access_gate(image: &Image<'_>) -> Found<usize> {
 /// whole text segment on every start.
 #[must_use]
 pub fn access_gate_site_ok(image: &Image<'_>, caller: usize, target: usize) -> bool {
-   if !image.is_code(caller) || !image.is_code(target) {
-      return false;
-   }
-   if is_101605(image) {
-      const TARGET_HEAD: [u8; 7] = [0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x38];
-      return image.read(caller, 5).is_some_and(|head| head[0] == 0xE8)
-         && rel32_target(image, caller + 1) == Some(target)
-         && image.read(caller + 5, 2) == Some(&[0x3C, 0x02][..])
-         && image.read(target, TARGET_HEAD.len()) == Some(&TARGET_HEAD[..]);
-   }
-   let Some(head) = image.read(caller, GATE_HEAD) else {
-      return false;
-   };
-   let call = if SYSV_GATE.matches_at(head) {
-      7
-   } else if SYSV_GATE_OUTLINED.matches_at(head) {
-      10
-   } else {
-      return false;
-   };
-   rel32_target(image, caller + call + 1) == Some(target)
+   const TARGET_HEAD: [u8; 7] = [0x41, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x38];
+   is_target(image)
+      && image.is_code(caller)
+      && image.is_code(target)
+      && image.read(caller, 5).is_some_and(|head| head[0] == 0xE8)
+      && rel32_target(image, caller + 1) == Some(target)
+      && image.read(caller + 5, 2) == Some(&[0x3C, 0x02][..])
+      && image.read(target, TARGET_HEAD.len()) == Some(&TARGET_HEAD[..])
 }
 
 /// Phoenix's `getEmojiUnavailableReason`, `u8 f(&Emoji, &EmojiContext)`,
@@ -847,7 +797,7 @@ pub fn settings_label_parts(image: &Image<'_>) -> Found<SettingsLabel> {
 pub fn settings_visibility(image: &Image<'_>) -> Found<usize> {
    // `movzx edi, dil; lea edx, [rdi-9]; cmp edx, 0x10; ja ...`
    const GUARD: Pattern = Pattern::new("40 0F B6 FF 8D 57 F7 83 FA 10 77");
-   if !is_101605(image) {
+   if !is_target(image) {
       return Err("no settings visibility recipe for this build".to_owned());
    }
    Ok(one("settings visibility guard", &image.scan(GUARD))? + 9)
@@ -865,7 +815,7 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
    // `privacy-loading` and `system-loading` are loaded by one function:
    // the renderer that switches on the active page and builds every page body.
    let mut funcs = Vec::new();
-   for literal in [b"privacy-loading".as_slice(), b"system-loading".as_slice()] {
+   for literal in [b"family-center-loading".as_slice(), b"accessibility-loading".as_slice()] {
       let anchor = one("settings loading id", &image.find_bytes(literal))?;
       let lea = one("settings loading id load", &lea_refs(image, anchor))?;
       let (func, _) = image
@@ -882,7 +832,7 @@ pub fn settings_section(image: &Image<'_>) -> Found<Section> {
    if !FRAME_PROLOGUE.at(image, func) {
       return Err("settings section prologue changed".to_owned());
    }
-   // 101605 reads the active page byte from the state past the first 0x100
+   // The desktop build reads the active page byte from the state past the first 0x100
    // bytes.
    let head = image
       .read(func, 0x300)
@@ -947,18 +897,21 @@ pub struct PendingCounts {
 }
 
 /// The friends count comes from the call whose `eax` the count argument was
-/// copied from. 101605 drops both DM badge ids, so only the count is hooked.
+/// copied from. The desktop build drops both DM badge ids, so only the count is hooked.
 pub fn pending_counts(image: &Image<'_>) -> Found<PendingCounts> {
+   if !is_target(image) {
+      return Err("unsupported Phoenix build".to_owned());
+   }
    Ok(PendingCounts {
-      friend_requests: friend_requests_101605(image)?,
+      friend_requests: friend_requests(image)?,
    })
 }
 
-/// The count source's entry on 101605.
+/// The count source's entry.
 const SPLIT_COUNT_ENTRY: Pattern = Pattern::new("53 48 81 EC ?? ?? ?? ?? 48 89 FB");
 
-/// The 101605 friend-request count, from its `u32::MAX` clamp.
-fn friend_requests_101605(image: &Image<'_>) -> Found<usize> {
+/// The friend-request count, from its `u32::MAX` clamp.
+fn friend_requests(image: &Image<'_>) -> Found<usize> {
    const CLAMP: Pattern =
       Pattern::new("48 8B 44 24 08 48 03 44 24 48 B9 FF FF FF FF 48 39 C8 48 0F 43 C1");
    let hit = one("friend requests count", &image.scan(CLAMP))?;
@@ -977,7 +930,8 @@ fn friend_requests_101605(image: &Image<'_>) -> Found<usize> {
 /// shared count reads the relationship map through `rdi`.
 #[must_use]
 pub fn pending_counts_ok(image: &Image<'_>, counts: &PendingCounts) -> bool {
-   image.pointer_width == 8
+   is_target(image)
+      && image.pointer_width == 8
       && image.is_function(counts.friend_requests)
       && function_code(image, counts.friend_requests, "friend requests count")
          .is_ok_and(|code| SPLIT_COUNT_ENTRY.matches_at(code))
@@ -1064,7 +1018,7 @@ fn home_split(
 pub fn relationship_counts(image: &Image<'_>) -> Found<usize> {
    const ENTRY: Pattern =
       Pattern::new("55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 49 89 F6 48 89 FB");
-   if !is_101605(image) {
+   if !is_target(image) {
       return Err("no relationship counts recipe for this build".to_owned());
    }
    let mut counts = image
@@ -1081,13 +1035,7 @@ pub fn relationship_counts(image: &Image<'_>) -> Found<usize> {
 /// Recheck the tally shape on a cache hit before hooking its return slot.
 #[must_use]
 pub fn relationship_counts_ok(image: &Image<'_>, func: usize) -> bool {
-   if !image.is_function(func) {
-      return false;
-   }
-   if is_101605(image) {
-      return tally_101605(image, func);
-   }
-   false
+   is_target(image) && image.is_function(func) && relationship_tally(image, func)
 }
 
 /// Whether `code` writes every qword in `0..words` of its `sret` argument (`rdi`).
@@ -1121,9 +1069,9 @@ fn sorts_game_types(code: &[u8], func: usize, limit: usize) -> bool {
       })
 }
 
-/// The 101605 tally shares the shape but saves its arguments in different
+/// The desktop tally shares the shape but saves its arguments in different
 /// registers.
-fn tally_101605(image: &Image<'_>, func: usize) -> bool {
+fn relationship_tally(image: &Image<'_>, func: usize) -> bool {
    const ENTRY: Pattern =
       Pattern::new("55 41 57 41 56 41 55 41 54 53 48 81 EC ?? ?? ?? ?? 49 89 F6 48 89 FB");
    if image.pointer_width != 8 {
@@ -1391,14 +1339,14 @@ pub struct Gpui {
    pub alloc_or_oom: usize,
 }
 
-/// The GPUI and Mana builders on the verified 2.0.101605 image.
+/// The GPUI and Mana builders on the verified desktop target.
 ///
-/// The 101605 settings page splits the builders away from the Developer Mode
+/// The desktop settings page splits the builders away from the Developer Mode
 /// row, so the old call-order recipe no longer describes one function. Each
 /// entry below is instead checked against its exact function bounds and entry
 /// bytes, and the two flex setters are checked against the style field they
 /// write. A changed shape fails closed instead of calling the wrong function.
-fn gpui_101605(image: &Image<'_>) -> Found<Gpui> {
+fn gpui_recipe(image: &Image<'_>) -> Found<Gpui> {
    const DIV_NEW: Pattern = Pattern::new("41 56 53 48 81 EC 18 05 00 00 48 89 FB");
    const DIV_FLEX: Pattern =
       Pattern::new("41 56 53 50 48 89 F3 49 89 FE 48 8B 06 48 85 C0 74 06 80 78 10 00");
@@ -1450,17 +1398,17 @@ fn gpui_101605(image: &Image<'_>) -> Found<Gpui> {
          .ok_or_else(|| format!("{name} no longer writes its style field"))
    };
 
-   let div_new = find("Div::new", 0x15e6_7ba0, 364, DIV_NEW)?;
-   let div_flex = find("Div::flex", 0x15ea_cbf0, 122, DIV_FLEX)?;
+   let div_new = find("Div::new", 0x1674_9d00, 364, DIV_NEW)?;
+   let div_flex = find("Div::flex", 0x1678_ea80, 122, DIV_FLEX)?;
    contains("Div::flex", div_flex, &DISPLAY_FLEX)?;
-   let div_flex_col = find("Div::flex_col", 0x15ea_cf10, 122, DIV_FLEX_COL)?;
+   let div_flex_col = find("Div::flex_col", 0x1678_eda0, 122, DIV_FLEX_COL)?;
    contains("Div::flex_col", div_flex_col, &DIRECTION_COLUMN)?;
    // The old `0xa4a073c` helper takes a title and a child `Div`, not two
    // strings. The stock settings page builds its labels with this forms
    // helper, which takes two `SharedString`s and returns a `Div`.
    let text_block = find(
       "TextBlock::new",
-      0x0aa8_d547,
+      0x1173_618b,
       452,
       TEXT_BLOCK_PROLOGUE.pattern,
    )?;
@@ -1468,28 +1416,28 @@ fn gpui_101605(image: &Image<'_>) -> Found<Gpui> {
    // its result through `Div::child`. Tie the recipe to that call edge so a
    // function with the same prologue cannot be accepted by accident.
    let text_block_slot = base
-      .checked_add(0x1abc_68e8)
+      .checked_add(0x1b59_4960)
       .ok_or("TextBlock caller slot address overflowed")?;
    if image.read_usize(text_block_slot) != Some(text_block) {
       return Err("TextBlock caller edge changed".to_owned());
    }
-   let switch_new = find("Switch::new", 0x11f9_7e98, 400, SWITCH_NEW)?;
-   let switch_into_div = find("Switch::into_div", 0x0aa9_043a, 210, SWITCH_INTO_DIV)?;
-   let alloc_or_oom = find("alloc_or_oom", 0x0ffc_636c, 92, ALLOC_OR_OOM)?;
+   let switch_new = find("Switch::new", 0x1282_2f1a, 400, SWITCH_NEW)?;
+   let switch_into_div = find("Switch::into_div", 0x0afe_ed21, 210, SWITCH_INTO_DIV)?;
+   let alloc_or_oom = find("alloc_or_oom", 0x0fb9_1855, 95, ALLOC_OR_OOM)?;
 
    // The nearest `Location` load before the first row's `Div::new`, used to
    // recheck a cached `div_new` edge.
    let caller_loc_lea = base
-      .checked_add(0x0aa8_b096)
+      .checked_add(0x0aff_b868)
       .ok_or("caller Location address overflowed")?;
    let caller_loc = base
-      .checked_add(0x1a1c_c050)
+      .checked_add(0x1ab7_0430)
       .ok_or("caller Location address overflowed")?;
    if caller_location(image, caller_loc).is_none() {
       return Err("Div::new caller Location changed".to_owned());
    }
    let div_new_call = base
-      .checked_add(0x0aa8_b0a2)
+      .checked_add(0x0aff_b874)
       .ok_or("Div::new call address overflowed")?;
 
    Ok(Gpui {
@@ -1499,9 +1447,9 @@ fn gpui_101605(image: &Image<'_>) -> Found<Gpui> {
       div_new,
       div_flex,
       div_flex_col,
-      div_style_mut: find("Div::style_mut", 0x15e8_d6d0, 52, DIV_STYLE_MUT)?,
-      div_child_div: find("Div::child", 0x15d2_7010, 112, DIV_CHILD_DIV)?,
-      div_into_any: find("Div::into_any_element", 0x15ea_d0a0, 6, DIV_INTO_ANY)?,
+      div_style_mut: find("Div::style_mut", 0x1676_eae0, 52, DIV_STYLE_MUT)?,
+      div_child_div: find("Div::child", 0x165e_f930, 112, DIV_CHILD_DIV)?,
+      div_into_any: find("Div::into_any_element", 0x1678_ef30, 6, DIV_INTO_ANY)?,
       #[cfg(feature = "sigscan")]
       div_push_any: None,
       #[cfg(feature = "sigscan")]
@@ -1513,10 +1461,10 @@ fn gpui_101605(image: &Image<'_>) -> Found<Gpui> {
    })
 }
 
-/// The builders, from the verified 2.0.101605 recipe.
+/// The builders, from the verified desktop recipe.
 pub fn gpui(image: &Image<'_>) -> Found<Gpui> {
-   if is_101605(image) {
-      return gpui_101605(image);
+   if is_target(image) {
+      return gpui_recipe(image);
    }
    Err("no GPUI builder recipe for this build".to_owned())
 }
@@ -1796,7 +1744,7 @@ pub fn gpui_switch_layout(image: &Image<'_>, gpui: &Gpui) -> Found<SwitchLayout>
    // and is never copied by `Switch::into_div`.
    const SWITCH_SIZE: usize = 0x260;
    const ON_CHANGE: usize = 0x248;
-   if !is_101605(image) {
+   if !is_target(image) {
       return Err("no Switch layout recipe for this build".to_owned());
    }
    let switch_size = fits("Switch", SWITCH_SIZE, layout::SCRATCH_CAP)?;
@@ -3266,7 +3214,7 @@ mod hook_slot_tests {
          eh_frame_hdr: None,
          pointer_width: 8,
       };
-      let build = BuildId::from_bytes(&LINUX_101605_BUILD_ID);
+      let build = BuildId::from_bytes(&TARGET_BUILD_ID);
       let good = make_image(
          build,
          vec![0x40, 0x0F, 0xB6, 0xFF, 0x8D, 0x57, 0xF7, 0x83, 0xFA, 0x10, 0x77],

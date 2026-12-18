@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Read and change the native quiet filters' settings.
 
-The loader reloads quiet.json while Discord runs. These keys are launch-only:
-fakenitro.streamQualityBypass, declutter.composerButtons, declutter.serverTags
-(the row badge patch) and declutter.serverBoost. They take effect on the next
-launch.
+The loader reloads quiet.json while Discord runs. These keys and startup
+patches take effect on the next launch: fakenitro.streamQualityBypass,
+declutter.composerButtons, declutter.serverTags, declutter.serverBoost,
+declutter.profileDecorations and declutter.profileDividers.
 
     discord-phoenix-quiet list
     discord-phoenix-quiet get declutter.quests
@@ -489,22 +489,33 @@ def migrate_tags(data: Path) -> None:
         write_marker(marker)
 
 
+def _tighten_private(path: Path) -> None:
+    """Set an existing regular file owned by this user to 0600 without
+    following a symlink or blocking on a FIFO."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+            return
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+
+
 def enable_performance(data: Path) -> None:
     path = data / "device_prefs.json"
-    prefs, mode = _read_json(path)
+    prefs, _mode = _read_json(path)
     # Imported preferences and older backups may predate the 0600 default.
-    if stat.S_IMODE(mode) != 0o600:
-        try:
-            os.chmod(path, 0o600, follow_symlinks=False)
-        except (FileNotFoundError, NotImplementedError):
-            pass
+    _tighten_private(path)
     backup = path.with_suffix(".json.pre-performance")
-    try:
-        backup_mode = os.stat(backup, follow_symlinks=False).st_mode
-        if stat.S_IMODE(backup_mode) != 0o600:
-            os.chmod(backup, 0o600, follow_symlinks=False)
-    except (FileNotFoundError, NotImplementedError):
-        pass
+    _tighten_private(backup)
     field = "desktop.performance"
     desired = dict.fromkeys((
         "plain_names", "flat_effects", "calm_loops", "small_caches", "no_prefetch",
@@ -687,13 +698,15 @@ def write_prepare_stamp(
         return
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as file:
+            fd = -1
             file.write("\n".join(lines) + "\n")
         os.replace(name, stamp)
     except (OSError, UnicodeError):
-        try:
-            os.close(fd)
-        except OSError:
-            pass
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             os.unlink(name)
         except OSError:
@@ -859,6 +872,11 @@ def main(argv: list[str]) -> int:
         if path.parent.is_symlink():
             raise SystemExit("unsafe settings directory")
         path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        parent_info = os.stat(path.parent, follow_symlinks=False)
+        if (not stat.S_ISDIR(parent_info.st_mode)
+                or parent_info.st_uid != os.geteuid()
+                or parent_info.st_mode & 0o022):
+            raise SystemExit("unsafe settings directory")
         lock = path.with_name(path.name + ".lock")
         try:
             fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)

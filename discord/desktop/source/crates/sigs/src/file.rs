@@ -34,6 +34,10 @@ pub enum FileError {
    },
    #[error("{path}: segment size {size} is too large")]
    TooLarge { path: String, size: u64 },
+   #[error("{path}: unsupported ELF endianness")]
+   Endian { path: String },
+   #[error("{path}: malformed ELF segment")]
+   Segment { path: String },
 }
 
 pub struct ElfFile<'a> {
@@ -60,6 +64,7 @@ impl<'a> ElfFile<'a> {
    }
 
    fn build(path: &str, data: &'a [u8]) -> Result<Self, FileError> {
+      const MAX_TOTAL_LOAD: u64 = 1 << 30;
       let parse = |source| FileError::Parse {
          path: path.to_owned(),
          source,
@@ -74,6 +79,11 @@ impl<'a> ElfFile<'a> {
 
       let header = FileHeader64::<Endianness>::parse(data).map_err(parse)?;
       let endian = header.endian().map_err(parse)?;
+      if endian != Endianness::Little {
+         return Err(FileError::Endian {
+            path: path.to_owned(),
+         });
+      }
       let pointer_width = match header.e_machine(endian) {
          elf::EM_X86_64 => 8,
          other => {
@@ -92,16 +102,37 @@ impl<'a> ElfFile<'a> {
          eh_frame_hdr: None,
          pointer_width,
       };
+      let mut total_load: u64 = 0;
       for segment in header.program_headers(endian, data).map_err(parse)? {
          let bytes = segment.data(endian, data).map_err(|()| truncated())?;
-         let vaddr = usize::try_from(segment.p_vaddr(endian)).map_err(address)?;
+         let vaddr_raw = segment.p_vaddr(endian);
+         let vaddr = usize::try_from(vaddr_raw).map_err(address)?;
          let flags = segment.p_flags(endian);
+         let memsz = segment.p_memsz(endian);
+         let filesz = segment.p_filesz(endian);
 
          match segment.p_type(endian) {
             elf::PT_LOAD => {
+               if memsz < filesz {
+                  return Err(FileError::Segment {
+                     path: path.to_owned(),
+                  });
+               }
+               if vaddr_raw.checked_add(memsz).is_none() {
+                  return Err(FileError::TooLarge {
+                     path: path.to_owned(),
+                     size: memsz,
+                  });
+               }
+               total_load = total_load.checked_add(memsz).filter(|total| *total <= MAX_TOTAL_LOAD).ok_or_else(|| {
+                  FileError::TooLarge {
+                     path: path.to_owned(),
+                     size: memsz,
+                  }
+               })?;
                image.segments.push(Segment {
                   addr: vaddr,
-                  bytes: mapped(bytes, segment.p_memsz(endian))
+                  bytes: mapped(bytes, memsz)
                      .map_err(|size| FileError::TooLarge {
                         path: path.to_owned(),
                         size,

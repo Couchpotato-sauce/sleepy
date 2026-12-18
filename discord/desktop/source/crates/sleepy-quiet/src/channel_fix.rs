@@ -1,14 +1,13 @@
 //! Keep participant rows at their final height while voice membership changes.
-//! The channel list calls the voice adapter through vtable 0x1a420d80. Slot
-//! +0x18 updates the transition maps and +0x30 supplies a scale for tag 8.
-//! With an inactive window the adapter still refreshes the membership snapshot,
-//! clears the maps and lets 0xda8e1d1 supply 1.0. Use that path on both edges.
+//! The channel list calls the voice adapter through its vtable. With an
+//! inactive window the adapter still refreshes the membership snapshot, clears
+//! the maps and lets the default scale apply. Use that path on both edges.
 //! Tag 11 has its own visibility spring. Use its built-in immediate spec (10).
 //! Keep the window queries, timers, layout invalidations and shared scrollbars.
 
 use crate::ui_patch::{Recipe, Site};
 
-const VOICE_UPDATE: (usize, usize) = (0x0e9d_8eb2, 0x0e9d_a601);
+const VOICE_UPDATE: (usize, usize) = (0x0eec_8311, 0x0eec_99fe);
 
 pub(super) const SIDEBAR: Recipe = Recipe {
    name: "voice row heights",
@@ -16,85 +15,88 @@ pub(super) const SIDEBAR: Recipe = Recipe {
    sites: &[
       Site {
          function: VOICE_UPDATE,
-         at: 0x0e9d_9133,
-         stock: &[0x0f, 0x84, 0x7e, 0x0d, 0, 0],
+         at: 0x0eec_853c,
+         stock: &[0x0f, 0x84, 0x6d, 0x0d, 0, 0],
          // After building a changed snapshot, take the existing replace and
-         // clear path at 0xe9d9eb7. Keep the end of the rel32 instruction.
-         patch: &[0x90, 0xe9, 0x7e, 0x0d, 0, 0],
+         // clear path at 0xeec92af. Keep the end of the rel32 instruction.
+         patch: &[0x90, 0xe9, 0x6d, 0x0d, 0, 0],
       },
       Site {
          function: VOICE_UPDATE,
-         at: 0x0e9d_9eb3,
-         stock: &[0x74, 0x73],
-         // Unchanged snapshot. Clear any pending transitions at 0xe9d9f28.
-         patch: &[0xeb, 0x73],
+         at: 0x0eec_92ab,
+         stock: &[0x74, 0x77],
+         // Unchanged snapshot. Clear any pending transitions at 0xeec9324.
+         patch: &[0xeb, 0x77],
       },
       Site {
-         function: (0x0dab_0949, 0x0dab_0b17),
-         at: 0x0dab_0a37,
+         function: (0x0d9d_5fa6, 0x0d9d_6174),
+         at: 0x0d9d_6094,
          stock: &[0x74, 0x1f],
          // Fall through to the immediate vis-height spec, even with motion on.
          patch: &[0x90, 0x90],
       },
    ],
    pointers: &[
-      (0x1a42_0d98, VOICE_UPDATE.0),
-      (0x1a42_0db0, 0x0e9d_8845),
-      (0x1aca_57b8, 0x0e4d_2cd8),
-      (0x1abc_c230, 0x15e2_c710),
-      (0x1abc_2500, 0x14e2_c6c0),
-      (0x1ac7_c158, 0x0da0_bfd3),
+      (0x1add_90c0, VOICE_UPDATE.0),
+      (0x1b63_5100, 0x0d93_6ed8),
+      (0x1b59_1fc0, 0x1670_a3e0),
+      (0x1b58_9e50, 0x1566_be60),
+      (0x1b63_5888, 0x0d9d_5fa6),
    ],
    anchors: &[
-      // Window query and both reads of its result at rsp+0xb0.
+      // Window query and its result.
       (
-         0x0e9d_8edf,
+         0x0eec_8354,
          &[
-            0xff, 0x15, 0x4b, 0x33, 0x1f, 0x0c, 0x88, 0x84, 0x24, 0xb0, 0, 0, 0,
+            0x48, 0x89, 0xdf, 0xff, 0x15, 0xf3, 0x1a, 0x6c, 0x0c, 0x34, 0x01, 0x89, 0x84, 0x24,
+            0xa0, 0x00, 0x00,
          ],
       ),
       (
-         0x0e9d_9126,
+         0x0eec_852f,
          &[
-            0xe8, 0x32, 0x20, 0xf1, 0xff, 0x80, 0xbc, 0x24, 0xb0, 0, 0, 0, 0,
+            0xe8, 0x31, 0x2a, 0xf1, 0xff, 0x80, 0xbc, 0x24, 0xa0, 0x00, 0x00, 0x00, 0x00,
          ],
       ),
       (
-         0x0e9d_9ea6,
+         0x0eec_929f,
          &[
-            0x80, 0xbc, 0x24, 0xb0, 0, 0, 0, 0, 0x4c, 0x8b, 0x7c, 0x24, 8,
+            0x80, 0xbc, 0x24, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x4c, 0x8b, 0x3c, 0x24,
          ],
       ),
       // Commit the new snapshot and release the old one before clearing.
-      (0x0e9d_9eb7, &[0x0f, 0x10, 0x84, 0x24, 0xc0, 0, 0, 0]),
-      (0x0e9d_9ef9, &[0xff, 0x15, 0xb9, 0xb8, 0x2c, 0x0c]),
-      (0x0e9d_9f24, &[0xf3, 0x0f, 0x7f, 0x03]),
       (
-         0x0e9d_9f28,
-         &[0x4c, 0x89, 0xff, 0xe8, 0xa4, 0x3e, 0xe4, 0xff],
+         0x0eec_92af,
+         &[0x0f, 0x10, 0x84, 0x24, 0xc0, 0x00, 0x00, 0x00],
+      ),
+      (0x0eec_92f1, &[0xff, 0x15, 0xd1, 0xf5, 0x7a, 0x0c]),
+      (0x0eec_931c, &[0xf3, 0x0f, 0x7f, 0x03]),
+      (
+         0x0eec_9324,
+         &[0x4c, 0x89, 0xff, 0xe8, 0x7b, 0x62, 0xe5, 0xff],
       ),
       // Optional participant scale and its default.
       (
-         0x0da8_e1c9,
+         0x0d9b_6579,
          &[
-            0x41, 0xff, 0x50, 0x30, 0xa8, 1, 0x75, 8, 0xf3, 0x0f, 0x10, 5, 0x37, 0x82, 0xe1, 0xf3,
+            0x41, 0xff, 0x50, 0x30, 0xa8, 0x01, 0x75, 0x08, 0xf3, 0x0f, 0x10, 0x05, 0x3f, 0xe5,
+            0xf7, 0xf3,
          ],
       ),
-      (0x018a_6410, &1.0_f32.to_le_bytes()),
+      (0x0193_4ac8, &1.0_f32.to_le_bytes()),
       (
-         0x0dab_0a2f,
-         &[0xff, 0x15, 0xcb, 0x1a, 0x11, 0x0d, 0x84, 0xc0],
+         0x0d9d_608c,
+         &[0xff, 0x15, 0xbe, 0x3d, 0xbb, 0x0d, 0x84, 0xc0],
       ),
       (
-         0x0dab_0a39,
+         0x0d9d_6096,
          &[0xc7, 0x84, 0x24, 0xa0, 0, 0, 0, 10, 0, 0, 0, 0xeb, 0x46],
       ),
-      (0x0dab_0a8c, &[0x48, 0x8b, 0x6c, 0x24, 8]),
-      (0x0dab_0adf, &[0xff, 0x15, 0x73, 0xb6, 0x1c, 0x0d]),
-      (0x01a7_949f, b"vis-height"),
+      (0x0d9d_60e9, &[0x48, 0x8b, 0x6c, 0x24, 8]),
+      (0x0d9d_613c, &[0xff, 0x15, 0xbe, 0xef, 0xc5, 0x0d]),
+      (0x01bb_ee74, b"vis-height"),
    ],
 };
-
 #[cfg(test)]
 mod tests {
    use super::SIDEBAR;
@@ -108,11 +110,11 @@ mod tests {
       assert_eq!(&changed.patch[..2], &[0x90, 0xe9]);
       for bytes in [changed.stock, changed.patch] {
          let offset = u32::from_le_bytes(bytes[2..].try_into().unwrap());
-         assert_eq!(changed.at + bytes.len() + offset as usize, 0x0e9d_9eb7);
+         assert_eq!(changed.at + bytes.len() + offset as usize, 0x0eec_92af);
       }
       assert_eq!([same.stock[0], same.patch[0]], [0x74, 0xeb]);
       for bytes in [same.stock, same.patch] {
-         assert_eq!(same.at + bytes.len() + usize::from(bytes[1]), 0x0e9d_9f28);
+         assert_eq!(same.at + bytes.len() + usize::from(bytes[1]), 0x0eec_9324);
       }
       assert_eq!(visibility.patch, &[0x90, 0x90]);
       let (_, immediate) = SIDEBAR

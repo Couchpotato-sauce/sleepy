@@ -8,8 +8,8 @@
 //!
 //! This crate targets Linux `x86_64` Desktop Phoenix only.
 
-#[cfg(not(feature = "phoenix-101605"))]
-compile_error!("phoenix-sigs is built for Phoenix 2.0.101605; enable `phoenix-101605`");
+#[cfg(not(feature = "desktop"))]
+compile_error!("phoenix-sigs targets the desktop platform; enable `desktop`");
 
 pub mod desktop;
 #[cfg(feature = "file")]
@@ -17,8 +17,8 @@ pub mod file;
 pub mod http;
 pub mod registry;
 
-/// The shipped Phoenix desktop build targets.
-pub const TARGET: &str = "multi";
+/// The desktop platform target name used in locator cache keys.
+pub const TARGET: &str = "desktop";
 
 /// What a locator found, or why this build does not match it.
 pub type Found<T> = Result<T, String>;

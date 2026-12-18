@@ -8,12 +8,13 @@
 //! redirected to `/dev/null`, so the app sees an ordinary empty file and the
 //! record never reaches a real inode. The SQLite store, settings, login and
 //! caches are not matched. The loader's own `quiet.log` lives in the data
-//! directory and is not matched. The match is on the path string, so a
-//! relative name opened through a directory descriptor is not redirected.
+//! directory and is not matched. Absolute paths must stay under the app's
+//! `discord-phoenix` directory; plain relative `crashes/...` and
+//! `perf-run.json` names are also matched for dirfd opens.
 
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_int, c_void};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 type Fopen = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut libc::FILE;
 const RTLD_NEXT: *mut c_void = -1isize as *mut c_void;
@@ -28,11 +29,25 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
    !needle.is_empty() && memchr::memmem::find(haystack, needle).is_some()
 }
 
+fn has_dotdot(path: &[u8]) -> bool {
+   path.split(|&byte| byte == b'/').any(|part| part == b"..")
+}
+
 fn is_log_path(path: &[u8]) -> bool {
-   // Every redirect target lives under this directory. Gate the four
-   // patterns on one SIMD search so ordinary media and cache opens are cheap.
-   if !contains(path, b"/discord-phoenix/") {
+   if has_dotdot(path) {
       return false;
+   }
+   // App-data opens normally arrive absolute. The crash queue and perf marker
+   // can also be opened relative to the data directory through a dirfd, so
+   // match those two basenames on plain relative paths too.
+   if !contains(path, b"/discord-phoenix/") {
+      if path.starts_with(b"/") {
+         return false;
+      }
+      let relative = path.strip_prefix(b"./").unwrap_or(path);
+      return relative == b"crashes"
+         || relative.starts_with(b"crashes/")
+         || (!relative.contains(&b'/') && is_perf_run(relative));
    }
    (contains(path, b"/discord-phoenix/logs/")
       && (path.ends_with(b".log") || contains(path, b".log.")))
@@ -78,21 +93,41 @@ fn passthrough(dirfd: c_int, path: *const c_char, flags: c_int, mode: libc::mode
    unsafe { libc::syscall(libc::SYS_openat, dirfd, path, flags, mode) as c_int }
 }
 
-fn real_fopen(name: &'static [u8]) -> Option<Fopen> {
-   static FOPEN: OnceLock<Option<Fopen>> = OnceLock::new();
-   static FOPEN64: OnceLock<Option<Fopen>> = OnceLock::new();
-   let slot = if name == b"fopen\0" { &FOPEN } else { &FOPEN64 };
-   *slot.get_or_init(|| {
+static FOPEN_NEXT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static FOPEN64_NEXT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Resolves the next `fopen`/`fopen64` symbols once, before any host thread
+/// can fork or open a log file.
+pub fn install() {
+   for (name, slot) in [
+      (b"fopen\0".as_slice(), &FOPEN_NEXT),
+      (b"fopen64\0".as_slice(), &FOPEN64_NEXT),
+   ] {
       // SAFETY: RTLD_NEXT resolves the libc symbol after this object.
       let ptr = unsafe { dlsym(RTLD_NEXT, name.as_ptr().cast::<c_char>()) };
-      if ptr.is_null() {
-         None
-      } else {
-         // SAFETY: dlopen/dlsym returned the real "fopen" symbol, whose C
-         // signature is the `Fopen` type.
-         Some(unsafe { std::mem::transmute::<*mut c_void, Fopen>(ptr) })
+      if !ptr.is_null() {
+         let _ = slot.compare_exchange(
+            std::ptr::null_mut(),
+            ptr,
+            Ordering::Release,
+            Ordering::Relaxed,
+         );
       }
-   })
+   }
+}
+
+fn real_fopen(name: &'static [u8]) -> Option<Fopen> {
+   let slot = if name == b"fopen\0" {
+      &FOPEN_NEXT
+   } else {
+      &FOPEN64_NEXT
+   };
+   let ptr = slot.load(Ordering::Acquire);
+   if ptr.is_null() {
+      return None;
+   }
+   // SAFETY: `install` stored the result of resolving the real symbol.
+   Some(unsafe { std::mem::transmute::<*mut c_void, Fopen>(ptr) })
 }
 
 unsafe fn fopen_redirect(
@@ -101,6 +136,8 @@ unsafe fn fopen_redirect(
    name: &'static [u8],
 ) -> *mut libc::FILE {
    let Some(real) = real_fopen(name) else {
+      // SAFETY: errno is thread-local and writable.
+      unsafe { *libc::__errno_location() = libc::ENOSYS };
       return std::ptr::null_mut();
    };
    if !crate::active() || path.is_null() {
@@ -110,8 +147,24 @@ unsafe fn fopen_redirect(
    // SAFETY: the host passes a NUL-terminated path.
    let text = unsafe { CStr::from_ptr(path) }.to_bytes();
    if is_log_path(text) {
-      // SAFETY: /dev/null and the caller's mode are valid.
-      unsafe { real(DEV_NULL.as_ptr().cast::<c_char>(), mode) }
+      // `/dev/null` already exists; drop C11 exclusive `x` from the mode.
+      let mut clean = [0 as c_char; 8];
+      if mode.is_null() {
+         clean[0] = b'r'.cast_signed();
+      } else {
+         // SAFETY: the caller passes a NUL-terminated fopen mode string.
+         let raw = unsafe { CStr::from_ptr(mode) }.to_bytes();
+         let keep = raw
+            .iter()
+            .copied()
+            .filter(|&byte| byte != b'x' && byte != b'X')
+            .take(clean.len() - 1);
+         for (slot, byte) in clean.iter_mut().zip(keep) {
+            *slot = byte.cast_signed();
+         }
+      }
+      // SAFETY: /dev/null and the sanitized mode are valid.
+      unsafe { real(DEV_NULL.as_ptr().cast::<c_char>(), clean.as_ptr()) }
    } else {
       // SAFETY: forwards the caller's valid fopen arguments.
       unsafe { real(path, mode) }
@@ -210,6 +263,15 @@ mod tests {
       assert!(!is_log_path(
          b"/home/x/.local/share/discord-phoenix/store/1/cache.sqlite"
       ));
+      assert!(is_log_path(b"crashes/sentry-user"));
+      assert!(is_log_path(b"./perf-run.json"));
+      assert!(is_log_path(b".perf-run.json.tmp"));
+      assert!(!is_log_path(b"crashes.txt"));
       assert!(!is_log_path(b"/home/x/.local/state/discord-phoenix/logs"));
+      assert!(!is_log_path(b"/tmp/perf-run.json"));
+      assert!(!is_log_path(
+         b"/home/x/.local/share/discord-phoenix/crashes/../device_prefs.json"
+      ));
+      assert!(!is_log_path(b"../crashes/sentry-user"));
    }
 }

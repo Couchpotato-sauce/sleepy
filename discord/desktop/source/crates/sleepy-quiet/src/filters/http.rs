@@ -3,9 +3,10 @@
 use serde_json::Value;
 
 use crate::{
-   config, contains_ignore_ascii_case,
+   config,
    filters::{declutter, notrack, urls},
    net::RequestAction,
+   patterns::{Patterns, patterns},
 };
 
 /// A request body larger than this is passed through without parsing. A
@@ -20,7 +21,7 @@ pub(crate) const MAX_RESPONSE_BODY: usize = 64 << 20;
 const MAX_MESSAGE_BODY: usize = 8 << 20;
 
 fn rewrite_message_body(body: &[u8], config: &config::Config) -> RequestAction {
-   if body.len() > MAX_MESSAGE_BODY {
+   if body.len() > MAX_MESSAGE_BODY || !(config.fix_embeds.enabled || config.clear_urls) {
       return RequestAction::Pass;
    }
    let Ok(mut value) = serde_json::from_slice::<Value>(body) else {
@@ -31,11 +32,7 @@ fn rewrite_message_body(body: &[u8], config: &config::Config) -> RequestAction {
    };
    let mut changed = false;
    if let Some(Value::String(content)) = object.get_mut("content") {
-      let mut next = if config.fix_embeds.enabled {
-         urls::fix_embeds(content, &config.fix_embeds)
-      } else {
-         None
-      };
+      let mut next = urls::fix_embeds(content, &config.fix_embeds);
       if config.clear_urls {
          let target = next.as_deref().unwrap_or(content);
          if let Some(cleaned) = urls::clean_links(target) {
@@ -56,9 +53,8 @@ fn rewrite_message_body(body: &[u8], config: &config::Config) -> RequestAction {
    }
 }
 
-/// Hosts that never need to be reached by a privacy build. These are checked
-/// on the full URL because they are not Discord API paths.
-const BLOCKED_HOSTS: &str = packed!(
+/// Match an entire hostname or a suffix starting after a dot.
+const BLOCKED_DOMAINS: &Patterns = patterns!(
    "app.adjust.com",
    "api.spotify.com",
    "braintreegateway.com",
@@ -68,8 +64,8 @@ const BLOCKED_HOSTS: &str = packed!(
    "appsflyer.com",
    "appsflyersdk.com",
    "onelink.me",
-   "firebaselogging",
-   "firebasecrashlytics",
+   "firebaseinstallations.googleapis.com",
+   "firebaseremoteconfig.googleapis.com",
    "app-measurement.com",
    "google-analytics.com",
    "googletagmanager.com",
@@ -80,12 +76,9 @@ const BLOCKED_HOSTS: &str = packed!(
    "dads-stg.discord.tools",
    // PayPal's conversion beacon and FraudNet logger. Payment pages stay
    // reachable; only the analytics paths are blocked.
-   "b.stats.paypal.com",
    "stats.paypal.com",
    "c.paypal.com",
-   // Crash and product-analytics SDK hosts. The desktop build does not embed
-   // these SDKs, but the list costs nothing and keeps a future shared bundle
-   // or an embedded web surface from reaching them.
+   // Crash and product analytics SDKs.
    "crashlytics.com",
    "bugsnag.com",
    "rollbar.com",
@@ -116,17 +109,25 @@ const BLOCKED_HOSTS: &str = packed!(
    // either host leave the process.
    "phoenix-external-reports.vibeyard.tools",
    "phoenix-errmon.vibeyard.tools",
-   "dc-telemetry",
    "litix.io",
    "amplitude.com",
    "segment.io",
    "qualtrics.com",
 );
 
-/// Paths that are pure promotion, quest, Orb or shop surfaces. Dropping the
-/// request (rather than only emptying the reply) keeps them off the network
-/// and stops retries from re-fetching them.
-const BLOCKED_PATHS: &str = packed!(
+/// These labels can occur anywhere inside a hostname.
+const BLOCKED_FRAGMENTS: &Patterns =
+   patterns!("firebaselogging", "firebasecrashlytics", "dc-telemetry");
+
+fn blocked_host(host: &[u8]) -> bool {
+   BLOCKED_DOMAINS.matches_ignore_ascii_case(host)
+      || memchr::memchr_iter(b'.', host)
+         .any(|dot| BLOCKED_DOMAINS.matches_ignore_ascii_case(&host[dot + 1..]))
+      || BLOCKED_FRAGMENTS.occurs_ignore_ascii_case(host)
+}
+
+/// Prefixes checked at the start of the API path.
+const BLOCKED_PATHS: &Patterns = patterns!(
    // Analytics, science and error reporting. These cover both the direct
    // routes and the hyphenated spellings used by the mobile bundle. The
    // `/science` route stays with `notrack`, which keeps the badge policy.
@@ -140,7 +141,6 @@ const BLOCKED_PATHS: &str = packed!(
    "/crash-report",
    "/external-reports",
    "/debug/temporal",
-   "/debug/store-country",
    "/debug-logs",
    "/connections/spotify",
    "/connections/contacts",
@@ -161,23 +161,19 @@ const BLOCKED_PATHS: &str = packed!(
    "/orb_void",
    "/orb-wallet",
    "/orb_wallet",
-   "/wishlist",
    "/virtual-currency",
    "/virtual_currency",
    "/promotion",
    "/bogo-promotions",
-   "/outbound-promotions",
    "/premium",
    "/guilds/premium",
    "/boost",
    "/applied-boosts",
-   "/powerups",
    "/guild_boosting",
    "/guild-role-subscription",
    "/guild_role_subscriptions",
    "/role-subscriptions",
    "/perks",
-   "/partner-perks",
    "/reward",
    "/claim-reward",
    "/program-rewards",
@@ -206,7 +202,6 @@ const BLOCKED_PATHS: &str = packed!(
    "/upsell",
    "/iap",
    "/content-inventory",
-   "/partner-sdk/storefront",
    "/users/@me/entitlements",
    "/entitlement",
 );
@@ -214,7 +209,8 @@ const BLOCKED_PATHS: &str = packed!(
 /// Nested routes that escape the top-level prefixes above and, for the
 /// channel-scoped surfaces, the `/channels/` exemption. These match anywhere
 /// in the path, not only at its start.
-const NESTED_BLOCKED_PATHS: &str = packed!(
+const NESTED_BLOCKED_PATHS: &Patterns = patterns!(
+   "/powerups",
    "/creator-monetization/",
    "/role-subscriptions/",
    "/game-shop/",
@@ -228,13 +224,6 @@ const NESTED_BLOCKED_PATHS: &str = packed!(
    "/debug/store-country",
 );
 
-/// The authority (`host[:port]`) of an absolute URL.
-fn authority(url: &str) -> &str {
-   let rest = url.split_once("://").map_or(url, |(_, after)| after);
-   let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-   &rest[..end]
-}
-
 fn has_domain_suffix(hostname: &str, suffix: &str) -> bool {
    let host = hostname.as_bytes();
    let suffix = suffix.as_bytes();
@@ -247,7 +236,10 @@ fn has_domain_suffix(hostname: &str, suffix: &str) -> bool {
 
 /// The host and URL gate before the API-only filters run.
 pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
-   let authority = authority(url);
+   let (rest, path) = url.split_once("://").map_or((url, url), |(_, rest)| {
+      (rest, rest.find('/').map_or("", |at| &rest[at..]))
+   });
+   let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
    // Userinfo is not part of the host; a URL such as
    // `https://user@sentry.io/x` must still match the blocked host.
    let host = authority
@@ -259,21 +251,7 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
       host.split(':').next().unwrap_or(host)
    }
    .trim_end_matches('.');
-   let path = url
-      .split_once("://")
-      .map_or(url, |(_, rest)| rest.find('/').map_or("", |at| &rest[at..]));
-   let paypal_logger = hostname.eq_ignore_ascii_case("www.paypal.com")
-      && clean_path(path).contains("/xoplatform/logger");
-   let blocked = BLOCKED_HOSTS.split('\n').any(|blocked| {
-      if blocked.is_empty() {
-         false
-      } else if blocked.contains('.') {
-         hostname.eq_ignore_ascii_case(blocked) || has_domain_suffix(hostname, blocked)
-      } else {
-         contains_ignore_ascii_case(hostname.as_bytes(), blocked.as_bytes())
-      }
-   });
-   if paypal_logger || blocked {
+   if blocked_host(hostname.as_bytes()) {
       return RequestAction::Drop;
    }
    // The Sentry proxy is not under /api, so api_path() would skip it. Gate it
@@ -282,33 +260,34 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
       || has_domain_suffix(hostname, "discord.com")
       || hostname.eq_ignore_ascii_case("discordapp.com")
       || has_domain_suffix(hostname, "discordapp.com");
-   if discord_host && clean_path(path).contains("/error-reporting-proxy") {
-      return RequestAction::Drop;
-   }
-   // Decoration, nameplate, effect and banner images come from the CDN, not
-   // the API. Blocking them keeps already-cached user objects from painting a
-   // decoration whose data the streamed-body filter could not reach. Tag badge
-   // images follow `serverTags`.
    let cdn = hostname.eq_ignore_ascii_case("cdn.discordapp.com")
       || hostname.eq_ignore_ascii_case("media.discordapp.net");
-   if cdn {
-      let flags = config::flags();
+   let paypal = hostname.eq_ignore_ascii_case("www.paypal.com");
+   if discord_host || cdn || paypal {
       let asset = clean_path(path);
-      let decoration = flags.profile_decorations
-         && (asset.contains("/avatar-decoration-presets/")
-            || asset.contains("/avatar_decorations/")
-            || asset.contains("/collectibles/")
-            || asset.contains("/banners/")
-            || asset.contains("/banner/"));
-      // Profile effect layers are videos or Rive documents under the shared
-      // asset path; their static previews are covered by the collectible
-      // path. Dropping the moving sources leaves the effect layer empty.
-      let effect_asset = flags.profile_decorations
-         && asset.contains("/assets/content/")
-         && (asset.ends_with(".webm") || asset.ends_with(".mp4") || asset.ends_with(".riv"));
-      let tag_asset = flags.server_tags && asset.contains("/clan-badges/");
-      if decoration || effect_asset || tag_asset {
+      if (discord_host && asset.contains("/error-reporting-proxy"))
+         || (paypal && asset.contains("/xoplatform/logger"))
+      {
          return RequestAction::Drop;
+      }
+      if cdn {
+         let flags = config::flags();
+         let decoration = flags.profile_decorations
+            && (asset.contains("/avatar-decoration-presets/")
+               || asset.contains("/avatar_decorations/")
+               || asset.contains("/collectibles/")
+               || asset.contains("/banners/")
+               || asset.contains("/banner/"));
+         // Profile effect layers are videos or Rive documents under the shared
+         // asset path; their static previews are covered by the collectible
+         // path. Dropping the moving sources leaves the effect layer empty.
+         let effect_asset = flags.profile_decorations
+            && asset.contains("/assets/content/")
+            && (asset.ends_with(".webm") || asset.ends_with(".mp4") || asset.ends_with(".riv"));
+         let tag_asset = flags.server_tags && asset.contains("/clan-badges/");
+         if decoration || effect_asset || tag_asset {
+            return RequestAction::Drop;
+         }
       }
    }
    match crate::net::api_path(url) {
@@ -319,19 +298,16 @@ pub fn on_request_url(method: &str, url: &str, body: &[u8]) -> RequestAction {
 
 /// The native request filters for `(method, path, body)`.
 fn on_request(method: &str, path: &str, body: &[u8]) -> RequestAction {
-   let config = config::get();
    let clean = clean_path(path);
-   if clean.contains("/powerups")
-      || NESTED_BLOCKED_PATHS
-         .split('\n')
-         .any(|blocked| !blocked.is_empty() && clean.contains(blocked))
-      || (!clean.starts_with("/channels/")
-         && BLOCKED_PATHS
-            .split('\n')
-            .any(|blocked| !blocked.is_empty() && clean.starts_with(blocked)))
+   let path = clean.as_bytes();
+   // Every nested rule starts with a slash. Check each segment once,
+   // including the first and those under the channels exemption.
+   if memchr::memchr_iter(b'/', path).any(|at| NESTED_BLOCKED_PATHS.matches_prefix(&path[at..]))
+      || (!clean.starts_with("/channels/") && BLOCKED_PATHS.matches_prefix(path))
    {
       return RequestAction::Drop;
    }
+   let config = config::get();
    if body.len() > MAX_FILTER_BODY {
       // A tracking request too large to inspect is still a tracking request;
       // drop or replace it from the path alone instead of passing it through.
@@ -364,12 +340,9 @@ pub fn response_path<'a>(method: &str, path: &'a str) -> Option<std::borrow::Cow
          || clean == "/private-channels"
          || clean.starts_with("/private-channels/")
          || clean.starts_with("/quests")
-         || clean.starts_with("/storefront")
          || clean.starts_with("/billing")
          || clean.starts_with("/shop")
-         || clean.starts_with("/collectibles")
          || clean.starts_with("/premium")
-         || clean.starts_with("/entitlements")
          || clean.starts_with("/orbs")
          || clean.starts_with("/promotions")
          || clean.starts_with("/content-inventory")
@@ -484,6 +457,44 @@ mod tests {
    use super::*;
 
    #[test]
+   fn domain_suffixes_require_a_boundary_and_fragments_do_not() {
+      for host in [
+         "B.STATS.Paypal.com",
+         "eu.sentry.io",
+         "prefix-DC-TELEMETRY-x.test",
+      ] {
+         assert!(blocked_host(host.as_bytes()));
+      }
+      for host in [
+         "notsentry.io",
+         "sentry.io.example",
+         "stats.paypal.company",
+         "",
+      ] {
+         assert!(!blocked_host(host.as_bytes()));
+      }
+   }
+
+   #[test]
+   fn nested_blocks_apply_after_decoding_and_ignore_queries() {
+      for path in [
+         "/powerups",
+         "/channels/1/%77ishlist",
+         "/partner-sdk/storefront",
+         "/guilds/1/debug/store-country",
+      ] {
+         assert!(matches!(on_request("GET", path, b""), RequestAction::Drop));
+      }
+      for path in [
+         "/channels/1/shop",
+         "/channels/1?next=/powerups",
+         "/channels/1/mywishlist",
+      ] {
+         assert!(matches!(on_request("GET", path, b""), RequestAction::Pass));
+      }
+   }
+
+   #[test]
    fn silent_typing_drops_typing_posts() {
       let action = on_request("POST", "/channels/42/typing", b"");
       assert!(matches!(action, RequestAction::Drop));
@@ -499,6 +510,33 @@ mod tests {
          ),
          RequestAction::Drop
       ));
+   }
+
+   #[test]
+   fn drops_sentry_proxy_regional_ingest_firebase_and_paypal_logger() {
+      for url in [
+         "https://discord.com/error-reporting-proxy/envelope",
+         "https://ptb.discord.com/error-reporting-proxy/v1/batch",
+         "https://o0.ingest.us.sentry.io/api/1/envelope/",
+         "https://firebaseinstallations.googleapis.com/v1/projects/x/installations",
+         "https://firebaseremoteconfig.googleapis.com/v1/projects/x/namespaces/firebase",
+         "https://www.paypal.com/xoplatform/logger/api/logger",
+      ] {
+         assert!(
+            matches!(on_request_url("POST", url, b""), RequestAction::Drop),
+            "{url} was kept"
+         );
+      }
+      for url in [
+         "https://www.paypal.com/checkoutnow",
+         "https://api-m.paypal.com/v1/payments",
+         "https://discord.com/api/v9/users/@me",
+      ] {
+         assert!(
+            matches!(on_request_url("GET", url, b""), RequestAction::Pass),
+            "{url} was dropped"
+         );
+      }
    }
 
    #[test]

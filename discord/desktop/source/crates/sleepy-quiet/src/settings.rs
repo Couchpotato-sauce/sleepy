@@ -25,19 +25,19 @@ use phoenix_sigs::desktop::{self, SettingsLayout, layout};
 use self::gpui::RawAnyElement;
 use crate::config;
 
-/// The settings page this build uses: 25 on 101605.
+/// The settings page the desktop target uses: 25.
 static PAGE: AtomicUsize = AtomicUsize::new(25);
 /// The preview switch is a developer aid; read it once instead of on every
 /// section render.
 static PREVIEW: OnceLock<bool> = OnceLock::new();
-/// The label is patched in place. The 101605 page is `Phoenix Dev` (11
+/// The label is patched in place. The stock page is `Phoenix Dev` (11
 /// bytes); overwrite the whole value with `Sleepy` plus padding so the
 /// original length store stays valid. Never patch the length: the store is
 /// shared with other settings labels, and shortening it blanked the voice
 /// settings rows.
 const NEW_LABEL: &[u8] = b"Sleepy     ";
 
-/// The 101605 section renderer takes `(sret, id, ctx)` and reads the page
+/// The desktop section renderer takes `(sret, id, ctx)` and reads the page
 /// from `*ctx`.
 type SectionFnNew = unsafe extern "C" fn(
    sret: *mut RawAnyElement,
@@ -100,7 +100,7 @@ fn patch_visibility(image: &Image<'static>) {
       },
    };
    // Lowering the guard limit excludes the Sleepy page from the gated switch,
-   // so `is_page_visible` returns true: 0x10 -> 0x0f on 101605.
+   // so `is_page_visible` returns true: 0x10 -> 0x0f on the desktop target.
    let (stock, patch) = (0x10_u8, 0x0F_u8);
    if image.read(limit, 1) != Some(&[stock][..]) {
       log::warn!("settings: the visibility guard at {limit:#x} moved; skipping");
@@ -124,7 +124,7 @@ fn hook_section(image: &Image<'static>) {
    PAGE_OFFSET.store(section.page_offset, Ordering::Release);
    let pro = desktop::FRAME_PROLOGUE;
    // SAFETY: runs from the constructor before Discord's threads; the detour
-   // matches the 101605 sret ABI. The trampoline is published before the
+   // matches the desktop sret ABI. The trampoline is published before the
    // entry is patched.
    let hooked = unsafe {
       image.hook_entry_with(
@@ -513,8 +513,8 @@ mod gpui {
    const ROWS: &[Row] = &[
       Row {
          key: "declutter.promoRows",
-         label: "Promo rows",
-         description: "Remove the Nitro, Shop, Quests and Family Center rows.",
+         label: "Promo rows and popups",
+         description: "Hide promo rows, upsells, coachmarks and popups.",
          value: |config| config.declutter.promo_rows,
       },
       Row {
@@ -526,7 +526,7 @@ mod gpui {
       Row {
          key: "declutter.profileDividers",
          label: "Profile dividers",
-         description: "Hide the profile popout's section dividers and spacers.",
+         description: "Hide profile and account popout dividers and separators.",
          value: |config| config.declutter.profile_dividers,
       },
       Row {
@@ -586,7 +586,7 @@ mod gpui {
       Row {
          key: "declutter.serverBoost",
          label: "Server boosts",
-         description: "Hide the boost tab, rows and marketing surfaces. Takes effect on the next launch.",
+         description: "Hide boost tabs, rows, server-menu buttons and marketing surfaces. Takes effect on the next launch.",
          value: |config| config.declutter.server_boost,
       },
       Row {

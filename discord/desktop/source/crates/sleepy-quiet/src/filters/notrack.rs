@@ -12,7 +12,7 @@ const STREAM_EVENTS: &str = packed!(
 );
 
 fn event_is_in(events: &str, event: &str) -> bool {
-   events.split('\n').any(|known| known == event)
+   events.split_terminator('\n').any(|known| known == event)
 }
 
 fn keep_event(event: &Value) -> bool {
@@ -43,6 +43,9 @@ fn filter_science(body: &[u8], allow_badges: bool) -> RequestAction {
    };
    if let Some(events) = value.as_array_mut() {
       events.retain(keep_event);
+      if events.is_empty() {
+         return RequestAction::Drop;
+      }
       return serde_json::to_vec(&value).map_or(RequestAction::Drop, RequestAction::Replace);
    }
    let Some(object) = value.as_object_mut() else {
@@ -52,6 +55,9 @@ fn filter_science(body: &[u8], allow_badges: bool) -> RequestAction {
       return RequestAction::Drop;
    };
    events.retain(keep_event);
+   if events.is_empty() {
+      return RequestAction::Drop;
+   }
    serde_json::to_vec(&value).map_or(RequestAction::Drop, RequestAction::Replace)
 }
 

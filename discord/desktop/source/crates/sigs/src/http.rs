@@ -496,7 +496,7 @@ fn find_host_alloc(image: &Image<'_>, box_future: usize) -> Option<usize> {
 
 /// Whether the first call in `func` is followed by `test al, al`.
 fn checks_allocator(image: &Image<'_>, func: usize) -> bool {
-   // 101605's guard call starts at +0x20, so read far enough to decode it;
+   // The desktop guard call starts at +0x20, so read far enough to decode it;
    // fall back near a segment end where the larger window is unmapped.
    let Some(code) = [0x40, 0x30, 0x20]
       .into_iter()
@@ -594,7 +594,7 @@ fn dealloc_beside(image: &Image<'_>, alloc: usize) -> Option<usize> {
 }
 
 /// The allocator statics an allocator shim hands its helpers through the
-/// first argument. 101605's alloc shim names a guard static twice and the
+/// first argument. The desktop alloc shim names a guard static twice and the
 /// implementation static once.
 fn allocator_statics(image: &Image<'_>, shim: usize) -> Vec<usize> {
    let Some(code) = image.read(shim, 0x40) else {

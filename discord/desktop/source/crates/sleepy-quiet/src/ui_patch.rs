@@ -1,4 +1,4 @@
-//! Verified, image-relative instruction edits for the 101605 desktop UI.
+//! Verified, image-relative instruction edits for the desktop UI.
 //! These short, fixed recipes are checked on every start, even with a warm cache.
 
 use phoenix_hook::image::Image;
@@ -20,7 +20,7 @@ pub(super) struct Recipe {
 
 impl Recipe {
    fn locate(&self, image: &Image<'_>) -> Option<Vec<(usize, &'static [u8])>> {
-      if image.pointer_width != 8 || !phoenix_sigs::desktop::is_101605(image) {
+      if image.pointer_width != 8 || !phoenix_sigs::desktop::is_target(image) {
          return None;
       }
       let base = image.segments.iter().map(|segment| segment.addr).min()?;

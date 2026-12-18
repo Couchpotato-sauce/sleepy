@@ -1,14 +1,15 @@
-//! Verified no-badge paths for exact Linux Phoenix builds.
+//! Verified no-badge paths for the current Linux desktop target.
 //!
 //! A generic optional-field test could skip a different sibling element or
-//! bypass drops in another build. Select a recipe by build ID before checking
+//! bypass drops in another build. Select the recipe by target build ID before
+//! checking
 //! its individual sites.
 
 use phoenix_hook::image::Image;
 
 use crate::Found;
 
-mod linux_101605;
+mod linux;
 
 /// The verified in-place write that makes a tag row take its no-badge path.
 #[derive(Clone, Copy, Debug)]
@@ -39,12 +40,14 @@ pub(super) struct RecipeFlat {
    pub message_badge: Branch,
    pub message_preview: Branch,
    pub reply_tag: Branch,
+   pub reply_tag_resolve: Branch,
+   pub native_message_tag: Branch,
+   pub native_message_tag_slot: Branch,
 }
 
-/// Finds all the verified writes for this build or returns no recipe.
-/// Each build has its own set of supported surfaces.
+/// Finds all verified writes for the target build or returns no recipe.
 pub fn server_tag_badges(image: &Image<'_>) -> Found<Vec<TagBadgeSkip>> {
-   const UNSUPPORTED: &str = "no verified badge branches for this build";
+   const UNSUPPORTED: &str = "no verified badge branches for this target";
    if image.eh_frame_hdr.is_none() || image.pointer_width != 8 {
       return Err(UNSUPPORTED.to_owned());
    }
@@ -56,18 +59,18 @@ pub fn server_tag_badges(image: &Image<'_>) -> Found<Vec<TagBadgeSkip>> {
          .min()
          .ok_or("no image base")
    };
-   if super::is_101605(image) {
-      return locate_recipe_flat(image, base()?, &linux_101605::RECIPE).map(Vec::from);
+   if super::is_target(image) {
+      return locate_recipe_flat(image, base()?, &linux::RECIPE).map(Vec::from);
    }
    Err(UNSUPPORTED.to_owned())
 }
 
 // Keep the original displacement and the end of the instruction. A near
-// jump needs the leading NOP: JMP rel32 is one byte shorter than JE rel32.
-fn force_je(at: usize, code: &[u8]) -> Option<(usize, &'static [u8])> {
+// jump needs the leading NOP: JMP rel32 is one byte shorter than Jcc rel32.
+fn force_branch(at: usize, code: &[u8]) -> Option<(usize, &'static [u8])> {
    let (len, displacement, patch): (_, _, &[_]) = match code {
-      [0x74, rel, ..] => (2, isize::from(rel.cast_signed()), &[0xeb]),
-      [0x0f, 0x84, a, b, c, d, ..] => (
+      [0x74 | 0x75, rel, ..] => (2, isize::from(rel.cast_signed()), &[0xeb]),
+      [0x0f, 0x84 | 0x85, a, b, c, d, ..] => (
          6,
          i32::from_le_bytes([*a, *b, *c, *d]) as isize,
          &[0x90, 0xe9],
@@ -95,7 +98,7 @@ impl Branch {
    fn check(&self, image: &Image<'_>, base: usize) -> Option<(usize, &'static [u8])> {
       let at = base.checked_add(self.at)?;
       let before = at.checked_sub(self.compare.len())?;
-      let (target, patch) = force_je(at, self.stock)?;
+      let (target, patch) = force_branch(at, self.stock)?;
       let bounds = rebase(base, self.function)?;
       if image.function_bounds(at)? != bounds
          || target != base.checked_add(self.destination)?
@@ -113,7 +116,7 @@ fn locate_recipe_flat(
    image: &Image<'_>,
    base: usize,
    recipe: &'static RecipeFlat,
-) -> Found<[TagBadgeSkip; 9]> {
+) -> Found<[TagBadgeSkip; 12]> {
    let find = |site: &Branch| {
       site
          .check(image, base)
@@ -134,6 +137,9 @@ fn locate_recipe_flat(
       find(&recipe.message_badge)?,
       find(&recipe.message_preview)?,
       find(&recipe.reply_tag)?,
+      find(&recipe.reply_tag_resolve)?,
+      find(&recipe.native_message_tag)?,
+      find(&recipe.native_message_tag_slot)?,
    ])
 }
 
@@ -155,9 +161,12 @@ mod tests {
          &recipe.message_badge,
          &recipe.message_preview,
          &recipe.reply_tag,
+         &recipe.reply_tag_resolve,
+         &recipe.native_message_tag,
+         &recipe.native_message_tag_slot,
       ] {
          let at = base + site.at;
-         let (target, patch) = force_je(at, site.stock).unwrap();
+         let (target, patch) = force_branch(at, site.stock).unwrap();
          assert_eq!(target, base + site.destination);
          let mut code = site.stock.to_vec();
          code[..patch.len()].copy_from_slice(patch);
@@ -170,7 +179,7 @@ mod tests {
    }
 
    #[test]
-   fn canary_recipe_forces_every_branch_to_its_own_empty_path() {
-      check_flat_recipe(&linux_101605::RECIPE);
+   fn target_recipe_forces_every_branch_to_its_own_empty_path() {
+      check_flat_recipe(&linux::RECIPE);
    }
 }

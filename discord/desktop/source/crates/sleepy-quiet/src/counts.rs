@@ -130,7 +130,11 @@ extern "C" fn tally(out: *mut u64, store: *const u8) -> *mut u64 {
    // SAFETY: the trampoline runs the original with Phoenix's arguments.
    let returned = unsafe { (*TALLY.wait())(out, store) };
    let _ = catch_unwind(AssertUnwindSafe(|| {
-      if returned == out && !out.is_null() && config::flags().hide_friend_requests {
+      if returned == out
+         && !out.is_null()
+         && out.is_aligned()
+         && config::flags().hide_friend_requests
+      {
          // SAFETY: the located tally fills words 1 and 2 in its return slot
          // on both layouts. The detour never touches the rest of the tally.
          unsafe {

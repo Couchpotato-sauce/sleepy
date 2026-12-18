@@ -2,7 +2,6 @@
 
 import os
 import shutil
-import stat
 import subprocess
 import tempfile
 import time
@@ -46,8 +45,8 @@ def install_launcher(tmp: Path) -> Path:
     text = text.replace("__ROOT__", str(root))
     # Replace final execs with a visible marker so tests can inspect env.
     text = text.replace(
-        '  exec "$root/usr/bin/discord-phoenix" --secrets file "$@"\nfi\n'
-        'exec "$root/usr/bin/discord-phoenix" --secrets file "$@" >/dev/null 2>&1\n',
+        '  exec "$root/usr/bin/discord-phoenix" --secrets file --in-window-popups "$@"\nfi\n'
+        'exec "$root/usr/bin/discord-phoenix" --secrets file --in-window-popups "$@" >/dev/null 2>&1\n',
         '  printf \'LAUNCH\\n\'; env; exit 0\nfi\nprintf \'LAUNCH\\n\'; env; exit 0\n',
     )
     launcher.write_text(text)
@@ -98,6 +97,7 @@ class LauncherTest(unittest.TestCase):
         self.assertIn("libphoenix.so", result.stdout)
         self.assertIn("MALLOC_ARENA_MAX=2", result.stdout)
         self.assertIn("SLEEPY_LOG_PATH=/dev/null", result.stdout)
+        self.assertIn("DISCORD_DESKTOP_CRASH_REPORTS=0", result.stdout)
 
     def test_rejects_symlinked_loader(self):
         loader = self.tmp / "lib" / "libphoenix.so"

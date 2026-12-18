@@ -26,8 +26,8 @@
 //! gateway handlers for the native filters in [`filters`]. It does not embed
 //! a JavaScript engine.
 
-#[cfg(not(feature = "phoenix-101605"))]
-compile_error!("sleepy-quiet is built for Phoenix 2.0.101605; enable `phoenix-101605`");
+#[cfg(not(feature = "desktop"))]
+compile_error!("sleepy-quiet targets the desktop platform; enable `desktop`");
 
 /// Joins string literals into one newline-delimited blob. A packed list ships
 /// one separator byte per entry instead of a 16-byte slice header; the
@@ -38,6 +38,8 @@ macro_rules! packed {
    };
 }
 
+mod boost_badge;
+mod boost_goal;
 mod boost_header;
 mod channel_fix;
 mod composer;
@@ -54,6 +56,9 @@ mod locs;
 mod logfile;
 mod mute_scroll;
 mod net;
+mod patterns;
+mod profile_dividers;
+mod server_menu;
 mod settings;
 mod shared_string;
 mod store_persist;
@@ -218,6 +223,53 @@ pub(crate) fn private_dir(dir: &std::path::Path) {
    }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum WriteMode {
+   Create,
+   Replace,
+}
+
+/// Create defaults exclusively or publish an update by renaming a sibling.
+/// Only remove a temporary file after our own exclusive open succeeded.
+pub(crate) fn write_private_file(
+   path: &std::path::Path,
+   bytes: &[u8],
+   mode: WriteMode,
+) -> std::io::Result<()> {
+   use std::{
+      fs,
+      os::unix::fs::{OpenOptionsExt, PermissionsExt},
+   };
+   let tmp = match mode {
+      WriteMode::Create => None,
+      WriteMode::Replace => {
+         let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+         Some(path.with_extension(format!("tmp.{}.{nanos}", std::process::id())))
+      },
+   };
+   let mut file = fs::OpenOptions::new()
+      .write(true)
+      .create_new(true)
+      .mode(0o600)
+      .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+      .open(tmp.as_deref().unwrap_or(path))?;
+   let result = file
+      .set_permissions(fs::Permissions::from_mode(0o600))
+      .and_then(|()| file.write_all(bytes))
+      .and_then(|()| file.sync_all());
+   if let Some(tmp) = tmp {
+      let result = result.and_then(|()| fs::rename(&tmp, path));
+      if result.is_err() {
+         let _ = fs::remove_file(tmp);
+      }
+      result
+   } else {
+      result
+   }
+}
+
 /// Reads a regular file owned by this user without following a symlink and
 /// with a hard size cap. `require_private` also rejects group/other access.
 pub(crate) fn read_private_file(
@@ -243,7 +295,7 @@ pub(crate) fn read_private_file(
    if meta.mode() & rejected != 0 {
       return None;
    }
-   let mut bytes = Vec::new();
+   let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
    std::io::Read::by_ref(&mut file)
       .take(max + 1)
       .read_to_end(&mut bytes)
@@ -387,7 +439,6 @@ fn prepare(path: String) -> Result<(), String> {
          value
       }};
    }
-   let pending_font = font::start();
    // SAFETY: this is the main executable. It stays mapped, and the
    // constructor scans and patches it before any host thread accesses it.
    let image = unsafe { Image::main_executable(path) }.ok_or("no readable main executable")?;
@@ -397,17 +448,23 @@ fn prepare(path: String) -> Result<(), String> {
    let image = &*Box::leak(Box::new(image));
    // The locator recipes are verified per build. A wrong-build mix would
    // corrupt the client, so any other image stays untouched.
-   if !phoenix_sigs::desktop::is_101605(image) {
-      log::warn!("quiet: unsupported Phoenix build; the loader patches 2.0.101605");
+   if !phoenix_sigs::desktop::is_target(image) {
+      log::warn!("quiet: unsupported Phoenix build; the loader targets the desktop build in target.conf");
       return Ok(());
    }
-   log::info!("quiet: Phoenix 2.0.101605");
+   ACTIVE.store(true, Ordering::Release);
+   let pending_font = font::start();
+   log::info!("quiet: desktop target ready");
    timed!("locators", locs::load(image));
    timed!("build expiry", expiry::install(image));
    timed!("channel list", channel_fix::SIDEBAR.install(image));
    timed!("mute scroll", mute_scroll::MENU.install(image));
+   timed!("server menu", server_menu::install(image));
    timed!("store persist", store_persist::install(image));
    timed!("boost header", boost_header::install(image));
+   timed!("boost badge", boost_badge::install(image));
+   timed!("boost goal", boost_goal::install(image));
+   timed!("profile dividers", profile_dividers::install(image));
    timed!("server tags", tag_badges::install(image));
    timed!("access gate", open_access_gate(image));
    if std::env::var_os("SLEEPY_NO_GATEWAY").is_none() {
@@ -462,10 +519,10 @@ extern "C" fn init() {
    // library, before any host thread can fork, so the interposers never call
    // `dlsym` from a forked child.
    crash::install();
+   logfile::install();
    let Some(path) = claim() else {
       return;
    };
-   ACTIVE.store(true, Ordering::Release);
    logging();
    match panic::catch_unwind(AssertUnwindSafe(|| {
       config::init();
@@ -484,6 +541,32 @@ mod tests {
    #[test]
    fn access_gate_stub_is_a_return() {
       assert_eq!(ALLOWED, [0xB0, 0x02, 0xC3]);
+   }
+
+   #[test]
+   fn private_files_create_exclusively_and_replace_by_rename() {
+      use std::os::unix::fs::MetadataExt;
+      let dir = std::env::temp_dir().join(format!("sleepy-write-{}", std::process::id()));
+      std::fs::create_dir(&dir).unwrap();
+      let path = dir.join("settings.json");
+      write_private_file(&path, b"old", WriteMode::Create).unwrap();
+      let old = std::fs::metadata(&path).unwrap();
+      assert_eq!(old.mode() & 0o777, 0o600);
+      assert!(write_private_file(&path, b"other", WriteMode::Create).is_err());
+      assert_eq!(std::fs::read(&path).unwrap(), b"old");
+      write_private_file(&path, b"new", WriteMode::Replace).unwrap();
+      let new = std::fs::metadata(&path).unwrap();
+      assert_eq!(new.mode() & 0o777, 0o600);
+      assert_ne!(old.ino(), new.ino());
+      assert_eq!(read_private_file(&path, 3, true).unwrap(), b"new");
+      let link = dir.join("link");
+      std::os::unix::fs::symlink(&path, &link).unwrap();
+      assert!(write_private_file(&link, b"other", WriteMode::Create).is_err());
+      write_private_file(&link, b"separate", WriteMode::Replace).unwrap();
+      assert_eq!(std::fs::read(&path).unwrap(), b"new");
+      assert_eq!(std::fs::read(&link).unwrap(), b"separate");
+      assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+      std::fs::remove_dir_all(dir).unwrap();
    }
 
    #[test]
